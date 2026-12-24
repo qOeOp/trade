@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime
 import http.client
 import io
@@ -52,15 +53,6 @@ def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
         return response.status, answered if raw else answered.decode(errors="replace")
     finally:
         connection.close()
-
-
-def setup_running(socket_path: str) -> bool:
-    """Whether the setup container runs now (§4.2), moving the services; False when Docker cannot say."""
-    try:
-        status, body = _docker(socket_path, "GET", f"/containers/{SETUP}/json")
-        return status == 200 and bool(json.loads(body).get("State", {}).get("Running"))
-    except (OSError, http.client.HTTPException, ValueError):
-        return False
 
 
 def _caller(socket_path: str) -> Callable[..., str]:
@@ -122,14 +114,13 @@ def ide_port(socket_path: str) -> str:
 
 
 def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path, str] | None = None,
-                kept: bool = False, action: str = "prepare") -> None:
+                action: str | None = None) -> None:
     """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
     fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
     connection's group, the data directory at its own path, the release as an argument; with no capabilities, no new
-    privileges and a read-only root but for a tmpfs /tmp. `action`: deploy/setup.py's, prepare or check. `home`, the data directory
-    and its owner (uid:gid), else both read from the running services: the env file compose names, mcp's user. `kept`:
-    an entry tool's, which reads its outcome once (finished_setup); else the services' own upgrade, whose outcome any
-    session reads (upgrade_outcome). Either stays once it ends. A name already taken by a running setup (another
+    privileges and a read-only root but for a tmpfs /tmp. `action`: that of deploy/setup.py an entry tool starts, else the
+    services' own upgrade (Setup.kind), a prepare. `home`, the data directory and its owner (uid:gid), else both read
+    from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken by a running setup (another
     session's start) is that session's, as is an entry tool's unread outcome, but against the services' own upgrade
     only for KEPT_SECONDS after it ended; another that never started or ended is removed. RuntimeError when Docker
     refuses a step."""
@@ -146,10 +137,10 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
                   seconds=PULL_SECONDS)
     if '"error"' in pulled:
         raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
-    command = ["-m", "deploy.setup", action, "--data", str(data), "--task", task, "--release",
+    command = ["-m", "deploy.setup", action or "prepare", "--data", str(data), "--task", task, "--release",
                json.dumps(release.release)]
     definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
-                  "Labels": {KIND: action if kept else "upgrade"},
+                  "Labels": {KIND: action or "upgrade"},
                   "HostConfig": {"GroupAdd": [str(os.stat(socket_path).st_gid)],
                                  "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": True,
                                  "Tmpfs": {"/tmp": ""},
@@ -163,8 +154,8 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         ended = held.get("State", {}).get("Status")
         if ended not in ("created", "exited", "dead") or (  # running: that session's
                 ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT
-                and (kept or _ended_since(held) < KEPT_SECONDS)):
-            return  # an entry tool's outcome, unread: it stays for that tool (finished_setup), but not for ever
+                and (action or _ended_since(held) < KEPT_SECONDS)):
+            return  # an entry tool's outcome, unread: it stays for that tool, but not for ever
             # against the services' own upgrade, which nothing else would start (#5842)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
@@ -184,36 +175,34 @@ def _ended_since(held: dict) -> float:
     return float("inf")
 
 
-def finished_setup(socket_path: str, action: str) -> dict | None:
-    """The setup container an entry tool started (start_setup `kept`), as `action`'s tool reads it: {"state":
-    "running", "action": ...} while it runs; once it ended, the task state it printed last (deploy/setup.py
-    Progress.end), read from its log, and the container removed, but only `action`'s: another action's outcome is
-    {"state": "ended", "action": ...}, left for its own tool; None when there is none kept."""
-    call = _caller(socket_path)
-    held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-    held_by = (held.get("Config", {}).get("Labels") or {}).get(KIND)
-    if held_by not in KEPT:
-        return None
-    if held["State"].get("Running") or held_by != action:
-        return {"state": "running" if held["State"].get("Running") else "ended", "action": held_by}
-    found = _ended(socket_path, held)
-    call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))
-    return found
+@dataclass(frozen=True)
+class Setup:
+    """The setup container Docker holds (§4.2). `kind`: the action of one an entry tool started (KEPT), which that tool
+    reads once, or "upgrade", the services' own, which every session reads until the next takes the name. `state`:
+    {"state": "running"}, or, ended, the task state it printed last (its version, state done, refused or failed, code
+    and message)."""
+    id: str
+    kind: str
+    state: dict
+
+    @property
+    def running(self) -> bool:
+        return self.state["state"] == "running"
 
 
-def upgrade_outcome(socket_path: str) -> dict | None:
-    """How the services' own upgrade ended (start_setup without `kept`), as it printed it last: its `version`,
-    `state` (done, refused or failed), `code` and `message`, or {"state": "running"} while it runs; None when there is
-    none or Docker cannot say. It stays until the next setup container takes the name, so every session reads it."""
-    with suppress(Exception):
-        status, body = _docker(socket_path, "GET", f"/containers/{SETUP}/json")
-        held = json.loads(body) if status == 200 else {}
-        if (held.get("Config", {}).get("Labels") or {}).get(KIND) == "upgrade":
-            if held.get("State", {}).get("Running"):
-                return {"state": "running"}
-            if held.get("State", {}).get("Status") in ("exited", "dead"):
-                return _ended(socket_path, held)
-    return None
+def setup_container(socket_path: str) -> Setup | None:
+    """The setup container, None without one that ran; a read that fails raises."""
+    held = json.loads(_caller(socket_path)("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
+    state = held.get("State", {})
+    if not state.get("Running") and state.get("Status") not in ("exited", "dead"):
+        return None  # none, or one another session creates or never started: the next start removes it
+    return Setup(held["Id"], (held["Config"].get("Labels") or {}).get(KIND, ""),
+                 {"state": "running"} if state.get("Running") else _ended(socket_path, held))
+
+
+def remove_setup(socket_path: str, container: str) -> None:
+    """Remove the ended setup container `container`, by id: never a later session's."""
+    _caller(socket_path)("DELETE", f"/containers/{container}?force=1", ok=(204, 404))
 
 
 def _ended(socket_path: str, held: dict) -> dict:

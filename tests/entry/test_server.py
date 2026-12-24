@@ -76,6 +76,11 @@ def down():
     raise entry.Refused(entry.refusal("SERVICES_NOT_READY", "the services' network does not exist yet"))
 
 
+def held(kind: str = "upgrade", state: str = "running", **said) -> docker_api.Setup:
+    """The setup container as Docker holds it, running or ended with what it `said`."""
+    return docker_api.Setup("p1", kind, {"state": state, **said})
+
+
 OWN = [tool.name for tool in entry.OWN]  # the entry's own tools, listed first
 
 
@@ -87,7 +92,7 @@ def setUpModule():  # no test reaches a real Docker: what a test does not stand 
 
 class EntryTests(unittest.TestCase):
     def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [R("0.9.0")], join=lambda: None,
-              setup=lambda: False):
+              setup=lambda: None):
         self.calls: list = []
         target = services(services_version, self.calls)
         return entry.Entry(own, service=lambda: target, join=join, listed=released, setup=setup)
@@ -110,7 +115,8 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(served[0].input_schema, TOOLS[0]["input_schema"])
 
     def test_while_the_services_do_not_answer_it_lists_only_its_own_tools_and_research_waits(self):
-        for setup, code, error in ((lambda: True, "UPGRADING", False), (lambda: False, "SERVICES_NOT_READY", True)):
+        for setup, code, error in ((lambda: held("prepare"), "UPGRADING", False), (lambda: None, "SERVICES_NOT_READY", True),
+                                   (lambda: held("prepare", "done"), "SERVICES_NOT_READY", True)):
             with self.subTest(code):
                 built = self.entry(join=down, setup=setup)
                 listed = self.run_client(built, lambda client: client.list_tools())
@@ -140,7 +146,7 @@ class EntryTests(unittest.TestCase):
         current = {"server": None}
         calls: list = []
         built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [R("0.9.0")],
-                            join=lambda: None if current["server"] else down(), setup=lambda: False)
+                            join=lambda: None if current["server"] else down(), setup=lambda: None)
         heard: list = []
 
         async def handler(message):
@@ -230,7 +236,7 @@ class EntryTests(unittest.TestCase):
         self.calls = []
         slow = services("0.9.0", self.calls, delay=5)
         built = entry.Entry("0.9.0", service=lambda: slow, join=lambda: None, listed=lambda: [R("0.9.0")],
-                            setup=lambda: False)
+                            setup=lambda: None)
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             error, answer = self.call(built, "research_status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
@@ -314,7 +320,7 @@ class EntryTests(unittest.TestCase):
         started: list = []
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", [], tasks=tasks), join=lambda: None,
                             listed=lambda: [R("0.9.0"), R("0.9.2", withdrawn=True), R("0.9.1"), R("0.10.0")],
-                            setup=lambda: False, start=lambda release, task: started.append((release, task)))
+                            setup=lambda: None, start=lambda release, task, *args: started.append((release, task)))
         anyio.run(entry.watch_once, built)
         self.assertEqual(started, [], "nothing read the release list yet: the watch reads none itself")
         status = self.call(built, "status")[1]
@@ -339,8 +345,8 @@ class EntryTests(unittest.TestCase):
         tasks: list = [{"task_id": "t-1", "state": "running"}]
         calls: list = []
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", calls, tasks=tasks),
-                            join=lambda: None, listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False,
-                            start=lambda release, task: None)
+                            join=lambda: None, listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: None,
+                            start=lambda *args: None)
         self.call(built, "status")
         anyio.run(entry.watch_once, built)
         self.assertIn((entry.HOLD, {}), calls, "a move waiting for a task holds the services")
@@ -356,12 +362,12 @@ class EntryTests(unittest.TestCase):
         replays wait for a move that never comes, or a refusal that passed is never tried again."""
         started: list = []
         listed = [[R("0.9.0"), R("0.9.1")]]
-        ended = [{"task": "upgrade-0.9.1-1", "version": "0.9.1", "state": "refused", "code": "LEDGER_UNCHECKED",
-                  "message": "another schema generation", "steps": []}]
+        ended = [{"version": "0.9.1", "state": "refused", "code": "LEDGER_UNCHECKED",
+                  "message": "another schema generation"}]
         now = [0.0]
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
-                            listed=lambda: listed[0], setup=lambda: False, outcome=lambda: ended[0],
-                            start=lambda release, task: started.append(release.text), clock=lambda: now[0])
+                            listed=lambda: listed[0], setup=lambda: held(**ended[0]),
+                            start=lambda release, task, *args: started.append(release.text), clock=lambda: now[0])
         status = self.call(built, "status")[1]
         self.assertEqual((status["research"], status["upgrade_refusal"]["code"]), ("waiting", "UPGRADE_REFUSED"))
         self.assertIn("LEDGER_UNCHECKED: another schema generation", status["upgrade_refusal"]["message"])
@@ -372,6 +378,9 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(started, ["0.9.1"], "tried once per read of the list: a refusal may pass")
         ended[0] = {**ended[0], "state": "failed", "code": "SETUP_FAILED"}  # a failure is said too
         self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
+        built.setup = lambda: held("prepare", **ended[0])
+        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REQUIRED", "a tool's: not the services' own")
+        built.setup = lambda: held(**ended[0])
         ended[0] = {**ended[0], "state": "done"}
         waiting = self.call(built, "registration_add")[1]
         self.assertEqual(waiting["code"], "UPGRADE_REQUIRED")
@@ -394,29 +403,31 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(started, ["0.9.1", "0.9.2", "0.9.2"])
 
     def test_a_start_that_failed_is_said_and_a_hung_outcome_read_delays_no_status(self):
-        def unpulled(release, task):
+        def unpulled(*args):
             raise RuntimeError("the pull failed: manifest unknown")
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
-                            listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False, start=unpulled,
-                            outcome=lambda: None)
+                            listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: None, start=unpulled)
         self.call(built, "status")
         anyio.run(entry.watch_once, built)
         refused = self.call(built, "status")[1]["upgrade_refusal"]
         self.assertEqual(refused["code"], "UPGRADE_REFUSED")
         self.assertIn("manifest unknown", refused["message"])
         hung = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
-                           listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False,
-                           outcome=lambda: time.sleep(5))
+                           listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: time.sleep(5))
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             began = time.monotonic()
             status = self.call(hung, "status")[1]
         self.assertLess(time.monotonic() - began, 2)
         self.assertEqual((status["services"], status["newest_in_line"]), ("0.9.0", "0.9.1"))
         # Another session's start of the move runs: this session's failed start no longer speaks.
-        built.outcome = lambda: {"state": "running"}
+        built.setup = held
         self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "UPGRADE_REQUIRED")
         # A later line is out too: its page stays given beside the refusal.
-        built.outcome, built._unstarted = lambda: None, None
+        built.setup, built.start, built._release = lambda: None, lambda *args: None, None
+        self.call(built, "status")  # reads the list again
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "UPGRADE_REQUIRED", "one started since")
+        built.start = unpulled
         built.listed = lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")]
         built._release = None
         self.call(built, "status")  # reads the list again
@@ -432,7 +443,7 @@ class EntryTests(unittest.TestCase):
         now = [0.0]
         built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.10.1"), R("0.11.0", withdrawn=True)],
-                            setup=lambda: False, start=lambda release, task: started.append(release.text),
+                            setup=lambda: None, start=lambda release, task, *args: started.append(release.text),
                             confirmed=lambda: reads.append(1) or confirmed[0], port=lambda: "8800",
                             clock=lambda: now[0])
         status = self.call(built, "status")[1]
@@ -454,7 +465,7 @@ class EntryTests(unittest.TestCase):
 
     def test_a_hung_ide_port_read_delays_no_status_answer(self):
         built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
-                            listed=lambda: [R("0.9.1"), R("0.10.0")], setup=lambda: False,
+                            listed=lambda: [R("0.9.1"), R("0.10.0")], setup=lambda: None,
                             port=lambda: time.sleep(5) or "8800")
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             began = time.monotonic()
@@ -465,10 +476,11 @@ class EntryTests(unittest.TestCase):
 
     def test_prepare_starts_the_newest_release_in_the_background_and_says_how_it_ended(self):
         started: list = []
-        ended: list = [None]
-        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
+        found: list = [None]
+        removed: list = []
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: found[0],
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.11.0", withdrawn=True)],
-                            start=lambda *args: started.append(args), finished=lambda action: ended[0],
+                            start=lambda *args: started.append(args), remove=removed.append,
                             earlier=lambda: None)
         refused = self.call(built, "prepare")
         self.assertEqual((refused[0], refused[1]["code"]), (True, "USAGE_ERROR"), "no services to read the data from")
@@ -480,32 +492,36 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((answer["state"], answer["version"]), ("starting", "0.10.0"), "the newest, never withdrawn")
         self.assertIn("Call `prepare` again", answer["next_actions"][0])
         built._starting[0].join(5)
-        (release, task, home, kept, action), = started
-        self.assertEqual((release.text, task, home, kept, action),
-                         ("0.10.0", answer["task"], (Path("/Users/o/data"), "502:20"), True, "prepare"))
-        ended[0] = {"state": "running"}
-        self.assertEqual(self.call(built, "prepare")[1]["state"], "running")
-        ended[0] = {"state": "refused", "code": "NOT_MANAGED_HERE", "message": "m"}
-        self.assertEqual(self.call(built, "prepare"), (True, ended[0]))
+        (release, task, home, action), = started
+        self.assertEqual((release.text, task, home, action),
+                         ("0.10.0", answer["task"], (Path("/Users/o/data"), "502:20"), "prepare"))
+        for kind in ("prepare", "upgrade"):  # its own, or the services' own upgrade
+            found[0] = held(kind)
+            self.assertEqual(self.call(built, "prepare")[1]["state"], "running")
+        found[0] = held("prepare", "refused", code="NOT_MANAGED_HERE", message="m")
+        self.assertEqual((self.call(built, "prepare"), removed), ((True, found[0].state), ["p1"]), "read once")
         self.assertEqual(len(started), 1, "a call that finds a setup container starts none")
         # check_environment: the same, as setup's check; its outcome a plan, not an error.
-        ended[0] = None
+        found[0] = None
         answer = self.call(built, "check_environment", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
         built._starting[0].join(5)
-        self.assertEqual((answer["action"], answer["task"].split("-")[0], started[-1][4]), ("check", "check", "check"))
-        ended[0] = {"state": "done", "action": "check", "message": "update"}
-        self.assertEqual(self.call(built, "check_environment"), (False, ended[0]))
+        self.assertEqual((answer["action"], answer["task"].split("-")[0], started[-1][3]), ("check", "check", "check"))
+        found[0] = held("check", "done", message="update")
+        self.assertEqual(self.call(built, "check_environment"), (False, found[0].state))
         # Each tool's outcome is its own: `prepare` never answers check's plan as having moved anything.
-        for state in ("running", "ended"):
-            ended[0] = {"state": state, "action": "check"}
+        for state in ("running", "done"):
+            found[0] = held("check", state)
             refused = self.call(built, "prepare")
             self.assertEqual((refused[0], refused[1]["code"]), (True, "SETUP_BUSY"), state)
             self.assertIn("`check_environment`", refused[1]["next_actions"][0])
+        self.assertEqual(len(removed), 2, "check's outcome is left to it")
+        found[0] = held("upgrade", "refused", code="BUSY")  # the services' own, ended: a new start takes its name
+        self.assertEqual(self.call(built, "prepare", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]["state"], "starting")
 
     def test_a_tool_starting_its_setup_holds_the_other_tool_off(self):
         go = threading.Event()
-        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
-                            listed=lambda: [R("0.9.1")], start=lambda *args: go.wait(5), finished=lambda action: None)
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: None,
+                            listed=lambda: [R("0.9.1")], start=lambda *args: go.wait(5))
         home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
         self.assertEqual(self.call(built, "check_environment", home)[1]["state"], "starting")
         self.assertEqual(self.call(built, "check_environment")[1], {"state": "starting", "action": "check"})
@@ -526,8 +542,8 @@ class EntryTests(unittest.TestCase):
     def test_a_failed_start_is_said_only_to_the_tool_that_made_it(self):
         def start(*args):
             raise RuntimeError("Docker answered POST /images/create with 500")
-        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
-                            listed=lambda: [R("0.9.1")], start=start, finished=lambda action: None)
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: None,
+                            listed=lambda: [R("0.9.1")], start=start)
         home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
         self.call(built, "check_environment", home)
         built._starting[0].join(5)
@@ -540,12 +556,12 @@ class EntryTests(unittest.TestCase):
         def start(*args):
             started.append(args)
             raise RuntimeError("Docker answered POST /images/create with 500")
-        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: False,
-                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], start=start, finished=lambda action: None)
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], start=start)
         self.call(built, "status")
         self.assertEqual(self.call(built, "prepare")[1]["version"], "0.9.1")
         built._starting[0].join(5)
-        self.assertEqual(started[0][2:], (None, True, "prepare"))
+        self.assertEqual(started[0][2:], (None, "prepare"))
         failed = self.call(built, "prepare")
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
@@ -557,9 +573,8 @@ class EntryTests(unittest.TestCase):
                                          ("all withdrawn", down, [R("0.9.0", withdrawn=True)], "RELEASE_NOT_LISTED"),
                                          ("unread", down, None, "RELEASE_LIST_UNREADABLE")):
             with self.subTest(name):
-                built = entry.Entry("0.9.0", service=lambda: services("0.10.0", []), join=join, setup=lambda: False,
-                                    listed=lambda listed=listed: listed or (_ for _ in ()).throw(OSError("offline")),
-                                    finished=lambda action: None)
+                built = entry.Entry("0.9.0", service=lambda: services("0.10.0", []), join=join, setup=lambda: None,
+                                    listed=lambda listed=listed: listed or (_ for _ in ()).throw(OSError("offline")))
                 self.call(built, "status")
                 answer = self.call(built, "prepare", home)[1]
                 self.assertEqual((answer["code"], "network" in answer["next_actions"][0]),
@@ -567,11 +582,11 @@ class EntryTests(unittest.TestCase):
 
     def test_prepare_answers_a_refusal_when_docker_cannot_be_asked_or_hangs(self):
         """The first answer of a user with a wrong Docker setting: never a protocol error (#6011)."""
-        for name, finished, code in (("no Docker", lambda action: (_ for _ in ()).throw(OSError("no socket")),
-                                      "SERVICES_UNREACHABLE"), ("hung", lambda action: time.sleep(2), "SERVICES_FAILED")):
+        for name, setup, code in (("no Docker", lambda: (_ for _ in ()).throw(OSError("no socket")),
+                                      "SERVICES_UNREACHABLE"), ("hung", lambda: time.sleep(2), "SERVICES_FAILED")):
             for tool in ("prepare", "check_environment"):
                 with self.subTest(name, tool=tool), mock.patch.object(entry, "CALL_SECONDS", 0.5):
-                    built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=finished)
+                    built = entry.Entry("0.9.0", join=down, setup=setup)
                     error, answer = self.call(built, tool)
                     self.assertEqual((error, answer["code"]), (True, code))
 
@@ -593,16 +608,15 @@ class EntryTests(unittest.TestCase):
                                           "0.10.0")):
             with self.subTest(name):
                 built = entry.Entry("0.9.0", service=lambda: services("0.9.1", []), join=lambda: None,
-                                    setup=lambda: False, listed=lambda: [R("0.9.1"), R("0.10.0")],
-                                    start=lambda *args: None, finished=lambda action: None,
+                                    setup=lambda: None, listed=lambda: [R("0.9.1"), R("0.10.0")],
+                                    start=lambda *args: None,
                                     confirmed=lambda confirmed=confirmed: confirmed)
                 self.call(built, "status")
                 self.assertEqual(self.call(built, "prepare")[1]["version"], version)
 
     def test_prepare_as_a_sessions_first_call_reads_the_running_services_first(self):
-        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: False,
-                            listed=lambda: [R("0.9.0"), R("0.9.1")], start=lambda *args: None,
-                            finished=lambda action: None)
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1")], start=lambda *args: None)
         heard: list = []
         async def changed():
             heard.append(1)
@@ -613,16 +627,73 @@ class EntryTests(unittest.TestCase):
     def test_a_newer_release_of_the_line_goes_before_a_later_line(self):
         started: list = []
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
-                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], setup=lambda: False,
-                            start=lambda release, task: started.append(release.text),
+                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], setup=lambda: None,
+                            start=lambda release, task, *args: started.append(release.text),
                             confirmed=lambda: {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"})
         self.call(built, "status")
         anyio.run(entry.watch_once, built)
         self.assertEqual(started, ["0.9.1"])
 
+    def test_a_refused_move_of_the_line_does_not_hold_the_later_line_the_user_confirmed(self):
+        """`status` gives the later line's page beside such a refusal: once confirmed there, that move is made, and one
+        that is refused in turn is said. If this fails, the user is sent to confirm a move that never comes."""
+        started: list = []
+        ended: list = [None]
+        agreed: list = [None]
+        now = [0.0]
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], setup=lambda: ended[0],
+                            start=lambda release, *args: started.append(release.text), confirmed=lambda: agreed[0],
+                            clock=lambda: now[0])
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        ended[0] = held(state="refused", version="0.9.1", code="BUSY", message="Paper runs cannot keep running")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1"], "not confirmed")
+        agreed[0] = {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"}
+        now[0] += entry.CONFIRM_SECONDS
+        anyio.run(entry.watch_once, built)
+        ended[0] = held(state="refused", version="0.10.0", code="PAPER_NOT_SEALED", message="run 7")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1", "0.10.0"], "each once a read of the list")
+        # Both refused: the second start replaced the container that said why the first was, so this session keeps it.
+        later = ("; the user confirmed release 0.10.0, and the services' move to release 0.10.0 refused in the setup "
+                 "container (PAPER_NOT_SEALED: run 7). While the confirmation stands")
+        refused = self.call(built, "status")[1]["upgrade_refusal"]
+        self.assertEqual(refused["code"], "UPGRADE_REFUSED")
+        self.assertIn("release 0.9.1 refused in the setup container (BUSY: Paper runs cannot keep running)", refused["message"])
+        self.assertIn(later, refused["message"])
+        self.assertIn("?confirm=cutover&version=0.10.0", refused["next_actions"][-1])
+        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
+        # Tried again: this session's older word gives way to how that ends.
+        now[0] += entry.RELEASE_SECONDS + 1
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1", "0.10.0", "0.9.1"])
+        ended[0] = held(state="refused", version="0.9.1", code="BUSY", message="a replay")
+        refused = self.call(built, "status")[1]["upgrade_refusal"]["message"]
+        self.assertIn("(BUSY: a replay)", refused)
+        self.assertIn(later, refused)
+        ended[0] = held()
+        self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "UPGRADE_REQUIRED", "one runs")
+        # A try that does not start speaks for its release over what the container still says of the one before it.
+        ended[0], start = held(state="refused", version="0.9.1", code="BUSY", message="a replay"), built.start
+        built.start = lambda release, *args: start(release) if release.text == "0.10.0" else 1 / 0
+        now[0] += entry.RELEASE_SECONDS + 1
+        self.call(built, "status")
+        for tried in ("0.9.1", "0.10.0"):
+            anyio.run(entry.watch_once, built)
+            self.assertIn("did not start: division by zero", self.call(built, "status")[1]["upgrade_refusal"]["message"], tried)
+        self.assertEqual(started[-1], "0.10.0")
+        ended[0] = held(state="refused", version="0.10.0", code="PAPER_NOT_SEALED", message="run 7")
+        built.service, built.listed, built._release = lambda: services("0.9.1", []), lambda: [R("0.9.1"), R("0.10.0")], None
+        refused = self.call(built, "status")[1]["upgrade_refusal"]
+        self.assertEqual(refused["code"], "CONFIRM_IN_IDE")
+        self.assertIn(later, refused["message"])
+
     def test_nothing_moves_while_setup_runs_on_the_newest_or_an_unreadable_list(self):
-        for name, listed, setup in (("setup runs", lambda: [R("0.9.1")], True), ("newest", lambda: [R("0.9.0")], False),
-                                    ("unreadable", lambda: (_ for _ in ()).throw(OSError("offline")), False)):
+        for name, listed, setup in (("setup runs", lambda: [R("0.9.1")], held()), ("newest", lambda: [R("0.9.0")], None),
+                                    ("unreadable", lambda: (_ for _ in ()).throw(OSError("offline")), None)):
             with self.subTest(name):
                 started: list = []
                 built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, listed=listed,
@@ -635,7 +706,7 @@ class EntryTests(unittest.TestCase):
         calls: list = []
         current = {"server": services("0.9.0", calls)}
         built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [R("0.9.0")],
-                            join=lambda: None, setup=lambda: False)
+                            join=lambda: None, setup=lambda: None)
         self.run_client(built, lambda client: client.list_tools())
         current["server"] = services("0.9.1", calls, tools=TOOLS[:1])
         error, answer = self.call(built, "registration_add")  # the call that finds the change
@@ -721,7 +792,7 @@ class SkillsTests(unittest.TestCase):
         self.addCleanup(workspace.cleanup)
         target = served.build(Path(workspace.name))
         built = entry.Entry("0.9.0", service=lambda: target, join=lambda: None, listed=lambda: [R("0.9.0")],
-                            setup=lambda: False)
+                            setup=lambda: None)
 
         async def session():
             async with mcp.Client(target) as direct, mcp.Client(entry.build(built)) as through:
@@ -752,7 +823,7 @@ class SkillsTests(unittest.TestCase):
             except mcp.MCPError as error:
                 return error.error.code
         self.assertEqual(self.run_both(body), -32602)
-        built = entry.Entry("0.9.0", join=down, listed=lambda: [R("0.9.0")], setup=lambda: False)
+        built = entry.Entry("0.9.0", join=down, listed=lambda: [R("0.9.0")], setup=lambda: None)
 
         async def session():
             async with mcp.Client(entry.build(built)) as client:
@@ -770,7 +841,7 @@ class SkillsTests(unittest.TestCase):
                 calls: list = []
                 target = services("0.9.1", calls, min_entry=oldest)
                 built = entry.Entry("0.9.0", service=lambda target=target: target, join=lambda: None,
-                                    listed=lambda: [R("0.9.1")], setup=lambda: False)
+                                    listed=lambda: [R("0.9.1")], setup=lambda: None)
 
                 async def session(built=built):
                     async with mcp.Client(entry.build(built)) as client:
@@ -787,7 +858,7 @@ class SkillsTests(unittest.TestCase):
 
 class SetupStartTests(unittest.TestCase):
     def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
-              held="running", started=(204, ""), home=None, kept=False, label="upgrade", action="prepare",
+              held="running", started=(204, ""), home=None, label="upgrade", action=None,
               finished="2026-12-21T02:29:27.786455254Z"):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
@@ -814,7 +885,7 @@ class SetupStartTests(unittest.TestCase):
                          "Config": {"Labels": {docker_api.KIND: label}}})),
                     "/containers/c1/start": started}[route]
         with mock.patch.object(docker_api, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
-            docker_api.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1", home, kept, action)
+            docker_api.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1", home, action)
         return seen, os.stat(sock).st_gid
 
     def test_it_starts_the_releases_service_image_as_setup_as_the_data_owner(self):
@@ -836,7 +907,7 @@ class SetupStartTests(unittest.TestCase):
         self.assertEqual(body["Labels"], {docker_api.KIND: "upgrade"})
 
     def test_prepare_s_start_takes_the_home_it_is_given_and_stays_to_be_read(self):
-        seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), kept=True, action="check")
+        seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), action="check")
         self.assertNotIn(("GET", f"/containers/{docker_api.SERVICES_CONTAINER}/json"),
                          [(method, url) for method, url, _ in seen], "no services to read it from")
         body = next(body for method, url, body in seen if url.startswith("/containers/create"))
@@ -859,11 +930,11 @@ class SetupStartTests(unittest.TestCase):
         # upgrade only for KEPT_SECONDS, since nothing else makes the tool read it (#5842).
         ended = 1797820000.0  # 2026-12-21T02:26:40Z
         for label in ("prepare", "check"):
-            for kept, after, taken_over in ((True, 10**6, False), (False, 60, False),
-                                            (False, 601, True)):
-                with self.subTest(label=label, kept=kept, after=after), \
+            for action, after, taken_over in (("prepare", 10**6, False), (None, 60, False),
+                                              (None, 601, True)):
+                with self.subTest(label=label, action=action, after=after), \
                         mock.patch.object(docker_api.time, "time", return_value=ended + after):
-                    seen, _ = self.start(created=taken, held="exited", label=label, kept=kept,
+                    seen, _ = self.start(created=taken, held="exited", label=label, action=action,
                                          finished="2026-12-21T02:26:40.000000001Z")
                     calls = [(method, url.split("?")[0]) for method, url, _ in seen]
                     self.assertEqual(calls[-1] == ("POST", "/containers/c1/start"), taken_over)
@@ -910,9 +981,9 @@ class DockerReadTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_every_docker_read_of_the_entry_is_the_one_it_is_named_for(self):
         built = entry.Entry("0.9.0")
-        for name, call in (("setup_running", built.setup), ("finished_setup", lambda: built.finished("check")),
+        for name, call in (("setup_container", built.setup), ("remove_setup", lambda: built.remove("p1")),
                            ("start_setup", lambda: built.start(R("0.9.1"), "t")), ("confirmation", built.confirmed),
-                           ("upgrade_outcome", built.outcome), ("earlier_home", built.earlier),
+                           ("earlier_home", built.earlier),
                            ("ide_port", built.port)):
             with self.subTest(name), mock.patch.object(docker_api, name) as read:
                 call()
@@ -925,7 +996,7 @@ class EarlierHomeTests(unittest.TestCase):
 
     def answer(self, routes: dict) -> dict:
         path, _ = docker(self, routes)
-        built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=lambda action: None,
+        built = entry.Entry("0.9.0", join=down, setup=lambda: None,
                             earlier=lambda: docker_api.earlier_home(path))
         answer, error = anyio.run(entry._prepare, built, {}, "check")
         self.assertTrue(error)
@@ -977,44 +1048,42 @@ class SetupContainerTests(unittest.TestCase):
                 progress.end(state, code, "m")
         return out.getvalue()
 
-    def deleted(self) -> bool:
-        return ("DELETE", "/containers/p1", "") in self.seen
+    def test_it_says_whose_it_is_and_whether_it_runs_or_how_it_ended(self):
+        for kind in ("prepare", "check", "upgrade"):
+            with self.subTest(kind):
+                self.assertEqual(docker_api.setup_container(self.held(kind, "running")),
+                                 docker_api.Setup("p1", kind, {"state": "running"}))
+                found = docker_api.setup_container(self.held(kind, printed=self.printed(kind, "refused", "BUSY"), code=2))
+                self.assertEqual((found.id, found.kind, found.running, found.state["state"], found.state["code"],
+                                  found.state["version"]), ("p1", kind, False, "refused", "BUSY", "0.9.1"))
+        for path in (docker(self, {})[0], self.held("prepare", "created")):  # none, or one that never started
+            self.assertIsNone(docker_api.setup_container(path))
+        with self.assertRaises(RuntimeError):
+            docker_api.setup_container(docker(self, {f"/containers/{docker_api.SETUP}/json": (500, "{}")})[0])
 
-    def test_only_a_running_setup_container_says_the_services_are_moved(self):
-        self.assertTrue(docker_api.setup_running(self.held("upgrade", "running")))
-        self.assertFalse(docker_api.setup_running(self.held("upgrade")))
-        self.assertFalse(docker_api.setup_running(docker(self, {})[0]))
+    def test_it_is_removed_by_id(self):
+        docker_api.remove_setup(self.held("prepare"), "p1")
+        self.assertEqual(self.seen, [("DELETE", "/containers/p1", "")])
 
-    def test_an_entry_tool_reads_its_own_outcome_once_and_removes_its_container(self):
-        self.assertEqual(docker_api.finished_setup(self.held("prepare", "running"), "prepare"),
-                         {"state": "running", "action": "prepare"})
-        path = self.held("prepare", printed=self.printed("prepare", "refused", "BUSY"), code=2)
-        self.assertEqual(docker_api.finished_setup(path, "check"), {"state": "ended", "action": "prepare"})
-        self.assertFalse(self.deleted(), "left for its own tool to read")
-        found = docker_api.finished_setup(path, "prepare")
-        self.assertEqual((found["state"], found["code"], found["version"]), ("refused", "BUSY", "0.9.1"))
-        self.assertTrue(self.deleted())
-        for path in (docker(self, {})[0], self.held("upgrade", "running")):
-            self.assertIsNone(docker_api.finished_setup(path, "prepare"))
-
-    def test_an_ended_upgrade_says_how_it_ended_to_every_session_and_stays(self):
-        path = self.held("upgrade", printed=self.printed("upgrade", "refused", "LEDGER_UNCHECKED"))
-        for _ in range(2):
-            found = docker_api.upgrade_outcome(path)
-            self.assertEqual((found["state"], found["code"]), ("refused", "LEDGER_UNCHECKED"))
-        self.assertFalse(self.deleted())
-        self.assertEqual(docker_api.upgrade_outcome(self.held("upgrade", "running")), {"state": "running"})
-        for path in (docker(self, {})[0], self.held("prepare")):
-            self.assertIsNone(docker_api.upgrade_outcome(path))
+    def test_the_fresh_install_job_reads_and_removes_it(self):
+        """Its Python stands in a shell script (.github/scripts/fresh-setup.sh), which only that job runs."""
+        script = (Path(entry.__file__).parents[1] / ".github/scripts/fresh-setup.sh").read_text()
+        code = re.search(r"python -c '(import json, sys; from entry[^']+)'", script)[1]
+        with mock.patch.object(docker_api, "SOCKET", self.held("prepare", printed=self.printed("prepare", "done"))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch("sys.argv", ["-c", "prepare", "m"]):
+                exec(code, {})
+            self.assertEqual(self.seen[-1], ("DELETE", "/containers/p1", ""))
+            with mock.patch("sys.argv", ["-c", "check", "m"]), self.assertRaises(AssertionError):
+                exec(code, {})
 
     def test_a_setup_killed_partway_failed(self):
         """#6009: its log ends with the opening state, `running`, and a step."""
         for printed in ("", self.printed("prepare")):  # "": killed before its first line
-            found = docker_api.finished_setup(self.held("prepare", printed=printed, code=137), "prepare")
-            self.assertEqual((found["state"], found["code"]), ("failed", "SETUP_FAILED"))
+            found = docker_api.setup_container(self.held("upgrade", printed=printed, code=137)).state
+            self.assertEqual((found["state"], found["code"], found["version"]), ("failed", "SETUP_FAILED", "0.9.1"),
+                             "UPGRADE_REFUSED names it")
             self.assertIn("137", found["message"])
-            found = docker_api.upgrade_outcome(self.held("upgrade", printed=printed, code=137))
-            self.assertEqual((found["state"], found["version"]), ("failed", "0.9.1"), "UPGRADE_REFUSED names it")
 
 
 class ReleaseTests(unittest.TestCase):

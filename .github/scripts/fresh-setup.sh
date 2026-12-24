@@ -58,9 +58,10 @@ setup() {
     --entrypoint python "$service_image" -m deploy.setup "$action" --data "$D" --task "$task" --release "$(cat "$release")" \
     >/dev/null
   test "$(docker wait trade-setup)" = 0 || { echo "fresh-setup: the setup container failed ($task)" >&2; exit 1; }
-  uv run --frozen python -c 'import json, sys; from entry.docker_api import SOCKET, finished_setup; \
-    state = finished_setup(SOCKET, sys.argv[1]); print(json.dumps(state)); \
-    assert state["state"] == "done" and state["message"] == sys.argv[2], state' "$action" "$3"  # and removes it
+  uv run --frozen python -c 'import json, sys; from entry.docker_api import SOCKET, remove_setup, setup_container; \
+    held = setup_container(SOCKET); print(json.dumps(held.state)); \
+    assert held.kind == sys.argv[1] and held.state["state"] == "done" and held.state["message"] == sys.argv[2], held; \
+    remove_setup(SOCKET, held.id)' "$action" "$3"
 }
 
 echo "::group::check, which changes nothing"
