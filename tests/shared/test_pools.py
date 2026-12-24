@@ -3,6 +3,7 @@ native library, sized by the host's CPUs, and concurrent calls meet the MCP serv
 export that met it hangs, cannot be cancelled, or tells its Agent a traceback instead of the cause (#6151); or the
 exports and report reads of the service's commands, each sized as if alone, meet its memory limit together (#6182)."""
 
+import contextlib
 import errno
 import io
 import os
@@ -151,7 +152,7 @@ class LimitTests(unittest.TestCase):
             return thread
 
         with patch.dict(os.environ), patch.object(pools, "ROOM", self.cgroup), patch.object(pools, "POLL", 0.05), \
-                patch.object(pools.sys, "stderr", io.StringIO()) as said:
+                contextlib.redirect_stderr(io.StringIO()) as said:
             os.environ.pop("TRADE_LOCKS", None)
             with pools.room(8 * gib, 1, "larger than the limit") as large:  # runs alone, as a first replay does
                 pass

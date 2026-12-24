@@ -81,8 +81,8 @@ class AnalysisTests(unittest.TestCase):
     def test_it_holds_room_among_the_hosts_replays_and_waits_while_there_is_none(self):
         """#6187: the analysis started a container at the stage limit with no reservation. If this fails, an analysis
         beside a full room puts the limits past the engine's memory, and the kernel kills a replay's stage."""
-        reservations, limit = room.Reservations(self.ledger), container.STAGE_MEMORY_BYTES
-        other, held, waits = reservations.take(limit, lambda _: (0, 0, 0)), [], threading.Event()
+        reservations, limit = room.Reservations(self.ledger, lambda _: (0, 0, 0)), container.STAGE_MEMORY_BYTES
+        (other, _), held, waits = reservations.take(reservations.fits(limit)), [], threading.Event()
 
         def run(command, stdout, stderr, timeout):
             held.append((reservations.held(), command[command.index("--memory") + 1]))

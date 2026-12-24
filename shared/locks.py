@@ -6,14 +6,21 @@ lock the first holds (measured, #5884). So compose sets `TRADE_LOCKS` for each s
 directory in its own file system or on a named volume, where every writer of that lock runs, and a lock on such a
 mount is refused (LOCK_UNSAFE) instead of being taken for nothing.
 
+`Room` is the bytes that processes share there: held by a lock file each, and waited for in arrival order.
+
 One file there is no lock: `HOLD`, the services' pending upgrade (`hold`, `held`; #5898).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+import contextlib
+import fcntl
 import hashlib
 import os
+import sys
 import time
+import uuid
 from pathlib import Path
 
 from shared.refusals import refuse
@@ -38,6 +45,94 @@ def place(default: Path, label: str) -> Path:
         return Path(default)
     digest = hashlib.sha256(str(Path(default).absolute()).encode()).hexdigest()[:16]
     return directory(Path(os.environ["TRADE_LOCKS"])) / f"{label}-{digest}"
+
+
+class Room:
+    """Bytes the processes of one kernel share, given in arrival order. In `folder` (a lock directory) each holder has a
+    file `<held>*` with its bytes and each one that waits a ticket `<wait><time>-*`, flocked, so either goes with the
+    process that made it. One more lock, `<lock>`, makes a look and the file it makes one step: no look finds a file
+    before its flock and its text are on it."""
+
+    def __init__(self, folder: Path, lock: str, held: str, wait: str):
+        self.folder, self.lock, self.holds, self.waits = folder, lock, held, wait
+
+    @contextlib.contextmanager
+    def _step(self) -> Iterator[None]:
+        with open(self.folder / self.lock, "a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+    def _live(self, prefix: str) -> dict[str, str]:
+        """The files of `prefix` whose holder runs, by name, with their text; one whose holder ended is removed."""
+        found = {}
+        for path in sorted(self.folder.glob(prefix + "*")):
+            try:
+                with open(path) as held:
+                    try:
+                        fcntl.flock(held.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        found[path.name] = held.read()
+                    else:
+                        path.unlink(missing_ok=True)
+            except FileNotFoundError:  # released while listed
+                continue
+        return found
+
+    def _bytes(self) -> int:
+        return sum(int(text) for text in self._live(self.holds).values())
+
+    def _new(self, name: str, text: str = ""):
+        handle = open(self.folder / f"{name}{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        handle.write(text)
+        handle.flush()
+        return handle
+
+    def held(self) -> int:
+        """The bytes held now."""
+        with self._step():
+            return self._bytes()
+
+    def take(self, grant: Callable[[int], int | None], ticket=None) -> tuple:
+        """(a hold of the bytes `grant` gives beside those held now, None), or (None, the ticket to ask again with)
+        while it gives None or an earlier ticket waits, in which case it is not asked. Give either back with
+        `release`; a ticket goes once its hold is made."""
+        with self._step():
+            queued = any(ticket is None or name < Path(ticket.name).name for name in self._live(self.waits))
+            size = None if queued else grant(self._bytes())
+            if size is None:
+                return None, ticket or self._new(f"{self.waits}{time.time_ns():020d}-")
+            handle = self._new(self.holds, str(size))
+            if ticket is not None:
+                self.release(ticket)
+            return handle, None
+
+    @staticmethod
+    def release(handle) -> None:
+        with contextlib.closing(handle):
+            Path(handle.name).unlink(missing_ok=True)
+
+    @contextlib.contextmanager
+    def hold(self, label: str, what: str, grant: Callable[[int], int | None], says: Callable[[int], str],
+             poll: float) -> Iterator[None]:
+        """Holds the bytes `grant` gives (`take`) while the block runs. While there are none it waits, looking every
+        `poll` seconds, and tells stderr (a task's progress) that `label` waits for `what`, with what `says` makes of
+        the bytes held then, and in the end for how long it did."""
+        handle, ticket = self.take(grant)
+        try:
+            if handle is None:
+                began = time.monotonic()
+                print(f"{label} waits for {what} {says(self.held())}", file=sys.stderr, flush=True)
+                while handle is None:
+                    time.sleep(poll)
+                    handle, ticket = self.take(grant, ticket)
+                print(f"{label} starts after waiting {round(time.monotonic() - began)} s for {what}", file=sys.stderr,
+                      flush=True)
+            yield
+        finally:
+            for file in (handle, ticket):
+                if file is not None:
+                    self.release(file)
 
 
 HOLD = "upgrade-pending"

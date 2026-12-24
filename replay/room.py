@@ -20,10 +20,9 @@ labelled container running (exporting, or between two stages) is not seen for th
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
-import fcntl
 import hashlib
 import http.client
 import json
@@ -31,9 +30,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import time
 from urllib.parse import urlsplit
-import uuid
 
 from ledger import db
 from runtime import container
@@ -164,81 +161,22 @@ def engine_memory(mine: str) -> tuple[int, int, int]:
         return 0, 0, 0
 
 
-class Reservations:
-    """Each running replay holds one file, `segment-<token>` in the lock directory (`folder`), holding its limit and
-    flocked by its holder, so it goes with the process that held it; one more lock, `segments`, makes each look and
-    each new file one step, so none finds a file before its holder's flock or its text is on it. What the engine has, its other containers hold and replays reserved elsewhere are limited
-    to is read at each look (`memory`, given this place's `label`), never kept: a kept reading went stale while replays ran back to back, and a failed
-    one made every later replay wait (#6186). A replay that found no room waits in arrival order: it holds, from the look that refused it (`first`), a ticket, `wait-<time>-<token>`,
-    flocked the same way, and no reservation is taken past an earlier live ticket, so a line history whose segments
-    end and start one after another does not keep a waiting replay out (#5920)."""
+class Reservations(locks.Room):
+    """The room of this place's replays (`folder`), each holding its reservation while it runs. `memory` is asked for
+    what the engine has at every look, given this place's `label`, and never kept: a kept reading goes stale while
+    replays run back to back, and a failed one would make every later replay wait (#6186)."""
 
-    def __init__(self, ledger: db.LedgerProfile):
-        self.folder, self.label = folder(ledger), label(ledger)
+    def __init__(self, ledger: db.LedgerProfile, memory: Callable[[str], tuple[int, int, int]]):
+        super().__init__(folder(ledger), "segments", "segment-", "wait-")
+        self.label, self.memory = label(ledger), memory
 
-    @contextlib.contextmanager
-    def _step(self) -> Iterator[None]:
-        with open(self.folder / "segments", "a+") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            yield
-
-    def first(self, need: int, memory: Callable[[str], tuple[int, int, int]]) -> tuple[object | None, object | None]:
-        """What `take` gives a replay without a ticket and, when that is nothing, its ticket: a held place in the queue
-        of waiting replays, after every one taken before it (release it with `release`)."""
-        with self._step():
-            handle = self._take(need, memory, None)
-            if handle is not None:
-                return handle, None
-            ticket = open(self.folder / f"wait-{time.time_ns():020d}-{uuid.uuid4().hex}", "w")  # noqa: SIM115
-            fcntl.flock(ticket.fileno(), fcntl.LOCK_EX)
-            return None, ticket
-
-    def take(self, need: int, memory: Callable[[str], tuple[int, int, int]], ticket=None) -> object | None:
-        """A held reservation of `need` bytes (release it with `release`) while no live ticket is earlier than
-        `ticket` (any, without one) and those held here, the limits of replays' containers running elsewhere on the
-        engine and `need` fit in the engine's memory less what its other containers hold now and MARGIN, or while
-        none is held here or seen elsewhere; None otherwise, and nothing is held. A read Docker did not answer leaves
-        no room beside those held here."""
-        with self._step():
-            return self._take(need, memory, ticket)
-
-    def _take(self, need: int, memory: Callable[[str], tuple[int, int, int]], ticket) -> object | None:
-        mine = None if ticket is None else Path(ticket.name).name
-        if any(mine is None or name < mine for name in self._live("wait-*") if name != mine):
-            return None
-        held = sum(int(text) for text in self._live("segment-*").values())
-        total, other, elsewhere = memory(self.label)
-        if held + elsewhere and held + elsewhere + need > total - other - MARGIN:
-            return None
-        handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        handle.write(str(need))
-        handle.flush()
-        return handle
-
-    def held(self) -> int:
-        """The bytes the reservations of this place's running replays hold."""
-        with self._step():
-            return sum(int(text) for text in self._live("segment-*").values())
-
-    def _live(self, pattern: str) -> dict[str, str]:
-        """The files of `pattern` whose holder runs, by name, with their text; a file whose holder ended is
-        removed. Called within `_step`."""
-        found = {}
-        for path in sorted(self.folder.glob(pattern)):
-            try:
-                with open(path) as reserved:
-                    try:
-                        fcntl.flock(reserved.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        found[path.name] = reserved.read()
-                    else:
-                        path.unlink(missing_ok=True)
-            except FileNotFoundError:  # released while listed
-                continue
-        return found
-
-    @staticmethod
-    def release(handle) -> None:
-        with contextlib.closing(handle):
-            Path(handle.name).unlink(missing_ok=True)
+    def fits(self, need: int) -> Callable[[int], int | None]:
+        """What `take` grants a replay of `need` bytes: them, while they, those held here and the limits of replays'
+        containers running elsewhere on the engine fit in its memory less what its other containers hold now and
+        MARGIN, or while none is held here or seen elsewhere. A read Docker did not answer (0, 0, 0) leaves no room
+        beside those held here."""
+        def grant(held: int) -> int | None:
+            total, other, elsewhere = self.memory(self.label)
+            held += elsewhere
+            return None if held and held + need > total - other - MARGIN else need
+        return grant

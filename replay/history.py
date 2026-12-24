@@ -371,37 +371,38 @@ def _raised(future: Future) -> bool:
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
-                memory: Callable[[str], tuple[int, int, int]] | None = None, runtime: str | None = None) -> dict:
-    """Run the segments of `line`'s closing history test that have no history run, then once more those whose
-    latest history run is invalid, the holdouts' first and then the others' (_run), at most `limit` runs in all, several at once as `memory` (default
-    replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
-    it is on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None; an invalid
-    run's `causes`, as research history names them), the invalid ones not
-    replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
-    segments left without a run (`left`; all the others' too while a holdout has none), those that need none since
-    their candidate's holdout failed (`not_run`) and with an invalid run not replayed this time (`invalid_left`), and the
-    participants left out for want of economic evidence. While the services' upgrade is pending (shared.locks.held in
-    the lock directory, #5898) no other segment starts: those running seal, the rest is left, and `paused` says so. A
-    segment refused before its run sealed (a Refusal: the participant's image of another contract, another effective configuration, an export refused, killed at the whole
-    stage limit) does not stop the others, since each segment's inputs and run are its own: it is reported
-    (`refused`, with the refusal's code and message) and counted in `left` or `invalid_left`, as it has no new run,
-    and `line history` exits 1 (#5311). Without `at` it runs at the line's own market day (#4549:
-    a run bound to a lifecycle bundle replays on that bundle's day, or on a later day whose bundle extends it:
-    _lifecycle, #4676). A market day `at` before the line's own is refused
-    (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises
-    anything else lets those running finish and starts no other; the first such error in that order is raised. A
-    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock). In the product image a line keeps
-    the image it is on, but nothing runs from an image whose build paired none (RUNTIME_UNPAIRED)."""
+                runtime: str | None = None) -> dict:
+    """Run the segments of `line`'s closing history test that have no history run, then once more those whose latest
+    history run is invalid, the holdouts' first and then the others' (_run), at most `limit` runs in all, several at
+    once as Docker's memory has room for their reservations. `runtime` moves the test to that image, or names the one
+    it is on (_moved_image). Without `at` it runs at the line's own market day (#4549): a run bound to a lifecycle
+    bundle replays on that bundle's day, or on a later day whose bundle extends it (_lifecycle, #4676). An earlier day
+    is refused (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout.
+
+    A segment refused before its run sealed (a Refusal: the participant's image of another contract, another effective
+    configuration, an export refused, killed at the whole stage limit) does not stop the others, since each segment's
+    inputs and run are its own, and `line history` exits 1 (#5311). One that raises anything else lets those running
+    finish and starts no other; the first such error in order is raised. While the services' upgrade is pending
+    (shared.locks.held in the lock directory, #5898) no other segment starts: those running seal, the rest is left. A
+    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock). In the product image a line keeps the
+    image it is on, but nothing runs from an image whose build paired none (RUNTIME_UNPAIRED).
+
+    Returns what ran, in that order (`replaces`: the invalid history trial a rerun supersedes; an invalid run's
+    `causes`, as research history names them), the invalid ones a rerun could not change (`skipped`, with the reason:
+    _unchanged), those `refused` (with code and message, and counted in `left` or `invalid_left`, as they have no new
+    run), the segments `left` without a run (all the others' too while a holdout has none), those `not_run` since
+    their candidate's holdout failed, those with an invalid run not replayed this time (`invalid_left`), whether an
+    upgrade `paused` it, and the participants left out for want of economic evidence."""
     from runtime import pairing
     pairing.require_pair()
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
     with _line_lock(ledger, record["line_id"]):
-        return _run(ledger, market, at, record, limit, memory, runtime)
+        return _run(ledger, market, at, record, limit, runtime)
 
 
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
-         memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
+         runtime: str | None) -> dict:
     """run_history on the open line `record`, holding its lock: every candidate's holdout first, then, once each has a
     run, the other segments but those a candidate whose holdout failed its gate has no run of (report.history.not_run)
     and the invalid ones again; then what a holdout replayed again made needed."""
@@ -451,7 +452,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                   f"{'holdouts' if holdouts else 'other segments'} to replay"
                   + (f"; {len(failed)} of {len(candidates)} candidates fail on their holdout and start no other segment"
                      if failed else ""), began)
-        ended, stopped, unrun, paused = _replay(ledger, market, market_day, record, chosen, needs, planned, memory, began)
+        ended, stopped, unrun, paused = _replay(ledger, market, market_day, record, chosen, needs, planned, began)
         attempted |= {(item["source_sha256"], item["label"]) for item in chosen}
         ran += ended
         refused += stopped
@@ -469,8 +470,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
 
 
 def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, chosen: list[dict], needs: list[int],
-            planned: list[str | None], memory: Callable[[str], tuple[int, int, int]] | None,
-            began: float) -> tuple[list[dict], list[dict], list[dict], bool]:
+            planned: list[str | None], began: float) -> tuple[list[dict], list[dict], list[dict], bool]:
     """Replay the segments `chosen` (each with its reservation in `needs` and export key in `planned`), several at once,
     as run_history says: (what ran, what was refused before its run sealed, the segments left as they were, whether a
     pending upgrade paused it)."""
@@ -482,8 +482,8 @@ def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, cho
         index if planned[index] is None else first[planned[index]], index))
     running: dict[Future, int] = {}  # running attempts' segments
     reserved: dict[Future, object] = {}  # their reservations
-    reservations, waited = room.Reservations(ledger), None  # since when the next segment waits for room on the host
-    ticket = None  # its place among the replays waiting on the host while it waits
+    reservations = room.Reservations(ledger, seams.current.memory)
+    waited = ticket = None  # since when the next segment waits for room on the host, and its place there
     since: dict[int, float] = {}  # when each segment's latest attempt started
     exports = _Exports(Counter(key for key in planned if key is not None))
     paused = False
@@ -507,19 +507,14 @@ def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, cho
                 if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
                     ticket = waited = reservations.release(ticket)
                 while queue and not failed() and not paused:
-                    if ticket is None:
-                        handle, ticket = reservations.first(needs[queue[0]], memory or seams.current.memory)
-                    else:
-                        handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
+                    handle, ticket = reservations.take(reservations.fits(needs[queue[0]]), ticket)
                     if handle is None:
                         if waited is None:
                             waited = time.monotonic()
                             _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
                                       f"room in the host's reservations", began)
                         break
-                    if ticket is not None:
-                        reservations.release(ticket)
-                    index, waited, ticket = queue.pop(0), None, None
+                    index, waited = queue.pop(0), None
                     with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],
                                               chosen[index], planned[index], exports, stop, needs[index])
