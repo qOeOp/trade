@@ -203,8 +203,9 @@ services:
   market-import:
     <<: *product
     # A cap so an import cannot take the memory of ledger, paper and the Web; over it the import is killed and
-    # restarts, and redoes the month it was writing. aggTrades go one worker process per contract, each streaming
-    # 100,000-row batches into a 1,000,000-row row group.
+    # restarts, and redoes the month it was writing. aggTrades go a worker process a contract, as many at once as
+    # the cap holds at 0.5 GiB each beside 1 GiB for the import itself (market/tradeimport.py), each streaming
+    # 100,000-row batches into a 1,000,000-row row group: a larger cap writes more contracts at once.
     mem_limit: ${TRADE_MARKET_IMPORT_MEMORY:-${TRADE_SIZED_MARKET_IMPORT_MEMORY:-3g}}
     memswap_limit: ${TRADE_MARKET_IMPORT_MEMORY:-${TRADE_SIZED_MARKET_IMPORT_MEMORY:-3g}}
     # The range is the one mcp's market_follow tool last wrote to TRADE_DATA/market-scope (read-only here), else
