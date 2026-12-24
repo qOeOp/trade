@@ -1,0 +1,1 @@
+- Fixed — skills: research-round's placebo-market check names the taker fee it charges (0.0005), which an Agent had to look up in the product source.
