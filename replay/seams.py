@@ -21,6 +21,22 @@ import time
 
 from replay import room
 from runtime import container, inputs as runtime_inputs
+from shared.refusals import refuse
+
+
+class _Output:
+    """One output stream of a stage, whose container several clients may follow one after another (`_follow`):
+    `seen` counts the bytes that reached `sink`, and the next client's first `skip` bytes are those again."""
+
+    def __init__(self, sink):
+        self.sink, self.seen, self.skip = sink, 0, 0
+
+    def write(self, chunk: bytes) -> None:
+        again = min(self.skip, len(chunk))
+        self.skip -= again
+        if again < len(chunk):
+            self.seen += len(chunk) - again
+            self.sink.write(chunk[again:])
 
 
 def _copy(pipe, sink, failures: list[Exception]) -> None:
@@ -51,6 +67,9 @@ def _name(command: list[str]) -> str | None:
     return command[command.index("--name") + 1]
 
 
+STATE = "{{.State.OOMKilled}} {{.State.Status}} {{.State.ExitCode}}"
+
+
 def state(name: str) -> tuple[str, bool]:
     """(the named container's status, whether the kernel killed it at its memory limit); ("", False) when there is
     none.
@@ -60,8 +79,8 @@ def state(name: str) -> tuple[str, bool]:
     in the product SIGKILLs a stage's container while its client waits (its own stops remove it, and replay.watchdog
     acts only once this process is gone), so an exited container's 137 is a kill at its limit too; an operator's
     `docker stop` (python as PID 1 ignores SIGTERM) reads the same way."""
-    found = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}} {{.State.Status}} "
-                            "{{.State.ExitCode}}", name], capture_output=True, text=True, check=False, timeout=60)
+    found = subprocess.run(["docker", "inspect", "--format", STATE, name], capture_output=True, text=True,
+                           check=False, timeout=60)
     oom_killed, status, exit_code = ((found.stdout if found.returncode == 0 else "").split() + ["", "", ""])[:3]
     return status, oom_killed == "true" or (status == "exited" and exit_code == "137")
 
@@ -221,31 +240,137 @@ def _end(client: subprocess.Popen, copies: list[threading.Thread], failures: lis
             pipe.close()
 
 
+ENGINE_SECONDS = 900.0  # how long a stage waits for a Docker engine (or docker-api) that does not answer
+TRIES = 3  # to start a container Docker never started, and to read the output of one that exited
+
+
+def _pause(seconds: float) -> None:
+    """Sleep, in short steps between which the command's stop is seen."""
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        if _stop_of is not None:
+            _stop_of.check()
+        time.sleep(min(left, 0.1))
+
+
+def _ended(name: str, left: Callable[[], float | None]) -> tuple[str, int]:
+    """The named container's status ("" when there is none) and exit code, asked until Docker answers, for
+    ENGINE_SECONDS at most (RUNTIME_UNAVAILABLE then), or the stage's own time (`left`)."""
+    began, why, said = time.monotonic(), "", False
+    while True:
+        try:
+            found = subprocess.run(["docker", "inspect", "--format", STATE, name], capture_output=True, text=True,
+                                   check=False, timeout=60)
+            if found.returncode == 0 and found.stdout.strip():
+                _, status, code = found.stdout.split()
+                return status, int(code)
+            if found.returncode == 0 or "no such" in found.stderr.lower():
+                return "", 0
+            why = found.stderr.strip()
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            why = f"{type(exc).__name__}: {exc}"
+        left()
+        if time.monotonic() - began >= ENGINE_SECONDS:
+            raise refuse("RUNTIME_UNAVAILABLE", f"Docker has not answered for {ENGINE_SECONDS:g} s while container {name} "
+                                                f"ran: {why[-300:]}", missing=("docker",), write_status="unknown")
+        if not said:
+            print(f"{name}: Docker does not answer; waiting for it, as the container may run on", file=sys.stderr,
+                  flush=True)
+            said = True
+        _pause(2)
+
+
+def _client(command: list[str], outputs: tuple[_Output, _Output], timeout: float | None,
+            failures: list[Exception]) -> int | None:
+    """Run one Docker client to its end, its output handed to `outputs`; its exit code, None when it cannot start (its
+    error is then in the second)."""
+    try:
+        client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        outputs[1].write(str(exc).encode("utf-8", errors="replace"))
+        return None
+    copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
+              for pair in zip((client.stdout, client.stderr), outputs, strict=True)]
+    try:
+        for copy in copies:
+            copy.start()
+        return _wait(client, command, timeout)
+    finally:
+        _end(client, copies, failures)
+
+
+def _follow(name: str, code: int, command: list[str], outputs: tuple[_Output, _Output],
+            left: Callable[[], float | None], failures: list[Exception]) -> int:
+    """The exit code of the named container whose client ended with `code`, not 0. A client that lost its connection
+    (docker-api restarted, Docker's own socket cut) ends by itself while its container runs on: what the client says
+    is then no exit of the stage. The container is followed again until it exits: its stdout from where the lost client
+    left it, its stderr from its start, as the client wrote its own error into that. One that was killed meanwhile
+    (137, or 255 from an engine that found it gone) went with its Docker: RUNTIME_UNAVAILABLE, no failure of the
+    stage. One Docker never started is started again."""
+    starts = reads = 0
+    ran = False
+    while True:
+        status, exited = _ended(name, left)
+        over = status in ("exited", "dead")
+        if over and exited == code:
+            return exited
+        if over and exited in (137, 255):
+            raise refuse("RUNTIME_UNAVAILABLE", f"container {name} was killed (exit code {exited}) after the connection "
+                                                "to Docker was lost: Docker stopped, or it met its memory limit then",
+                         missing=("docker",), write_status="unknown")
+        if status in ("", "created"):
+            starts += 1
+            if ran or code != container.CLIENT_FAILED or starts == TRIES:
+                return code
+            if status:
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    _stop(name)
+            found = _client(command, outputs, left(), failures)
+            if not found:
+                return 127 if found is None else 0
+            code = found
+            continue
+        ran = True
+        if reads == 0:
+            print(f"{name}: its Docker client ended ({code}) and the container is {status}; reading on", file=sys.stderr,
+                  flush=True)
+        outputs[0].skip = outputs[0].seen
+        whole = _client(["docker", "logs", "--follow", name], outputs, left(), failures) == 0
+        reads += over
+        if over and (whole or reads == TRIES):
+            if not whole:
+                print(f"{name}: Docker did not give the end of its output", file=sys.stderr, flush=True)
+            return exited
+        _pause(1)
+
+
 def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
-    """Run one container to its end, handing its output to `stdout` and `stderr` (each with write(bytes)) as
-    it arrives; subprocess.TimeoutExpired once `timeout` seconds pass, and any exception kills the client. A
+    """Run one stage container to its end, handing its output to `stdout` and `stderr` (each with write(bytes)) as
+    it arrives; subprocess.TimeoutExpired once `timeout` seconds pass, and any exception kills the client. A client
+    that loses the container while it runs is not the stage's end (_follow). A
     container the command keeps is removed afterwards, and MemoryLimit raised when it ended at its memory limit;
     otherwise a failed write of its output is raised. A client that cannot start is exit code 127, its error in
     `stderr`. The command's stop (Stop) reaches it only at the wait: the client is then killed and reaped, its output
     copied and its container removed before KeyboardInterrupt leaves here, each within a bounded time."""
     name, code = _name(command), None
     failures: list[Exception] = []
+    outputs = _Output(stdout), _Output(stderr)
+    began = time.monotonic()
+
+    def left() -> float | None:
+        if timeout is None:
+            return None
+        if (remaining := began + timeout - time.monotonic()) <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return remaining
     try:
-        client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except OSError as exc:
-        stderr.write(str(exc).encode("utf-8", errors="replace"))
-        return 127
-    copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
-              for pair in ((client.stdout, stdout), (client.stderr, stderr))]
-    try:
-        for copy in copies:
-            copy.start()
-        code = _wait(client, command, timeout)
+        found = _client(command, outputs, timeout, failures)
+        if found is None:
+            name = None  # no container
+            return 127
+        code = found if name is None or found == 0 else _follow(name, found, command, outputs, left, failures)
     finally:
-        try:
-            _end(client, copies, failures)
-        finally:
-            killed = name is not None and _remove(name, cut=code is None)
+        killed = name is not None and _remove(name, cut=code is None)
     if killed:
         raise MemoryLimit(code)
     if failures:

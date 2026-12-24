@@ -254,6 +254,9 @@ def _printed(command: list[str], name: str, reference: str) -> str:
         if isinstance(exc, subprocess.TimeoutExpired):
             raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
         raise
+    if observed.returncode == container.CLIENT_FAILED:  # says nothing of the image: rerun
+        raise refuse("RUNTIME_UNAVAILABLE", "Docker failed the runtime identity probe, or its connection was lost: "
+                                            f"{observed.stderr.strip()[-2000:]}", missing=(reference,))
     if observed.returncode:
         # 137 with nothing printed: killed, as the kernel does at the memory limit (the container is gone: --rm)
         raise _probe_invalid(f"failed (exit code {observed.returncode}): {observed.stderr.strip()[-2000:]}")

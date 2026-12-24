@@ -87,6 +87,13 @@ class ProbeTests(unittest.TestCase):
         with patch("runtime.image.subprocess.run", return_value=subprocess.CompletedProcess([], 0, '["1-HOUR"]', "")):
             self.assertEqual(refused(image.declared_warmup, IDENTITY, source, "S").code, "RUNTIME_PROBE_INVALID")
 
+    def test_a_probe_docker_failed_blames_docker_not_the_image(self):
+        """#6300: a restart of docker-api ends the probe's client with 125."""
+        for code, told in ((125, "RUNTIME_UNAVAILABLE"), (1, "RUNTIME_PROBE_INVALID")):
+            with patch("runtime.image.subprocess.run",
+                       return_value=subprocess.CompletedProcess([], code, "", "unexpected EOF")):
+                self.assertEqual(refused(image.declared_warmup, IDENTITY, b"", "S").code, told)
+
     def test_an_image_is_checked_against_the_layout_it_declares(self):
         # The closure v8 images built before #4598 declare and hash: three more paths than the checkout's.
         earlier = (*SOURCE_PATHS, "engine/rest_pace.py", "engine/klines.py", "engine/binance_ban.py")

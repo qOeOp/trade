@@ -39,6 +39,7 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # leave about 14 GiB of the 62.7 GiB Docker VM (docs/plans/line-close-history-test-20261110.zh.md, 7). A history test
 # gives each segment's stages a lower limit, its reservation from measured peaks (replay.room.reservation), and
 # runs as many at once as those limits fit in Docker's memory.
+CLIENT_FAILED = 125  # `docker run`'s own exit code when Docker, not the container, failed it
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 # A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments and 2026-12-24 with

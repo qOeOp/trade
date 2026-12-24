@@ -19,6 +19,7 @@ from engine.config import RUNTIME_CONTRACT
 from replay import entry, seams
 from runtime import container, inputs as runtime_inputs
 from runtime.identity import LAYOUT
+from shared.errors import Refusal
 from tests.helpers import refused
 
 
@@ -142,12 +143,14 @@ class MemoryLimitTests(unittest.TestCase):
             with self.subTest(state):
                 raised, calls = self.run_stage(state)
                 self.assertIsInstance(raised, seams.MemoryLimit)
-                self.assertEqual((raised.exit_code, calls), (137, [["docker", "inspect"], ["docker", "rm"]]))
+                self.assertEqual((raised.exit_code, calls), (137, [["docker", "inspect"], ["docker", "inspect"], ["docker", "rm"]]))
 
     def test_any_other_exit_is_returned_and_the_container_removed(self):
-        for state, exit_code in (("false exited 1", 1), ("false running 0", 137), ("", 137)):
+        inspect, remove = ["docker", "inspect"], ["docker", "rm"]
+        for state, exit_code, calls in (("false exited 0", 0, [inspect, remove]), ("", 1, [inspect, inspect, remove]),
+                                        ("false exited 1", 1, [inspect, inspect, remove])):
             with self.subTest(state):
-                self.assertEqual(self.run_stage(state, exit_code), (exit_code, [["docker", "inspect"], ["docker", "rm"]]))
+                self.assertEqual(self.run_stage(state, exit_code), (exit_code, calls))
 
     def test_a_failed_removal_is_tried_again_and_a_container_made_after_its_client_was_killed_is_removed(self):
         """#6070: one try left a stage running when `docker rm` failed once, and one Docker had not yet created."""
@@ -169,6 +172,74 @@ class MemoryLimitTests(unittest.TestCase):
                 self.assertEqual((seams._remove("n", cut), run.call_count), (expected, len(answers)))
                 self.assertIn(said, stderr.getvalue())
                 self.assertEqual(bool(stderr.getvalue()), bool(said))
+
+
+# A `docker` whose engine is cut off as DOCKER_CASE says; it counts its calls of each kind in its own directory.
+LOST = """#!/bin/sh
+cd "$(dirname "$0")"
+echo x >> "$1"
+n=$(($(wc -l < "$1")))
+away() { echo "error during connect: EOF" >&2; exit 1; }
+case "$DOCKER_CASE $1 $n" in
+  "running run 1") printf 'one\\ntw'; echo "unexpected EOF" >&2; exit 125 ;;
+  "running inspect 1") away ;;
+  "running inspect 2") echo "false running 0" ;;
+  "running logs 1") printf 'one\\ntwo\\n'; echo "Traceback" >&2; exit 1 ;;
+  "running logs 2") printf 'one\\ntwo\\nthree\\n'; printf 'Traceback\\nboom\\n' >&2 ;;
+  "running inspect "*) echo "false exited 3" ;;
+  "unstarted run 1") echo "failed to connect to the docker API" >&2; exit 125 ;;
+  "unstarted run 2") printf 'one\\n' ;;
+  "unstarted inspect 1") away ;;
+  "unstarted inspect 2") echo "Error: No such object: n" >&2; exit 1 ;;
+  "unstarted inspect "*) echo "false exited 0" ;;
+  "refused run "*) echo "invalid mount" >&2; exit 125 ;;
+  "refused inspect "*) echo "Error: No such object: n" >&2; exit 1 ;;
+  "killed run "*|"unread run "*|"away run "*) exit 125 ;;
+  "killed inspect 1"|"unread inspect 1") echo "false running 0" ;;
+  "killed inspect "*) echo "false exited 137" ;;
+  "unread inspect "*) echo "false exited 0" ;;
+  "killed logs "*|"unread logs "*) echo "can not get logs" >&2; exit 1 ;;
+  "away inspect "*) away ;;
+esac
+"""
+
+
+class LostClientTests(unittest.TestCase):
+    """docker-api restarted (or Docker's own socket cut) under a running stage: the client ends with an exit code of its
+    own, 125, which was sealed as the strategy's (an invalid run), its container killed."""
+
+    def run_stage(self, case: str, timeout: float | None = None) -> tuple[object, bytes, dict[str, int]]:
+        with tempfile.TemporaryDirectory() as folder:
+            docker = Path(folder) / "docker"
+            docker.write_text(LOST)
+            docker.chmod(0o755)
+            out, err = io.BytesIO(), io.BytesIO()
+            with (patch.dict(seams.os.environ, {"PATH": f"{folder}:{seams.os.environ['PATH']}", "DOCKER_CASE": case}),
+                  patch.object(seams, "ENGINE_SECONDS", 0.0 if case == "away" and timeout is None else 30.0),
+                  patch.object(seams, "REMOVE_AFTER", ()), contextlib.redirect_stderr(io.StringIO())):
+                try:
+                    found: object = seams._run(["docker", "run", "--name", "n"], out, err, timeout)
+                except Refusal as refusal:
+                    found = refusal.code
+                except subprocess.TimeoutExpired:
+                    found = "timeout"
+            self.err = err.getvalue()
+            return found, out.getvalue(), {kind: len((Path(folder) / kind).read_text().split())
+                                           for kind in ("run", "logs", "rm") if (Path(folder) / kind).exists()}
+
+    def test_a_stage_whose_client_lost_it_is_followed_to_its_own_exit_with_its_output_once(self):
+        self.assertEqual(self.run_stage("running"), (3, b"one\ntwo\nthree\n", {"run": 1, "logs": 2, "rm": 1}))
+        self.assertTrue(self.err.endswith(b"Traceback\nboom\n"), "the lost client's own error hides none of the stage's")
+        self.assertEqual(self.run_stage("unread"), (0, b"", {"run": 1, "logs": 4, "rm": 1}), "tried a few times, then left")
+
+    def test_a_stage_docker_never_started_is_started_again(self):
+        self.assertEqual(self.run_stage("unstarted"), (0, b"one\n", {"run": 2, "rm": 1}))
+        self.assertEqual(self.run_stage("refused"), (125, b"", {"run": 3, "rm": 1}))
+
+    def test_an_engine_that_stays_away_is_the_hosts_failure(self):
+        self.assertEqual(self.run_stage("away")[0], "RUNTIME_UNAVAILABLE")
+        self.assertEqual(self.run_stage("killed")[0], "RUNTIME_UNAVAILABLE", "Docker's end is no exit of the strategy")
+        self.assertEqual(self.run_stage("away", 0.1)[0], "timeout", "a stage's own time ends the wait")
 
 
 # A stage stopped by signals, in a process of its own (its handlers, and a hang the test's timeout ends): #6065.
