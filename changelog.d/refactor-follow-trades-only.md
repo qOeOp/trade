@@ -1,0 +1,1 @@
+- Fixed — market import: a round that cannot read the market directory before it imports aggTrades no longer counts as the month's one try of the hole months; the next round tries them. Before, they waited for the next month.
