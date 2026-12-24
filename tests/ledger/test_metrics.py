@@ -473,6 +473,14 @@ class ReportReadMemoryTests(unittest.TestCase):
             self.assertEqual(loaded.audit, {"passed": True, "native_economics": rows.audit["native_economics"]})
             self.assertIs(loaded.orders[0]["instrument_id"], loaded.orders[1]["instrument_id"], "one string a value")
             self.assertEqual(sealed(loaded), sealed(rows))
+            was, same = os.stat(reports / "account.csv"), (reports / "account.csv").read_bytes()
+            with open(reports / "account.csv", "r+b") as edited:  # as long, in place, its times put back
+                edited.write(same.replace(b"MarginBalance", b"MarginBalancf"))
+            os.utime(reports / "account.csv", ns=(was.st_atime_ns, was.st_mtime_ns))
+            self.assertEqual(os.stat(reports / "account.csv")[6:9:2], was[6:9:2], "size and modification time as read")
+            with self.assertRaises(Refusal) as edited_in_place:
+                list(loaded.account)
+            self.assertEqual(edited_in_place.exception.code, "REPORT_UNREADABLE", "the change time is no writer's")
             (reports / "account.csv").write_text(text(account[:2]), newline="")  # after the read, before its print
             with self.assertRaises(Refusal) as changed:
                 list(native_reports.Listed(loaded.account))

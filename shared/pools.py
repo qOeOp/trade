@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+import contextlib
 from contextlib import contextmanager
 import errno
 import fcntl
@@ -83,6 +84,12 @@ def _held(path: Path, text: str = ""):
     handle.write(text)
     handle.flush()
     return handle
+
+
+# What a command holds until its answer is written, which cli.main then gives back: the room of a read whose rows are
+# read as they are printed. Its loaded reports stay until then; given back at once, six reads printing held 3.4 GiB
+# of a 4 GiB container against 3 GiB of room (#6277).
+ANSWER = contextlib.ExitStack()
 
 
 @contextmanager

@@ -130,12 +130,12 @@ class ExposureRows:
             yield from dict_reader(io.TextIOWrapper(packed, encoding="utf-8", newline=""))
 
 
-class Listed(list):
+class Listed:
     """Rows a read lists without holding them: `rows` iterated anew each time this is (each row through `each`), so
-    a table of millions of rows is printed one row at a time (cli.common._print). Equal to the list of its rows."""
+    a table of millions of rows is printed one row at a time (cli.common._print). It answers only what iterating
+    them answers: its rows, whether there are any, their count and whether they equal a list."""
 
     def __init__(self, rows: Iterable, each: Callable[[Any], Any] | None = None):
-        super().__init__()
         self._rows, self._each = rows, each
 
     def __iter__(self):
@@ -148,10 +148,7 @@ class Listed(list):
         return sum(1 for _ in self)
 
     def __eq__(self, other) -> bool:
-        return list(iter(self)) == other
-
-    def __ne__(self, other) -> bool:
-        return not self == other
+        return list(self) == other
 
     __hash__ = None  # type: ignore[assignment]
 
@@ -178,7 +175,8 @@ class AccountRows:
 
     def __iter__(self) -> Generator[dict]:
         """A read after the first gives the rows of the file the first one read, or refuses: a file that changed
-        since (its device, inode, size or modification time), or that no longer reads."""
+        since (its device, inode, size, modification time or change time, which no writer sets), or that no longer
+        reads."""
         changed = refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was read; "
                                               f"its rows are listed from the file",
                          missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))
@@ -187,7 +185,7 @@ class AccountRows:
                 for at in ("before", "after"):
                     try:
                         found = os.fstat(file.fileno())
-                        stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+                        stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
                     except OSError:  # held bytes: no file
                         stamp = None
                     self._stamp = self._stamp or stamp
