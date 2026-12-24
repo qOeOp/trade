@@ -238,8 +238,9 @@ class _Hashed(io.FileIO):
 
     def close(self) -> None:
         if not self.closed:
-            while self.readinto(piece := bytearray(2**20)):
-                del piece
+            piece = bytearray(2**20)
+            while self.readinto(piece):
+                pass
             self._told((self._hash.hexdigest(), self.tell()))
         super().close()
 
@@ -284,7 +285,7 @@ def _verified_files(capture: Mapping, trial_id: int, workdir: Path) -> _Verified
     EXECUTION_IDENTITY when any differs from its manifest entry (changed, added, removed or a link). A report read
     as a stream is hashed a piece at a time here and again by each read of it (`_Verified`)."""
     streamed = {path: (entry.get("sha256"), entry.get("length")) for path, entry in capture["listed"].items()
-                if path in native_reports.STREAMED and entry.get("status") in ("captured", "hashed")}
+                if path in native_reports.STREAMED and entry.get("status") == "hashed"}
     found, differs = _Verified(workdir, streamed), []
     for path, entry in sorted(capture["listed"].items()):
         target = workdir / path
