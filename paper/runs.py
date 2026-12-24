@@ -371,8 +371,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
         # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
         return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, path,
                                        f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
-                                       memory=rerun.stage_memory(
-                                           len(symbols), 0, len(declared.keys() - {"1-MINUTE", "FUNDING"})))
+                                       memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared)))
     try:
         found = replayed(scratch / "replay")
         while flag := rerun.unserved(map(str, found["problems"]), argv):

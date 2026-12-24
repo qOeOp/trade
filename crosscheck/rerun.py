@@ -185,9 +185,14 @@ def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[st
         s.current.resolve_runtime(image_ref), source, entry_class) if period in INTERVALS and period != "1-MINUTE"))
 
 
+def kline_periods(declared: Mapping[str, int]) -> int:
+    """How many kline periods over a minute a WARMUP declares, those with no history included (`kline_intervals`)."""
+    return len(declared.keys() - {"1-MINUTE", "FUNDING"})
+
+
 def stage_memory(contracts: int, fills: int, periods: int = 0) -> int:
     """The memory limit of the stages of a replay of `contracts` contracts with about `fills` fills on `periods` kline
-    periods over a minute (`kline_intervals`): a research replay's of that size (replay.room.reservation), not the
+    periods over a minute (`kline_periods`): a research replay's of that size (replay.room.reservation), not the
     workstation's whole stage limit (#4929)."""
     from replay import room
     return room.reservation(contracts, fills, periods)

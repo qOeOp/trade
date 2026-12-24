@@ -20,7 +20,6 @@ from paper import compare, comparisons, parity, serve
 from crosscheck import comparison, rerun, run_journal
 from registration import seams as registration_seams
 from shared import paths
-from shared.refusals import refuse
 from tests.helpers import refused
 from tests.paper.test_serve import new_daemon
 
@@ -28,6 +27,7 @@ DAY = parity.DAY_NS
 D = 20_430 * DAY  # a UTC midnight (2025-12-08)
 TOKEN = "123456789:" + "A" * 35
 NEED = 3000  # MiB
+RUN = {"paper_id": 3, "source_sha256": "a" * 64, "image_ref": "image"}
 
 
 def result(groups=(), status="passed", **summary) -> dict:
@@ -167,7 +167,7 @@ class Scheduling(unittest.TestCase):
         self.keeper.states.clear()
 
     def check(self, now):
-        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
+        self.gate.check({**RUN, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
 
     def test_a_running_run_is_compared_once_per_boundary_cut_ten_minutes_after_it(self):
         self.check(D + parity.WAIT_NS - 1)
@@ -207,7 +207,7 @@ class Scheduling(unittest.TestCase):
         self.assertFalse(self.keeper.busy(self.root))
 
     def test_a_run_started_after_the_boundary_waits_for_the_next(self):
-        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D + 60 * 10**9}},
+        self.gate.check({**RUN, "readings": {"input_start_ns": D + 60 * 10**9}},
                                  D + parity.WAIT_NS)
         self.assertEqual(self.calls, [])
 
@@ -294,20 +294,29 @@ class Scheduling(unittest.TestCase):
         self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("waiting", 2))
 
-    def test_the_wait_counts_every_period_the_source_declares_and_a_probe_that_fails_is_a_failure(self):
+    def test_the_wait_counts_every_period_the_source_declares_read_once_off_the_pass(self):
         """An in-run comparison's killed stage is not replayed at a higher limit, and a period declared with no history
-        has no warmup line: if this fails, a pool run with several is killed at every try."""
-        run = {"source_sha256": "a" * 64, "image_ref": "image"}
+        has no warmup line: if this fails, a pool run with several is killed at every try, or a slow or failed read
+        keeps the daemon from sealing and stopping the other runs."""
         declared = mock.Mock(return_value={"1-MINUTE": 0, "1-HOUR": 0, "4-HOUR": 24, "FUNDING": 3})
-        gate = parity.Gate(self.daemon)
         with mock.patch.object(parity.db, "connect"), \
                 mock.patch.object(parity.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
                 registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref}, declared_warmup=declared):
-            self.assertEqual([gate.periods(run), gate.periods(run)], [2, 2])
-        self.assertEqual(declared.call_count, 1, "read once")
-        with mock.patch.object(self.gate, "periods", side_effect=refuse("RUNTIME_UNAVAILABLE", "no Docker")):
+            self.assertEqual(parity.Gate(self.daemon).periods(RUN), 2)
+        held = []
+        with mock.patch.object(parity.threading, "Thread",
+                               side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: held.append(target))):
             self.check(D + parity.WAIT_NS)
-        self.assertEqual((self.calls, self.gate.of(3)["state"], self.gate.of(3)["failures"]), ([], "failed", 1))
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((len(held), self.calls), (1, []), "one read, and the pass goes on")
+        with mock.patch.object(self.gate, "periods", side_effect=OSError("no space left")):
+            held[0]()
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3)["failures"]), ("failed", 1))
+        self.restart()
+        with mock.patch.object(parity, "need_mib", return_value=NEED) as need, \
+                mock.patch.object(self.gate, "periods", return_value=2):
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((need.call_args.args[2], len(self.calls)), (2, 1), "tried again, and compared")
 
     def test_a_try_that_wrote_a_comparison_and_then_failed_reads_back_failed(self):
         cli = self.daemon.cli

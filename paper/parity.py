@@ -13,6 +13,7 @@ from __future__ import annotations
 from contextlib import suppress
 import json
 from pathlib import Path
+import threading
 import time
 
 from engine.config import utc_text
@@ -20,8 +21,8 @@ from paper import compare, runs
 from paper.comparisons import compare_root
 from crosscheck import rerun
 from ledger import db, paper as records
+from registration import seams
 from runtime import container
-from shared.errors import Refusal
 from shared.files import atomic_write
 
 DAY_NS = 86_400 * 10**9
@@ -121,21 +122,19 @@ class Gate:
 
     def __init__(self, owner) -> None:
         self.owner = owner
-        self.declared: dict[tuple[str, str], int] = {}  # (source, image) -> `periods`
+        self.declared: dict[tuple[str, str], int | None] = {}  # (source, image) -> `periods`, None while read
         self.root = root(runs.ledger_key(owner.profile))
 
     def place(self, paper_id: int) -> Path:
         return self.root / str(paper_id)
 
     def periods(self, run: dict) -> int:
-        """The kline periods over a minute the run's source declares, read once on its image as its comparison reads
-        them (paper.compare)."""
-        key = run["source_sha256"], run["image_ref"]
-        if key not in self.declared:
-            with db.connect(self.owner.profile, "reader") as conn:
-                source = records.read_source(conn, key[0])
-            self.declared[key] = len(rerun.kline_intervals(source["source"], source["entry_class"], key[1]))
-        return self.declared[key]
+        """The kline periods over a minute the run's source declares, read on its image as its comparison reads them
+        (paper.compare)."""
+        with db.connect(self.owner.profile, "reader") as conn:
+            source = records.read_source(conn, run["source_sha256"])
+        return rerun.kline_periods(seams.current.declared_warmup(
+            seams.current.resolve_runtime(run["image_ref"]), source["source"], source["entry_class"]))
 
     def check(self, run: dict, now: int | None = None) -> None:
         """Start a running run's comparison for its due boundary, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
@@ -162,15 +161,24 @@ class Gate:
         keeper = self.owner.comparisons
         if keeper.busy(self.root):  # one at a time
             return
+        key = run["source_sha256"], run["image_ref"]
+
+        def read() -> None:
+            try:
+                self.declared[key] = self.periods(run)
+            except Exception as exc:  # whatever it is, the boundary's failure: tried again as any
+                del self.declared[key]
+                keeper.hold(self.place(paper_id), self.noted(paper_id, {
+                    "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
+                    "reason": f"the source's WARMUP could not be read: {exc}"[:300]}))
+        if key not in self.declared:  # once, off the pass that also seals and stops runs: its probe container may be slow
+            self.declared[key] = None
+            threading.Thread(target=read, args=(), daemon=True).start()
+        if (periods := self.declared.get(key)) is None:
+            return  # a later pass
         present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
         state = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))
-        try:
-            need, free = need_mib(run, boundary, self.periods(run)), state["free"]
-        except Refusal as exc:  # Docker or its image did not answer: tried again as any failure
-            keeper.hold(self.place(paper_id), self.noted(paper_id, {
-                "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
-                "reason": f"{exc.code}: {exc.message}"[:300]}))
-            return
+        need, free = need_mib(run, boundary, periods), state["free"]
         if need > state["room"]:
             keeper.hold(self.place(paper_id), self.noted(paper_id, {
                 "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
