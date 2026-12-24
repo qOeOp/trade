@@ -23,7 +23,7 @@ from shared import pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
-from replay import entry, seams, watchdog
+from replay import entry, room, seams, watchdog
 from report import measures, runs
 from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
@@ -185,6 +185,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertLess(reserved, container.STAGE_MEMORY_BYTES, "#6179: reserved by its size, not the whole limit")
         self.assertEqual(admitted.call_args.args[2], reserved, "and that is what it holds among the host's replays")
         self.assertEqual(probed, [reserved], "#6254: its identity probe, which reads the export, ran holding it too")
+        self.assertEqual(self.world.said, [(room.label(self.world.profile), reserved)],
+                         "#6265: and its container says that reservation, so another place on the engine counts it")
         self.assertTrue((Path(explored["path"]) / "reports" / "fills.csv").is_file())
         self.assertEqual(explored["metrics"]["activity"]["real_fills"]["count"], 2)
         capture = execution.read_capture(self.world.conn, explored["trial_id"])
@@ -431,7 +433,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
     def test_explore_and_precheck_take_only_a_ci_build_of_this_repository_from_any_branch(self):
         files = dict(FILES)  # the image's files; the branch commit holds FILES
 
-        def probe(identity, runner_argv, inputs):
+        def probe(identity, runner_argv, inputs, *_):
             return {**inspect(identity, runner_argv, inputs), **build_inspection(files)}
 
         def prechecked(name: str) -> dict:
@@ -488,6 +490,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertLess(self.world.commands[-1]["reserved"], container.STAGE_MEMORY_BYTES, "#6179: by its size")
         self.assertEqual(admitted.call_args.args[2], self.world.commands[-1]["reserved"], "which it holds in the room")
         self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: and its identity probe ran inside that")
+        self.assertEqual(self.world.said, [(room.label(self.world.profile), probed[0])], "#6265: which it says")
         capture = execution.read_capture(self.world.conn, checked["trial_id"])
         self.assertNotIn("reports/fills.csv", capture["files"])
         self.assertEqual(capture["statuses"]["reports/fills.csv"], "hashed")
@@ -751,7 +754,7 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(self.kept(), before)
 
     def test_the_same_replay_again_takes_up_its_trial_that_never_started(self):
-        def in_container(identity, runner_argv, inputs):  # the real probe sees the container's path of the export
+        def in_container(identity, runner_argv, inputs, *_):  # the real probe sees the container's path of the export
             return inspect(identity, runner_argv, {**inputs, "root": "/inputs/market"})
 
         self.enterContext(registration_seams.use(inspect_runtime=in_container))
@@ -911,7 +914,7 @@ class SealedReplayTests(unittest.TestCase):
                 self.assertEqual(refused(lambda: self.run_ref(ref)).code, "GRID_ALREADY_ATTEMPTED")
 
     def test_ingest_takes_the_configuration_hash_from_the_sealed_receipt_not_from_the_probe(self):
-        def misreporting(identity, runner_argv, inputs):
+        def misreporting(identity, runner_argv, inputs, *_):
             found = inspect(identity, runner_argv, inputs)
             # the runner hashes the configuration itself and writes that into its summary
             self.world.scenario = {"summary": {"effective_config_sha256": found["effective_config_sha256"]}}

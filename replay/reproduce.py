@@ -99,8 +99,8 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
         fills = (expected.get("fills") or {}).get("rows")
         need = (entry.reserved(exported["symbols"], window, flags, fills) if type(fills) is int
                 else container.STAGE_MEMORY_BYTES)
-        with entry.admitted(ledger, "the reproduction", need):
-            inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported)
+        with entry.admitted(ledger, "the reproduction", need) as held:
+            inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported, None, held)
             config, recorded_config = (trials.config_key(value) for value in (inspection.get("effective_config"), effective))
             if config != recorded_config:
                 raise refuse("REPRODUCTION_CONFIG_DIFFERS", f"the effective configuration of trial {trial_id} differs",

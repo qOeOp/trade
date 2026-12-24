@@ -760,7 +760,7 @@ class Replay(unittest.TestCase):
         decided, lifetime = end - 5 * MINUTE, 660 * 10**9
         read = {}
 
-        def inspected(identity, argv, exported):
+        def inspected(identity, argv, exported, *_):
             read.update(json.loads(Path(exported["membership_file"]).read_text())["membership"])
             raise RuntimeError("stop before the runtime")
 

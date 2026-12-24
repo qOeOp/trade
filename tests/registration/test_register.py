@@ -129,18 +129,20 @@ class RegisterTests(unittest.TestCase):
         @contextlib.contextmanager
         def room(need):
             held.append(need)
-            yield
+            yield "0" * 16, need
             held.append("released")
-        held, probe = [], seams.current.inspect_runtime
+        held, probe, said = [], seams.current.inspect_runtime, []
         with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY),
-                       inspect_runtime=lambda *args: held.append("probe") or probe(*args)):
+                       inspect_runtime=lambda *args: held.append("probe") or said.append(args[4]) or probe(*args)):
             registered = self.world.register(body, room=room)
             self.assertFalse(registered["replayed"], "a new registration, validated on the image it resolved")
             # #6254: its identity probe reads the export inside the room the command gives, of the probe's own limit
             self.assertEqual(held, [seams.probe_memory(RUNNER_ARGV, {"symbols": SYMBOLS}), "probe", "released"])
             self.assertLess(held[0], container.STAGE_MEMORY_BYTES)
+            self.assertEqual(said, [("0" * 16, held[0])], "#6265: its container says the room it runs in")
             register.register(self.world.profile, body, "ghcr.io/qoeop/trade-runtime:given", self.world.market,
                               RUNNER_ARGV)
+            self.assertEqual(said[1:], [None], "a registration given no room probes with no label")
         self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")
         self.assertEqual(self.world.plan(registered["registration_id"])["execution"]["image_ref"], RUNTIME["image_ref"])
         other = self.world.publish("other-image")

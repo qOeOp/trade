@@ -169,13 +169,13 @@ class Market(FakeMarket):
         return done
 
 
-def inspect(identity, runner_argv, inputs, limit=None):
+def inspect(identity, runner_argv, inputs, *_):
     """The stand-in probe, hashing its configuration as the image does (engine.config.config_sha256)."""
     found = inspect_stand_in(identity, runner_argv, inputs)
     return {**found, "effective_config_sha256": engine_config.config_sha256(found["effective_config"])}
 
 
-def windowed_stand_in(identity, runner_argv, inputs):
+def windowed_stand_in(identity, runner_argv, inputs, *_):
     """The stand-in probe reporting the window the runner was given (the fixtures' reports January whatever ran, so
     a history run over another window is invalid: COVERAGE_MISMATCH)."""
     at = {name: runner_argv[runner_argv.index(name) + 1] for name in ("--start", "--trade-start", "--end")}
@@ -240,9 +240,11 @@ class ReplayWorld(World):
     def probed(self):
         """The bytes this world's replays held in the room (replay.room) at each identity probe run inside."""
         held, inner = [], registration_seams.current.inspect_runtime
+        self.said: list = []  # the reservation each probe's container is to say (#6265)
 
         def probe(*args):
             held.append(room.Reservations(self.profile).held())
+            self.said.append(args[4])
             return inner(*args)
         with registration_seams.use(inspect_runtime=probe):
             yield held

@@ -602,7 +602,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     open line `line` (default: the only open line, ledger.open_line) in one write, which checks again that the
     line is open; the same body and execution identity again is an idempotent replay. The probe, which reads the
     export, runs inside `room(bytes)`: its memory limit held among the host's replays (the command gives
-    replay.entry.admitted, which waits for it, #6254)."""
+    replay.entry.admitted, which waits for it, #6254) and whose reservation the probe's container says (#6265)."""
     _check_shape(body)
     from runtime import pairing
     pairing.require_pair()
@@ -640,8 +640,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
         try:
-            with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)):
-                inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
+                inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
         inputs = exported["identity"]

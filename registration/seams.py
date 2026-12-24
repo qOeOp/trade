@@ -45,12 +45,14 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
                                   asked["tracks"]["include_quotes"] or asked["tracks"]["include_trades"])
 
 
-def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None) -> dict:
+def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
+                     held: tuple[str, int] | None = None) -> dict:
     """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
     Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
     a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
     export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
-    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254)."""
+    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254), `held`, which its
+    container says so that another place on the engine counts that room while it probes (#6265)."""
     from registration import runner
     from runtime import image, inputs as runtime_inputs
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}
@@ -64,7 +66,7 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, li
                      missing=("docker",)) from exc
     memory = probe_memory(runner_argv, inputs)
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
-    return image.inspect_runtime(pinned, argv, probed, memory if limit is None else min(memory, limit))
+    return image.inspect_runtime(pinned, argv, probed, memory if limit is None else min(memory, limit), held)
 
 
 def _probe_runtime(identity: dict, argv: list[str]) -> dict:

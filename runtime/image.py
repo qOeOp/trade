@@ -163,20 +163,22 @@ def _probe_invalid(why: str):
 
 
 def inspect_runtime(identity: dict, runner_args: list[str],
-                    mounts: Sequence[tuple[Path | container.Volume, str, bool]] = (), memory: int | None = None) -> dict:
+                    mounts: Sequence[tuple[Path | container.Volume, str, bool]] = (), memory: int | None = None,
+                    held: tuple[str, int] | None = None) -> dict:
     """Run the identity probe inside the image of an identity runtime.resolve just read from it, which this does not
     check again (ceremony audit A5).
 
     `mounts` are the read-only inputs the probe reads (the exported market, which it reads so an image that
     cannot read the export refuses before a trial, and the universe membership file, whose bytes enter the
     effective configuration); a writable mount is refused. `memory` is the probe's limit in bytes when it reads an
-    export (container.probe_memory); without one, a probe's own small limit."""
+    export (container.probe_memory); without one, a probe's own small limit. `held` is the reservation it runs in
+    (replay.entry.admitted), which its container says (container.command)."""
     if any(not readonly for _, _, readonly in mounts):
         raise _probe_invalid("may not have a writable mount")
     actual = _image(identity["image_ref"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
     value = _in_image(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
-                                        name=name, memory=memory), name, identity["image_ref"])
+                                        name=name, memory=memory, held=held), name, identity["image_ref"])
     if not isinstance(value, dict) or not set(PROBE_FIELDS) <= set(value):
         raise _probe_invalid("omitted execution identities")
     hashes = value["source_files_sha256"]
@@ -194,7 +196,7 @@ def inspect_runtime(identity: dict, runner_args: list[str],
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
     name = f"runtime-layout-{os.getpid()}-{time.time_ns()}"
-    declared = _in_image(container.declaration_command(identity, name=name), name, identity["image_ref"])
+    declared = _in_image(container.declaration_command(identity, name=name, held=held), name, identity["image_ref"])
     if not _source_layout(declared):
         raise _probe_invalid("read no valid RUNTIME_SOURCE_PATHS declaration from the image")
     if set(hashes) != set(declared):
