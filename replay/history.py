@@ -7,7 +7,7 @@ forward segment after the holdout. Each segment replays the
 candidate's latest passed research run by its identity (source, image, configuration, instrument rule),
 only over another window, on one market day, from zero position and the same starting balance; it is a
 history trial, sealed as a run like any other. The holdouts replay first. Once every candidate's has a run, a
-candidate whose holdout fails its gate (report.history.failed_holdouts, read anew by each call) goes no further, since
+candidate whose holdout fails its gate (report.history.failed_holdouts, read anew by each call) gets no other segment started for the first time, since
 no other segment could make it pass (owner 2026-12-24, docs/plans/closing-holdout-first-20261224.zh.md); the others'
 remaining segments follow. In each of the two, candidates go by their development-period Sharpe, highest
 first; a segment that already has a history run is skipped, so an interrupted test resumes. A segment whose latest
@@ -452,7 +452,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
         _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} "
                   f"{'holdouts' if holdouts else 'other segments'} to replay"
-                  + (f"; {len(failed)} of {len(candidates)} candidates fail on their holdout and go no further"
+                  + (f"; {len(failed)} of {len(candidates)} candidates fail on their holdout and start no other segment"
                      if failed else ""), began)
         ended, stopped, unrun, paused = _replay(ledger, market, market_day, record, chosen, needs, planned, memory, began)
         attempted |= {(item["source_sha256"], item["label"]) for item in chosen}

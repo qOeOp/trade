@@ -260,7 +260,7 @@ COMMANDS = [
                 "development period, counted back from its start (veto), the period again (a control that must "
                 "reproduce the run), the two-year holdout after it in one run and the forward segment after the "
                 "holdout: same source, image and configuration, another window. The holdouts replay first: once each has a run, "
-                "a candidate whose holdout fails the closing rule's gate goes no further, since nothing else could make it "
+                "a candidate whose holdout fails the closing rule's gate starts no other segment (one already run and invalid still replays), since nothing else could make it "
                 "pass; while a holdout has no run (refused, --limit) no other segment starts. The sources that can take part are "
                 "fixed by the line's first history trial; one without economic evidence is left out and named. Rerun "
                 "to resume; a segment whose latest run is invalid replays once more per call unless that would repeat "

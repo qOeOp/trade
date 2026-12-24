@@ -491,7 +491,7 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
 
 def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> set[str]:
     """The candidates of a line's closing history test whose holdout fails its gate now (_failed), as line_history
-    reads them on `days` (market_days), from their holdout runs alone: the ones `line history` replays no further and
+    reads them on `days` (market_days), from their holdout runs alone: the ones `line history` starts no other segment of and
     `line close` takes without the rest (not_run)."""
     record = lines.read_line(conn, line_id)
     trials = _trials_of(conn, record, qualified(conn, line_id))
