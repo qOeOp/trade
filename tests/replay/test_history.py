@@ -1737,10 +1737,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
         and a replay loses its place or its room is given twice."""
         reservations = room.Reservations(SimpleNamespace(service_root=tempdir(self.addCleanup)))
         opened, go, looked, made = threading.Event(), threading.Event(), threading.Event(), []
-        real = open
+        real, steps = open, []
 
         def paused(path, *args, **kwargs):  # stands between a new file's open and its flock
             handle = real(path, *args, **kwargs)
+            if Path(path).name == "segments" and threading.current_thread() is maker:
+                steps.append(path)
             if Path(path).name.startswith(("wait-", "segment-")) and args == ("w",):
                 opened.set()
                 go.wait(10)
@@ -1765,6 +1767,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 maker.join(10)
                 looker.join(10)
             self.assertEqual(found, [held])
+            self.assertEqual(len(steps), len(made), "a refused look and its ticket are one step: no later replay starts between")
             self.assertTrue(Path(made[-1].name).exists(), "the look left the held file")
         for handle in made:
             reservations.release(handle)
