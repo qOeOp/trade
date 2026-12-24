@@ -313,6 +313,11 @@ def _published_zips(listed: list[str]) -> list[str]:
     return [key for key in listed if key.endswith(".zip") and key + ".CHECKSUM" in held]
 
 
+def kline_key(frequency: str, kind: str, symbol: str, interval: str, period: str) -> str:
+    """The archive key of a kline-shaped series' month (`frequency` monthly, YYYY-MM) or UTC day (daily, YYYY-MM-DD)."""
+    return f"{_stem(frequency, kind, check_symbol(symbol), interval)}{period}.zip"
+
+
 def monthly_archives(cache_root: Path, kind: str, symbol: str, interval: str | None,
                      months: list[str]) -> dict[str, Path]:
     """market.monthly_archives: {month: verified path} for the published monthly archives among `months`.
@@ -433,6 +438,22 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
 
 def _off_grid(ms: int, interval: str) -> bool:
     return ms % STEP_MS[interval] != 0
+
+
+def rest_index_day(kind: str, parameter: str, symbol: str, interval: str, day_ms: int) -> list[tuple[str, str, str]]:
+    """(open_time, close, count) as texts of the closed UTC day's klines of a series market.index_klines registers, `parameter` what
+    its endpoint calls the contract; none of a contract Binance no longer knows. One request, of at most 499 rows (weight 2)."""
+    path = f"/fapi/v1/{kind}"
+    try:
+        page = _rest(path, {parameter: check_symbol(symbol), "interval": interval, "startTime": day_ms, "endTime": day_ms + DAY - 1,
+                            "limit": DAY // STEP_MS[interval]})
+    except Refusal as exc:
+        if exc.code != "SOURCE_UNKNOWN_SYMBOL":
+            raise
+        return []
+    if not isinstance(page, list) or any(not isinstance(item, list) or len(item) < 9 for item in page):
+        raise refuse("SOURCE_SHAPE", f"{path} for {symbol} did not answer klines", missing=(symbol,))
+    return [(str(item[0]), str(item[4]), str(item[8])) for item in page]
 
 
 def rest_funding(symbol: str, start_ms: int, end_ms: int, patient: bool = True) -> list[tuple[int, str]]:

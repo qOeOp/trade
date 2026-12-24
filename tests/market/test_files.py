@@ -62,6 +62,10 @@ def metrics(symbol: str, times: list[int]) -> pa.RecordBatch:
                    count_long_short_ratio=nothing)
 
 
+def premiums(symbol: str, times: list[int]) -> pa.RecordBatch:
+    return rows_of("premium_index", symbol=[symbol] * len(times), ts_open=times, close=[-1] * len(times))
+
+
 class Directory(unittest.TestCase):
     def setUp(self):
         self.root = tempdir(self.addCleanup)
@@ -172,6 +176,9 @@ class Commits(Directory):
                     ("metrics", JAN_1, "ETHUSDT", [metrics("ETHUSDT", [JAN + 8 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 1, 8))
         self.assertEqual(files.resolve_day(market, date(2025, 1, 8).isoformat()), date(2025, 1, 8).isoformat())
+        for symbol, day, newest in (("BTCUSDT", 6, 7), ("ETHUSDT", 9, 7), ("BTCUSDT", 9, 8)):  # the premium index too: the earliest of all
+            self.write([("premium_index", JAN_1, symbol, [premiums(symbol, [JAN + day * DAY])])])
+            self.assertEqual(files.latest_day(market), date(2025, 1, newest))
 
     def test_track_months_are_the_contract_months_a_market_day_sees(self):
         """#3759: a line's coverage counts a contract month only when the tables its runs require hold it."""
@@ -205,9 +212,9 @@ class Commits(Directory):
         self.assertEqual({tuple(call.args[2]) for call in read.call_args_list}, {("DELUSDT",)})
         self.write([("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 4 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 2, 8))
-        self.assertEqual(files.followed_metrics(market)["ETHUSDT"], date(2025, 2, 5))  # still asked for
+        self.assertEqual(files.followed(market, "metrics")["ETHUSDT"], date(2025, 2, 5))  # still asked for
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 9 * DAY, 1)])])])
-        self.assertIn("DELUSDT", files.followed_metrics(market))  # its trading resumed
+        self.assertIn("DELUSDT", files.followed(market, "metrics"))  # its trading resumed
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)

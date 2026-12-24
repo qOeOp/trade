@@ -18,6 +18,7 @@ const status = (kinds = {}, extra = {}) => ({
     trades: { BTCUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ETHUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ...kinds.trades },
     ...(kinds.kline_flow && { kline_flow: kinds.kline_flow }),
     ...(kinds.metrics_history && { metrics_history: kinds.metrics_history }),
+    ...(kinds.premium_index && { premium_index: kinds.premium_index }),
   },
   ...extra,
 });
@@ -42,6 +43,7 @@ test("the worst condition is named first", () => {
   assert.equal(line(filling).text, "Market: waiting klines from 2026-11-01 (archive not out)", "what is filled last is named last");
   assert.equal(line(status({ kline_flow: { "*": { state: "waiting", left: 9 } } })).text, "Market: filling kline_flow");
   assert.equal(line(status({ metrics_history: { "*": { state: "waiting", left: 9 } } })).text, "Market: filling metrics_history");
+  assert.equal(line(status({ premium_index: { "*": { state: "waiting", left: 9 } } })).text, "Market: filling premium_index");
   const unknown = Object.fromEntries(Object.entries(status().kinds).map(([k, e]) => [k, Object.fromEntries(Object.keys(e).map((c) => [c, { state: "unknown" }]))]));
   assert.deepEqual(line({ ...status(), kinds: unknown, round_refusal: { code: "MARKET_UNREACHABLE" } }).text, "Market: unknown — MARKET_UNREACHABLE");
   const stopped = { ...lagging, metrics: { SOLUSDT: { state: "stopped", refusal: { code: "NO_HISTORY" } } },

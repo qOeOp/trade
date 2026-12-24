@@ -1,0 +1,192 @@
+"""The premium index closes market.follow keeps (market.index_klines): what a source's rows say, which source gives a day, what a
+missing day does; a stand-in exchange and throwaway market directories."""
+
+from contextlib import contextmanager
+from datetime import date, timedelta
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import pyarrow as pa
+
+from market import files, follow, index_klines, sources
+from shared.errors import Refusal
+from tests.market.directory import directory, read, seed
+from tests.market.exchange import Exchange, day_ms, serving, zipped
+
+
+TABLE, KIND, STEP = "premium_index", "premiumIndexKlines", 300_000
+JAN, FEB = date(2025, 1, 1), date(2025, 2, 1)
+HEAD = "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,taker_buy_quote_volume,ignore\n"
+
+
+def days_of(first: date, through: date) -> list[date]:
+    """The days from `first` before `through`."""
+    return [first + timedelta(days=n) for n in range((through - first).days)]
+
+
+def rows(day: date, value: str = "-0.00012345", count: int = 60) -> list[tuple[str, str, str]]:
+    return [(str(day_ms(day) + n * STEP), value, str(count)) for n in range(288)]
+
+
+def texts(found: list[tuple]) -> pa.Table:
+    return pa.table({name: pa.array([row[at] for row in found], pa.string()) for at, name in enumerate(index_klines.READ)})
+
+
+def csv(found: list[tuple], head: str = HEAD) -> str:
+    return head + "".join(f"{at},0,0,0,{close},0,{int(at) + STEP - 1},0,{count},0,0,0\n" for at, close, count in found)
+
+
+class SoundTests(unittest.TestCase):
+    def sound(self, found):
+        (opens, closes), days, dropped = index_klines.sound(texts(found), day_ms(JAN), day_ms(date(2025, 1, 3)), "BTCUSDT")
+        return list(zip(opens.tolist(), closes.tolist(), strict=True)), days, dropped
+
+    def test_a_row_is_kept_exactly_unless_it_was_not_sampled_or_says_no_number(self):
+        low = day_ms(JAN)
+        kept, days, dropped = self.sound([
+            (str(low + STEP), "2.67000000", "60"), (str(low), "-0.00000001", "1"), (str(low), "-0.00000001", "1"),  # one twice
+            (str(low + 2 * STEP), "0.1", "0"),  # frozen
+            (str(low + 3 * STEP), "0.123456789", "60"), (str(low + 4 * STEP), "nan", "60"), (str(low + 5 * STEP), "", "60"),
+            (str(low + 6 * STEP + 1), "0.1", "60"), (str(low - STEP), "0.1", "60"),  # off the grid, of another period
+            (str(low + 7 * STEP), "0.1", "60"), (str(low + 7 * STEP), "0.2", "60"),  # two closes
+            (str(low + 8 * STEP), "0", "60")])
+        self.assertEqual(kept, [(low, -1), (low + STEP, 267_000_000), (low + 8 * STEP, 0)])
+        self.assertEqual((days, dropped), ({JAN}, 6))
+
+    def test_a_day_of_frozen_rows_is_given_and_one_without_rows_is_not(self):
+        self.assertEqual(self.sound(rows(JAN, count=0)), ([], {JAN}, 0))
+        self.assertEqual(self.sound([]), ([], set(), 0))
+
+
+class KeepTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache, self.profile = Path(folder.name), directory(self.addCleanup)
+        self.exchange, self.rest, self.asked = Exchange(day_ms(FEB)), {}, []
+        self.memory = follow.Memory()
+
+    def archive(self, frequency: str, symbol: str, period: str, found: list[tuple], head: str = HEAD) -> str:
+        key = sources.kline_key(frequency, KIND, symbol, "5m", period)
+        self.exchange.put(key, zipped("one.csv", csv(found, head)))
+        return key
+
+    def days(self, symbol: str, days: list[date], **kw) -> None:
+        for day in days:
+            self.archive("daily", symbol, day.isoformat(), rows(day, **kw))
+
+    @contextmanager
+    def served(self):
+        def rest(kind, parameter, symbol, interval, at):
+            self.asked.append((symbol, at))
+            self.assertEqual((kind, parameter, interval), (KIND, "symbol", "5m"))
+            if isinstance(answer := self.rest.get((symbol, at), []), Exception):
+                raise answer
+            return answer
+        with serving(self.exchange), patch.object(sources, "rest_index_day", side_effect=rest):
+            yield
+
+    def keep(self, members, today: date) -> dict:
+        entry = {"rows": 0}
+        with self.served():
+            index_klines.keep(self.profile, TABLE, members, today, self.cache, self.memory.absent, self.memory.skipped,
+                              lambda _: None, entry, follow._backfill_failed(TABLE, self.memory), lambda: False)
+        self.assertEqual([path for path in self.cache.rglob("*") if path.is_file()], [], "the cache keeps nothing")
+        return entry
+
+    def held(self, symbol: str, month: date = JAN) -> list[date] | None:
+        """The days the contract's file of `month` holds; None without a file."""
+        market = files.open_market(self.profile, "reader")
+        if not files.entries(market, TABLE, [symbol], day_ms(month), day_ms(month) + 1):
+            return None
+        return sorted(index_klines.metrics.stored_days(market, [symbol], table=TABLE)[symbol][month])
+
+    def test_the_monthly_archive_then_the_daily_then_rest_give_a_months_days(self):
+        whole = days_of(JAN, FEB)
+        self.archive("monthly", "BTCUSDT", "2025-01", [row for day in whole[:29] for row in rows(day)], head="")
+        self.archive("daily", "BTCUSDT", "2025-01-30", rows(whole[29], "0.5"))
+        self.archive("daily", "BTCUSDT", "2025-01-01", rows(JAN, "0.5"))  # the month's archive gave it
+        self.rest["BTCUSDT", day_ms(whole[30])] = rows(whole[30], "0.25")
+        entry = self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 20))
+        self.assertEqual((entry, self.held("BTCUSDT")), ({"rows": 31 * 288, "left": 0}, whole))
+        closes = read(self.profile, TABLE)["close"].to_numpy().reshape(31, 288)
+        self.assertEqual([*np.unique(closes, axis=1)[:, 0]], [-12_345] * 29 + [50_000_000, 25_000_000])
+        requests = len(self.exchange.requests)
+        self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 20)), {"rows": 0, "left": 0})
+        self.assertEqual((len(self.exchange.requests), len(self.asked)), (requests, 1), "a whole month is not asked for again")
+
+    def test_an_unusable_archive_counts_as_absent(self):
+        self.archive("monthly", "BTCUSDT", "2025-01", rows(JAN))
+        self.exchange.put(sources.kline_key("monthly", KIND, "BTCUSDT", "5m", "2025-01"), b"no zip")
+        self.exchange.put(sources.kline_key("daily", KIND, "BTCUSDT", "5m", "2025-01-01"), zipped("one.csv", "a,b\n1,2\n"))
+        self.rest["BTCUSDT", day_ms(JAN)] = rows(JAN)
+        self.days("BTCUSDT", days_of(date(2025, 1, 2), FEB))
+        self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 20))
+        self.assertEqual((self.held("BTCUSDT"), self.asked), (days_of(JAN, FEB), [("BTCUSDT", day_ms(JAN))]))
+
+    def test_a_late_day_keeps_the_later_ones_out_until_it_settles_and_is_then_given_up(self):
+        late, whole = date(2025, 1, 10), days_of(JAN, FEB)
+        self.days("ETHUSDT", whole)
+        self.days("BTCUSDT", [day for day in whole if day != late])
+        for today, through, left in ((date(2025, 1, 11), late, 1), (date(2025, 1, 13), late, 1), (date(2025, 1, 14), date(2025, 1, 14), 0)):
+            with self.subTest(today=today):
+                self.asked.clear()
+                entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, today)
+                self.assertEqual((self.held("BTCUSDT"), entry["left"]), ([day for day in days_of(JAN, through) if day != late], left))
+                self.assertEqual(self.held("ETHUSDT"), days_of(JAN, today))
+                self.assertEqual(self.asked, [("BTCUSDT", day_ms(late))] if today.day > 11 else [], "its archive has a day to come")
+        self.asked.clear()
+        self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 1, 15))
+        self.assertEqual((self.held("BTCUSDT")[-1], self.asked), (date(2025, 1, 14), []))
+        self.memory = follow.Memory()  # a restart asks once more
+        self.rest["BTCUSDT", day_ms(late)] = rows(late)
+        self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 1, 15))
+        self.assertEqual(self.held("BTCUSDT"), days_of(JAN, date(2025, 1, 15)))
+
+    def test_a_delisted_contracts_frozen_days_are_given_up_at_once(self):
+        self.archive("monthly", "BTCUSDT", "2025-01", [row for day in days_of(JAN, FEB) for row in rows(day, count=60 * (day.day < 20))])
+        entry = self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 2))
+        self.assertEqual((self.held("BTCUSDT"), entry["left"], self.asked), (days_of(JAN, date(2025, 1, 20)), 0, []))
+
+    def test_a_month_no_source_has_of_a_contract_is_a_file_without_rows_once_others_hold_it(self):
+        self.assertEqual(self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))["left"], 2)
+        self.assertEqual((self.held("BTCUSDT"), self.memory.absent), (None, set()), "nobody has it: not imported, asked again")
+        self.days("ETHUSDT", days_of(JAN, FEB))
+        self.assertEqual(self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))["left"], 0)
+        self.assertEqual((self.held("BTCUSDT"), len(self.memory.absent)), ([], 31))
+        # A new month's first day still to come: the month reads, the contract goes on from there.
+        self.days("ETHUSDT", [FEB])
+        self.assertEqual(self.keep({FEB: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 2))["left"], 1)
+        self.assertEqual(self.held("BTCUSDT", FEB), [])
+        self.days("BTCUSDT", [FEB])
+        self.keep({FEB: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 2))
+        self.assertEqual(self.held("BTCUSDT", FEB), [FEB])
+
+    def test_a_contracts_failure_costs_that_contract_and_no_file_says_its_month_is_empty(self):
+        self.days("ETHUSDT", days_of(JAN, FEB))
+        for code, left, skipped in (("SOURCE_UNREACHABLE", 1, {}), ("SOURCE_SHAPE", 0, {(TABLE, "BTCUSDT"): [JAN]})):
+            with self.subTest(code=code):
+                self.rest = {("BTCUSDT", day_ms(day)): Refusal(code, code, ()) for day in days_of(JAN, FEB)}
+                entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))
+                self.assertEqual((entry["left"], self.memory.skipped, self.held("BTCUSDT")), (left, skipped, None))
+        self.assertEqual(self.held("ETHUSDT"), days_of(JAN, FEB))
+
+    def test_a_round_keeps_the_newest_month_before_the_trades_and_the_history_last(self):
+        seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])
+        self.days("BTCUSDT", days_of(JAN, date(2025, 2, 20)))
+        order, kept = [], index_klines.keep
+
+        def keep(profile, table, members, *rest):
+            order.append(sorted(members))
+            return kept(profile, table, members, *rest)
+        with self.served(), patch.object(follow, "_round_bars"), patch.object(follow, "_round_klines"), \
+                patch.object(follow, "_round_trades", side_effect=lambda *_: order.append("trades")), \
+                patch.object(index_klines, "keep", side_effect=keep):
+            status = follow.run_round(self.profile, follow.Scope([], JAN, None, JAN), self.cache, self.memory,
+                                      follow.datetime(2025, 2, 20, 12, tzinfo=follow.UTC), lambda _: None)
+        self.assertEqual(order, [[FEB], "trades", [JAN]])
+        self.assertEqual({key: status["kinds"][TABLE]["*"][key] for key in ("rows", "left", "state", "skipped")},
+                         {"rows": 50 * 288, "left": 0, "state": "caught_up", "skipped": []})
