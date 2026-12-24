@@ -10,16 +10,18 @@ is listed among the metric limitations, never a verdict on the run.
 
 from __future__ import annotations
 
+from array import array
 import bisect
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 import csv
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 import math
 from pathlib import Path
 import subprocess
-from typing import Any
+from typing import Any, NamedTuple
 
 from ledger.native_reports import (MONEY, ExposureRows, ExposureTable, Reports, Unreconciled, _list, _usdt, iso_minute,
                                    money, unreconciled)
@@ -281,17 +283,16 @@ def _typed_exposures(rows) -> ExposureTable | None:
     return table
 
 
-def _labels(summary: dict, exposures: ExposureTable) -> tuple[int, list[int]]:
+def _labels(summary: dict, exposures: ExposureTable) -> tuple[int, range]:
     """(bar step, bar labels of the trade window), the label offset taken from the exposure rows."""
     step = int(summary["data_interval_minutes"]) * 60 * 10**9
     start, end = clock.utc_ns(summary["period_start_utc"]), clock.utc_ns(summary["period_end_utc"])
-    offset = min(exposures.by_label) % step if exposures else step - 1_000_000
+    offset = exposures.labels[0] % step if exposures else step - 1_000_000
     first = start - start % step + offset
     if first < start:
         first += step
-    labels = list(range(first, end, step))
-    grid = set(labels)
-    off = sorted(label for label in exposures.by_label if label not in grid)
+    labels = range(first, end, step)  # not a list and a set of them: a three-year window has 1.6 million
+    off = [label for label in exposures.labels if label not in labels]
     if off:
         raise unreconciled("EXPOSURE_GRID_MISMATCH", f"exposure labels {_sample(off)} are off the trade-window bar grid")
     return step, labels
@@ -304,7 +305,31 @@ def _account_states(account: list[dict], *fields: str) -> list[tuple]:
                   key=lambda state: state[0])
 
 
-def equity_path(summary: dict, account: list[dict], exposures) -> list[dict]:
+class Bar(NamedTuple):
+    """One bar label of the equity path."""
+    label: int
+    rows: int
+    equity: Decimal
+    gross: Decimal
+
+
+@dataclass(frozen=True)
+class EquityPath:
+    """The equity path's bars in label order, read by iterating. Columns, not an object per bar: a three-year
+    one-minute window has 1.6 million."""
+    labels: range
+    rows: array
+    equity: list[Decimal]
+    gross: list[Decimal]
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __iter__(self) -> Iterator[Bar]:
+        return map(Bar, self.labels, self.rows, self.equity, self.gross, strict=True)
+
+
+def equity_path(summary: dict, account: list[dict], exposures) -> EquityPath:
     """Per bar label T: mark equity (the last account total at or before T, never a later row, plus
     the unrealized PnL of the exposure rows labelled T), gross notional and the number of open rows."""
     if exposures is None:
@@ -321,12 +346,13 @@ def equity_path(summary: dict, account: list[dict], exposures) -> list[dict]:
         raise unreconciled("NATIVE_VALUE_UNREADABLE", "an account row has no readable time or total") from exc
     times = [ts for ts, _ in states]
     starting = Decimal(summary["starting_balance_usdt"])
-    path = []
+    path = EquityPath(labels, array("q"), [], [])
     for label in labels:
         index = bisect.bisect_right(times, label) - 1
-        rows, unrealized, gross = exposures.by_label.get(label, (0, Decimal(0), Decimal(0)))
-        path.append({"label": label, "rows": rows,
-                     "equity": (states[index][1] if index >= 0 else starting) + unrealized, "gross": gross})
+        rows, unrealized, gross = exposures.at(label)
+        path.rows.append(rows)
+        path.equity.append((states[index][1] if index >= 0 else starting) + unrealized)
+        path.gross.append(gross)
     exposures.path = ((summary, account), path)
     return path
 
@@ -355,23 +381,23 @@ def segment_cuts(start_ns: int, end_ns: int, months: int) -> tuple[list[int], in
     return [int(moment.timestamp()) * 10**9 for moment in cuts], whole
 
 
-def _falls(starting: Decimal, path: list[dict], bounds: list[int]) -> list[tuple[Decimal, int | None, int | None]]:
+def _falls(starting: Decimal, path: Iterable[Bar], bounds: list[int]) -> list[tuple[Decimal, int | None, int | None]]:
     """(largest fall, its peak's label, its trough's label) of bar-close mark equity from its running peak in each
     segment [bounds[k], bounds[k + 1]) of the bar labels; the peak runs from the starting balance across segments."""
     falls: list[tuple[Decimal, int | None, int | None]] = [(Decimal(0), None, None)] * (len(bounds) - 1)
     peak, peak_at, k = starting, None, 0
     for point in path:
-        while k < len(falls) - 1 and point["label"] >= bounds[k + 1]:
+        while k < len(falls) - 1 and point.label >= bounds[k + 1]:
             k += 1
-        if point["equity"] > peak:
-            peak, peak_at = point["equity"], point["label"]
-        fall = (peak - point["equity"]) / peak
+        if point.equity > peak:
+            peak, peak_at = point.equity, point.label
+        fall = (peak - point.equity) / peak
         if fall > falls[k][0]:
-            falls[k] = (fall, peak_at, point["label"])
+            falls[k] = (fall, peak_at, point.label)
     return falls
 
 
-def mark_drawdown(summary: dict, path: list[dict]) -> dict:
+def mark_drawdown(summary: dict, path: EquityPath | list[Bar]) -> dict:
     """Largest fall of bar-close mark equity from its running peak (from the starting balance), over the trade
     window and in each of its development years (segment_cuts at 12 months; null for a window of one year or less), the peak
     carried across years."""
@@ -386,13 +412,13 @@ def mark_drawdown(summary: dict, path: list[dict]) -> dict:
             "limitations": ["Equity inside a bar is not observed; the drawdown is sampled at bar closes"]}
 
 
-def daily_notional(path: list[dict]) -> dict[int, Decimal]:
+def daily_notional(path: Iterable[Bar]) -> dict[int, Decimal]:
     """Mean gross notional over each UTC day's bar labels of the trade window (flat labels count zero)."""
     sums: defaultdict[int, Decimal] = defaultdict(Decimal)
     counts: Counter[int] = Counter()
     for point in path:
-        day = point["label"] - point["label"] % DAY_NS
-        sums[day] += point["gross"]
+        day = point.label - point.label % DAY_NS
+        sums[day] += point.gross
         counts[day] += 1
     return {day: (sums[day] / counts[day]).quantize(MONEY) for day in counts}
 
@@ -477,10 +503,10 @@ def metrics(reports: Reports) -> dict:
         drawn = mark_drawdown(summary, path)
         drawdown = _drawdown_section(drawn, path, found, reports.positions, exposures,
                                      Decimal(summary["starting_balance_usdt"]))
-        active = sum(1 for point in path if point["rows"])
-        busiest = max(path, key=lambda point: point["gross"], default=None)
-        capital = {"peak_gross_notional": _measure(money(busiest["gross"]) if busiest else None, "bars"),
-                   "peak_utc": _measure(iso_minute(busiest["label"]) if busiest and busiest["gross"] else None, "bars"),
+        active = sum(1 for point in path if point.rows)
+        busiest = max(path, key=lambda point: point.gross, default=None)
+        capital = {"peak_gross_notional": _measure(money(busiest.gross) if busiest else None, "bars"),
+                   "peak_utc": _measure(iso_minute(busiest.label) if busiest and busiest.gross else None, "bars"),
                    "time_in_market": _measure(active / len(path) if path else None, "bars"),
                    "peak_locked_margin": _measure(money(max((locked for _, _, locked in states), default=None))
                                                   if states else None, "account")}
@@ -596,7 +622,7 @@ def _safe_tags(order: dict) -> list:
         return []
 
 
-def _drawdown_section(drawn: dict, path: list[dict], found: list[dict] | None, positions: list[dict],
+def _drawdown_section(drawn: dict, path: Iterable[Bar], found: list[dict] | None, positions: list[dict],
                       exposures: ExposureTable, starting: Decimal) -> dict:
     peak, trough = drawn["peak_ns"], drawn["trough_ns"]
     share, top, reason = None, None, None
@@ -625,7 +651,7 @@ def _drawdown_section(drawn: dict, path: list[dict], found: list[dict] | None, p
         try:
             high, low = endpoint(peak), endpoint(trough)
             changes = {name: low.get(name, Decimal(0)) - high.get(name, Decimal(0)) for name in low.keys() | high.keys()}
-            points = {point["label"]: point["equity"] for point in path}
+            points = {point.label: point.equity for point in path if point.label in (peak, trough)}
             # The native replay starts flat; the declared initial account is the baseline.
             base = points[peak] if peak is not None else starting
             if abs(sum(changes.values(), Decimal(0)) - (points[trough] - base)) > EQUITY_TOLERANCE:
@@ -652,7 +678,7 @@ def cycle_rows(reports: Reports, found: list[dict]) -> list[dict]:
     last_unrealized: dict[str | None, Decimal] = {}
     exposures = _typed_exposures(reports.exposures)
     if exposures:
-        for row in exposures.rows_at(latest := max(exposures.by_label))[latest]:
+        for row in exposures.rows_at(latest := exposures.labels[-1])[latest]:
             last_unrealized[row["position_id"]] = last_unrealized.get(row["position_id"], Decimal(0)) + row[
                 "unrealized_pnl"]
     rows = []

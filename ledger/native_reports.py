@@ -5,7 +5,9 @@ value outside the supported scope is a named reason (`unreconciled`) that emptie
 
 from __future__ import annotations
 
+from array import array
 import ast
+import bisect
 from collections import deque
 from collections.abc import Iterable
 import contextlib
@@ -91,7 +93,8 @@ class Reports:
 
 
 def _csv(data: bytes) -> list[dict]:
-    return list(dict_reader(io.StringIO(data.decode("utf-8"), newline="")))
+    """A report's rows, decoded as they are read: a whole decoded copy of a long account report is several times it."""
+    return list(dict_reader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", newline="")))
 
 
 class ExposureRows:
@@ -129,18 +132,37 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
                  problems.AUDIT_RESULT)
 
 
-# What reading a directory's reports holds, every row parsed: 0.24, 1.44 and 2.44 GiB for 62, 241 and 717 MB of
-# reports (#6182); a sealed run's ingest, which holds every file's bytes too, 2.77 GiB for 792 MB (#6216).
-READ_MEMORY, READ_MEMORY_PER_BYTE = 2**28, 6
+# What one read of a directory's reports holds beyond a base, per byte of each file, every row parsed: the bytes while
+# its rows are parsed (a sealed run's ingest keeps them) and the rows, which are 2 for the account and position
+# reports, 7 for the other CSV files (with what the cycles built from them keep), 47 for the order events' gzip and
+# 2 for the audit result. The exposure report holds its gzip and half a KiB per bar of the trade window, since the
+# exposure table and the equity path keep per bar, not per row; with a summary that states no window, the old six
+# per byte. Reads of 178, 592, 707 and 791 MiB of real reports over three years of one-minute bars peaked at 1.13,
+# 1.61, 2.26 and 1.70 GiB; one of 411 MiB over 14 days, nearly all orders, fills and account rows, at 2.02 GiB, and
+# at 2.42 GiB with every file's bytes kept (#6248).
+READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
+MEMORY_PER_BYTE = {REPORT_FILES["account"]: 3, REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 48,
+                   REPORT_FILES["exposures"]: 1}
 
 
 def room(directory: Path, label: str = "the report read") -> contextlib.AbstractContextManager:
     """Room in this container's memory for one read of the reports of `directory` (a working directory or its
     reports/), held while the block runs (shared.pools.room): beside the service's other commands the read waits for
     theirs instead of meeting the limit, saying so as `label`. A directory with no file to read holds none."""
-    base = Path(directory) / REPORTS_DIR if (Path(directory) / REPORTS_DIR).is_dir() else Path(directory)
-    size = sum(path.stat().st_size for path in base.glob("*") if path.is_file())
-    return pools.room(READ_MEMORY + READ_MEMORY_PER_BYTE * size, 1, label) if size else contextlib.nullcontext()
+    root, base = report_root(directory)
+    sizes = {path.name: path.stat().st_size for path in base.glob("*") if path.is_file()}
+    if not sizes:
+        return contextlib.nullcontext()
+    held = READ_MEMORY + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items())
+    with contextlib.suppress(OSError):
+        held += AUDIT_MEMORY_PER_BYTE * (root / problems.AUDIT_RESULT).stat().st_size
+    try:
+        summary = json.loads((base / SUMMARY).read_bytes())
+        window = clock.utc_ns(summary["period_end_utc"]) - clock.utc_ns(summary["period_start_utc"])
+        held += MEMORY_PER_BAR * max(0, window // (int(summary["data_interval_minutes"]) * 60 * 10**9))
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        held += (EXPOSURES_MEMORY_PER_BYTE - 1) * sizes.get(REPORT_FILES["exposures"], 0)
+    return pools.room(held, 1, label)
 
 
 def load_directory(directory: Path) -> Reports:
@@ -150,13 +172,19 @@ def load_directory(directory: Path) -> Reports:
     reports/ and nothing else.
     """
     root, base = report_root(directory)
-    files = {}
-    for name in WORKDIR_FILES:
-        path = base / name.removeprefix(f"{REPORTS_DIR}/") if name.startswith(f"{REPORTS_DIR}/") else root / name
-        data = paths.read_regular(path)
-        if data is not None:
-            files[name] = data
-    return load_files(files)
+    return load_files(_Files({name: base / name.removeprefix(f"{REPORTS_DIR}/") if name.startswith(f"{REPORTS_DIR}/")
+                              else root / name for name in WORKDIR_FILES}))
+
+
+class _Files:
+    """A directory's files by working-directory path, each read when it is asked for: only the one being parsed is
+    held, not all of them for the whole load."""
+
+    def __init__(self, found: dict[str, Path]):
+        self.found = found
+
+    def get(self, name: str) -> bytes | None:
+        return paths.read_regular(self.found[name]) if name in self.found else None
 
 
 def load_files(files) -> Reports:
@@ -198,8 +226,8 @@ def load_files(files) -> Reports:
     returns = parsed(REPORT_FILES["returns_series"], lambda data: [(int(row["ts_event_ns"]), float(row["native_return"]))
                                                             for row in _csv(data)])
     exposure_rows = parsed(REPORT_FILES["exposures"], ExposureRows)
-    events = parsed(REPORT_FILES["order_events"], lambda data: [json.loads(line) for line in
-                                                                 gzip.decompress(data).splitlines() if line.strip()])
+    events = parsed(REPORT_FILES["order_events"], lambda data: [json.loads(line) for line in gzip.GzipFile(
+        fileobj=io.BytesIO(data)) if line.strip()])  # line by line: the whole text is many times its gzip
     volumes = parsed(REPORT_FILES["fill_volumes"], _csv) or []
     return Reports(summary=summary, audit=audit, orders=rows["orders"], fills=rows["fills"],
                    positions=rows["positions"], account=account_rows or [], returns=returns or [],
@@ -216,19 +244,39 @@ def _optional_realized(value) -> Decimal | None:
         return None
 
 
+ZERO = Decimal(0)
+
+
 class ExposureTable:
     """The typed exposure rows aggregated per bar label in one pass (open rows, unrealized PnL, gross
     notional); asked labels' rows and the latest label's are read again in one pass and kept, as is the equity
-    path last built from the table (equity_path)."""
+    path last built from the table (equity_path). `labels` are the labels with a row, ascending; the aggregates
+    are columns beside them, not a dict of lists: a three-year one-minute window has 1.6 million labels."""
 
     def __init__(self, source: Iterable[dict]):
         self._source, self.path, self.kept = source, None, dict[int | None, list[dict]]()  # path: (inputs, path)
-        self.by_label: dict[int, list] = {}
+        self.labels, self._rows = array("q"), array("q")
+        self._unrealized: list[Decimal] = []
+        self._gross: list[Decimal] = []
         for row in map(self._typed, source):
-            found = self.by_label.setdefault(row["ts_event_ns"], [0, Decimal(0), Decimal(0)])
-            found[0] += 1
-            found[1] += row["unrealized_pnl"]
-            found[2] += abs(row["notional_value"])
+            label, at = row["ts_event_ns"], len(self.labels) - 1
+            if at < 0 or self.labels[at] != label:  # rows come in label order; one that does not is put in its place
+                at = bisect.bisect_left(self.labels, label)
+                if at == len(self.labels) or self.labels[at] != label:
+                    self.labels.insert(at, label)
+                    self._rows.insert(at, 0)
+                    self._unrealized.insert(at, ZERO)
+                    self._gross.insert(at, ZERO)
+            self._rows[at] += 1
+            self._unrealized[at] += row["unrealized_pnl"]
+            self._gross[at] += abs(row["notional_value"])
+
+    def at(self, label: int) -> tuple[int, Decimal, Decimal]:
+        """(open rows, unrealized PnL, gross notional) at a bar label; zeros at a label with no row."""
+        at = bisect.bisect_left(self.labels, label)
+        if at == len(self.labels) or self.labels[at] != label:
+            return 0, ZERO, ZERO
+        return self._rows[at], self._unrealized[at], self._gross[at]
 
     @staticmethod
     def _typed(row: dict) -> dict:
@@ -239,10 +287,10 @@ class ExposureTable:
 
     def rows_at(self, *labels: int | None) -> dict[int | None, list[dict]]:
         if not set(labels) <= self.kept.keys():  # every row was typed once building the table: only these are again
-            self.kept = {label: [] for label in {*labels, max(self.by_label, default=0)}}
+            self.kept = {label: [] for label in {*labels, self.labels[-1] if self.labels else 0}}
             for row in (row for row in self._source if int(row["ts_event_ns"]) in self.kept):
                 self.kept[int(row["ts_event_ns"])].append(self._typed(row))
         return {label: self.kept[label] for label in labels}
 
     def __bool__(self) -> bool:
-        return bool(self.by_label)
+        return bool(self.labels)

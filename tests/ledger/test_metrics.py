@@ -3,10 +3,12 @@ only their own metric, the bar-close mark-equity path, daily series and the posi
 
 from __future__ import annotations
 
+import contextlib
 import csv
 from decimal import Decimal
 import gzip
 import io
+import json
 import subprocess
 import tempfile
 import unittest
@@ -332,7 +334,7 @@ class MarkEquityTests(unittest.TestCase):
         exposures = [{"ts_event_ns": JAN + LABEL, "position_id": "P", "notional_value": Decimal(1000),
                       "unrealized_pnl": Decimal(100)}]
         path = metrics.equity_path(self.SUMMARY, account, exposures)
-        self.assertEqual([point["equity"] for point in path], [Decimal(100100), Decimal(100100), Decimal(100100)])
+        self.assertEqual([point.equity for point in path], [Decimal(100100), Decimal(100100), Decimal(100100)])
         self.assertEqual(metrics.mark_drawdown(self.SUMMARY, path)["max_drawdown"], 0.0)
 
     def test_a_position_closed_after_the_trough_label_counts_once_in_the_drawdown_split(self):
@@ -357,7 +359,7 @@ class MarkEquityTests(unittest.TestCase):
             return clock.utc_ns(text + "T00:00:00Z")
         summary = {"starting_balance_usdt": "100", "period_start_utc": "2024-03-01T00:00:00Z",
                    "period_end_utc": "2026-06-01T00:00:00Z"}
-        path = [{"label": at(day), "equity": Decimal(value)} for day, value in
+        path = [metrics.Bar(at(day), 0, Decimal(value), Decimal(0)) for day, value in
                 (("2024-04-01", 120), ("2024-05-01", 108), ("2025-04-01", 90), ("2025-05-01", 130),
                  ("2026-04-01", 117))]
         found = metrics.mark_drawdown(summary, path)
@@ -372,7 +374,7 @@ class MarkEquityTests(unittest.TestCase):
                    {"ts_event": iso(JAN + 3_600 * 10**9), "total": "100050", "locked": "0"},
                    {"ts_event": iso(JAN + 3_600 * 10**9), "total": "99990", "locked": "0"}]
         path = metrics.equity_path(self.SUMMARY, account, [])
-        self.assertEqual(path[0]["equity"], Decimal(99990))
+        self.assertEqual(path.equity[0], Decimal(99990))
         reports = native()
         reports.account = [*reports.account, {**reports.account[-1], "total": "100020.00000000"},
                            {**reports.account[-1]}]
@@ -394,3 +396,38 @@ class FeeAndPlanTests(unittest.TestCase):
         self.assertTrue(any(item.startswith("PLAN_TAG_TOO_LONG:") for item in sealed["limitations"]))
         rows = metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills))
         self.assertIsNone(rows[0]["plan_tag"])
+
+
+class ReportReadMemoryTests(unittest.TestCase):
+    def test_a_read_holds_room_by_the_bars_of_its_window_not_by_the_bytes_of_its_exposure_report(self):
+        """#6248: six per byte held 1.29 GiB for a read that used 1.9 GiB and 5 GiB for one that used 2.8."""
+        held = []
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            reports.mkdir()
+            self.assertIsInstance(native_reports.room(Path(tmp)), contextlib.nullcontext, "nothing to read")
+            for name, size in (("account.csv", 1000), ("fills.csv", 200), ("order_events.jsonl.gz", 30),
+                               ("exposures.csv.gz", 5000)):
+                (reports / name).write_bytes(b"x" * size)
+            summary = json.dumps({"period_start_utc": "2024-01-01T00:00:00Z", "period_end_utc": "2024-01-02T00:00:00Z",
+                                  "data_interval_minutes": 1}).encode()
+            with mock.patch.object(native_reports.pools, "room", lambda *asked: held.append(asked)):
+                native_reports.room(Path(tmp))  # no summary: the window is unknown
+                (reports / "summary.json").write_bytes(summary)
+                (Path(tmp) / "audit").mkdir()
+                (Path(tmp) / "audit" / "audit.json").write_bytes(b"x" * 70)
+                native_reports.room(reports, "the run's ingest")
+        parts = 2**28 + 3 * 1000 + 8 * 200 + 48 * 30
+        self.assertEqual(held, [(parts + 6 * 5000, 1, "the report read"),
+                                (parts + 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440, 1, "the run's ingest")])
+
+    def test_exposure_rows_out_of_label_order_aggregate_as_rows_in_order(self):
+        rows = [{"ts_event_ns": label, "position_id": "A", "notional_value": Decimal(notional),
+                 "realized_pnl": Decimal(0), "unrealized_pnl": Decimal(mark)}
+                for label, notional, mark in ((300, -5, 1), (100, 2, 2), (300, 1, 3), (200, 4, -4), (100, 1, 1))]
+        table = native_reports.ExposureTable(rows)
+        self.assertEqual(list(table.labels), [100, 200, 300])
+        self.assertEqual([table.at(label) for label in (100, 200, 300, 250)],
+                         [(2, Decimal(3), Decimal(3)), (1, Decimal(-4), Decimal(4)), (2, Decimal(4), Decimal(6)),
+                          (0, Decimal(0), Decimal(0))])
+
