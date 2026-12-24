@@ -94,7 +94,7 @@ ANSWER = contextlib.ExitStack()
 
 def until_answered(held: contextlib.AbstractContextManager) -> None:
     """Enter `held` until the command's answer is written. A command holds one such at a time: an earlier one is given
-    back first, so a process that reads twice never waits for its own room."""
+    back first, here and by every later `room` of the process, which so never waits for its own."""
     ANSWER.close()
     ANSWER.enter_context(held)
 
@@ -107,6 +107,7 @@ def room(each: int, most: int, label: str) -> Iterator[int]:
     more. While not one use fits and another holds room, it waits, saying so on stderr (a task's progress), in arrival
     order; a use larger than the whole room runs alone. Without a limit (a workstation, a container without one)
     nothing is held and `most` is given."""
+    ANSWER.close()
     try:
         limit = int((CGROUP / "memory.max").read_text())
     except (OSError, ValueError):  # "max", or no cgroup v2

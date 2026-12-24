@@ -298,8 +298,12 @@ class ReportTests(unittest.TestCase):
         with mock.patch.object(pools, "room", room):
             runs.tables(trial_id, self.profile, directory=directory)
         self.assertEqual((len(held), len(given)), (2, 1), "a process that reads again never waits for its own room")
+        with mock.patch.object(pools, "CGROUP", Path("/nonexistent")), pools.room(1, 1, "a later use"):
+            self.assertEqual(len(given), 2, "nor does any later use of room in the process")
+        with mock.patch.object(pools, "room", room):
+            runs.tables(trial_id, self.profile, directory=directory)
         pools.ANSWER.close()  # as cli.main does once the answer is written
-        self.assertEqual(given, ["the table read"] * 2)
+        self.assertEqual(given, ["the table read"] * 3)
         detail = runs.tables(trial_id, self.profile, directory=directory, account=True)
         self.assertIsNone(detail["reproduction"])
         self.assertEqual(detail["positions"], stored["positions"])

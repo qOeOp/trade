@@ -23,6 +23,7 @@ from ledger import native_reports
 from registration import register
 from replay import entry
 from report import graph, history, testing
+from shared import pools
 from shared.refusals import refuse
 from tests.helpers import refused
 
@@ -152,9 +153,10 @@ class UsageRefusalTests(unittest.TestCase):
         result, dispatch = {"rows": [{"n": "é" * 5}] * 9}, main._dispatch
 
         def parsed(args, runner_argv):
+            pools.ANSWER.callback(given.append, "room")  # as a read whose rows are read as they are printed
             args.run = mock.Mock(return_value=result)
             return dispatch(args, runner_argv)
-        out, err = Written(), io.StringIO()
+        out, err, given = Written(), io.StringIO(), []
         with contextlib.redirect_stdout(out), mock.patch.object(main, "_dispatch", parsed), \
                 mock.patch.object(common, "WRITTEN_AT_ONCE", 7):
             self.assertEqual(main.main(["ledger", "export"]), 0)
@@ -164,6 +166,7 @@ class UsageRefusalTests(unittest.TestCase):
                 mock.patch.object(main, "_dispatch", parsed):
             self.assertEqual(main.main(["ledger", "export"]), 1)
         self.assertEqual(json.loads(err.getvalue())["code"], "REPORT_UNREADABLE")
+        self.assertEqual(given, ["room"] * 2, "held until the answer is written, given back also when it is refused")
 
     def test_a_required_option_left_out_is_refused(self):
         for argv, option in ((("research", "unchanged", "--line", "l"), "--since"),
