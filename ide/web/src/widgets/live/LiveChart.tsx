@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChartSkeleton } from "../../ui/Missing";
+import { ChartSkeleton } from "../charts/ChartSkeleton";
 import { TextButton } from "../../ui/TextButton";
 import { fetchMinutes, type FetchedMinutes } from "../../lib/barsApi";
 import type { JournalLine } from "../../lib/journal";
@@ -48,7 +48,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   }, [key, tries]);
   if (!plan) return <p className="grid h-full place-items-center px-3 text-dense text-fg-faint">{eventsUnread(run) && !unwritten(run) ? "The run's events cannot be read, so its fills and position cannot be drawn." : "No order or account observation places this run in time yet."}</p>;
   const bars = drawn?.head === head ? drawn.bars : null, failed = read?.key === key && read.got.kind === "absent" ? read.got.message : null;
-  if (!bars && !failed) return <div className="h-full px-3"><ChartSkeleton note={`Reading ${plan.symbol} minutes…`} /></div>;
+  if (!bars && !failed) return <div className="h-full px-3"><ChartSkeleton kind="candles" note={`Reading ${plan.symbol} minutes…`} /></div>;
   if (!bars) return <div className="grid h-full place-items-center px-3 text-center text-dense text-fg-faint">
     <p>{plan.symbol} minutes are unavailable here · {failed} <TextButton onClick={() => setTries((n) => n + 1)}>Retry</TextButton></p>
   </div>;

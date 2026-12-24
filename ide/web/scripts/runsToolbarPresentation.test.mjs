@@ -160,16 +160,16 @@ test("the Runs page heads a selected version's unread or missing chart with its 
     "state/runData": { useRunData: () => null },
     "state/stage": { paperTab: {} },
     "state/shown": { useShown: () => page, useTargets: () => ({}) },
-    "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) },
+    "ui/Missing": { Skeleton: empty }, "widgets/charts/ChartSkeleton": { ChartSkeleton: ({ kind, note }) => createElement("p", { "data-kind": kind }, note) },
     "widgets/paper/ChartCard": { ChartCard: ({ run, paper }) => createElement("p", { "data-run": run?.paper_id, "data-paper": paper }, "chart") },
     "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
     "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
   }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton"] });
   const { RunsPage } = await pageGraph.namespace("widgets/paper/RunsPage.tsx");
   const draw = (shown) => { page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
-  assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*Reading the backtest/, "while the backtest is read");
+  assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*data-kind="equity">Reading the backtest/, "while the backtest is read, its equity's outline");
   assert.match(draw({ version: "v@1" }), /data-stages="false false"[^]*Nothing to draw/, "with no chart to draw");
-  assert.match(draw({ version: "v@1", run: paperRun, stage: "paper" }), /data-stages="false true"[^]*Reading the paper runs/);
+  assert.match(draw({ version: "v@1", run: paperRun, stage: "paper" }), /data-stages="false true"[^]*data-kind="candles">Reading the paper runs/, "a paper run opens on a contract");
   assert.doesNotMatch(draw({ version: null }), /data-stages/, "no version, no stages");
   assert.match(draw({ version: null }), /Pick a version in the lineage/);
   items = [];

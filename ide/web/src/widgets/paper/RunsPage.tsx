@@ -6,7 +6,8 @@ import { useRunData } from "../../state/runData";
 import { paperTab } from "../../state/stage";
 import { useShown } from "../../state/shown";
 import { Crashed } from "../../ui/Crashed";
-import { ChartSkeleton } from "../../ui/Missing";
+import { Skeleton } from "../../ui/Missing";
+import { ChartSkeleton } from "../charts/ChartSkeleton";
 import { ChartCard } from "./ChartCard";
 import { useWidget } from "../../model/view";
 import type { DetailWidget } from "../../model/types";
@@ -15,13 +16,14 @@ import { RunStages } from "../runs/RunStages";
 import { executionPlane } from "../../lib/plane";
 
 // The page's one line when there is no chart to draw, or a chart skeleton while it is being read. With a version
-// selected its stage tabs head it where the chart's sit, so Live can be chosen before a chart is read, or without one.
-function Empty({ children, busy = false, stages = null }: { children: ReactNode; busy?: boolean; stages?: ReactNode }) {
+// selected its stage tabs head it where the chart's sit, so Live can be chosen before a chart is read, or without one;
+// while it is read, the outline of its Equity and Coins tabs follows them. `busy`: the chart being read.
+function Empty({ children, busy = null, stages = null }: { children: ReactNode; busy?: "equity" | "candles" | null; stages?: ReactNode }) {
   const said = typeof children === "string" ? children : null;
-  const body = busy ? <ChartSkeleton note={said} /> : <div className="grid h-full place-items-center">{said === null ? children : <p className="text-dense text-fg-faint">{said}</p>}</div>;
+  const body = busy ? <ChartSkeleton kind={busy} note={said} /> : <div className="grid h-full place-items-center">{said === null ? children : <p className="text-dense text-fg-faint">{said}</p>}</div>;
   if (!stages) return busy ? <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island px-3 py-2">{body}</section> : body;
   return <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island">
-    <div className="flex min-h-(--header-h) shrink-0 items-center px-3 py-1"><span className="-ml-2">{stages}</span></div>
+    <div className="flex min-h-(--header-h) shrink-0 items-center px-3 py-1"><span className="-ml-2">{stages}</span>{busy && <span aria-hidden="true" className="ml-6 flex items-center gap-4"><Skeleton className="w-12" /><Skeleton className="w-10" /></span>}</div>
     <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">{body}</div>
   </section>;
 }
@@ -55,15 +57,17 @@ export function RunsPage() {
   const offline = service === "offline", run = offline ? null : listed;
   const stages = version === null ? null : <RunStages backtest={trial !== null} paper={listed !== null} />;
   if (offline && stage !== "backtest") return <Empty stages={stages}><Offline /></Empty>;
+  // The chart to come, as useRunData picks it: a backtest opens on Equity, a paper run on a contract.
+  const coming = tab === "equity" || (stage === "backtest" && tab === null) ? "equity" : "candles";
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
     const pick = executionPlane() ? "Pick a version or a run in the toolbar" : versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show";
     if (version === null) return <Empty>{[pick, paper].filter(Boolean).join(" · ")}</Empty>;
-    if (run) return <Empty busy stages={stages}>Reading the paper runs…</Empty>;
+    if (run) return <Empty busy={coming} stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.
-    if (!trial) return <Empty busy={service === "checking"} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
-    if (backtest?.kind !== "ready" || backtest.body.starting === null) return <Empty busy={backtest?.kind === "reading"} stages={stages}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
+    if (!trial) return <Empty busy={service === "checking" ? coming : null} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
+    if (backtest?.kind !== "ready" || backtest.body.starting === null) return <Empty busy={backtest?.kind === "reading" ? coming : null} stages={stages}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
     return (
       <div className="@container/page grid h-full min-h-0">
         <ChartCard {...card} run={listed} view={backtest.body.cycles.some((c) => c.symbol === tab) ? tab! : "equity"} s={null} a={null} fills={[]} stretches={[]} paper={paper} />

@@ -86,7 +86,7 @@ async function chart(data) {
   const { ChartCard } = await namespace("widgets/paper/ChartCard.tsx", { stubs: {
     "state/atom": { useAtom: () => "trades" }, "state/compare": { useComparison: () => null }, "state/paperStream": { tradesTab: {} },
     "state/backtest": { backtestNote: () => null }, "state/backtestBars": { barsNote: () => null, useBacktestBars: () => null, useBuyAndHold: () => ({ closes: null, note: null }) },
-    "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) }, "ui/TextButton": { TextButton: empty },
+    "widgets/charts/ChartSkeleton": { ChartSkeleton: ({ note }) => createElement("p", null, note) }, "ui/TextButton": { TextButton: empty },
     "widgets/charts/CandleChart": { CandleChart: ({ symbol, bars: drawn }) => createElement("p", null, `${drawn.length} ${symbol} bars drawn`) },
     "widgets/charts/EquityChart": { EquityChart: empty }, "widgets/charts/backtestCandles": { leadOf: () => null },
     "widgets/charts/equityStretches": { continuous: () => null, stretchName: () => "" }, "widgets/charts/ChartSwitches": { ChartSwitches: empty }, "widgets/paper/Observation": { Observation: empty },
