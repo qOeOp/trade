@@ -1,0 +1,1 @@
+- Changed — IDE: on a backtest's Equity chart the buy and hold and the basket are drawn a point a month, as faint lines under the equity line, a dot at each of the buy and hold's months and a ring at each of the basket's; the buy and hold's grey area is gone.

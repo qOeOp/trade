@@ -1,7 +1,7 @@
 // What the Equity chart shows beside equity and its layers (equityReadings.ts): what fees and funding
 // took as a raised band over the line and the open profit and loss as a filled block between the balance
-// and the line, and on request an equal-weight buy and hold of the run's contracts as an area and a backtest's
-// equal-weight basket as a line (equityFills.ts),
+// and the line, and on request an equal-weight buy and hold of the run's contracts and a backtest's
+// equal-weight basket as faint lines (equityFills.ts),
 // both in the value axis's fit as far as `reach` lets them; and the gross exposure as an indicator in a band of
 // its own along the
 // pane's foot (below the day bars), a faint indigo step area on a scale of its own from none to all of
@@ -9,11 +9,12 @@
 // they are in Events, and on each contract's chart.
 import { BaselineSeries, LineType, type AutoscaleInfo, type IChartApi, type ISeriesApi, type LogicalRange, type UTCTimestamp } from "lightweight-charts";
 import type { Reading } from "../../model/equityReadings";
-import { EquityFills, type FillsLook, type HoldLook } from "./equityFills";
+import { EquityFills, type FillsLook } from "./equityFills";
+import type { ReferenceLook } from "./equityReferences";
 import type { EquityPoint } from "./equityPlace";
 import type { Plot } from "./equityZones";
 
-type ExtrasLook = { fills: FillsLook; hold: HoldLook; basket: string; exposure: string; exposureFill: string };
+type ExtrasLook = { fills: FillsLook; hold: ReferenceLook; basket: ReferenceLook; exposure: string; exposureFill: string };
 type Shown = { points: readonly EquityPoint[]; readings: ReadonlyMap<number, Reading>; hold: boolean; basket: boolean; look: ExtrasLook };
 const BAND = 30;  // px: the exposure's band at full scale
 const quiet = { lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false };
@@ -64,6 +65,9 @@ export class EquityExtras {
     this.fills.set(points, readings, look.fills, shown.hold ? look.hold : null, shown.basket ? look.basket : null);
     s.exposure.setData(data((r) => r.exposure));
   }
+
+  /** The reference lines (equityFills.ts), to attach between what they are drawn over and the equity line. */
+  readonly references = this.fills.references;
 
   /** Equity's range in view widened to take in the costs' band and the buy and hold's and basket's outer bands (equityFills). */
   reach(range: AutoscaleInfo["priceRange"], view: LogicalRange | null): AutoscaleInfo["priceRange"] { return this.fills.reach(range, view); }
