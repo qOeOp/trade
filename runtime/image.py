@@ -171,8 +171,8 @@ def inspect_runtime(identity: dict, runner_args: list[str],
     `mounts` are the read-only inputs the probe reads (the exported market, which it reads so an image that
     cannot read the export refuses before a trial, and the universe membership file, whose bytes enter the
     effective configuration); a writable mount is refused. `memory` is the probe's limit in bytes when it reads an
-    export (container.probe_memory); without one, a probe's own small limit. `held` is the reservation it runs in
-    (replay.entry.admitted), which its container says (container.command)."""
+    export (container.probe_memory); without one, a probe's own small limit. `held` is the room it runs in
+    (replay.entry.admitted, or replay.entry.unrecorded), which its container says (container.command)."""
     if any(not readonly for _, _, readonly in mounts):
         raise _probe_invalid("may not have a writable mount")
     actual = _image(identity["image_ref"])

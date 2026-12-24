@@ -68,8 +68,8 @@ METRICS_MONTH_BYTES = 5_248 * 2**10
 # three's, 0.80 GiB on a day of about 1.7 million and 3.23 GiB on one of about 12 (passed at 4 GiB, killed at 2), so it
 # keeps the stage limit. Before a sealed replay or a registration's command, a probe that reads an export runs inside the
 # room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
-# unrecorded replays (replay.entry.replay_unrecorded, replay.held: Paper's and Live's comparisons) reserve nothing and
-# are counted by their label (UNRECORDED).
+# unrecorded replays (replay.entry.replay_unrecorded: Paper's and Live's comparisons) reserve nothing and are counted
+# by their label (UNRECORDED); replay.held's container, which lives for days, by what it holds.
 PROBE_MEMORY_BYTES = 256 * 2**20
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
@@ -194,8 +194,8 @@ def _run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], modu
 OWNER = "trade.temporary"
 
 
-# The label of a container whose replay holds a reservation (replay.room): the place that holds it, so every other
-# place on the engine counts the container's limit as held there (#6188).
+# The label of a container whose replay holds a reservation (replay.room) or is no trial (UNRECORDED): the place that
+# holds it, so every other place on the engine counts the container's limit as held there (#6188).
 ROOM = "trade.replay.room"
 # The bytes such a replay reserved when that is less than its containers' memory limit (replay.entry.reserved): a look
 # counts the container at this, or at what it holds once that is more (#6179).
@@ -209,7 +209,7 @@ UNRECORDED = "0" * 16
 
 def _named(name: object, room: str | None = None, reserved: int | None = None) -> list[str]:
     """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
-    the OWNER label and, for a replay that holds a reservation, the ROOM label `room` and, when it reserved less
+    the OWNER label and, for a replay that holds a reservation or is no trial, the ROOM label `room` and, when it reserved less
     than its limit or is a probe, the RESERVED label of `reserved` bytes."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
@@ -264,8 +264,8 @@ def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> li
 
 def _probe(name: str, memory: int | None = None, held: tuple[str, int] | None = None) -> list[str]:
     """A probe container's run options: named, removed on exit, no network, limited to `memory` bytes (default
-    PROBE_MEMORY_BYTES) with no swap; one that runs inside a replay's reservation says so as its stages do, `held`
-    its place's ROOM label and the bytes reserved (RESERVED, whatever its own limit: the reservation is what is
+    PROBE_MEMORY_BYTES) with no swap; one that runs inside a replay's reservation, or an unrecorded replay's, says so as its stages do, `held`
+    its ROOM label and the bytes reserved (RESERVED, whatever its own limit: the reservation is what is
     held while it runs, #6265)."""
     size = memory_size(PROBE_MEMORY_BYTES if memory is None else memory)
     return [*_named(name, *(held or ())), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
@@ -284,7 +284,7 @@ def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], modul
             name: str, memory: int | None = None, held: tuple[str, int] | None = None) -> list[str]:
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
     /reports (the probe writes nothing), limited to `memory` bytes (default PROBE_MEMORY_BYTES, for a probe that
-    mounts no export; `probe_memory` for one that does), removed on exit, labelled with the reservation `held` it
+    mounts no export; `probe_memory` for one that does), removed on exit, labelled with the room `held` it
     runs in (`_probe`)."""
     identity = validate_identity(identity)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory, held))
@@ -297,7 +297,7 @@ DECLARED_SOURCE_PATHS = "import json, engine.config; print(json.dumps(engine.con
 
 def declaration_command(identity: dict, *, name: str, held: tuple[str, int] | None = None) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
-    mount, removed on exit, labelled with the reservation `held` its probe runs in."""
+    mount, removed on exit, labelled with the room `held` its probe runs in."""
     identity = validate_identity(identity)
     return [*_docker_run(identity, [], False, _probe(name, None, held)),
             "-c", DECLARED_SOURCE_PATHS]
@@ -400,7 +400,7 @@ def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], modu
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
     read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
-    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation, with the RESERVED
+    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation or is no trial, with the RESERVED
     label when that is `reserved` bytes, less than the limit."""
     identity = validate_identity(identity)
     size = memory_size(memory)
