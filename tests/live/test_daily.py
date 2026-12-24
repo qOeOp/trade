@@ -120,11 +120,13 @@ class Daily(unittest.TestCase):
         self.day()
         self.assertEqual(self.held, [kept / "1", kept / "2"])  # each start's replay is held (replay.held)
         (kept / "1").mkdir()
+        (kept / "2-kline-flow-premium-index").mkdir()
         self.calls.clear()
         os.remove(self.root / "runs" / self.pack.run_id / daily.RECORD)
         self.day("2026-11-19")  # Y is 11-18: the week from 11-12 holds neither start (the second runs on)
         self.assertEqual([call[0] for call in self.calls], [2])
         self.assertFalse((kept / "1").exists())  # out of the week: its held replay goes
+        self.assertTrue((kept / "2-kline-flow-premium-index").exists(), "the one a later start's source asked for stays")
         self.calls.clear()
         self.status = {"state": "clean_stopped", "mode": "run"}
         os.remove(self.root / "runs" / self.pack.run_id / daily.RECORD)

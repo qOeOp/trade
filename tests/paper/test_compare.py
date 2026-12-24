@@ -18,7 +18,7 @@ import unittest
 
 from paper import compare
 from registration import seams as registration_seams
-from crosscheck import comparison as shared, equity, rerun
+from crosscheck import comparison as shared, equity, fed, rerun
 from crosscheck.run_journal import Reading
 from tests.helpers import assert_refused, refused
 
@@ -188,7 +188,7 @@ class Compare(unittest.TestCase):
         run = record(lines, [])
         self.assertEqual([line["kind"] for line in run["metrics"]], ["metrics", "metrics", "metrics_unsubscribed"])
         found = shared.compare(run, [], {"BTCUSDT": archived(20)}, None, START, START + 20 * MINUTE,
-                               archived_metrics=stored)
+                               archived_rows={"metrics": fed.Archived(10 * MINUTE, stored)})
         metrics = found["inputs"]["BTCUSDT"]["metrics"]
         # fives[2] and fives[3] are due after the unsubscribe: not expected.
         self.assertEqual((metrics["archive"], metrics["live"], metrics["missing"], metrics["differing"]),

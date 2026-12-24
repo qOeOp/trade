@@ -23,7 +23,7 @@ from engine.config import METRICS_RHYTHMS
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
-from crosscheck import comparison as shared, equity, rerun
+from crosscheck import comparison as shared, equity, fed, rerun
 from replay import room
 from tests.helpers import refused
 from tests.live import durable
@@ -233,7 +233,7 @@ class Compare(unittest.TestCase):
             stream.write(json.dumps(row) + "\n")
         stored = [[START - 5 * MINUTE, "97897.565", "3.6904", "1.8441", None, {}],
                   [START, "97900", "3.6", "1.8", "3.1", {}]]
-        with mock.patch.object(rerun, "archive_metrics", return_value=stored) as archive, self.declares("5-MINUTE"):
+        with mock.patch.object(fed, "metrics", return_value=stored) as archive, self.declares("5-MINUTE"):
             _, result = self.compared(pack)
         self.assertEqual(archive.call_args.args[2:], ("BTCUSDT", START - 5 * MINUTE, close_of(pack.minutes - 1) + 10**6, METRICS_RHYTHMS["5-MINUTE"]))
         metrics = result["inputs"]["BTCUSDT"]["metrics"]
@@ -250,7 +250,7 @@ class Compare(unittest.TestCase):
         with (self.root / "runs" / pack.run_id / "out" / "evidence" / "market.jsonl").open("a") as stream:
             stream.write(json.dumps(received) + "\n" + json.dumps(unsubscribed) + "\n")
         stored = [[START, "97900", "3.6", "1.8", "3.1", {}], [START + 5 * MINUTE, "97900", "3.6", "1.8", "3.1", {}]]
-        with mock.patch.object(rerun, "archive_metrics", return_value=stored), self.declares("5-MINUTE"):
+        with mock.patch.object(fed, "metrics", return_value=stored), self.declares("5-MINUTE"):
             _, result = self.compared(pack)
         metrics = result["inputs"]["BTCUSDT"]["metrics"]
         self.assertEqual((metrics["archive"], metrics["live"], metrics["missing"]), (1, 1, []))

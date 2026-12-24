@@ -80,7 +80,8 @@ class KeepTests(unittest.TestCase):
 
     @contextmanager
     def served(self):
-        def rest(kind, parameter, symbol, interval, at):
+        def rest(kind, parameter, symbol, interval, at, patient):
+            self.assertTrue(patient)
             self.asked.append((symbol, at))
             self.assertEqual((kind, parameter, interval), (KIND, "symbol", "5m"))
             if isinstance(answer := self.rest.get((symbol, at), []), Exception):

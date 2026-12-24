@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from engine.config import MINUTE_NS, MetricsRhythm
-
 if TYPE_CHECKING:
     from nautilus_trader.model import DataType, InstrumentId
 
@@ -49,10 +47,9 @@ class Series:
 SERIES = {item.name: item for item in (Series("premium_index", "premiumIndexKlines", "symbol"),)}
 TYPES = {item.type_name: item for item in SERIES.values()}
 INTERVAL = "5m"
-STEP_NS = 5 * MINUTE_NS
+STEP_NS = 300_000_000_000
 SCALE = 8  # the most decimals Binance has given (2020-02 to 2026-11)
-VISIBLE_NS = 5 * MINUTE_NS  # ts_init less ts_event, the close
-RHYTHM = MetricsRhythm(STEP_NS, 0, VISIBLE_NS)
+VISIBLE_NS = 300_000_000_000  # ts_init less ts_event, the close
 
 
 @dataclass(frozen=True)

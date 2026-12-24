@@ -11,7 +11,10 @@ const POLL_MS = 3000;
 /** An order pair's first difference: its stage and class (crosscheck/comparison.py _row). */
 export type Stage = "decision" | "fill" | "fee" | "funding";
 export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only";
-export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | "metrics" | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
+/** What a source received besides klines (crosscheck/fed.py VALUES). */
+export type Fed = "metrics" | "premium_index";
+type FedCounts<K extends Fed = Fed> = Record<`${"missing" | "late" | "differing"}_${K}`, number>;
+export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | Fed | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
 type Fill = { ts: string; ts_ns: number; qty: string; px: string; commission: string };
 type OrderSide = { order: string; type: string; init: string; init_ns: number; qty: string; price: string | null; trigger: string | null; status: string; fill: Fill | null };
 export type OrderRow = {
@@ -28,8 +31,8 @@ export type Group = {
   evidence?: { missing_bars: number; late_bars: number; late_aggregate_bars: number; unknown_bars: number; side_down_bars: number; side_down_reasons: SideDown[];
                published_late_bars: number;
                publication_delay_ms: string | null; early_bars: number; early_lead_ms: string | null; differing_bars: number;
-               missing_metrics: number; late_metrics: number; differing_metrics: number; first: string | null; warmup: boolean; terms: string[];
-               unbooked_funding: string | null };
+               first: string | null; warmup: boolean; terms: string[];
+               unbooked_funding: string | null } & FedCounts;
 };
 /** The group counts are null when the replay wrote no order events. */
 type Summary = {
@@ -39,11 +42,10 @@ type Summary = {
   side_down_bars: number;
   published_late_bars: number;
   early_bars: number; differing_bars: number;
-  missing_metrics: number; late_metrics: number; differing_metrics: number;
   warmup_differs: number; terms_differ: number; equity_max_difference: string | null;
   /** The equity minutes that differ for no known cause: a divergence, as an unexplained group or a look-ahead suspect. */
   equity_unexplained_minutes: number;
-};
+} & FedCounts;
 /** An equity minute that differs (crosscheck/equity.py equity_differences), with what the comparison knows of it. */
 export type EquityDifference = { minute: string; minute_ns: number; run: string; replay: string; difference: string;
   cause: "orders_differ" | "fill_timing" | "paused" | "mark_rounding" | "unexplained"; orders: string[] };
@@ -57,18 +59,17 @@ type ContractBars = { archive: number; live: number; missing_bars: number; late_
                       late_aggregate: { bar_type: string; bucket_end: string; late_ms: string }[];
                       unknown: string[]; side_down: { close: string; reason: SideDown }[]; published_late: { close: string; delay_ms: string }[]; early: { close: string; lead_ms: string }[]; live_only: string[];
                       differing: { close: string; fields: Record<string, [string, string]> }[] };
-/** A contract's metrics in a Paper or Live comparison: complete counts, and the first of each kind listed. */
-type ContractMetrics = { archive: number; live: number; missing_metrics: number; late_metrics: number; differing_metrics: number;
-                         live_only_metrics: number; missing: string[]; late: string[]; live_only: string[];
-                         differing: { at: string; fields: Record<string, [string | null, string | null]> }[] };
-/** comparison.json (run-comparison@2026-11-29.1); `groups` is null when the replay wrote no order events. */
+/** A contract's metrics, or closes of an index, in a Paper or Live comparison: complete counts, and the first of each kind listed. */
+type ContractFed<K extends Fed> = { archive: number; live: number; missing: string[]; late: string[]; live_only: string[];
+  differing: { at: string; fields: Record<string, [string | null, string | null]> }[] } & FedCounts<K> & Record<`live_only_${K}`, number>;
+/** comparison.json (run-comparison@2026-12-24.1); `groups` is null when the replay wrote no order events. */
 type Result = {
   kind: "paper" | "live"; paper_id?: number; window: { start: string; end: string }; market_day: string; image_ref: string;
   /** "rest": a preliminary comparison, the minutes after `preliminary.market_day` read from Binance's public REST. */
   data_source?: "archive" | "rest"; preliminary?: { market_day: string | null; until: string } | null;
   replay: { status: "passed" | "invalid"; problems: { code?: string; message?: string }[] };
   summary: Summary; groups: Group[] | null;
-  inputs: Record<string, { bars: ContractBars; metrics: ContractMetrics | null; warmup: { same: boolean } | null;
+  inputs: Record<string, { bars: ContractBars; metrics: ContractFed<"metrics"> | null; premium_index: ContractFed<"premium_index"> | null; warmup: { same: boolean } | null;
                            terms: { differs: string[]; fees: string[] } | null }>;
   /** `differences`: the first of the minutes that differ; the summary counts the unexplained ones in full. */
   equity: { run: [number, string][]; replay: [number, string][]; differences: EquityDifference[] };

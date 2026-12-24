@@ -21,6 +21,10 @@ MILLISECOND_NS = 10**6
 LISTED = 50  # bars listed per contract and kind; the counts are complete
 
 
+def text(value: Decimal | None) -> str | None:
+    return None if value is None else format(value.normalize(), "f")
+
+
 def amount(value) -> Decimal | None:
     """A Nautilus amount ("0.25 USDT", "0.25") as a Decimal."""
     if value is None or value == "":

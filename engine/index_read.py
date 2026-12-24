@@ -13,7 +13,7 @@ import functools
 import urllib.parse
 
 from engine import feed, index_klines, klines, rest_pace
-from engine.config import MINUTE_NS
+from engine.config import MINUTE_NS, MetricsRhythm
 from engine.metrics import OpenInterest
 
 PUBLISHED_NS = MINUTE_NS
@@ -27,7 +27,7 @@ class IndexCloses(feed.Kind):
     limit = "the request weight this process keeps to"
 
     def __init__(self, series: index_klines.Series, proxy_url: str | None, get: Callable = klines.get_json):
-        super().__init__(index_klines.RHYTHM)
+        super().__init__(MetricsRhythm(index_klines.STEP_NS, 0, index_klines.VISIBLE_NS))
         self.series, self.name, self.type_name, self.words = series, series.name, series.type_name, series.words
         self.get = functools.partial(get, proxy_url=proxy_url, paced=False)  # paced by `reserve`
 

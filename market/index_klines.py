@@ -22,7 +22,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pcsv
 
-from engine.index_klines import INTERVAL, SCALE, SERIES
+from engine.index_klines import INTERVAL, SCALE, SERIES, Series
 from market import files, metrics, schema, sources, store
 from shared import clock
 from shared.errors import Refusal
@@ -63,6 +63,26 @@ def _archive(path: Path) -> pa.Table:
         pcsv.ConvertOptions(include_columns=list(READ), column_types=dict.fromkeys(READ, pa.string()))).select(list(READ))
 
 
+def _rest(series: Series, symbol: str, day_ms: int, patient: bool = True) -> pa.Table:
+    """What public REST gives of a UTC day, as _archive gives an archive."""
+    rows = sources.rest_index_day(series.path, series.parameter, symbol, INTERVAL, day_ms, patient)
+    return pa.table({name: pa.array([row[at] for row in rows], pa.string()) for at, name in enumerate(READ)})
+
+
+def rest_rows(table: str, symbol: str, low: int, high: int) -> Rows:
+    """The rows public REST gives that open in [low, high), the first refusal by Binance's limits raised, not waited out."""
+    found = [sound(_rest(SERIES[table], symbol, day, patient=False), low, high, f"{symbol} {table}")[0]
+             for day in range(low - low % sources.DAY, high, sources.DAY)]
+    opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
+    return opens, closes
+
+
+def rows_of(table: str, symbol: str, rows: Rows) -> pa.Table:
+    """The stored rows of one contract."""
+    return pa.table([pa.array([symbol] * len(rows[0]), pa.string()), pa.array(rows[0]), pa.array(rows[1])],
+                    schema=schema.TABLES[table].schema)
+
+
 def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], today: date, log) -> tuple[Rows, set[date]]:
     """(the rows the sources give of `days`, the days none gives any row of). REST is asked for a day only once its archive is
     a day late, so that a day normally comes from its archive. An archive that is not its checksum's or no such CSV counts
@@ -96,9 +116,7 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
     for day in sorted(left):
         archive("daily", day, day + timedelta(days=1))
     for day in sorted(day for day in left if (today - day).days > 1):
-        rows = sources.rest_index_day(series.path, series.parameter, symbol, INTERVAL, clock.day_ms(day))
-        take(pa.table({name: pa.array([row[at] for row in rows], pa.string()) for at, name in enumerate(READ)}),
-             day, day + timedelta(days=1), "REST")
+        take(_rest(series, symbol, clock.day_ms(day)), day, day + timedelta(days=1), "REST")
     opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
     order = np.argsort(opens)
     return (opens[order], closes[order]), left
@@ -114,8 +132,7 @@ def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], re
                                                           clock.day_ms(clock.next_month(month))), definition.schema)
                 held = np.unique(stored["ts_open"].to_numpy() // sources.DAY)
                 fresh = ~np.isin(opens // sources.DAY, held)  # another import's days stay as it wrote them
-                new = pa.table([pa.array([symbol] * int(fresh.sum()), pa.string()), pa.array(opens[fresh]), pa.array(closes[fresh])],
-                               schema=definition.schema)
+                new = rows_of(table, symbol, (opens[fresh], closes[fresh]))
                 if new.num_rows or not files.entries(market, table, [symbol], clock.day_ms(month), clock.day_ms(clock.next_month(month))):
                     merged = pa.concat_tables([stored, new]).sort_by("ts_open").combine_chunks()
                     written.append(files.write_file(market, table, month, symbol, merged.to_batches()))

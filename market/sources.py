@@ -440,13 +440,14 @@ def _off_grid(ms: int, interval: str) -> bool:
     return ms % STEP_MS[interval] != 0
 
 
-def rest_index_day(kind: str, parameter: str, symbol: str, interval: str, day_ms: int) -> list[tuple[str, str, str]]:
-    """(open_time, close, count) as texts of the closed UTC day's klines of a series market.index_klines registers, `parameter` what
+def rest_index_day(kind: str, parameter: str, symbol: str, interval: str, day_ms: int,
+                   patient: bool = True) -> list[tuple[str, str, str]]:
+    """(open_time, close, count) as texts of the UTC day's klines, the open one among them, of a series market.index_klines registers, `parameter` what
     its endpoint calls the contract; none of a contract Binance no longer knows. One request, of at most 499 rows (weight 2)."""
     path = f"/fapi/v1/{kind}"
     try:
         page = _rest(path, {parameter: check_symbol(symbol), "interval": interval, "startTime": day_ms, "endTime": day_ms + DAY - 1,
-                            "limit": DAY // STEP_MS[interval]})
+                            "limit": DAY // STEP_MS[interval]}, patient)
     except Refusal as exc:
         if exc.code != "SOURCE_UNKNOWN_SYMBOL":
             raise

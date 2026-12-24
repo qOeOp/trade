@@ -63,34 +63,28 @@ from pathlib import Path
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_times
 from ledger import native_reports
+from crosscheck import fed
 from crosscheck.rows import Clock, Contracts, Sent, late_aggregates
 from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences,
-                           replay_equity, replay_funding, run_funding)
+                           replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2026-11-29.1"
+FORMAT = "run-comparison@2026-12-24.1"
 ON_TIME_NS = MINUTE_NS  # a decision or fill within one bar of its counterpart is on time
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
-CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", "metrics", "warmup", "contract_terms",
+CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", *fed.VALUES, "warmup", "contract_terms",
           "window_end", "entry_gate", "held", "unbooked_funding")  # in this order
-METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
-                  "count_long_short_ratio")
 # A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list or dict of
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
 BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
-METRIC_KINDS = ("missing", "late", "differing")
 CAUSAL_BAR_KINDS = ("missing", "late", "late_aggregate", "differing")  # the bar kinds a group's cause and `first` read
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
 TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types whose terms include a trail
 UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
-
-
-def text(value: Decimal | None) -> str | None:
-    return None if value is None else format(value.normalize(), "f")
 
 
 # Orders and groups
@@ -390,7 +384,7 @@ SPAN = ("bars", "first_ts_event", "last_ts_event")
 DIGEST = (*SPAN, "sha256")
 # The market rows run_record keeps, by kind, and the key it keeps each under.
 RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_socket": "kline_sockets",
-                "late_aggregate": "late_aggregates", "metrics": "metrics", "metrics_unsubscribed": "metrics"}
+                "late_aggregate": "late_aggregates", **fed.RECORDS}
 
 
 # What bars() and engine.kline_events.received read of a bar and of a kline event.
@@ -404,7 +398,7 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
-                  "late_aggregates": [], "metrics": [], "clock": Clock()}
+                  "late_aggregates": [], **{name: [] for name in fed.VALUES}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
         if (into := RECORD_KINDS.get(row["kind"])) is not None:
             kept[into].append(row)
@@ -458,61 +452,6 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
                           "sent": Sent(timing["sent"].items()), "early": early,
                           "missing": sorted(set(stored) - set(mine)), "live_only": sorted(set(mine) - set(stored)),
                           "differing": differing, "places": {len(bar["close"].partition(".")[2]) for bar in mine.values()}}
-    return result
-
-
-def _followed(arrivals: Iterable[int], unsubscribed: list[int], end: int) -> list[tuple[int, int]]:
-    """The spans [from, to) in which a source followed a contract's metrics: from each row it received after the
-    previous unsubscribe (the first of all included) to the next unsubscribe, or `end`."""
-    spans: list[tuple[int, int]] = []
-    for at in sorted(arrivals):
-        if not spans or at >= spans[-1][1]:
-            spans.append((at, min([cut for cut in unsubscribed if cut > at] + [end])))
-    return spans
-
-
-def compare_metrics(run_rows: Iterable[Mapping], archive: Mapping[str, list[list]], end: int,
-                    visible_ns: int = 10 * MINUTE_NS) -> dict[str, dict]:
-    """Per contract whose source received metrics (Live's evidence pack, Paper's journal), the rows it received
-    against those a replay streams (`archive`: {symbol: [[ts_event, four values as text or None, ties]]},
-    archive_metrics), each by the instant it reached the source (ts_event + `visible_ns`, the source's METRICS), while it followed
-    them: from the first it received to its unsubscribe (`metrics_unsubscribed`, at its wall_ns), and again from the
-    first it received after one, up to `end`: {archive, live, missing, late, live_only, differing: {instant: {field:
-    [live, archive]}}} ("live" is the run's side, Paper's too). A row due before the unsubscribe and not received
-    counts as missing, also one due at a bar close the source unsubscribed on.
-
-    Values are equal as numbers, with one tolerance: a position ratio the archive holds exactly at the midpoint of
-    REST's 4th decimal (`ties`: {field: the half-down rounding}, archive_metrics) also agrees at that midpoint's
-    other rounding, 0.0001 below the replay's half-up. The archive's 6 places do not say which way REST rounded the
-    true value; on 650 such rows of 64,000 (8 contracts, 29 days to 2026-11-14) REST rounded 350 up and 300 down,
-    and no rule from the archive's columns reproduced it. No other difference is accepted
-    (docs/plans/binance-metrics-rest-parity.zh.md)."""
-    live: dict[str, dict[int, Mapping]] = {}
-    unsubscribed: dict[str, list[int]] = {}
-    for line in run_rows:
-        if line.get("kind") == "metrics_unsubscribed":
-            unsubscribed.setdefault(symbol_of(line["instrument_id"]), []).append(line["wall_ns"])
-        elif line["ts_event"] + visible_ns < end:
-            live.setdefault(symbol_of(line["instrument_id"]), {})[line["ts_event"] + visible_ns] = line
-    result = {}
-    for symbol, mine in live.items():
-        spans = _followed(mine, unsubscribed.get(symbol, []), end)
-        stored = {row[0] + visible_ns: (dict(zip(METRICS_VALUES, row[1:-1], strict=True)), row[-1])
-                  for row in archive.get(symbol, [])
-                  if any(low <= row[0] + visible_ns < high for low, high in spans)}
-        differing = {}
-        for at, (row, ties) in stored.items():
-            if at in mine:
-                fields = {name: [mine[at].get(name), row[name]] for name in METRICS_VALUES
-                          if amount(mine[at].get(name)) != amount(row[name])
-                          and (name not in ties or amount(mine[at].get(name)) != amount(ties[name]))}
-                if fields:
-                    differing[at] = fields
-        late = sorted(at for at, line in mine.items()
-                      if isinstance(line.get("wall_ns"), int) and line["wall_ns"] - at > LATE_NS)
-        result[symbol] = {"archive": len(stored), "live": len(mine), "late": late,
-                          "missing": sorted(set(stored) - set(mine)), "live_only": sorted(set(mine) - set(stored)),
-                          "differing": differing}
     return result
 
 
@@ -614,7 +553,7 @@ def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | 
 
 def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[str, dict],
               contract: Mapping[str, dict], start: int, end: int, gate: Mapping | None = None,
-              metered: Mapping[str, dict] | None = None, held: int | None = None,
+              received_rows: Mapping[str, Mapping[str, dict]] | None = None, held: int | None = None,
               interrupted: Mapping[str, list[tuple[int, int]]] | None = None,
               unbooked: Iterable[Mapping] = (), steps: Mapping[str, Decimal] | None = None) -> list[dict]:
     """Each group pair with its cause when it differs (CAUSES, in order; else unexplained), whether it is a
@@ -645,7 +584,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         # concurrent position), shows nothing about the inputs this group's decision read.
         since = agreed.get(symbol, start)
         inputs = found.get(symbol) or empty
-        rows = (metered or {}).get(symbol) or empty
+        rows = {name: (received_rows or {}).get(name, {}).get(symbol) or empty for name in fed.VALUES}
         after = held is not None and last >= held
         if (symbol, after) not in sorted_closes:
             spans = (interrupted or {}).get(symbol, ()) if after else ()
@@ -653,11 +592,13 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                          "missing": [close for close in inputs["missing"] if not any(lo <= close < hi for lo, hi in spans)]}
             sorted_closes[symbol, after] = tuple(
                 {kind: item[kind].closes if isinstance(item[kind], Sent) else sorted(item[kind]) for kind in kinds}
-                for item, kinds in ((listed_in, ("missing", "late", "late_aggregate", "unknown", "side_down", "early", "differing", "sent")), (rows, METRIC_KINDS)))
-        bars, metric_rows = sorted_closes[symbol, after]
+                for item, kinds in ((listed_in, ("missing", "late", "late_aggregate", "unknown", "side_down", "early", "differing", "sent")),
+                                    *((item, fed.KINDS) for item in rows.values())))
+        bars, *others = sorted_closes[symbol, after]
         evidence: dict = {f"{kind}_bars": len(_within(bars[kind], since, last)) for kind in CAUSAL_BAR_KINDS}
-        evidence |= {f"{kind}_metrics": len(_within(metric_rows[kind], since, last)) for kind in METRIC_KINDS}
-        listed = [at for item, kinds in ((bars, CAUSAL_BAR_KINDS), (metric_rows, METRIC_KINDS)) for kind in kinds
+        evidence |= {f"{kind}_{name}": len(_within(item[kind], since, last))
+                     for name, item in zip(fed.VALUES, others, strict=True) for kind in fed.KINDS}
+        listed = [at for item, kinds in ((bars, CAUSAL_BAR_KINDS), *((item, fed.KINDS) for item in others)) for kind in kinds
                   for at in _within(item[kind], since, last)]
         evidence["first"] = utc_text(min(listed)) if listed else None
         warm = warmed.get(symbol)
@@ -669,7 +610,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         known = {"missing_bar": evidence["missing_bars"] > 0, "late_bar": evidence["late_bars"] > 0,
                  "late_aggregate": evidence["late_aggregate_bars"] > 0,
                  "bar_mismatch": evidence["differing_bars"] > 0,
-                 "metrics": evidence["missing_metrics"] + evidence["late_metrics"] + evidence["differing_metrics"] > 0,
+                 **{name: any(evidence[f"{kind}_{name}"] for kind in fed.KINDS) for name in fed.VALUES},
                  "warmup": evidence["warmup"],
                  "contract_terms": bool(evidence["terms"]),
                  "window_end": _alone(group, ("run_only", "replay_only")) and last >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
@@ -696,20 +637,12 @@ def _bar_counts(item: Mapping) -> dict[str, int]:
             else len(item[kind]) for kind in BAR_KINDS}
 
 
-def _listed_metrics(item: Mapping) -> dict:
-    """A contract's metrics comparison as comparison.json lists it: complete counts, the first LISTED of each kind."""
-    return {"archive": item["archive"], "live": item["live"],
-            **{f"{kind}_metrics": len(item[kind]) for kind in (*METRIC_KINDS, "live_only")},
-            **{kind: [utc_text(at) for at in item[kind][:LISTED]] for kind in ("missing", "late", "live_only")},
-            "differing": [{"at": utc_text(at), "fields": fields} for at, fields in list(item["differing"].items())[:LISTED]]}
-
-
 def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str, list[list]],
             reports: Path | None, start: int, end: int, *, archived_warmup: Mapping | None = None,
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
-            archived_metrics: Mapping | None = None, metrics_visible_ns: int = 10 * MINUTE_NS,
+            archived_rows: Mapping[str, fed.Archived] | None = None,
             archived_marks: Callable[[str], Mapping | None] = lambda symbol: None) -> dict:
-    """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), metrics (rows received and
+    """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), each of fed.VALUES (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
     ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
     terms}), fees ({symbol: {maker, taker}})}.
@@ -726,7 +659,8 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     for symbol, item in found.items():
         item["late_aggregate"] = aggregates.get(symbol, [])
     warmed = warmup(run.get("warmup") or {}, archived_warmup or {})
-    metered = compare_metrics(run.get("metrics") or [], archived_metrics or {}, end, metrics_visible_ns)
+    received_rows = {name: fed.compare(name, run.get(name) or [], (archived_rows or {}).get(name) or fed.Archived(), end)
+                     for name in fed.VALUES}
     contract = terms(sorted(archive), run.get("terms") or {}, traded_terms(replay_terms or {}, reports), run.get("fees"),
                      replay_fees)
     counts = {symbol: _bar_counts(item) for symbol, item in found.items()}
@@ -748,14 +682,14 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                                 "live_only": [utc_text(close) for close in item["live_only"][:LISTED]],
                                 "differing": [{"close": utc_text(close), "fields": fields}
                                               for close, fields in list(item["differing"].items())[:LISTED]]},
-                       "metrics": _listed_metrics(metered[symbol]) if symbol in metered else None,
+                       **{name: fed.listed(name, item.get(symbol)) for name, item in received_rows.items()},
                        "warmup": warmed.get(symbol), "terms": contract.get(symbol)}
               for symbol, item in found.items()}
     run_orders = orders(run.get("events") or [])
     summary: dict = {"run_orders": len(run_orders), "run_fills": sum(bool(item["filled"]) for item in run_orders),
                **{f"{kind}_bars": sum(item[f"{kind}_bars"] for item in counts.values()) for kind in BAR_KINDS},
-               **{f"{kind}_metrics": sum(len(item[kind]) for item in metered.values())
-                  for kind in METRIC_KINDS},
+               **{f"{kind}_{name}": sum(len(item[kind]) for item in found_rows.values())
+                  for name, found_rows in received_rows.items() for kind in fed.KINDS},
                "warmup_differs": sum(not item["same"] for item in warmed.values()),
                "terms_differ": sum(bool(item["differs"] or item["fees"]) for item in contract.values())}
     compared = None
@@ -766,7 +700,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
         replay_orders = orders(replay_events)
         mine, theirs = run_funding(run.get("settlements") or []), replay_funding(reports)
         compared = attribute([compare_group(a, b, mine, theirs) for a, b in pair(groups(run_orders), groups(replay_orders))],
-                             found, warmed, contract, start, end, run.get("gate"), metered, run.get("held"),
+                             found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
                              {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
                               if item.get("size_increment") is not None})
