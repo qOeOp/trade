@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from ledger import db, evidence
+from shared import pools
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
 from tests.helpers import refused, tempdir
@@ -70,7 +72,7 @@ class EvidenceShapeTests(unittest.TestCase):
                                b'"evidence": {"segments": ["E001"]}}]}',
                 "history.json": b'{"segments": [{"kind": "veto", "start": "2023-01-01", "end": "2024-01-01"}]}',
                 "empty.json": b'{"segments": []}', "broken.json": b'{"segments": [', "list.json": b'["segments"]'}
-        self.assertEqual(evidence._read_sources([self.files("kept", **kept)]), kept)
+        self.assertEqual(evidence._read_sources([self.files("kept", **kept)])[1], evidence.digests(kept))
 
     def test_empty_media_and_oversized_files_are_refused(self):
         self.assertEqual(self.code("b", [self.files("empty", **{"a.txt": b"a", "b.txt": b""})]), "EMPTY_EVIDENCE")
@@ -116,6 +118,58 @@ class EvidenceLedgerTests(unittest.TestCase):
         stored = dict(self.service.sql(self.profile, "SELECT e.path, LENGTH(c.content) FROM evidence e JOIN "
                                                      "evidence_content c ON c.sha256 = e.sha256 WHERE e.bundle = 'notes-1'"))
         self.assertEqual(stored, {"claims.json": 15, "sub/raw.bin": 256})
+
+    def test_a_content_is_sent_in_chunks_and_only_a_large_write_to_a_service_here_holds_room(self):
+        """If this fails, a writer holds a large file several times over, or a small write waits for the room the
+        exports of its container hold, past its tool's time limit (#6216)."""
+        data = bytes(range(256)) * 3 + b"\\'\"\0\n\r\x1a" * 9  # every escaped byte, across chunk ends
+        source = self.directory("chunked", **{"raw.bin": data, "same.bin": data, "note.txt": b"n"})
+        sent, held = [], []
+
+        def rows(statement, params=None, real=self.conn.rows):
+            sent.append(len(statement) + sum(len(value) for value in params or () if isinstance(value, bytes | str)))
+            return real(statement, params)
+
+        @contextlib.contextmanager
+        def room(each, most, label):
+            held.append((each, most, label))
+            yield 1
+
+        with patch.object(evidence, "CHUNK", 64, create=True), \
+                patch.object(evidence, "SMALL", 2 * len(data) + 2, create=True), \
+                patch.object(self.conn, "rows", rows), patch.object(pools, "room", room), \
+                patch.object(self.conn, "many", side_effect=lambda statement, values: [rows(statement, row)
+                                                                                      for row in values]):
+            evidence.add_bundle(self.conn, "chunked-1", [source])
+            self.assertEqual(held, [])
+            evidence.add_bundle(self.conn, "chunked-2", [self.directory("more", **{"z.bin": data[::-1] * 3})])
+        self.assertEqual(held, [(4 * 3 * len(data), 1, "the evidence write")])
+        self.assertLess(max(sent), 64 * 2 + 400)
+        self.assertEqual(evidence.load_bundle(self.conn, "chunked-1")["files"],
+                         {"raw.bin": data, "same.bin": data, "note.txt": b"n"})
+        self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM evidence_content WHERE content = "
+                                                        "(SELECT c.content FROM evidence e JOIN evidence_content c ON "
+                                                        "c.sha256 = e.sha256 WHERE e.bundle = 'chunked-1' AND "
+                                                        "e.path = 'raw.bin')"), [(1,)])
+
+    def test_a_file_that_changed_while_it_was_read_writes_nothing(self):
+        source = self.directory("moving", **{"a.txt": b"first"})
+        seq = self.service.sql(self.profile, "SELECT seq FROM ledger_head")
+        gone = self.directory("gone", **{"a.txt": b"first"})
+        hashed = evidence.hashlib.sha256
+
+        def then_removed(data=b""):  # the file goes once it has been checked and hashed
+            (gone / "a.txt").unlink(missing_ok=True)
+            return hashed(data)
+
+        for bundle, sources, patched in (
+                ("moving", [source], patch.object(evidence, "_chunks", lambda source: iter([b"other"]), create=True)),
+                ("gone", [gone], patch.object(evidence.hashlib, "sha256", then_removed))):
+            with self.subTest(bundle=bundle), patched:
+                caught = refused(evidence.add_bundle, self.conn, bundle, sources)
+                self.assertEqual((caught.code, caught.missing), ("INVALID_EVIDENCE_PATH", ("a.txt",)))
+        self.assertEqual(self.service.sql(self.profile, "SELECT seq FROM ledger_head"), seq)
+        self.assertEqual(evidence.add_bundle(self.conn, "moving", [source])["write_status"], "written")
 
     def test_a_name_is_never_reused_for_other_content(self):
         evidence.add_bundle(self.conn, "taken", [self.directory("one", **{"a.txt": b"one"})])

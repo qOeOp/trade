@@ -12,13 +12,16 @@ its identity: it is never replaced.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 
-from ledger import db
+from ledger import db, server
+from shared import pools
 from shared.refusals import refuse
 
 
@@ -32,6 +35,16 @@ FILES_FROM = "evidence e JOIN evidence_content c ON c.sha256 = e.sha256"  # e.bu
 MEDIA_SUFFIXES = {".mp4", ".m4a", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".mp3", ".wav", ".aac", ".opus",
                   ".flac", ".ogg"}
 SUBTITLE_SUFFIXES = {".srt", ".vtt", ".ass"}
+# A content reaches the ledger CHUNK bytes a statement, so its writer holds one chunk and not the content: pymysql's
+# own escaping of one 64 MiB parameter held it six times (0.40 GiB a command, now 0.08, #6216).
+CHUNK = 8 * 1024 * 1024
+ESCAPES = ((b"\\", b"\\\\"), (b"\0", b"\\0"), (b"\n", b"\\n"), (b"\r", b"\\r"), (b"\x1a", b"\\Z"), (b"'", b"\\'"),
+           (b'"', b'\\"'))  # pymysql's own (converters._escape_table), the backslash first
+# What a ledger service in the writer's own container (a temporary ledger's, in the MCP service) holds for a write
+# beside its idle 0.10 GiB, under its Go memory limit (ledger.control SERVICE_MEMORY): 0.27 GiB for one 64 MiB content,
+# 0.46 for two at once, 0.76 for four (#6216). A write of less than SMALL of files holds no room, so it never waits for
+# an export's.
+SERVICE_MEMORY_PER_BYTE, SMALL = 4, 8 * 1024 * 1024
 
 
 def check_name(bundle) -> None:
@@ -93,7 +106,9 @@ def read_kept(name: str, path: Path) -> bytes:
     return data
 
 
-def _read_sources(sources: list[Path]) -> dict[str, bytes]:
+def _read_sources(sources: list[Path]) -> tuple[dict[str, Path], dict[str, str], int]:
+    """The files of `sources` by their path in the bundle, each one's content hash and the bytes of them all; every
+    file is read and checked (read_kept) one at a time and none is kept."""
     found: list[tuple[str, Path]] = []
     for given in sources:
         given = Path(given)
@@ -110,19 +125,21 @@ def _read_sources(sources: list[Path]) -> dict[str, bytes]:
                     found.append((path.relative_to(given).as_posix(), path))
         else:
             found.append((given.name, given))
-    files: dict[str, bytes] = {}
     paths: dict[str, Path] = {}
+    hashes: dict[str, str] = {}
+    size = 0
     for name, path in found:
-        if name in files:
+        if name in paths:
             _path_refused(name, f"comes from both {paths[name]} and {path}")
         problem = _path_problem(name) or (None if path.is_file() else "is not a regular file")
         if problem:
             _path_refused(name, problem)
         paths[name] = path
-        files[name] = read_kept(name, path)
-    if not files:
+        data = read_kept(name, path)
+        hashes[name], size = hashlib.sha256(data).hexdigest(), size + len(data)
+    if not paths:
         raise refuse("EMPTY_EVIDENCE", "the sources hold no evidence file")
-    return files
+    return paths, dict(sorted(hashes.items())), size
 
 
 def digests(files: dict[str, bytes]) -> dict[str, str]:
@@ -143,6 +160,38 @@ def bundle_digests(conn: db.LedgerConnection, bundle: str) -> dict[str, str] | N
     return dict(conn.rows("SELECT path, sha256 FROM evidence WHERE bundle = %s ORDER BY path", (bundle,)))
 
 
+def _chunks(source: bytes | Path) -> Iterator[bytes]:
+    if isinstance(source, Path):
+        with open(source, "rb") as file:
+            while chunk := file.read(CHUNK):
+                yield chunk
+    else:
+        for at in range(0, len(source), CHUNK):
+            yield source[at:at + CHUNK]
+
+
+def _store(conn: db.LedgerConnection, name: str, sha: str, source: bytes | Path) -> None:
+    """Insert one content, sent CHUNK bytes a statement into a variable of the session; a file that no longer holds
+    the bytes of `sha`, or is gone, is refused."""
+    read, first = hashlib.sha256(), True
+    try:
+        try:
+            for chunk in _chunks(source):
+                read.update(chunk)
+                for raw, escaped in ESCAPES:
+                    chunk = chunk.replace(raw, escaped)
+                conn.rows(b"SET @content = " + (b"_binary'%b'" if first else b"CONCAT(@content, _binary'%b')") % chunk)
+                first = False
+        except OSError:
+            read = hashlib.sha256()
+        if read.hexdigest() != sha:
+            _path_refused(name, "changed while it was read")
+        conn.rows("INSERT INTO evidence_content (content) VALUES (@content)")
+    finally:
+        with contextlib.suppress(Exception):  # the connection may be gone; the variable goes with it
+            conn.rows("SET @content = NULL")
+
+
 def write_files(conn: db.LedgerConnection, bundle: str, files: dict[str, bytes], *, kind: str,
                 trial_id: int | None = None, op_id: str | None = None) -> dict:
     """The product's bundle writer: insert one bundle of bytes inside the caller's `ledger.write`.
@@ -160,7 +209,12 @@ def write_files(conn: db.LedgerConnection, bundle: str, files: dict[str, bytes],
         if problem:
             _path_refused(str(name), problem)
         _check_content(name, data)
-    hashes = digests(files)
+    return _write(conn, bundle, digests(files), files, kind, trial_id, op_id)
+
+
+def _write(conn: db.LedgerConnection, bundle: str, hashes: dict[str, str], files: dict[str, bytes] | dict[str, Path],
+           kind: str, trial_id: int | None, op_id: str | None) -> dict:
+    """write_files for checked files of `hashes`, each its bytes or the file that holds them."""
     stored = bundle_digests(conn, bundle)
     if stored is not None:
         if stored == hashes:
@@ -170,11 +224,11 @@ def write_files(conn: db.LedgerConnection, bundle: str, files: dict[str, bytes],
               (bundle, kind, trial_id, op_id))
     if files:
         # Each distinct content once: the ones already stored are only referenced.
-        contents = {hashes[name]: data for name, data in files.items()}
+        contents = {hashes[name]: name for name in files}
         known = {sha for (sha,) in conn.rows_in("SELECT sha256 FROM evidence_content WHERE sha256 IN ()", contents)}
-        new = [(data,) for sha, data in sorted(contents.items()) if sha not in known]
-        if new:
-            conn.many("INSERT INTO evidence_content (content) VALUES (%s)", new)
+        for sha, name in sorted(contents.items()):
+            if sha not in known:
+                _store(conn, name, sha, files[name])
         conn.many("INSERT INTO evidence (bundle, path, sha256) VALUES (%s, %s, %s)",
                   [(bundle, name, hashes[name]) for name in sorted(files)])
     return {"bundle": bundle, "files": hashes}
@@ -185,14 +239,13 @@ def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path], op_i
     check_name(bundle)
     if RESERVED.fullmatch(bundle):
         raise refuse("RESERVED_BUNDLE", f"{bundle} lies in a product namespace", missing=(bundle,))
-    files = _read_sources(sources)
-    hashes = digests(files)
+    files, hashes, size = _read_sources(sources)
     op = op_id or db.derive_op_id("evidence", {"bundle": bundle, "files": hashes})
 
     def insert(c, operation):
         if bundle_digests(c, bundle) is not None:
             raise refuse("BUNDLE_EXISTS", f"bundle {bundle} already exists with other content", missing=(bundle,))
-        return write_files(c, bundle, files, kind="agent", op_id=operation)
+        return _write(c, bundle, hashes, files, "agent", None, operation)
 
     def replay(c, row):
         stored = bundle_digests(c, row["bundle"])
@@ -201,8 +254,10 @@ def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path], op_i
                          missing=(row["op_id"],))
         return {"bundle": bundle, "files": stored}
 
-    written = db.write(conn, "add_bundle", {"bundle": bundle, "files": hashes}, "evidence_bundle", insert, replay,
-                       op_id=op)
+    here = size >= SMALL and server.server_pid(conn.profile.service_root) is not None
+    with pools.room(SERVICE_MEMORY_PER_BYTE * size, 1, "the evidence write") if here else contextlib.nullcontext():
+        written = db.write(conn, "add_bundle", {"bundle": bundle, "files": hashes}, "evidence_bundle", insert, replay,
+                           op_id=op)
     return {"bundle": written["record"]["bundle"], "files": written["record"]["files"],
             "write_status": written["write_status"], "ledger_commit": written["commit"]}
 
