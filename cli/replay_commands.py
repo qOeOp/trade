@@ -142,10 +142,10 @@ COMMANDS = [
          option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
          option("--registration", required=True, type=int, help="research registration ID"),
          option("--output", help="new directory under the temporary root that keeps the run's native reports as a "
-                                 "cache (read with replay report --directory)"),
+                                 "cache (read with `replay report --directory DIR`)"),
          runner=True,
-         epilog="With --output the run's working directory stays as a cache of its native reports: replay report "
-                "--trial-id N --directory DIR reads its orders, fills, account and order events after checking every "
+         epilog="With --output the run's working directory stays as a cache of its native reports: `replay report "
+                "--trial-id N --directory DIR` reads its orders, fills, account and order events after checking every "
                 "report file against the run's sealed capture. Without it they come only from replay reproduce, which "
                 "records an explore trial. In the service image it runs on the image's paired runtime. "
                 "The runner arguments, image, configuration and inputs must be the registration's; --candidate is one "

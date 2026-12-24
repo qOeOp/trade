@@ -129,11 +129,11 @@ def candidate_list(args):
 
 def evidence_add(args):
     """An Agent evidence bundle of files and an optional note (note.md)."""
-    if not args.files and not args.note:
+    if not args.file and not args.note:
         raise refuse("EMPTY_EVIDENCE", "an evidence bundle needs files or a note", missing=("--file", "--note"))
     with db.connect(research_profile(args), "writer") as conn:
         work = None
-        sources = [Path(item) for item in args.files or ()]
+        sources = [Path(item) for item in args.file or ()]
         try:
             if args.note:
                 work = Path(tempfile.mkdtemp(prefix="evidence-note-"))
@@ -256,7 +256,7 @@ COMMANDS = [
         "bundle, files {path: sha256}, write_status (written or replayed), ledger_commit"), LEDGER,
          option("--bundle", required=True,
                 help="new bundle name, outside the product namespaces lifecycle-* and trial-N-*"),
-         option("--file", action="append", dest="files", default=[],
+         option("--file", action="append", default=[],
                 help="a file to add (repeatable); a directory is walked; no links, no video, audio, subtitles or "
                      "complete transcript, no empty file, none over 64 MiB"),
          option("--note", help="text stored as note.md (a bundle needs files or a note)"), OP_ID),
@@ -282,5 +282,5 @@ COMMANDS = [
                 help="the judgment ID this one replaces: of the same kind and line, not already superseded"), OP_ID,
          epilog="A judgment binds to a line, its subjects and the --based-on commit and is never edited. --supersedes "
                 "corrects the same conclusion; an independent conclusion is a new judgment, and both stay readable "
-                "(research state --history)."),
+                "(`research state --history`)."),
 ]

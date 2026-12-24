@@ -1,0 +1,1 @@
+- Breaking — MCP: `evidence_add` takes its files under `file` (a list, as before), the name its command and `candidate_publish` give them, not `files`.
