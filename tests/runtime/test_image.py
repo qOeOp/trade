@@ -496,6 +496,20 @@ class ContainerTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "memory limit"):
                         container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit", [],
                                                     "replay-x", memory=memory)
+            # #6203: a probe reserves no room among the replays, so it never has the stage limit: its own small one,
+            # or for the identity probe that reads an export the one its caller sized (container.probe_memory)
+            for probe in (container.command(IDENTITY, [], "engine.run", [], name="probe"),
+                          container.declaration_command(IDENTITY, name="probe"),
+                          container.declared_warmup_command(IDENTITY, path, "S", "a" * 64, name="probe"),
+                          container.execution_sources_command(IDENTITY, name="probe")):
+                self.assertEqual(probe[probe.index("--memory"):probe.index("--memory") + 4],
+                                 ["--memory", "256m", "--memory-swap", "256m"])
+            sized = container.command(IDENTITY, [(path, "/inputs/market", True)], "engine.run", [], name="probe",
+                                      memory=container.probe_memory(50, 600, False, False))
+            self.assertEqual(sized[sized.index("--memory"):sized.index("--memory") + 4],
+                             ["--memory", "1348m", "--memory-swap", "1348m"])
+            self.assertEqual([container.probe_memory(600, 21_600, True, False), container.probe_memory(1, 1, False, True)],
+                             [container.STAGE_MEMORY_BYTES] * 2, "at most the stage limit; a quote or trade-tick export's")
             for build in (lambda name: container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit",
                                                                    [], name),
                           lambda name: container.command(IDENTITY, [], "engine.run", [], name=name),

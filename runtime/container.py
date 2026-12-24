@@ -54,6 +54,17 @@ BASE_BYTES = 800 * 2**20
 CONTRACT_BYTES = 5_972 * 2**10
 FILL_BYTES = 40 * 2**10
 METRICS_MONTH_BYTES = 5_248 * 2**10
+# A runtime probe's memory limit (#6203). One that reads no market (the image's declared layout, its engine sources, a
+# source's declared warm-up, an identity probe without an export) gets PROBE_MEMORY_BYTES: measured 2026-12-24 on the
+# research and the execution image, such a probe's memory.peak is 11 to 58 MiB (the most: the identity probe; a source
+# loaded for its warm-up, 51 MiB plus what the source itself holds). An identity probe that reads an export
+# (engine.run --describe) opens the market as the native stage does and stops at its first event, so it gets that
+# over what a stage of the export with no fills peaks at (probe_memory). Measured, the probe's process held 0.58 GiB
+# for the pool's 518 contracts over a week, 0.73 GiB for 596 over a year (passed at 768 MiB, killed at 512) and
+# 0.94 GiB for 662 over three years (memory.peak, with the page cache a limit reclaims: 0.63, 1.16 and 1.52 GiB), and
+# 0.47 GiB for three contracts' quotes over a month. No measurement covers many contracts' quotes or trade ticks, whose
+# first day alone may hold more than a window (engine.run SESSION_EVENTS): their probe keeps the stage limit.
+PROBE_MEMORY_BYTES = 256 * 2**20
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
 # days and 1149 MiB at 30, about COMPARE_DAY_MIB a day over COMPARE_BASE_MIB. Its limit is that times
@@ -240,14 +251,29 @@ def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> li
             create(keeper(volume), ",readonly"), ["docker", "rm", "--force", name]]
 
 
+def _probe(name: str, memory: int | None = None) -> list[str]:
+    """A probe container's run options: named, removed on exit, no network, limited to `memory` bytes (default
+    PROBE_MEMORY_BYTES) with no swap."""
+    size = memory_size(PROBE_MEMORY_BYTES if memory is None else memory)
+    return [*_named(name), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
+
+
+def probe_memory(contracts: int, contract_months: int, metrics: bool, ticks: bool) -> int:
+    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts, `contract_months`
+    months of them, with metrics or not: PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
+    (stage_peak), at most the stage limit; the stage limit for one with quotes or trade ticks (`ticks`)."""
+    if ticks:
+        return STAGE_MEMORY_BYTES
+    return min(STAGE_MEMORY_BYTES, PROBE_MEMORY_BYTES + stage_peak(contracts, contract_months, 0, metrics))
+
+
 def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], module: str, argv: list[str], *,
-            name: str) -> list[str]:
+            name: str, memory: int | None = None) -> list[str]:
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
-    /reports (the probe writes nothing), with STAGE_MEMORY (docker-api refuses a container without a memory limit),
-    removed on exit."""
+    /reports (the probe writes nothing), limited to `memory` bytes (default PROBE_MEMORY_BYTES, for a probe that
+    mounts no export; `probe_memory` for one that does), removed on exit."""
     identity = validate_identity(identity)
-    return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
-                [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY])
+    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory))
 
 
 # Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
@@ -259,7 +285,7 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
     mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
+    return [*_docker_run(identity, [], False, _probe(name)),
             "-c", DECLARED_SOURCE_PATHS]
 
 
@@ -282,7 +308,7 @@ def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, 
     if any(not isinstance(value, str) for value in (entry_class, source_sha256)):
         raise _invalid("every container argument must be a string")
     return [*_docker_run(identity, [(source_dir, SOURCE_MOUNT, True)], False,
-                         [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
+                         _probe(name)),
             "-c", DECLARED_WARMUP, f"{SOURCE_MOUNT}/strategy.py", entry_class, source_sha256]
 
 
@@ -297,7 +323,7 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's engine/*.py hashes (EXECUTION_SOURCES), isolated as the probe
     is, with no mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
+    return [*_docker_run(identity, [], False, _probe(name)),
             "-c", EXECUTION_SOURCES]
 
 
