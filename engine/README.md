@@ -267,7 +267,7 @@ the bar closing then does. Paper and Live (`engine.index_read.IndexCloses`) read
 20 s, start at most 10 requests a second (`engine.rest_pace.STARTS`: 518 contracts take 52 s) within the process's request weight, and skip a row
 they do not hold at its `ts_init` with a warning, also while a request still runs. A Paper recovery reads what it owes of a
 contract in one request of up to 499 rows. The runs record `premium_index` (`ts_event`, `close`) and
-`premium_index_unsubscribed`. The day REST or an archive gives a sample count of 0, all three modes have no row.
+`premium_index_unsubscribed`. A period whose sample count is 0, in REST or an archive, has no row in any of the three modes.
 
 A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
 environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`

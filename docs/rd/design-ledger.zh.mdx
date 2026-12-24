@@ -262,7 +262,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 | universe_month | 月份不晚于 D 次日所在的月：一个月的名单只取决于它之前的日子，所以月末这一天读得到下个月的名单 |
 | instrument | observed_at 在 D 次日结束之前：一天的数据次日导入，条款同时观测 |
 
-省略市场日指最新的截至日：bar、metrics、premium_index 各自最后完整的一天里最早的那天（metrics 落后最新合约 3 天以上的合约不再等；premium_index 只等仍在成交的名单成员，且最多比 bar 晚 3 天）；比它晚的日期是 MARKET_DAY_UNRESOLVED。这一天是月末而下个月还没有名单时，退到它的前一天，读到的成员因此不会变。回填或晚到的归档改动了一个截至日的内容，复跑导出的指纹对不上，由 REPRODUCTION_MISMATCH 报出。
+省略市场日指最新的截至日：bar、metrics、premium_index 各自最后完整的一天里最早的那天（metrics 落后最新合约 3 天以上的合约不再等；premium_index 只等仍在成交的合约（当月名单成员，或当月有 K 线的），且最多比 bar 晚 3 天）；比它晚的日期是 MARKET_DAY_UNRESOLVED。这一天是月末而下个月还没有名单时，退到它的前一天，读到的成员因此不会变。回填或晚到的归档改动了一个截至日的内容，复跑导出的指纹对不上，由 REPRODUCTION_MISMATCH 报出。
 
 ### `instrument` [#def-table-instrument]
 
