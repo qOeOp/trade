@@ -64,7 +64,7 @@ class Replays(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.directory = self.root / "held"
         self.running, self.started, self.full, self.holds = set(), [], [], "engine/held.py"
-        self.rebuild, self.diverged, self.said, self.exit = False, False, [], 0
+        self.rebuild, self.diverged, self.said, self.exit, self.labels = False, False, [], 0, []
         patches = [mock.patch.object(held, "docker", side_effect=self.docker),
                    mock.patch.object(held.seams, "state", side_effect=lambda name: (
                        "running" if name in self.running else "", False)),
@@ -99,7 +99,8 @@ class Replays(unittest.TestCase):
         (root / "market").mkdir(parents=True)
         membership = root / "membership.json"
         membership.write_text("{}")
-        return None, {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"}}
+        return None, {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"},
+                      "symbols": ["AAAUSDT", "BBBUSDT"]}
 
     def prepared(self, output, *args):
         (output / "source").mkdir(parents=True)
@@ -111,6 +112,7 @@ class Replays(unittest.TestCase):
             name = argv[argv.index("--name") + 1]
             self.running.add(name)
             self.started.append(name)
+            self.labels.append(argv[argv.index("--label") + 1])
             self.answer(name, 1)
         elif argv[0] == "rm":
             self.running.discard(argv[-1])
@@ -151,6 +153,8 @@ class Replays(unittest.TestCase):
         self.assertEqual((len(self.started), state["cut"], state["checked"]), (1, 5, 4))
         self.assertEqual(set(self.said), {(held.container.UNRECORDED, held.container.STAGE_MEMORY_BYTES)},
                          "#6271: each day's probe says the room no place has, at its stages' limit")
+        self.assertEqual(self.labels, [f"{held.container.GROWS}={2 * held.container.CUT_BYTES}"],
+                         "the held container says what a day's cut may add, for its two contracts")
         self.assertEqual([path.name for path in self.full], ["out-2-full", "out-4-full"])
         self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [state["base"], "held.json"])
 

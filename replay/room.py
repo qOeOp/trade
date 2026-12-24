@@ -12,7 +12,9 @@ docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less t
 (replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
 looked at, here too, at what it holds once that is more (#6179). A probe says the reservation it runs in the same way, whatever its own limit (#6265). The replays that are no trial (replay.entry.replay_unrecorded: Paper's and
 Live's comparisons, Paper's recovery check) hold no reservation and wait for none, so Paper and Live never stall behind research; their containers
-say a room no place has (runtime.container.UNRECORDED) and so count at their limits everywhere (#6271). A replay elsewhere that has no
+say a room no place has (runtime.container.UNRECORDED) and so count at their limits everywhere (#6271), as do Live's
+comparison child containers; a held replay's container (replay.held), which lives for days, counts at what it holds and
+what a day's cut may add (runtime.container.GROWS), never under half its limit (#6285). A replay elsewhere that has no
 labelled container running (exporting, or between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
@@ -117,18 +119,18 @@ def _limit(stats) -> int:
     return int(((stats or {}).get("memory_stats") or {}).get("limit", 0)) or _holds(stats)
 
 
-def _reserved(labels: dict) -> int | None:
-    """The bytes a container's RESERVED label says its replay reserved; None without one or with one unreadable (it
-    then counts at its limit)."""
-    text = labels.get(container.RESERVED)
+def _reserved(labels: dict, label: str = container.RESERVED) -> int | None:
+    """The bytes a container's RESERVED label says its replay reserved (or its GROWS `label`, what it may add at
+    once); None without one or with one unreadable (it then counts at its limit, or as adding nothing)."""
+    text = labels.get(label)
     return int(text) if isinstance(text, str) and text.isascii() and text.isdigit() and int(text) else None
 
 
 def engine_memory(mine: str) -> tuple[int, int, int]:
     """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux), what its running
-    containers that are no reserved replay's hold now, and what those of replays reserved elsewhere (a ROOM label
-    other than `mine`) are counted at: their limits, or with a RESERVED label what it says or what they hold, the more
-    of the two; (0, 0, 0) when Docker does not answer. Containers labelled `mine` are left out, this place's
+    containers that are no reserved replay's hold now (a held replay's, with what it may add at once and never under
+    half its limit), and what those of replays reserved elsewhere (a ROOM label other than `mine`) are counted at:
+    their limits, or with a RESERVED label what it says or what they hold, the more of the two; (0, 0, 0) when Docker does not answer. Containers labelled `mine` are left out, this place's
     reservations count them, but for what one with a RESERVED label holds over it, which counts with the containers
     that are no replay's. Read from the engine's API in one-shot form, each container's at once (#6189): `docker
     stats` waits two seconds for a CPU sample nobody reads and asks for /events, which docker-api refuses."""
@@ -146,8 +148,9 @@ def engine_memory(mine: str) -> tuple[int, int, int]:
                 lambda found: _get(host, f"/containers/{found}/stats?stream=false&one-shot=true"), looked), strict=True))
         other, elsewhere = 0, 0
         for found, stats in read.items():
-            if rooms[found] is None:
-                other += _holds(stats)
+            if rooms[found] is None:  # a held replay's container says what a day's cut may add (container.GROWS)
+                grows = _reserved(labels[found], container.GROWS)
+                other += _holds(stats) if grows is None else max(_holds(stats) + grows, _limit(stats) // 2)
             elif rooms[found] == mine:
                 other += max(0, _holds(stats) - (reserved[found] or 0))
             elif reserved[found] is None:
