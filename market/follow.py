@@ -570,38 +570,29 @@ def _backfill_failed(kind: str, memory: Memory):
     return failed
 
 
-def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    if not memory.stop("kline_flow", "*"):
+def _backfill(kind: str, memory: Memory, kinds: dict, log, run, *given, **more) -> None:
+    """`run` the backfill of `kind` with what it is `given`, unless the kind is stopped."""
+    if not memory.stop(kind, "*"):
         try:
-            kline_flow.backfill(profile, list(listing["bars"]), cache, memory.skipped, log, kinds["kline_flow"]["*"],
-                                _backfill_failed("kline_flow", memory), memory.superseded, spend)
+            run(*given, memory.skipped, log, kinds[kind]["*"], _backfill_failed(kind, memory), memory.superseded, **more)
         except Exception as exc:
-            _kind_failed("kline_flow", exc, memory, [kinds["kline_flow"]["*"]])
+            _kind_failed(kind, exc, memory, [kinds[kind]["*"]])
+
+
+def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    _backfill("kline_flow", memory, kinds, log, kline_flow.backfill, profile, list(listing["bars"]), cache, spend=spend)
 
 
 def _round_metrics_history(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    if scope.metrics_pool and scope.metrics_from is not None and not memory.stop("metrics_history", "*"):
-        try:
-            metrics.backfill(profile, listing["members"], scope.metrics_from, today, cache, memory.unpublished, memory.skipped, log,
-                             kinds["metrics_history"]["*"], _backfill_failed("metrics_history", memory), memory.superseded)
-        except Exception as exc:
-            _kind_failed("metrics_history", exc, memory, [kinds["metrics_history"]["*"]])
+    if scope.metrics_pool and scope.metrics_from is not None:
+        _backfill("metrics_history", memory, kinds, log, metrics.backfill, profile, listing["members"], scope.metrics_from, today,
+                  cache, memory.unpublished)
 
 
 def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    """Each series of market.index_klines, of the months that end within its days still waited for (`newest`), which hold the
-    newest market day back, or of those before them, last."""
-    since = today - timedelta(days=sources.SETTLE_DAYS + 1)
-    members = {month: names for month, names in sorted(listing["members"].items(), reverse=not newest)
-               if month < today and (clock.next_month(month) > since) == newest}
-    for table in index_klines.SERIES:
-        if not members or memory.stop(table, "*"):
-            continue
-        try:
-            index_klines.keep(profile, table, members, today, cache, memory.absent, memory.skipped, log, kinds[table]["*"],
-                              _backfill_failed(table, memory), memory.superseded)
-        except Exception as exc:
-            _kind_failed(table, exc, memory, [kinds[table]["*"]])
+    if members := index_klines.split(listing["members"], today, newest):
+        for table in index_klines.SERIES:
+            _backfill(table, memory, kinds, log, index_klines.keep, profile, table, members, today, cache, memory.absent)
 
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:

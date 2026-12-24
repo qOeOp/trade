@@ -135,6 +135,14 @@ def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], re
     return added
 
 
+def split(members: dict[date, list[str]], today: date, newest: bool) -> dict[date, list[str]]:
+    """The begun months that end within the days still waited for (`newest`), which hold the newest market day back, oldest
+    first, or those before them, newest first."""
+    since = today - timedelta(days=sources.SETTLE_DAYS + 1)
+    return {month: names for month, names in sorted(members.items(), reverse=not newest)
+            if month < today and (clock.next_month(month) > since) == newest}
+
+
 def keep(profile: dict, table: str, members: dict[date, list[str]], today: date, cache: Path, absent: set[tuple[str, str, date]],
          skipped: dict[tuple[str, str], list[date]], log, entry: dict, failed: Callable[[Exception], str],
          superseded: Callable[[], bool]) -> None:
