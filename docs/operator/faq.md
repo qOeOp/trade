@@ -26,7 +26,7 @@ risk per trade, and runs the replays. Return, drawdown and win rate are reported
 
 **How much disk and memory does it need?**
 It depends on the market range. Three contracts' bars since 2024 are small; aggTrades and quotes of three contracts
-since 2020 took about 80 GB. The services used about 3 GiB together, plus at least 640 MiB for each Paper run. See [What the
+since 2020 took about 80 GB. The services used about 3 GiB together, plus at least 640 MiB for each Paper run. The smallest supported machine is a computer with 32 GiB of memory, which assumes a Docker engine of about 16 GiB (Docker Desktop's default half); the limits of ledger, mcp and market-import follow the engine's size. See [What the
 market range costs](../../deploy/README.md#what-the-market-range-costs).
 
 **Why does the market import fail from my server?**
