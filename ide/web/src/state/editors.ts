@@ -7,7 +7,7 @@
 import { atom, useAtom } from "./atom";
 import { requestFocus } from "./linking";
 import { select, useSelection } from "./selection";
-import { showResearchPage } from "./shell";
+import { showToolWindow } from "./shell";
 
 export type OpenFile = { id: string | null; diff: boolean; pinned: boolean };
 
@@ -24,7 +24,7 @@ export function useOpenFile(): OpenFile {
 /** Opens version `id`'s source, kept open whatever is selected next. */
 export function openSource(id: string): void {
   editor.set({ ...editor.get(), id, pinned: true });
-  showResearchPage("sources");
+  showToolWindow("sources", "left");
 }
 
 /** The open file becomes a preview of the selected version (a single click in Sources). */
@@ -36,13 +36,13 @@ export const togglePin = (id: string) => editor.set(editor.get().pinned ? { ...e
 /** Opens version `id`'s change from its parent's source. */
 export function openDiff(id: string): void {
   editor.set({ id, diff: true, pinned: true });
-  showResearchPage("sources");
+  showToolWindow("sources", "left");
 }
 
 export const toggleDiff = () => editor.set({ ...editor.get(), diff: !editor.get().diff });
 
 /** Back to the lineage: Versions on the left, the canvas in the editor, from any page. */
-export const showLineage = () => showResearchPage("versions");
+export const showLineage = () => showToolWindow("versions", "left");
 
 /** Selects version `id` and brings it into view on the graph, from any page. */
 export const locate = (id: string) => { select(id); showLineage(); requestFocus(id); };
