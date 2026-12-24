@@ -167,13 +167,17 @@ class Gate:
             try:
                 self.declared[key] = self.periods(run)
             except Exception as exc:  # whatever it is, the boundary's failure: tried again as any
-                del self.declared[key]
                 keeper.hold(self.place(paper_id), self.noted(paper_id, {
                     "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
                     "reason": f"the source's WARMUP could not be read: {exc}"[:300]}))
+                del self.declared[key]  # last: a pass meanwhile starts no second read
         if key not in self.declared:  # once, off the pass that also seals and stops runs: its probe container may be slow
             self.declared[key] = None
-            threading.Thread(target=read, args=(), daemon=True).start()
+            try:
+                threading.Thread(target=read, args=(), daemon=True).start()
+            except RuntimeError:  # the host has no thread to give: read again at a later pass
+                del self.declared[key]
+                raise
         if (periods := self.declared.get(key)) is None:
             return  # a later pass
         present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
