@@ -150,6 +150,34 @@ are left out (the export derives them)."""
             "write_status": written["write_status"], "ledger_commit": written["commit"]}
 
 
+TICKS = ("quotes", "trades")  # the Catalog directories (<contract>/**/data/<kind>) of an export's quotes and trade ticks
+DAY_NS = 86_400 * 10**9
+
+
+def busiest_day(inputs: Mapping) -> int:
+    """The most quotes and trade ticks the exported `inputs` (market_inputs) hold in one UTC day, every contract's
+    together: what the native stage holds whole (engine.run.market_events); 0 when they hold none. A file inside one
+    day counts by its footer, one across days by its stamps."""
+    import numpy as np
+    import pyarrow as arrow
+    import pyarrow.parquet as parquet
+    days: dict[int, int] = {}
+    for symbol in inputs["symbols"]:
+        for path in (path for kind in TICKS for path in (Path(inputs["root"]) / symbol).rglob(f"data/{kind}/*/*.parquet")):
+            with parquet.ParquetFile(path) as file:
+                at, groups = file.schema_arrow.get_field_index("ts_init"), range(file.metadata.num_row_groups)
+                stamps = [file.metadata.row_group(group).column(at).statistics for group in groups]
+                ends = {value // DAY_NS for found in stamps for value in (found.min_raw, found.max_raw)}
+                if len(ends) == 1:
+                    counted = [(ends.pop(), file.metadata.num_rows)]
+                else:
+                    read = file.read(columns=["ts_init"]).column(0).cast(arrow.int64()).to_numpy()
+                    counted = list(zip(*np.unique(read // DAY_NS, return_counts=True), strict=True))
+            for day, rows in counted:
+                days[int(day)] = days.get(int(day), 0) + int(rows)
+    return max(days.values(), default=0)
+
+
 def cleanup(inputs: Mapping | None) -> None:
     """Remove what market_inputs created: the membership directory, and a fresh export root with its inputs volume.
     A cached export's volume stays with it, for the next replay of it (runtime.inputs)."""

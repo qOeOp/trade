@@ -44,16 +44,16 @@ MARGIN = 2**30
 POLL = 10.0  # seconds between looks at the host's reservations while a replay waits for room in them
 
 
-# A bars replay is reserved HEADROOM times its stages' measured peak (runtime.container.stage_peak).
+# A replay is reserved HEADROOM times its stages' measured peak (runtime.container.stage_peak).
 HEADROOM = 2
 
 
-def reservation(contracts: int, fills: int, periods: int = 0) -> int:
-    """What a bars replay with `contracts` contracts and `fills` fills reserves, and a history segment's stages are
-    limited to: HEADROOM times the measured bound, at most runtime.container.STAGE_MEMORY_BYTES. `periods`: the kline
-    periods over a minute its source declares, where the caller knows them; elsewhere HEADROOM holds up to three of
+def reservation(contracts: int, fills: int, periods: int = 0, ticks: int = 0) -> int:
+    """What a replay with `contracts` contracts, `fills` fills and `ticks` quotes and trade ticks in its busiest day
+    reserves, and a history segment's stages are limited to: HEADROOM times the measured bound, at most
+    runtime.container.STAGE_MEMORY_BYTES. `periods`: the kline periods over a minute its source declares, where the caller knows them; elsewhere HEADROOM holds up to three of
     them, and a stage killed below the stage limit is replayed again at it."""
-    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, fills, periods))
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, fills, periods, ticks))
 
 
 def folder(ledger: db.LedgerProfile) -> Path:

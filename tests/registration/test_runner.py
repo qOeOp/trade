@@ -124,7 +124,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(probe.call_args.args[2],
                                  [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
         # #6203: the probe is limited to what an export of its size takes, not to the stage limit nothing reserved; a
-        # quote or trade-tick export, which no measurement covers, keeps the stage limit
+        # quote or trade-tick export's grows with its busiest day (#6193), the stage limit when it holds none
         small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0)
         for extra, limit in (([], small), (["--metrics"], small),
                              (["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"],
@@ -138,6 +138,10 @@ class RunnerTests(unittest.TestCase):
                 seams._inspect_runtime(identity, [*window, *extra], exported, None, ("0" * 16, limit))
                 self.assertEqual(probe.call_args.args[3:], (limit, ("0" * 16, limit)), "#6265: with the room it runs in")
         self.assertLess(small, container.STAGE_MEMORY_BYTES // 8)
+        with mock.patch("registration.inputs.busiest_day", return_value=5_000_000):
+            self.assertEqual(seams.probe_memory([*window, "--trade-ticks", "--execution", "quotes", "--initial-margin", "0.05",
+                                                 "--maintenance-margin", "0.025"], exported),
+                             2 * container.stage_peak(2, 0, 0, 5_000_000), "never more than its replay reserves")
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
         from unittest import mock

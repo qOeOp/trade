@@ -90,9 +90,9 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
            coverages: dict[int, dict | None]) -> list[int]:
     """Each item's reservation: the contracts its replay loads (the run's named ones, or the pool's members
     of each month its window touches) and the fills its research run sealed, scaled up to a longer window, never down
-    (a segment may trade more often than the run did on average). A quote or trade replay, which no measurement
-    covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
-    have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
+    (a segment may trade more often than the run did on average). A quote or trade replay, whose export
+    and so its busiest day (registration.inputs.busiest_day) is not made yet, a run whose fills or inputs are
+    unreadable, and a segment replayed again after an invalid run (which may have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
     (_coverages)."""
     runs = sealed_runs.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
     needs = []

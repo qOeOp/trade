@@ -37,10 +37,15 @@ def _resolve_runtime(reference: str | None) -> dict:
 def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     """The memory limit in bytes of the identity probe that reads these exported inputs
     (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
-    from registration import runner
+    from registration import inputs as registration_inputs, runner
     from runtime import container
     tracks = runner.runner_inputs(list(runner_argv))["tracks"]
-    return container.probe_memory(len(inputs["symbols"]), tracks["include_quotes"] or tracks["include_trades"])
+    ticks = 0
+    if tracks["include_quotes"] or tracks["include_trades"]:
+        ticks = registration_inputs.busiest_day(inputs)
+        if not ticks:
+            return container.STAGE_MEMORY_BYTES
+    return container.probe_memory(len(inputs["symbols"]), ticks)
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,

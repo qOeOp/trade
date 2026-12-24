@@ -7,7 +7,7 @@ coverage receipt, then write the trial, its binding and its start receipt in one
 after that commit does the runner start, followed by the independent auditor and the semantic
 fingerprint in the same image (each its own named container), and the execution capture is sealed
 whatever the outcome. A sealed replay starts once the replays running on the host leave room for it in the
-Docker engine's memory (`admitted`, replay.room; a bars replay reserves by its size, `reserved`), waiting for it before its
+Docker engine's memory (`admitted`, replay.room; it reserves by its size, `reserved`), waiting for it before its
 probe, which reads the export inside that room (#6254), and before its trial is written. Explorations and prechecks take only a CI image of this repository, from any
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
 directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
@@ -318,18 +318,22 @@ ASSUMED_FILLS = 20_000
 PRECHECK_FILLS = 2
 
 
-def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
-    """The bytes a replay of `symbols` over `window` ({start, end} in UTC ns) reserves among the host's replays
+def reserved(inputs: Mapping, window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
+    """The bytes a replay of the exported `inputs` over `window` ({start, end} in UTC ns) reserves among the host's replays
     (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts
     and `fills` fills, a reproduction's sealed count or a research run's
     from its precheck, `research_fills`; before any run counted
-    them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), or the whole stage limit for a quote or trade-tick
-    replay, which no measurement covers. Its stages keep the whole limit (runtime.container.STAGE_MEMORY_BYTES)
-    whatever it reserves, so none is killed for outgrowing this (owner decision 2026-12-24, #6179)."""
+    them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), with quotes or trade ticks also those of its export's
+    busiest day (registration.inputs.busiest_day; the whole stage limit when it holds none). Its stages keep the whole
+    limit (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this
+    (owner decision 2026-12-24, #6179)."""
+    symbols, ticks = inputs["symbols"], 0
     if tracks["include_quotes"] or tracks["include_trades"]:
-        return container.STAGE_MEMORY_BYTES
+        ticks = registration_inputs.busiest_day(inputs)
+        if not ticks:
+            return container.STAGE_MEMORY_BYTES
     held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
-    return room.reservation(len(symbols), max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills)
+    return room.reservation(len(symbols), max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills, 0, ticks)
 
 
 def precheck_fills(conn: db.LedgerConnection, registration: Mapping, source_sha256: str) -> tuple[int, int, int] | None:
@@ -600,7 +604,7 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     exported = None
     try:
         runner, exported = _export(market, at, runner_argv, False, ledger)
-        need = reserved(exported["symbols"], runner["window"], runner["tracks"])
+        need = reserved(exported, runner["window"], runner["tracks"])
         with admitted(ledger, "the exploration", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
@@ -638,7 +642,7 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration can be exempt; a technical pass alone does not grant exemption."}
-        need = reserved(exported["symbols"], runner["window"], runner["tracks"])
+        need = reserved(exported, runner["window"], runner["tracks"])
         with admitted(ledger, "the precheck", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
@@ -722,7 +726,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             assert history is not None  # REGISTRATION_REQUIRED above refuses neither or both
             purpose, binder = "history", lines.HistoryBinder(history)
         # A history segment holds the room replay.history took for it at its own limit.
-        need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"], fills)
+        need = None if history is not None else reserved(inputs, runner["window"], runner["tracks"], fills)
         segment = (room.label(ledger), memory)
         with contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
