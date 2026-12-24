@@ -14,10 +14,10 @@ ENV = "TRADE_SERVICE_IMAGE=s\nTRADE_IDE_IMAGE=i\nTRADE_RUNTIME_IMAGE=r\nTRADE_UI
 
 @unittest.skipUnless(shutil.which("docker"), "needs Docker Compose")
 class McpServiceTests(unittest.TestCase):
-    def config(self, *profiles: str) -> dict:
+    def config(self, *profiles: str, named: str = "") -> dict:
         with tempfile.TemporaryDirectory() as root:
             env = Path(root) / "trade.env"
-            env.write_text(ENV)
+            env.write_text(ENV + named)
             command = ["docker", "compose", "--env-file", str(env), "-f", str(DEPLOY / "compose.yaml")]
             for profile in profiles:
                 command += ["--profile", profile]
@@ -42,6 +42,17 @@ class McpServiceTests(unittest.TestCase):
         for network in ("mcp", "research", "docker-api-mcp"):
             self.assertTrue(config["networks"][network].get("internal"), network)
         self.assertEqual(config["services"]["mcp"].get("ports", []), [])
+
+    def test_a_memory_limit_is_the_users_own_else_the_one_setup_sized_else_a_16_gib_engines(self) -> None:
+        sized = "TRADE_SIZED_LEDGER_MEMORY=8192m\nTRADE_SIZED_MCP_MEMORY=8192m\nTRADE_SIZED_MARKET_IMPORT_MEMORY=4096m\n"
+        for named, expected in (("", [4, 4, 3]), (sized, [8, 8, 4]),
+                                (sized + "TRADE_MCP_MEMORY=16g\nTRADE_LEDGER_MEMORY=\n", [8, 16, 4]),
+                                ("TRADE_LEDGER_MEMORY=40g\n", [40, 4, 3])):
+            services = self.config("mcp", named=named)["services"]
+            self.assertEqual([int(services[name]["mem_limit"]) / 2**30 for name in ("ledger", "mcp", "market-import")],
+                             expected, named)
+            for name in ("ledger", "mcp", "market-import"):
+                self.assertEqual(services[name]["memswap_limit"], services[name]["mem_limit"], name)
 
     def test_its_memory_and_processes_are_capped(self) -> None:
         service = self.config("mcp")["services"]["mcp"]

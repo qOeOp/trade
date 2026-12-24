@@ -67,11 +67,13 @@ services:
   # port is reached by ide, and by mcp on research when it runs: like the page's Host check, that bounds a
   # mistake, not a caller set on misuse. Dolt's memory grows with what it serves,
   # and the cap keeps the service from taking the memory of paper and
-  # the other services: a service over it is killed and restarted.
+  # the other services: a service over it is killed and restarted. The cap is TRADE_LEDGER_MEMORY when .env names
+  # it, else what the setup container sized from the engine's memory (setup.py limits, as are mcp's and
+  # market-import's), else, composed by hand, what an engine of 16 GiB gets.
   ledger:
     <<: *product
-    mem_limit: ${TRADE_LEDGER_MEMORY:-40g}
-    memswap_limit: ${TRADE_LEDGER_MEMORY:-40g}
+    mem_limit: ${TRADE_LEDGER_MEMORY:-${TRADE_SIZED_LEDGER_MEMORY:-4g}}
+    memswap_limit: ${TRADE_LEDGER_MEMORY:-${TRADE_SIZED_LEDGER_MEMORY:-4g}}
     command:
       - python
       - -m
@@ -147,8 +149,8 @@ services:
     # kernel kills one process of the container, a command or a temporary ledger's Dolt server sooner than the
     # service, which runs on and names each such kill, and each thread or process pids_limit refused, in its log once
     # a command ends (tools.py); only when the service's own process is the one killed does the container restart.
-    mem_limit: ${TRADE_MCP_MEMORY:-4g}
-    memswap_limit: ${TRADE_MCP_MEMORY:-4g}
+    mem_limit: ${TRADE_MCP_MEMORY:-${TRADE_SIZED_MCP_MEMORY:-4g}}
+    memswap_limit: ${TRADE_MCP_MEMORY:-${TRADE_SIZED_MCP_MEMORY:-4g}}
     pids_limit: 512
     command: ["python", "-m", "mcp_service", "--host=0.0.0.0", "--port=13340", "--allowed-host=mcp",
               "--workspace=${TRADE_DATA}/workspace", "--ledger=/run/trade/ledgers/research.json",
@@ -203,8 +205,8 @@ services:
     # A cap so an import cannot take the memory of ledger, paper and the Web; over it the import is killed and
     # restarts, and redoes the month it was writing. aggTrades go one worker process per contract, each streaming
     # 100,000-row batches into a 1,000,000-row row group.
-    mem_limit: ${TRADE_MARKET_IMPORT_MEMORY:-3g}
-    memswap_limit: ${TRADE_MARKET_IMPORT_MEMORY:-3g}
+    mem_limit: ${TRADE_MARKET_IMPORT_MEMORY:-${TRADE_SIZED_MARKET_IMPORT_MEMORY:-3g}}
+    memswap_limit: ${TRADE_MARKET_IMPORT_MEMORY:-${TRADE_SIZED_MARKET_IMPORT_MEMORY:-3g}}
     # The range is the one mcp's market_follow tool last wrote to TRADE_DATA/market-scope (read-only here), else
     # TRADE_MARKET_ARGS in .env, split by the shell (deploy/README.md); with neither it waits, healthy, rather than
     # download a range nobody chose.

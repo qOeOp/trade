@@ -40,6 +40,7 @@ class Engine:
         self.containers: dict[str, dict] = {}  # service: state, env file, hash
         self.architecture, self.health, self.hash = "aarch64", "healthy", "h1"
         self.system = "Ubuntu 24.04 LTS"
+        self.memory = 8 << 30
         self.runners: list[str] = []  # Paper's runner containers
         self.runtime = release()["TRADE_RUNTIME_IMAGE"]  # the one its controller starts new runs on
         self.listing: dict = {"status": 200, "runs": True, "starting": 0, "states": []}  # what its controller answers
@@ -70,7 +71,7 @@ class Engine:
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
         if args[:1] == ("info",):
-            return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": 8 << 30, "NCPU": 4,
+            return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": self.memory, "NCPU": 4,
                                "OperatingSystem": self.system})
         if args[:2] == ("ps", "-aq"):
             return "" if "label=trade.runtime.contract" in args else "\n".join(self.containers)
@@ -869,6 +870,30 @@ class SetupTests(unittest.TestCase):
         self.assertLessEqual(len(state["message"]), 2000)
         self.assertTrue(state["message"].startswith("RuntimeError: docker compose up failed"))
         self.assertTrue(state["message"].endswith("the cause"), "the error that says why is kept")
+
+    def test_the_services_memory_limits_follow_the_engine_and_the_users_own_variable_wins(self):
+        gib = 2**30
+        sized = {engine: [int(size[:-1]) / 1024 for size in setup.limits(int(engine * gib)).values()]
+                 for engine in (8, 15.6, 32, 64, 98.05)}  # ledger, mcp, market-import in GiB
+        self.assertEqual(sized, {8: [2, 4, 3], 15.6: [3.75, 4, 3], 32: [8, 8, 4], 64: [16, 16, 8],
+                                 98.05: [24.5, 24.5, 12.25]})
+        self.assertLessEqual(sum(sized[15.6]) + 0.25 + 1, 15.6 - 3.5, "beside Docker's own and an exploration's stage")
+        self.assertEqual(setup.limits(None), {}, "an engine that names no memory: the definition's own sizes")
+        self.docker.memory = 32 * gib
+        _, state = self.prepare()
+        self.assertEqual(read_env(self.env)["TRADE_SIZED_LEDGER_MEMORY"], "8192m")
+        self.assertNotIn("note", state["steps"][0])
+        with self.env.open("a") as env:
+            env.write("TRADE_MCP_MEMORY=6g\n")
+        self.docker.memory, self.docker.hash = 12 * gib, "h2"
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            code, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual(code, 0)
+        self.assertIn("under the smallest supported 15 GiB", state["steps"][0]["note"])
+        values = read_env(self.env)
+        self.assertEqual((values["TRADE_SIZED_LEDGER_MEMORY"], values["TRADE_SIZED_MCP_MEMORY"],
+                          values["TRADE_MCP_MEMORY"]), ("3072m", "4096m", "6g"), "the engine shrank; the user's stays")
 
     def test_a_task_id_is_checked_before_anything(self):
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), \

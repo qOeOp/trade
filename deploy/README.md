@@ -22,7 +22,11 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   writer) into the `trade-ledger-readers` volume, for a container that only reads, Paper's accounts into the
   `trade-paper-controller` volume and the research ledger's writer and reader, for mcp alone, into the
   `trade-ledger-researchers` volume. Its memory is capped at
-  `TRADE_LEDGER_MEMORY` (default `40g`).
+  `TRADE_LEDGER_MEMORY` when `.env` names it; else the setup container sizes the cap from the Docker engine's memory
+  at every install and update (`setup.py` `limits`, written to `.env` as `TRADE_SIZED_LEDGER_MEMORY`): a quarter of
+  it, at least 2 GiB. mcp's cap (`TRADE_MCP_MEMORY`) is a quarter too, at least 4 GiB, and market-import's
+  (`TRADE_MARKET_IMPORT_MEMORY`) an eighth, at least 3 GiB. Composed by hand, with neither variable, they are `4g`,
+  `4g` and `3g`, what an engine of 16 GiB gets.
 - **market-import**: the unattended import of Binance data (`market follow`; `market/README.md`,
   "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, open interest and long/short ratios daily
   and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
@@ -36,7 +40,7 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `trade-market-import` volume.
   `docker compose -p trade-ide ps market-import` shows unhealthy while anything is stopped or lagging, and
   `docker compose -p trade-ide logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
-  `TRADE_MARKET_IMPORT_MEMORY` (default `3g`, sized from the code in `compose.yaml`, not measured at its peak).
+  `TRADE_MARKET_IMPORT_MEMORY` (sized like ledger's, above; its least, `3g`, is sized from the code in `compose.yaml`, not measured at its peak).
 - **paper**: the paper daemon behind the Paper panel. Same image; reached only by ide. It writes its runs into
   the `paper` database (`ledger/paper.sql`), which ledger makes beside the research ledger at a start that lacks
   it; that database is never published, and the research ledger holds no Paper record. It reads candidates and
