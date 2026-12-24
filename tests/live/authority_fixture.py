@@ -1,5 +1,6 @@
 """Isolated installed authority; test-only dependency injection, never a product override."""
 
+import json
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -8,7 +9,9 @@ from unittest.mock import patch
 from deploy.live_configuration import CONTROL, READER, ROOT
 from deploy.durable import durable_json
 from deploy.release_host import route_config
-from live import authority, configuration, inventory, release, state
+from live import authority, configuration, inventory, release, serve, state
+from shared.http import UnixConnection
+from tests.helpers import serving
 
 WEB = "trade-release-web-" + "a" * 40
 BOOTSTRAP = """
@@ -21,20 +24,17 @@ sys.exit(main(sys.argv[2:]))
 """
 
 
-def install(test, root, raw=None, *, mock_inventory=True, kind=CONTROL):
-    """`root` is `<release state>/live-root`, as on every release host; `raw` may give the snapshot's runtime and
-    market directory, and the release state's own root and reader always replace what it names; `kind` is its
-    format, a full control's or an execution-only one's."""
+def install(test, root, *, mock_inventory=True, kind=CONTROL):
+    """`root` is `<release state>/live-root`, as on every release host; `kind` is the snapshot's format, a full control's
+    or an execution-only one's."""
     root = root.resolve()
     if root.name != ROOT:
         raise ValueError(f"an installed custody root is <release state>/{ROOT}")
     with state.serialized(root):
         pass
     home = root.parent
-    raw = raw or {}
     raw = {"format": kind, "root": str(root), "research_ledger": str(home / READER),
-           "runtime": raw.get("runtime", "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64),
-           "market_root": raw.get("market_root", str(home / "unused-market"))}
+           "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64, "market_root": str(home / "unused-market")}
     durable_json(home / "router/active.json", route_config(WEB))
 
     def snapshot(web=WEB):
@@ -44,13 +44,9 @@ def install(test, root, raw=None, *, mock_inventory=True, kind=CONTROL):
         return SimpleNamespace(file=file, raw=value, config=configuration.parse(value), binding=release.Binding(home, web))
 
     initial = snapshot()
-    changes = [(authority, "STATE", home)]
+    test.enterContext(patch.object(authority, "STATE", home))
     if mock_inventory:
-        changes.append((inventory, "require_clear", lambda root: None))
-    for target, name, value in changes:
-        change = patch.object(target, name, value)
-        change.start()
-        test.addCleanup(change.stop)
+        test.enterContext(patch.object(inventory, "require_clear", lambda root: None))
     return SimpleNamespace(**vars(initial), state=home, snapshot=snapshot)
 
 
@@ -62,9 +58,24 @@ def inject_cli(test, home):
             argv = [sys.executable, "-c", BOOTSTRAP, str(home), *argv[3:]]
         return original(argv, *args, **kwargs)
 
-    change = patch.object(subprocess, "run", side_effect=run)
-    change.start()
-    test.addCleanup(change.stop)
+    test.enterContext(patch.object(subprocess, "run", side_effect=run))
+
+
+def serve_control(test, config, file, background, binding=None):
+    """The serving control on its socket until `test` ends."""
+    serving(test.addCleanup, test.enterContext(serve.listener(config, file, background, binding=binding)))
+
+
+def ask(test, config, method, path, body=None):
+    """The status and the JSON answer of the control serving `config` to one request; no answer of it may be cached."""
+    connection = UnixConnection(config.socket, 20)
+    test.addCleanup(connection.close)
+    connection.request(method, path, body=state.encode(body) if isinstance(body, dict) else body,
+                       headers={"Host": "live-control"})
+    response = connection.getresponse()
+    value = json.loads(response.read())
+    test.assertEqual(response.getheader("Cache-Control"), "no-store")
+    return response.status, value
 
 
 def stage(root, run_id, research, research_at, candidate, symbols, universe, credentials, runtime, *, market_root, **settings):

@@ -2,14 +2,13 @@
 
 import json
 from pathlib import Path
-import re
 import socket
-import socketserver
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.research_graph.test_serve import FakeProduct, ask, serve, started
+from tests.helpers import http_service
+from tests.research_graph.test_serve import ask, page_server, page_token, serve
 from research_graph import live_proxy
 
 
@@ -19,32 +18,14 @@ class LiveProxyTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         path = Path(temporary.name) / "control.sock"
         self.seen = []
-        seen = self.seen
 
-        class Control(serve.BaseHTTPRequestHandler):
-            def answer(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                seen.append((self.command, self.path, body, dict(self.headers)))
-                payload = b'{"ok":true,"data":{"accepted":true}}'
-                self.send_response(202 if self.command == "POST" else 200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            do_GET = do_POST = answer
-
-            def log_message(self, *args):
-                pass
-
-        started(self, Control, str(path), socketserver.ThreadingUnixStreamServer)
-        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            self.server = started(self, serve.handler(
-                serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                serve.Options(live_socket=path, live_router="ide-router")))
+        def answer(method, route, body, headers):
+            self.seen.append((method, route, body, dict(headers)))
+            return 202 if method == "POST" else 200, {"ok": True, "data": {"accepted": True}}
+        http_service(self.addCleanup, answer, path)
+        self.server = page_server(self, live_socket=path, live_router="ide-router")
         self.router_address = "127.0.0.1"
-        lookup = patch.object(live_proxy.socket, "getaddrinfo", side_effect=self.resolve)
-        lookup.start()
-        self.addCleanup(lookup.stop)
+        self.enterContext(patch.object(live_proxy.socket, "getaddrinfo", side_effect=self.resolve))
 
     def resolve(self, host, port, *args, **kwargs):
         # Do not replace the HTTP client's ordinary localhost resolution.
@@ -56,8 +37,7 @@ class LiveProxyTests(unittest.TestCase):
         return ask(self, self.server, method, path, body, **(headers or {}))
 
     def token(self):
-        page = self.call("GET", "/").read().decode()
-        return re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
+        return page_token(self, self.server)
 
     def test_router_and_page_can_forward_once_without_forwarding_browser_credentials(self):
         body = b'{"request_id":"one","confirm_real_orders":"example"}'

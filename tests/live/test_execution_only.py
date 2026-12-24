@@ -13,10 +13,10 @@ import unittest
 from unittest.mock import patch
 
 from deploy.live_configuration import EXECUTION
+from engine.config import RUNTIME_CONTRACT
 from live import control, dossier, passphrase, runs, serve, state
 from live import host as host_runtime
-from tests.live.authority_fixture import inject_cli, install, stage
-from tests.live.test_web_control import RUNTIME_CONTRACT, UnixClient
+from tests.live.authority_fixture import ask, inject_cli, install, serve_control, stage
 
 SOURCE = "class Example: pass\n"
 SHA = hashlib.sha256(SOURCE.encode()).hexdigest()
@@ -226,34 +226,20 @@ class ExecutionOnlyTests(unittest.TestCase):
 
     def test_research_reads_are_refused_not_failed(self):
         # A13: the candidate, its history, evidence and Paper reads have nothing to read here.
-        listener = serve.listener(self.config, self.authority.file, serve.Background(), binding=self.binding)
-        server = listener.__enter__()
-        self.addCleanup(listener.__exit__, None, None, None)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-        thread.start()
-        self.addCleanup(server.shutdown)
-
-        def call(method, path, body=None):
-            connection = UnixClient(self.config.socket)
-            self.addCleanup(connection.close)
-            connection.request(method, path, body=None if body is None else state.encode(body),
-                               headers={"Host": "live-control"})
-            response = connection.getresponse()
-            return response.status, json.loads(response.read())
-
+        serve_control(self, self.config, self.authority.file, serve.Background(), self.binding)
         base = "/api/live/candidates/example/1"
         for path in (base, base + "/history", base + "/evidence/3/BTCUSDT", base + "/paper/BTCUSDT"):
             with self.subTest(path=path):
-                status, body = call("GET", path)
+                status, body = ask(self, self.config, "GET", path)
                 self.assertEqual((status, body["error"]["code"]), (400, "LIVE_EXECUTION_ONLY"))
-        status, listing = call("GET", "/api/live")
+        status, listing = ask(self, self.config, "GET", "/api/live")
         self.assertEqual((listing["data"]["execution_only"], listing["data"]["runtime"]), (True, self.config.runtime))
         # Keys are typed on the host (LIVE_KEY_ON_HOST): the socket saves and removes none.
         before = sorted(self.root.rglob("*"))
-        status, body = call("POST", "/api/live/credentials", {
+        status, body = ask(self, self.config, "POST", "/api/live/credentials", {
             "request_id": "save-socket-one", "environment": "live", "api_key": "k", "api_secret": "s"})
         self.assertEqual((status, body["error"]["code"]), (403, "LIVE_KEY_ON_HOST"))
-        status, body = call("POST", f"/api/live/credentials/{self.ref}/remove",
+        status, body = ask(self, self.config, "POST", f"/api/live/credentials/{self.ref}/remove",
                             {"request_id": "remove-socket-one", "environment": "live"})
         self.assertEqual((status, body["error"]["code"]), (403, "LIVE_KEY_ON_HOST"))
         self.assertEqual(sorted(self.root.rglob("*")), before)
