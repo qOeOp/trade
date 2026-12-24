@@ -1,0 +1,1 @@
+- Fixed — market: a delisted contract whose metrics ended no longer holds the market's newest day back. Binance goes on giving its minutes without volume, and those counted as trading.
