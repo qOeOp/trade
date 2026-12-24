@@ -34,13 +34,25 @@ def _resolve_runtime(reference: str | None) -> dict:
     return image.resolve(reference)
 
 
-def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) -> dict:
+def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
+    """The memory limit in bytes of the identity probe that reads these exported inputs
+    (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
+    from registration import runner
+    from runtime import container
+    asked, contracts = runner.runner_inputs(list(runner_argv)), len(inputs["symbols"])
+    months = len(clock.month_names(asked["window"]["start"] // 10**6, asked["window"]["end"] // 10**6))
+    return container.probe_memory(contracts, contracts * months, asked["tracks"]["include_metrics"],
+                                  asked["tracks"]["include_quotes"] or asked["tracks"]["include_trades"])
+
+
+def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None) -> dict:
     """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
     Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
     a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
-    export of its size takes (runtime.container.probe_memory), not the stage limit, which nothing reserved (#6203)."""
+    export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
+    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254)."""
     from registration import runner
-    from runtime import container, image, inputs as runtime_inputs
+    from runtime import image, inputs as runtime_inputs
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
     name = f"runtime-inputs-{uuid.uuid4().hex}"
@@ -50,12 +62,9 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) ->
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
                      missing=("docker",)) from exc
-    asked, contracts = runner.runner_inputs(list(runner_argv)), len(inputs["symbols"])
-    months = len(clock.month_names(asked["window"]["start"] // 10**6, asked["window"]["end"] // 10**6))
-    memory = container.probe_memory(contracts, contracts * months, asked["tracks"]["include_metrics"],
-                                    asked["tracks"]["include_quotes"] or asked["tracks"]["include_trades"])
+    memory = probe_memory(runner_argv, inputs)
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
-    return image.inspect_runtime(pinned, argv, probed, memory)
+    return image.inspect_runtime(pinned, argv, probed, memory if limit is None else min(memory, limit))
 
 
 def _probe_runtime(identity: dict, argv: list[str]) -> dict:
@@ -192,7 +201,7 @@ def coverage(market, market_day: str) -> dict:
 @dataclass(frozen=True)
 class Seams:
     resolve_runtime: Callable[[str | None], dict]
-    inspect_runtime: Callable[[dict, list[str], Mapping], dict]
+    inspect_runtime: Callable[..., dict]
     probe_runtime: Callable[[dict, list[str]], dict]
     declared_warmup: Callable[[dict, bytes, str], dict[str, int]]
     require_ci_build: Callable[[dict, dict], str]

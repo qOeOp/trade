@@ -13,6 +13,7 @@ closes at those gross notionals) and order events. `scenario` bends it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -20,7 +21,7 @@ from unittest.mock import patch
 
 from engine import config as engine_config
 from registration import seams as registration_seams
-from replay import entry, seams
+from replay import entry, room, seams
 from tests.registration.world import FakeMarket, World, config, inspect_stand_in, months_rows
 from tests.ledger.dolt import IDENTITY, MARKET_DAY
 
@@ -168,7 +169,7 @@ class Market(FakeMarket):
         return done
 
 
-def inspect(identity, runner_argv, inputs):
+def inspect(identity, runner_argv, inputs, limit=None):
     """The stand-in probe, hashing its configuration as the image does (engine.config.config_sha256)."""
     found = inspect_stand_in(identity, runner_argv, inputs)
     return {**found, "effective_config_sha256": engine_config.config_sha256(found["effective_config"])}
@@ -234,6 +235,17 @@ class ReplayWorld(World):
 
     def output(self, name: str) -> Path:
         return self.tmp / name
+
+    @contextlib.contextmanager
+    def probed(self):
+        """The bytes this world's replays held in the room (replay.room) at each identity probe run inside."""
+        held, inner = [], registration_seams.current.inspect_runtime
+
+        def probe(*args):
+            held.append(room.Reservations(self.profile).held())
+            return inner(*args)
+        with registration_seams.use(inspect_runtime=probe):
+            yield held
 
     def strategy_file(self, data: bytes, name: str = "draft.py") -> Path:
         path = self.tmp / name

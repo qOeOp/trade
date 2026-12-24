@@ -19,6 +19,8 @@ from unittest import mock
 
 from cli import main, market_commands, research_commands
 from cli.common import AT
+from registration import register
+from replay import entry
 from report import graph, history, testing
 from shared.refusals import refuse
 from tests.helpers import refused
@@ -178,6 +180,21 @@ class UsageRefusalTests(unittest.TestCase):
         refusal = self.refused("hypothesis", "compare", "--registration", "1", "--trial-id", "2", "--line=l")
         self.assertEqual(refusal["message"], f"unrecognized arguments: --line=l; {bound}")
         self.assertNotIn("registration", self.refused("candidate", "list", "--line", "l")["message"])
+
+
+    def test_a_registrations_probe_waits_for_room_among_the_hosts_replays(self):
+        """#6254: `registration add` gives the registration replay.entry.admitted as the room its identity probe, which
+        reads the export, runs in. If this fails, that probe starts beside a full room at a limit nothing reserved."""
+        with mock.patch.object(research_commands, "research_profile", lambda a: "p"), \
+                mock.patch.object(research_commands, "_json_file", lambda path, code: {"grid": []}), \
+                mock.patch.object(research_commands.profiles, "market", lambda name: {}), \
+                mock.patch.object(register, "register") as registered, mock.patch.object(entry, "admitted") as admitted, \
+                contextlib.redirect_stdout(io.StringIO()):
+            registered.return_value = dict.fromkeys(("registration_id", "line", "execution", "ledger_commit", "replayed",
+                                                     "closing_warmup"))
+            self.assertEqual(main.main(["registration", "add", "--body", "b.json", "--", "--start", "x"]), 0)
+            registered.call_args.args[-1](123)
+        admitted.assert_called_once_with("p", "the registration's identity probe", 123)
 
 
 class ResearchReaderTests(unittest.TestCase):

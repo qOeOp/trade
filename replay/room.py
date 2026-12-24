@@ -1,6 +1,6 @@
 """Room for replays in the Docker engine's memory (`replay.room`): the memory limits of the replays every process on
-this engine runs (#5662, #5920). A replay's stages run one after another, so a replay holds one reservation while it
-runs: line history's segments (replay.history), of the limit their stages get, and every other sealed replay
+this engine runs (#5662, #5920). A replay's identity probe and stages run one after another, so a replay holds one
+reservation while they run (#6254): line history's segments (replay.history), of the limit their stages get, and every other sealed replay
 (replay.entry.admitted: explorations, prechecks, research runs and reproductions, of what a replay of their size is
 measured to take, replay.entry.reserved; analyses, of the whole stage limit) take theirs from the same files, so several research sessions and line histories in one place never hold more than the engine's memory.
 
@@ -10,8 +10,8 @@ the host, so places cannot share a directory. The engine is what all of them see
 their place's `label`, and a look counts the limits of running containers labelled elsewhere as held there (#6188,
 docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less than its containers' limit
 (replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
-looked at, here too, at what it holds once that is more (#6179). A replay elsewhere that has no container running yet (exporting, or
-between two stages) is not seen for that long, and the order of waiting replays is each place's own.
+looked at, here too, at what it holds once that is more (#6179). A replay elsewhere that has no labelled container running (exporting, probing: a probe
+carries no label and counts at what it holds, or between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
 from __future__ import annotations

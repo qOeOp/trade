@@ -5,8 +5,8 @@ A task's state lives in this process only, never in the ledger: a restart forget
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which
 `stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, at
 most RUNNING commands at once, a bound on this service's own processes: what bounds the replays' memory in the
-Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, waits
-in its command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM) and the
+Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, and a
+registration's identity probe wait in their command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM) and the
 others are each counted and ordered among their own, and a report read starts beside six replays (#6181). A task
 of in-process work instead of a command (market.py's watch) starts at once and holds no slot. The entry's `task_hold`
 holds `line history` for the services' upgrade, which waits for every task to end (shared.locks.hold, #5898).
