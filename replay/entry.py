@@ -364,25 +364,22 @@ def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_M
     """Holds room for one replay, its identity probe and its stages, `need` bytes (`reserved`; the whole stage limit,
     runtime.container.STAGE_MEMORY_BYTES, for one nothing sizes), among the replays every process on this host runs
     (replay.room): while those running leave none, it waits, saying
-    so on stderr (a task's progress), in arrival order (replay.room.Reservations.ticket), and starts once they do, or
+    so on stderr (a task's progress), in arrival order (replay.room.Reservations.first), and starts once they do, or
     once none runs. SIGTERM ends the wait as SIGINT
     does; nothing has been written then. Gives the place's label and `need`, which the probe's container says
     (registration.seams.inspect_runtime)."""
     reservations = room.Reservations(ledger)
     with seams.stopping():
-        began, ticket = time.monotonic(), reservations.ticket()  # before the first look, so none passes it once refused
-        try:
-            handle = reservations.take(need, seams.current.memory, ticket)
-            waits = handle is None
-            if waits:
+        handle, ticket = reservations.first(need, seams.current.memory)
+        if handle is None:
+            began = time.monotonic()
+            try:
                 print(f"{label} waits for room in the host's replay reservations ({need / 2**30:g} GiB needed, "
                       f"{reservations.held() / 2**30:.1f} GiB held)", file=sys.stderr, flush=True)
-            while handle is None:
-                time.sleep(room.POLL)
-                handle = reservations.take(need, seams.current.memory, ticket)
-        finally:
-            reservations.release(ticket)
-        if waits:
+                while (handle := reservations.take(need, seams.current.memory, ticket)) is None:
+                    time.sleep(room.POLL)
+            finally:
+                reservations.release(ticket)
             print(f"{label} starts after waiting {round(time.monotonic() - began)} s for room", file=sys.stderr,
                   flush=True)
     try:

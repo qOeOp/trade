@@ -1714,7 +1714,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.addCleanup(world.close)
         reservations, room_for = room.Reservations(world.profile), self.memory(1)
         running = reservations.take(STAGE_MEMORY_BYTES, room_for)
-        ticket = reservations.ticket()
+        _, ticket = reservations.first(STAGE_MEMORY_BYTES, room_for)
         self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for, ticket), "no room yet")
         reservations.release(running)
         self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for), "a later taker waits behind the ticket")
@@ -1727,13 +1727,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertIsNotNone(after, "an ended holder's ticket counts for nothing")
         reservations.release(after)
         self.assertFalse((reservations.folder / "wait-0").exists())
-        places = []
-
-        def look(place):  # called within the look: its replay's ticket is there before it can be refused
-            places.append(len(list(reservations.folder.glob("wait-*"))))
-            return room_for(place)
-        with replay_seams.use(memory=look), entry.admitted(world.profile, "the research run"):
-            self.assertEqual((places, list(reservations.folder.glob("wait-*"))), ([1], []))
+        handle, none = reservations.first(STAGE_MEMORY_BYTES, room_for)
+        self.assertIsNone(none, "a replay with room queues behind nobody and holds nobody back")
+        reservations.release(handle)
 
     def test_a_look_never_finds_a_file_its_holder_has_not_locked_yet(self):
         """#6193: a ticket was opened, then flocked, beside every look. If this fails, a look between the two removes
@@ -1753,7 +1749,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         def look(found):
             found.append(reservations.held())
             looked.set()
-        for make, held in ((reservations.ticket, 0),
+        for make, held in ((lambda: reservations.first(7, lambda _: (0, 0, 1))[1], 0),
                            (lambda: reservations.take(7, lambda _: (2**34, 0, 0), made[0]), 7)):
             for event in (opened, go, looked):
                 event.clear()
