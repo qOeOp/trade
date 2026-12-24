@@ -17,7 +17,8 @@
 #
 # FRESH_ENV (default $TRADE_DATA/deploy/.env), TRADE_DATA (default ~/.local/share/trade) and COMPOSE_PROJECT_NAME move it
 # elsewhere on a workstation, with TRADE_IDE_PORT and TRADE_LEDGER_PORT beside a running deployment. It refuses
-# an existing env file or data directory, and removes what it made when it ends.
+# an existing env file or data directory, and removes what it made when it ends, its replays' containers and inputs
+# volumes included.
 set -euo pipefail
 
 ide="$1" service="$2" runtime="$3"
@@ -36,6 +37,25 @@ if [ -e "$env_file" ] || [ -e "$D" ] \
   exit 2
 fi
 
+# What a replay made through docker-api-mcp, outside the compose project: the containers mcp's next start would remove
+# (mcp_service/sweep.py containers: those whose trade.temporary label is mcp's temporary directory or lies in it) and
+# the inputs volumes they mount (runtime/inputs.py). No start follows here, so the same rule, for this run's own
+# directory alone (#6255).
+replay_leftovers() {
+  local root="$1" name made mounts mount names=() volumes=()
+  while IFS=$'\t' read -r name made mounts; do
+    case "$made" in "$root" | "$root"/*) ;; *) continue ;; esac
+    names+=("$name")
+    IFS=, read -r -a mounted <<< "$mounts"
+    for mount in ${mounted[@]+"${mounted[@]}"}; do
+      case "$mount" in trade-inputs-*) case " ${volumes[*]-} " in *" $mount "*) ;; *) volumes+=("$mount") ;; esac ;; esac
+    done
+  done < <(docker ps --all --no-trunc --filter label=trade.temporary \
+             --format '{{.Names}}\t{{.Label "trade.temporary"}}\t{{.Mounts}}')
+  if [ "${#names[@]}" != 0 ]; then docker rm --force "${names[@]}" >/dev/null || true; fi
+  if [ "${#volumes[@]}" != 0 ]; then docker volume rm "${volumes[@]}" >/dev/null 2>&1 || true; fi
+}
+
 finish() {
   code=$?
   if [ "$code" != 0 ]; then
@@ -43,6 +63,7 @@ finish() {
     "${compose[@]}" logs --no-color --tail 200 || true
   fi
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  if [ -n "${temporary:-}" ]; then replay_leftovers "$temporary"; fi
   # The containers wrote as TRADE_UID, the user running this, so it can remove them.
   rm -rf "$D" "$env_file"
   exit "$code"
@@ -61,6 +82,9 @@ for name in TRADE_IDE_PORT TRADE_LEDGER_PORT; do
 done
 mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
   "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices" "$D/live-admission"
+# mcp's TMPDIR (compose.yaml), which its replays' containers carry as their trade.temporary label, without a doubled or
+# trailing slash as that label has it.
+temporary="$(cd "$D/mcp-tmp" && pwd)"
 uv run --frozen python -m deploy.images --env "$env_file"
 research_runtime="$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)"
 if [ -z "$research_runtime" ]; then
