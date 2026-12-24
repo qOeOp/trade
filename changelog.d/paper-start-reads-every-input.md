@@ -1,0 +1,1 @@
+- Fixed — Paper: `paper start` runs a source that reads klines' taker buys, the premium index or the index price. Its recovery check looked in the replay's refusal for the first input it had not added yet and no other, so it refused such a source `PAPER_RECOVERY_UNCHECKED`, except when the refusals came in its own order (open interest, then taker buys).
