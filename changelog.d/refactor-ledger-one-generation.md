@@ -1,0 +1,1 @@
+- Research: `research_history` no longer gives `reread`, the mark of a line opened before the 2026-12-20 closing rule: no ledger this version reads holds such a line.
