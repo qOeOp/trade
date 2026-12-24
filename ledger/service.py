@@ -75,7 +75,6 @@ import pymysql
 from deploy.generation import order
 from ledger import admin, db, first_run, publish, running_page, second_backup, server
 from shared import paths, profiles
-from shared.errors import Refusal
 from shared.refusals import refuse
 
 PORT = 13330
@@ -455,92 +454,52 @@ def _first_start(service_root: Path, data_dir: Path, backup_root: Path, credenti
 
 
 def _publish_if_behind() -> None:
-    """Publish the ledger once when origin is behind it. It never raises: the server outlives any failure, and the
-    next round tries again. A refused publish stays visible through `publish.state`."""
-    try:
-        profile = db.load_profile(LEDGER)
-        if profile.kind is not None and publish.unpublished(profile):
-            first_run.log(f"published {publish.publish(profile)['head']}, which origin was behind")
-    except Refusal as exc:
-        first_run.log(f"publish retry refused: {exc}")
-    except Exception as exc:  # a connection lost mid-push, for one
-        first_run.log(f"publish retry failed: {type(exc).__name__}: {exc}")
+    """Publish the ledger once when origin is behind it. A refused publish stays visible through `publish.state`."""
+    profile = db.load_profile(LEDGER)
+    if profile.kind is not None and publish.unpublished(profile):
+        first_run.log(f"published {publish.publish(profile)['head']}, which origin was behind")
 
 
 def _fetch_archives() -> bool:
     """Fetch the earlier lines' archive branches (publish.fetch_archives), for `ledger sql --line`; whether that is
-    done for this process. It never raises, as _publish_if_behind: an unreachable DoltHub is tried next round."""
-    try:
-        profile = db.load_profile(LEDGER)
-        if profile.kind is None:
-            return True
-        found = publish.fetch_archives(profile)
-        if found["fetched"]:
-            first_run.log(f"fetched the archives of lines {', '.join(found['fetched'])}")
-        return True
-    except Refusal as exc:
-        first_run.log(f"archive fetch refused: {exc}")
-    except Exception as exc:
-        first_run.log(f"archive fetch failed: {type(exc).__name__}: {exc}")
-    return False
+    done for this process."""
+    profile = db.load_profile(LEDGER)
+    if profile.kind is not None and (found := publish.fetch_archives(profile))["fetched"]:
+        first_run.log(f"fetched the archives of lines {', '.join(found['fetched'])}")
+    return True
 
 
 def _back_up(name: str, synced: dict, holds: str) -> None:
     """Sync the backup of the database `name` when its head moved since the last sync, so a stop or a seal has a copy
     within PUBLISH_RETRY. `synced` keeps the head synced last. A research ledger is backed up whether or not it has a
-    remote: its public copy does not replace the local backup `ledger review` reads. It never raises, as
-    _publish_if_behind."""
-    try:
-        profile = db.profiles().get(name)
-        target = None if profile is None or profile.holds != holds else admin.backup_path(profile)
-        if profile is None or target is None or (holds == "research" and profile.kind is None):
-            return
-        with db.read_as_of(profile) as conn:
-            head = db.head_commit(conn)
-        if synced.get(name) == head:
-            return
-        if admin.backup_head(target) != head:
-            head = admin.sync_backup(profile, target, head)
-            first_run.log(f"synced the {name} backup to {head}")
-        synced[name] = head
-    except Refusal as exc:
-        first_run.log(f"{name} backup refused: {exc}")
-    except Exception as exc:
-        first_run.log(f"{name} backup failed: {type(exc).__name__}: {exc}")
-
-
-def _back_up_second() -> None:
-    """Sync the second backup location of a ledger kept here (ledger.second_backup) when it is reachable and behind.
-    It never raises, as _publish_if_behind."""
-    try:
-        profile = db.profiles().get(LEDGER)
-        if profile is None or profile.kind is None:
-            return
-        with db.connect(profile, "reader") as branch:
-            if publish.state(branch)["remote"] is not None:
-                return
-        with db.read_as_of(profile) as conn:
-            head = db.head_commit(conn)
-        if second_backup.sync(profile, Path(profile.service_root), head):
-            first_run.log(f"synced the second backup to {head}")
-    except Refusal as exc:
-        first_run.log(f"second backup refused: {exc}")
-    except Exception as exc:
-        first_run.log(f"second backup failed: {type(exc).__name__}: {exc}")
+    remote: its public copy does not replace the local backup `ledger review` reads."""
+    profile = db.profiles().get(name)
+    target = None if profile is None or profile.holds != holds else admin.backup_path(profile)
+    if profile is None or target is None or (holds == "research" and profile.kind is None):
+        return
+    with db.read_as_of(profile) as conn:
+        head = db.head_commit(conn)
+    if synced.get(name) == head:
+        return
+    if admin.backup_head(target) != head:
+        head = admin.sync_backup(profile, target, head)
+        first_run.log(f"synced the {name} backup to {head}")
+    synced[name] = head
 
 
 def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
     """Every PUBLISH_RETRY seconds until `stop` (`publishing`): publish the ledger when origin is behind it, back it up,
-    and back it up to its second location too when it has no remote; then, always, the Paper backup."""
+    and back it up to its second location too when it has no remote; then, always, the Paper backup. Each step fails
+    alone (first_run.attempt)."""
     synced: dict = {}
     archived = False
     while not stop.wait(PUBLISH_RETRY):
         if publishing:
-            _publish_if_behind()
-            archived = archived or _fetch_archives()
-            _back_up(LEDGER, synced, "research")
-            _back_up_second()
-        _back_up(PAPER, synced, "paper")
+            first_run.attempt("publish retry", _publish_if_behind)
+            archived = archived or first_run.attempt("archive fetch", _fetch_archives) is True
+            first_run.attempt(f"{LEDGER} backup", lambda: _back_up(LEDGER, synced, "research"))
+            second_backup.keep(LEDGER)
+        first_run.attempt(f"{PAPER} backup", lambda: _back_up(PAPER, synced, "paper"))
 
 
 def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,

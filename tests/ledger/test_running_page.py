@@ -17,7 +17,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ledger import admin, db, first_run, publish, running_page, server, service, strategies
+from ledger import admin, db, first_run, publish, running_page, second_backup, server, service, strategies
 from shared.refusals import refuse
 from shared.version import product_version
 from tests.ledger.dolt import BINARY, SKIP, service_port, source
@@ -245,10 +245,10 @@ class SecondBackupTests(RunningLedger):
         answer = self.call()[1]["backups"]
         self.assertEqual((answer["second"]["available"], answer["second"]["synced_at"]), (False, second["synced_at"]))
         strategies.publish_candidate(self.profile(), source("later"), "later", "Fixture", "while the disk is out")
-        service._back_up_second()
+        second_backup.keep(service.LEDGER)
         self.assertFalse((self.media / "Disk").exists(), "nothing is made where the disk was")
         (unplugged).rename(self.media / "Disk")
-        service._back_up_second()
+        second_backup.keep(service.LEDGER)
         self.assertEqual(admin.backup_head(location / "backup"), self.head(), "plugged in again, it catches up")
 
     def test_a_failing_location_says_why_and_a_removed_backup_is_made_again(self):
@@ -258,12 +258,12 @@ class SecondBackupTests(RunningLedger):
         shutil.rmtree(location / "backup")
         location.chmod(0o555)
         self.addCleanup(location.chmod, 0o755)
-        service._back_up_second()
+        second_backup.keep(service.LEDGER)
         failing = self.call()[1]["backups"]["second"]
         self.assertTrue(failing["error"], "a sync that fails is not shown as fine")
         self.assertEqual(failing["synced_at"], second["synced_at"])
         location.chmod(0o755)
-        service._back_up_second()
+        second_backup.keep(service.LEDGER)
         self.assertIsNone(self.call()[1]["backups"]["second"]["error"])
         self.assertEqual(admin.backup_head(location / "backup"), self.head(), "a removed backup is made again")
 
