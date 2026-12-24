@@ -2,7 +2,6 @@
 fake Docker only."""
 
 from contextlib import redirect_stdout
-import hashlib
 import io
 import json
 from pathlib import Path
@@ -17,25 +16,11 @@ from deploy.durable import durable_json
 from engine.live_errors import LiveRefusal
 from live import authority, control, credentials, inventory, runs, state
 from tests.helpers import http_service, refused
+from tests.live.authority_fixture import prepared
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64
 KEY, SECRET = "fake-demo-key", "fake-demo-secret"
-
-
-def prepared(root: Path, run_id: str, environment: str) -> None:
-    directory = root / "runs" / run_id
-    for name in ("inputs", "out"):
-        state.private_directory(directory / name)
-    source, universe = b"class Example: pass\n", b"{}"
-    state.write_new(directory / "inputs/strategy.py", source)
-    state.write_new(directory / "inputs/universe.json", universe)
-    manifest = {"format": runs.MANIFEST_FORMAT, "run_id": run_id, "research_at": "a" * 32,
-                "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(source).hexdigest()},
-                "universe_sha256": hashlib.sha256(universe).hexdigest(), "symbols": ["ETHUSDT"],
-                "config": {"environment": environment}}
-    state.write_new(directory / "inputs/manifest.json", state.encode(manifest))
-    state.append(directory / "lifecycle.jsonl", "prepared", run_id, credential_ref="a" * 32)
 
 
 class LocalAuthorityTests(unittest.TestCase):
@@ -47,9 +32,7 @@ class LocalAuthorityTests(unittest.TestCase):
                                                                "TRADE_RUNTIME_IMAGE": RUNTIME}, lambda: None)
         self.scope = authority.from_file(self.file, None)
         self.root = self.scope.root
-        clear = patch.object(inventory, "require_clear", lambda root: None)
-        clear.start()
-        self.addCleanup(clear.stop)
+        self.enterContext(patch.object(inventory, "require_clear", lambda root: None))
 
     def execute(self, action, body, target=None):
         return control.execute(self.scope.config, action, target, body)

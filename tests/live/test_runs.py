@@ -1,7 +1,7 @@
 """Private Live custody survives unknown launches and never mistakes process exit for flatness."""
 
 import copy
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 from datetime import datetime
 import hashlib
 import io
@@ -16,13 +16,13 @@ import unittest.mock
 from unittest.mock import patch
 
 from cli import live_commands, main as cli
-from engine.config import RUNTIME_CONTRACT
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
 from live import authority, compare, configuration, dossier, inventory, release, runs, state
-from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
+from tests.live.authority_fixture import (EVIDENCE, IDENTITY, docker_shows, fake_host, fake_image, install, launch,
+                                          maintain, prepare, prepare_locked, runner, write_run)
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
 
@@ -30,9 +30,9 @@ from tests.helpers import refused
 MARKET_TERMS = dossier.market_terms  # LiveFixture replaces it; test_market_terms_* reads it
 REQUIRE_CLEAR = inventory.require_clear  # install replaces it; release_check asks it
 MARKET = {"market_day": "2026-11-09", "terms": {"BTCUSDT": {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}}}
-EVIDENCE = [{"trial_id": 7, "starting_balance_usdt": "100", "image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "c" * 64}]
-IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
-            "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+
+class Reached(Exception):
+    """The launch got past the check."""
 
 
 class LiveFixture(unittest.TestCase):
@@ -40,19 +40,12 @@ class LiveFixture(unittest.TestCase):
 
     def setUp(self):
         if self.PATCH_EVIDENCE:
-            evidence = patch.object(dossier, "evidence", return_value=EVIDENCE)
-            evidence.start()
-            self.addCleanup(evidence.stop)
+            self.enterContext(patch.object(dossier, "evidence", return_value=EVIDENCE))
         # The closing history verdict: tests/live/test_replay_evidence.py reads it from the ledger.
-        decided = patch.object(runs.admission, "unfalsified", return_value={"line": "line", "judged_on": "2026-12-01"})
-        decided.start()
-        self.addCleanup(decided.stop)
-        patcher = patch.object(runs.key, "require_limits")  # tests/live/test_key.py covers the read.
-        self.key_limits = patcher.start()
-        self.addCleanup(patcher.stop)
-        market = patch.object(dossier, "market_terms", return_value=MARKET)  # test_market_terms_* covers the read
-        market.start()
-        self.addCleanup(market.stop)
+        self.enterContext(patch.object(runs.admission, "unfalsified", return_value={
+            "line": "line", "judged_on": "2026-12-01"}))
+        self.key_limits = self.enterContext(patch.object(runs.key, "require_limits"))  # tests/live/test_key.py covers it
+        self.enterContext(patch.object(dossier, "market_terms", return_value=MARKET))  # test_market_terms_* covers the read
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "live-root"  # as under every release state
@@ -61,21 +54,7 @@ class LiveFixture(unittest.TestCase):
         self.credentials = self.root / "credentials.json"
         state.write_new(self.credentials, b'{"api_key":"example-key","api_secret":"example-secret"}')
         self.run_id = "probe-one"
-        self.directory = state.directory(self.root, self.run_id)
-        for part in (self.directory, self.directory / "inputs", self.directory / "out", self.directory / "egress"):
-            state.private_directory(part)
-        self.manifest = {
-            "format": runs.MANIFEST_FORMAT, "run_id": self.run_id, "research_at": "a" * 32, "runtime": IDENTITY,
-            "symbols": ["BTCUSDT"],
-            "candidate": {"strategy_id": "example", "revision": 1},
-            "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(b"source").hexdigest()},
-            "universe_sha256": hashlib.sha256(b"{}").hexdigest(),
-            "config": {"environment": "live", "memory": "2g", "duration_seconds": 60}, "credential_binding": hashlib.sha256(b"example-key").hexdigest(),
-            "evidence": EVIDENCE,
-        }
-        state.write_new(self.directory / "inputs" / "strategy.py", b"source")
-        state.write_new(self.directory / "inputs" / "universe.json", b"{}")
-        state.write_new(self.directory / "inputs" / "manifest.json", state.encode(self.manifest))
+        self.directory, self.manifest = write_run(self.root, self.run_id)
 
     def launch_record(self, mode="run"):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)
@@ -83,6 +62,10 @@ class LiveFixture(unittest.TestCase):
                      mode=mode, container="runner", credentials_path=str(self.credentials))
         state.append(self.directory / "lifecycle.jsonl", "container_started", self.run_id,
                      mode=mode, container="runner", container_id="c" * 64)
+
+    def launch_refused(self, mode):
+        """The code a launch of the run in `mode` is refused with."""
+        return refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope, error=LiveRefusal).code
 
     def damage(self, kind):
         path = self.directory / "inputs" / ("universe.json" if kind == "universe" else "strategy.py")
@@ -183,15 +166,13 @@ class LiveCustodyTests(LiveFixture):
     def test_a_key_that_is_refused_takes_no_slot_and_a_reconcile_does_not_ask(self):
         self.key_limits.side_effect = LiveRefusal("LIVE_KEY_WITHDRAWAL", "withdrawals on")
         with patch.object(runs, "_network") as network:
-            caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                             error=LiveRefusal)
-        self.assertEqual(caught.code, "LIVE_KEY_WITHDRAWAL")
+            code = self.launch_refused("run")
+        self.assertEqual(code, "LIVE_KEY_WITHDRAWAL")
         network.assert_not_called()
         self.assertFalse((self.root / "account.jsonl").exists())
         self.key_limits.assert_called_once_with(self.credentials, "live")  # a timed run's key is checked the same way
         self.key_limits.reset_mock()
-        self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "reconcile", scope=self.scope,
-                                 error=LiveRefusal).code, "LIVE_RUN_MISSING")
+        self.assertEqual(self.launch_refused("reconcile"), "LIVE_RUN_MISSING")
         (self.directory / "out" / "armed.json").write_text("{}")
         with patch.object(runs, "_network", side_effect=RuntimeError("past the key check")), self.assertRaises(RuntimeError):
             launch(self.root, self.run_id, self.credentials, "reconcile", scope=self.scope)
@@ -227,14 +208,26 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(runs.host_events(self.directory)[-1]["event"], "launch_unresolved")
         self.assertTrue((self.directory / "inputs" / "manifest.json").exists())
 
-    def test_exited_container_is_unresolved_until_fresh_native_flat_receipt(self):
-        self.launch_record()
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 0}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-            self.assertEqual(runs.active_run(self.root), self.run_id)
-            state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "clean_stopped")
-            self.assertIsNone(runs.active_run(self.root))
+    def test_only_a_flat_receipt_since_the_launch_and_a_zero_exit_release_the_slot(self):
+        journal = self.directory / "out" / "events.jsonl"
+        for mode, earlier, since, exit_code, expected in (
+                ("run", [], [], 0, "unresolved"),
+                ("run", [], ["clean_stop"], 0, "clean_stopped"),
+                ("run", [], ["clean_stop"], 1, "unresolved"),  # its final flush failed
+                ("reconcile", ["clean_stop"], [], 0, "unresolved"),
+                ("reconcile", [], ["reconcile_stopped"], 0, "unresolved"),
+                ("reconcile", [], ["reconcile_stopped", "reconciled_flat"], 0, "reconciled_flat"),
+                ("reconcile", ["venue_flat"], [], 0, "unresolved"),
+                ("reconcile", [], ["venue_flat"], 2, "unresolved")):
+            with self.subTest(mode=mode, earlier=earlier, since=since, exit_code=exit_code), docker_shows(exit_code):
+                journal.unlink(missing_ok=True)
+                for event in ("connecting", *earlier):  # it armed: only a flat receipt can release it
+                    state.append(journal, event, self.run_id)
+                self.reset_slot(mode)
+                for event in since:
+                    state.append(journal, event, self.run_id)
+                self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
+                self.assertEqual(runs.active_run(self.root), self.run_id if expected == "unresolved" else None)
 
     def test_damaged_inputs_release_the_slot_on_the_same_proof_alone(self):
         """#6176: the verified container ended with 0 and the journal is flat since the launch, or the run never armed."""
@@ -286,37 +279,14 @@ class LiveCustodyTests(LiveFixture):
     def test_damaged_inputs_release_a_run_that_never_armed(self):
         self.launch_record()
         self.damage("missing")
-        with patch.object(runs, "inspect_runner", return_value=self.EXITED):
+        with docker_shows(2):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "not_armed")
         self.assertEqual(self.released(), ["never_armed"])
 
-    def test_old_flat_receipt_cannot_release_new_reconciliation(self):
-        state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
-        self.launch_record("reconcile")
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 0}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-            self.assertEqual(runs.active_run(self.root), self.run_id)
-
-    def test_failed_final_flush_cannot_release_even_with_visible_terminal_line(self):
-        self.launch_record()
-        state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 1}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-            self.assertEqual(runs.active_run(self.root), self.run_id)
-
-    def test_reconcile_stop_alone_does_not_release_but_native_reconciled_flat_does(self):
-        self.launch_record("reconcile")
-        state.append(self.directory / "out" / "events.jsonl", "reconcile_stopped", self.run_id)
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 0}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-            self.assertEqual(runs.active_run(self.root), self.run_id)
-            state.append(self.directory / "out" / "events.jsonl", "reconciled_flat", self.run_id)
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "reconciled_flat")
-            self.assertIsNone(runs.active_run(self.root))
-
     def test_a_venue_flat_reconcile_releases_as_its_own_state_and_unresolved_points_to_the_steps(self):
         self.launch_record("reconcile")
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 0}}):
+        state.append(self.directory / "out" / "events.jsonl", "connecting", self.run_id)
+        with docker_shows(0):
             found = maintain(self.root, self.run_id)
             self.assertEqual((found["state"], found["note"]), ("unresolved", runs.UNRESOLVED_NOTE))
             state.append(self.directory / "out" / "events.jsonl", "venue_flat", self.run_id)
@@ -326,50 +296,27 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(state.events(self.root / "account.jsonl")[-1]["reason"], "venue_flat")
         self.assertEqual(runs.settled_state(self.root, self.run_id, runs.latest_launch(self.directory)), "venue_flat")
 
-    def test_venue_flat_from_a_failed_or_earlier_runner_keeps_the_slot(self):
-        state.append(self.directory / "out" / "events.jsonl", "venue_flat", self.run_id)  # Before this launch.
-        self.launch_record("reconcile")
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 0}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-        state.append(self.directory / "out" / "events.jsonl", "venue_flat", self.run_id)
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 2}}):
-            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
-        self.assertEqual(runs.active_run(self.root), self.run_id)
-
-    EXITED = {"State": {"Running": False, "Status": "exited", "ExitCode": 2}}
-
     def released(self):
         return [row["reason"] for row in state.events(self.root / "account.jsonl") if row["event"] == "released"]
 
     def test_runner_refused_before_arming_releases_the_slot_for_a_new_run(self):
         self.launch_record()
-        with patch.object(runs, "inspect_runner", return_value=self.EXITED):
+        with docker_shows(2):
             status = maintain(self.root, self.run_id)
             self.assertEqual((status["state"], status["account_owned"]), ("not_armed", False))
             self.assertEqual(self.released(), ["never_armed"])
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "reconcile", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RUN_MISSING")
+            self.assertEqual(self.launch_refused("run"), "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(self.launch_refused("reconcile"), "LIVE_RUN_MISSING")
         self.assertIsNone(runs.active_run(self.root))
 
     def second_run(self):
-        other = state.directory(self.root, "probe-two")
-        for part in (other, other / "inputs", other / "out"):
-            state.private_directory(part)
-        for name in ("strategy.py", "universe.json"):
-            state.write_new(other / "inputs" / name, (self.directory / "inputs" / name).read_bytes())
-        state.write_new(other / "inputs" / "manifest.json", state.encode({**self.manifest, "run_id": "probe-two"}))
-        return other
+        return write_run(self.root, "probe-two")[0]
 
     def test_a_new_run_releases_a_slot_left_by_an_unarmed_run(self):
         self.launch_record()
         self.second_run()
-        with patch.object(runs, "inspect_runner", return_value=self.EXITED), \
-                patch.object(runs, "_network", return_value={"network": "network"}), \
-                patch.object(host_runtime, "container_identity", return_value={"Id": "c" * 64}), \
-                patch.object(host_runtime, "checked", return_value="c" * 64):
-            self.assertEqual(launch(self.root, "probe-two", self.credentials, "run", scope=self.scope)["state"], "starting")
+        fake_host(self)[1].return_value = runner(2)
+        self.assertEqual(launch(self.root, "probe-two", self.credentials, "run", scope=self.scope)["state"], "starting")
         self.assertEqual(runs.active_run(self.root), "probe-two")
 
     def test_slot_reserved_without_any_launch_is_released(self):
@@ -379,15 +326,14 @@ class LiveCustodyTests(LiveFixture):
         self.launch_record()  # a later Start armed: that release says nothing about it (#4134)
         state.write_new(self.directory / "out" / "armed.json", b'{"observed_ns": 1}')
         for exit_code, expected in ((137, "interrupted"), (1, "unresolved")):
-            with self.subTest(exit_code=exit_code), patch.object(runs, "inspect_runner", return_value={
-                    "State": {"Running": False, "Status": "exited", "ExitCode": exit_code}}):
+            with self.subTest(exit_code=exit_code), docker_shows(exit_code):
                 self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
 
     def test_a_preflight_runner_alone_does_not_hold_the_slot(self):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)
         state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id,
                      mode="preflight", container="runner", credentials_path=str(self.credentials))
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": True, "Status": "running"}}):
+        with docker_shows():
             maintain(self.root, self.run_id)
         self.assertEqual(self.released(), ["never_armed"])
 
@@ -410,7 +356,7 @@ class LiveCustodyTests(LiveFixture):
 
     def test_armed_or_connecting_keeps_the_slot_after_exit(self):
         self.launch_record()
-        with patch.object(runs, "inspect_runner", return_value=self.EXITED):
+        with docker_shows(2):
             state.append(self.directory / "out" / "events.jsonl", "connecting", self.run_id)
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
             self.assertEqual(runs.active_run(self.root), self.run_id)
@@ -419,12 +365,11 @@ class LiveCustodyTests(LiveFixture):
             # Armed, no ending event, but the runner ended by its own refusal: the run is over (20261114-23).
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
         for exit_code, expected in ((1, "unresolved"), (3, "interrupted"), (137, "interrupted"), (143, "interrupted")):
-            with self.subTest(exit_code), patch.object(runs, "inspect_runner", return_value={
-                    "State": {"Running": False, "Status": "exited", "ExitCode": exit_code}}):
+            with self.subTest(exit_code), docker_shows(exit_code):
                 # Armed, no ending event, and the runner did not end itself in failure (killed, SIGTERM, or a start
                 # it gave back): interrupted, the run starts again as itself.
                 self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 137}}):
+        with docker_shows(137):
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
             state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
@@ -437,7 +382,7 @@ class LiveCustodyTests(LiveFixture):
         state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id,
                      mode="reconcile", container="later", credentials_path=str(self.credentials))
         def inspected(_root, _run, _directory, _manifest, launch):
-            return self.EXITED if launch["container"] == "later" else {"State": {"Running": True, "Status": "running"}}
+            return runner(2) if launch["container"] == "later" else runner()
         with patch.object(runs, "inspect_runner", side_effect=inspected):
             maintain(self.root, self.run_id)
         self.assertEqual(runs.active_run(self.root), self.run_id)
@@ -446,13 +391,12 @@ class LiveCustodyTests(LiveFixture):
         self.launch_record()
         def arm_then_exit(*_):
             state.write_new(self.directory / "out" / "armed.json", b"{}")
-            return self.EXITED
+            return runner(2)
         with patch.object(runs, "inspect_runner", side_effect=arm_then_exit):
             self.assertFalse(runs._never_armed(self.root, self.run_id, self.directory, self.manifest))
 
     def test_reconcile_without_arming_is_refused_before_taking_the_slot(self):
-        self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "reconcile", scope=self.scope,
-                                 error=LiveRefusal).code, "LIVE_RUN_MISSING")
+        self.assertEqual(self.launch_refused("reconcile"), "LIVE_RUN_MISSING")
         self.assertIsNone(runs.active_run(self.root))
 
     def test_stop_only_writes_request_and_does_not_call_docker(self):
@@ -521,69 +465,54 @@ class LiveCustodyTests(LiveFixture):
     def test_key_change_and_source_change_are_refused_before_docker(self):
         self.credentials.write_text('{"api_key":"another-key","api_secret":"another-secret"}')
         with patch.object(host_runtime, "docker", side_effect=AssertionError("no Docker")):
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_ACCOUNT_CHANGED")
+            self.assertEqual(self.launch_refused("run"), "LIVE_ACCOUNT_CHANGED")
             (self.directory / "inputs" / "strategy.py").write_bytes(b"changed")
             for mode in ("preflight", "run", "reconcile"):
-                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope,
-                                         error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
+                self.assertEqual(self.launch_refused(mode), "LIVE_IDENTITY_CHANGED")
 
     def test_an_attempted_run_never_cold_restarts(self):
         self.launch_record()
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 137}}):
-            caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                             error=LiveRefusal)
-        self.assertEqual(caught.code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+        with docker_shows(137):
+            code = self.launch_refused("run")
+        self.assertEqual(code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
 
     def test_an_interrupted_run_starts_again_unless_it_ended_or_a_stop_was_asked(self):
-        class Reached(Exception):
-            """The launch got past the restart check."""
-
         self.launch_record()
         state.write_new(self.directory / "out" / "armed.json", b"{}")
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 137}}), \
+        with docker_shows(137), \
                 patch.object(runs.key, "require_limits", side_effect=Reached):
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
             state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(self.launch_refused("run"), "LIVE_RESTART_REQUIRES_RECONCILIATION")
             # #4213: a runner killed in a begun stop, of any reason, starts again under STOP only to finish it
             state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
             state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="interrupted")
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(self.launch_refused("run"), "LIVE_RESTART_REQUIRES_RECONCILIATION")
             state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
             # a damaged journal under STOP hides no state: it reads as no begun stop
             journal = (self.directory / "out" / "events.jsonl").read_bytes()
             (self.directory / "out" / "events.jsonl").write_bytes(journal + b'{"event": "unres')
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(self.launch_refused("run"), "LIVE_RESTART_REQUIRES_RECONCILIATION")
             self.assertEqual(runs.observe(self.root, self.run_id)["state"], "unresolved")
             (self.directory / "out" / "events.jsonl").write_bytes(journal)
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)
-            caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                             error=LiveRefusal)
-        self.assertEqual(caught.code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            code = self.launch_refused("run")
+        self.assertEqual(code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
 
     def test_a_runner_that_ended_by_its_own_refusal_or_failure_is_not_started_again(self):
         """20261114-23: with no ending event written (a refusal before the journal, a failed write), the runner's
         own exit status still says it decided to end. Only a start it gave back (3) or a kill starts again."""
-        class Reached(Exception):
-            """The launch got past the restart check."""
-
         self.launch_record()
         state.write_new(self.directory / "out" / "armed.json", b"{}")
         for exit_code in (1, 2):
-            with self.subTest(exit_code), patch.object(runs, "inspect_runner", return_value={
-                    "State": {"Running": False, "ExitCode": exit_code}}), \
+            with self.subTest(exit_code), docker_shows(exit_code), \
                     patch.object(runs.key, "require_limits", side_effect=Reached):
-                caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                 error=LiveRefusal)
-                self.assertEqual(caught.code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False, "ExitCode": 3}}), \
+                code = self.launch_refused("run")
+                self.assertEqual(code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+        with docker_shows(3), \
                 patch.object(runs.key, "require_limits", side_effect=Reached):
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
@@ -662,13 +591,11 @@ class LiveCustodyTests(LiveFixture):
         self.launch_record()
         other = self.second_run()
         slot = (self.root / "account.jsonl").read_bytes()
-        holders = (("alive", {"Running": True, "Status": "running", "ExitCode": 0}),
-                   ("armed and exited", {"Running": False, "Status": "exited", "ExitCode": 137}))
-        for holder, runner in holders:
+        for holder, shown in (("alive", runner()), ("armed and exited", runner(137))):
             if holder == "armed and exited":
                 state.write_new(self.directory / "out" / "armed.json", b"{}")
             resources = self.inspected()
-            resources[("container", "runner")]["State"] = runner
+            resources[("container", "runner")]["State"] = shown["State"]
             for mode in ("preflight", "run", "reconcile"):
                 # The Docker view fails the test on anything but an inspection, so nothing starts.
                 with self.subTest(holder=holder, mode=mode), \
@@ -781,15 +708,8 @@ class LiveCustodyTests(LiveFixture):
             state.directory(self.root, "../../other")
 
     def test_prepare_captures_the_candidates_own_source_and_never_stores_credentials(self):
-        origin = {"strategy_id": "original", "revision": 2, "entry_class": "Original",
-                  "source": b"class Original: pass\n", "source_sha256": hashlib.sha256(b"class Original: pass\n").hexdigest()}
-        with patch.object(runs.db, "read_as_of") as read, \
-                patch.object(runs.strategies, "read_candidate", return_value=origin), \
-                patch("live.runs.read_universe"), \
-                patch.object(runs.image, "resolve", return_value=IDENTITY), \
-                patch.object(runs.image, "inspect_runtime", return_value={}), \
-                patch.object(runs.image, "require_main_build"):
-            manifest = prepare(self.root, "candidate-run", object(), "a" * 32, "original@2", ["BTCUSDT"], b"{}",
+        read = self.prepare_patches()
+        manifest = prepare(self.root, "candidate-run", object(), "a" * 32, "original@2", ["BTCUSDT"], b"{}",
                                self.credentials, IDENTITY["image_ref"], scope=self.scope, environment="live", drawdown_brake="0.15",
                                duration_seconds=60, memory="2g", leverage="3", market_root=Path("unused"),
                                credential_ref="a" * 32, request_id="prepare-candidate")
@@ -797,7 +717,7 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual((manifest["format"], manifest["research_at"]), (runs.MANIFEST_FORMAT, "a" * 32))
         self.assertEqual((manifest["config"]["leverage"], manifest["market"]), ("3", MARKET))
         self.assertEqual(manifest["candidate"], {"strategy_id": "original", "revision": 2})
-        self.assertEqual(manifest["source"], {"source_sha256": origin["source_sha256"], "entry_class": "Original"})
+        self.assertEqual(manifest["source"], {"source_sha256": self.ORIGIN["source_sha256"], "entry_class": "Original"})
         captured = state.directory(self.root, "candidate-run") / "inputs"
         self.assertEqual((captured / "strategy.py").read_bytes(), b"class Original: pass\n")
         for path in captured.iterdir():
@@ -823,14 +743,12 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(list((self.root / "staging").glob("*")), [])  # a refusal leaves nothing staged
 
 
-    def prepare_patches(self, stack, origin):
+    def prepare_patches(self):
         """Research, image and universe reads are fake; returns the research reader's mock."""
-        stack.enter_context(patch.object(runs.strategies, "read_candidate", return_value=origin))
-        stack.enter_context(patch("live.runs.read_universe"))
-        stack.enter_context(patch.object(runs.image, "resolve", return_value=IDENTITY))
-        stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
-        stack.enter_context(patch.object(runs.image, "require_main_build"))
-        return stack.enter_context(patch.object(runs.db, "read_as_of"))
+        self.enterContext(patch.object(runs.strategies, "read_candidate", return_value=self.ORIGIN))
+        self.enterContext(patch("live.runs.read_universe"))
+        fake_image(self, IDENTITY["image_ref"])
+        return self.enterContext(patch.object(runs.db, "read_as_of"))
 
     ORIGIN = {"strategy_id": "original", "revision": 2, "entry_class": "Original", "source": b"class Original: pass\n",
               "source_sha256": hashlib.sha256(b"class Original: pass\n").hexdigest()}
@@ -843,19 +761,18 @@ class LiveCustodyTests(LiveFixture):
                        **{**self.SAME, **changes})
 
     def test_a_prepare_sent_again_returns_its_run_unread_and_any_other_choice_is_refused(self):
-        with ExitStack() as stack:
-            read = self.prepare_patches(stack, self.ORIGIN)
-            manifest = self.again()
-            stored = (state.directory(self.root, "conflict") / "inputs" / "manifest.json").read_bytes()
-            # Sent again it is the published run, even where the research head has moved since: research_at stays.
-            self.assertEqual(self.again("b" * 32), manifest)
-            self.assertEqual(manifest["research_at"], "a" * 32)
-            for changes in ({"candidate": "original@3"}, {"symbols": ["ETHUSDT"]}, {"drawdown_brake": "0.1"},
-                            {"duration_seconds": 61}, {"memory": "3g"}, {"credential_ref": "b" * 32}):
-                with self.subTest(changes=changes):
-                    self.assertEqual(refused(self.again, **changes, error=LiveRefusal).code, "LIVE_REQUEST_CONFLICT")
-            self.assertEqual(refused(self.again, request_id="another-request", error=LiveRefusal).code,
-                             "LIVE_RUN_CONFLICT")
+        read = self.prepare_patches()
+        manifest = self.again()
+        stored = (state.directory(self.root, "conflict") / "inputs" / "manifest.json").read_bytes()
+        # Sent again it is the published run, even where the research head has moved since: research_at stays.
+        self.assertEqual(self.again("b" * 32), manifest)
+        self.assertEqual(manifest["research_at"], "a" * 32)
+        for changes in ({"candidate": "original@3"}, {"symbols": ["ETHUSDT"]}, {"drawdown_brake": "0.1"},
+                        {"duration_seconds": 61}, {"memory": "3g"}, {"credential_ref": "b" * 32}):
+            with self.subTest(changes=changes):
+                self.assertEqual(refused(self.again, **changes, error=LiveRefusal).code, "LIVE_REQUEST_CONFLICT")
+        self.assertEqual(refused(self.again, request_id="another-request", error=LiveRefusal).code,
+                         "LIVE_RUN_CONFLICT")
         self.assertEqual(read.call_count, 1)  # only the first preparation read the candidate
         self.assertEqual((state.directory(self.root, "conflict") / "inputs" / "manifest.json").read_bytes(), stored)
 
@@ -867,14 +784,13 @@ class LiveCustodyTests(LiveFixture):
                 raise SystemExit("crash while staging")
             original(path, data)
 
-        with ExitStack() as stack:
-            self.prepare_patches(stack, self.ORIGIN)
-            with patch.object(state, "write_new", side_effect=crash), self.assertRaises(SystemExit):
-                self.again()
-            directory, [staging] = state.directory(self.root, "conflict"), list((self.root / "staging").iterdir())
-            self.assertFalse(os.path.lexists(directory))  # nothing a listing, release check or launch reads
-            self.assertTrue((staging / "inputs" / "strategy.py").exists())
-            manifest = self.again()
+        self.prepare_patches()
+        with patch.object(state, "write_new", side_effect=crash), self.assertRaises(SystemExit):
+            self.again()
+        directory, [staging] = state.directory(self.root, "conflict"), list((self.root / "staging").iterdir())
+        self.assertFalse(os.path.lexists(directory))  # nothing a listing, release check or launch reads
+        self.assertTrue((staging / "inputs" / "strategy.py").exists())
+        manifest = self.again()
         self.assertFalse(os.path.lexists(staging))
         self.assertEqual(runs.read_manifest(self.root, "conflict")[1], manifest)
         self.assertEqual([(row["event"], row["request_id"]) for row in runs.host_events(directory)],
@@ -883,13 +799,12 @@ class LiveCustodyTests(LiveFixture):
     def test_a_prepare_publishes_by_rename_after_fsyncing_both_directories(self):
         seen = []
         fsync, rename = state.fsync_parent, os.rename
-        with ExitStack() as stack:
-            self.prepare_patches(stack, self.ORIGIN)
-            stack.enter_context(patch.object(state, "fsync_parent", side_effect=lambda path: (
-                seen.append(("fsync", Path(path).parent.name)), fsync(path))[1]))
-            stack.enter_context(patch.object(runs.os, "rename", side_effect=lambda a, b: (
-                seen.append(("rename", Path(a).parent.name, Path(b).parent.name)), rename(a, b))[1]))
-            self.again()
+        self.prepare_patches()
+        self.enterContext(patch.object(state, "fsync_parent", side_effect=lambda path: (
+            seen.append(("fsync", Path(path).parent.name)), fsync(path))[1]))
+        self.enterContext(patch.object(runs.os, "rename", side_effect=lambda a, b: (
+            seen.append(("rename", Path(a).parent.name, Path(b).parent.name)), rename(a, b))[1]))
+        self.again()
         at = seen.index(("rename", "staging", "runs"))
         self.assertEqual(seen[at + 1:at + 3], [("fsync", "staging"), ("fsync", "runs")])
 
@@ -917,8 +832,7 @@ class LiveCustodyTests(LiveFixture):
                 found["Config"]["Env"].append("BINANCE_API_KEY=foreign")
             calls = []
             with self.subTest(changed=changed), patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, calls)):
-                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                                         error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
+                self.assertEqual(self.launch_refused("run"), "LIVE_IDENTITY_CHANGED")
                 with self.assertRaises(LiveRefusal):
                     runs.logs(self.root, self.run_id)
                 self.assertFalse(any(call[0] in ("run", "start", "logs") for call in calls))
@@ -1189,8 +1103,7 @@ class LiveCustodyTests(LiveFixture):
         with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])), \
                 patch.object(host_runtime, "checked", side_effect=AssertionError("nothing is started")):
             self.assertEqual(runs.observe_locked(self.root, self.run_id)["state"], "interrupted")
-            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "preflight", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_RUN_MISSING")
+            self.assertEqual(self.launch_refused("preflight"), "LIVE_RUN_MISSING")
         self.assertEqual(runs.latest_launch(self.directory)["mode"], "run")
 
     def test_fresh_runner_is_verified_and_its_actual_id_is_retained(self):
@@ -1459,13 +1372,9 @@ class LiveRecycleTests(LiveFixture):
         self.assertTrue(host.containers)
         host.fail.add("rm")
         with patch.object(host_runtime, "docker", side_effect=host):
-            caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
-                             error=LiveRefusal)
-        self.assertEqual(caught.code, "LIVE_DOCKER_UNAVAILABLE")
+            code = self.launch_refused("run")
+        self.assertEqual(code, "LIVE_DOCKER_UNAVAILABLE")
         self.assertIsNone(runs.active_run(self.root))
-
-        class Reached(Exception):
-            pass
 
         def reached(*args):
             self.assertEqual(set(host.containers), set())
@@ -1483,9 +1392,6 @@ class LiveRecycleTests(LiveFixture):
             runs._network(self.root, self.run_id, self.directory, self.manifest)
         kept = set(host.containers)
         self.assertIn(names["egress"], kept)
-
-        class Reached(Exception):
-            pass
 
         def reached(*args):
             self.assertEqual(set(host.containers), kept)
@@ -1529,8 +1435,7 @@ class LiveRecycleTests(LiveFixture):
         with patch.object(host_runtime, "docker", side_effect=host):
             for mode, code in (("reconcile", "LIVE_RUN_MISSING"), ("preflight", "LIVE_RUN_MISSING"),
                                ("run", "LIVE_RESTART_REQUIRES_RECONCILIATION")):
-                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope,
-                                         error=LiveRefusal).code, code)
+                self.assertEqual(self.launch_refused(mode), code)
         self.assertIsNone(runs.active_run(self.root))
         self.assertEqual(set(host.networks), {"bridge"})
 
@@ -1538,8 +1443,7 @@ class LiveRecycleTests(LiveFixture):
         with patch.object(host_runtime, "docker", side_effect=host), \
                 patch.object(host_runtime, "runner_command", side_effect=AssertionError("launched")):
             for mode in ("preflight", "reconcile"):
-                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope,
-                                         error=LiveRefusal).code, "LIVE_RUN_MISSING")
+                self.assertEqual(self.launch_refused(mode), "LIVE_RUN_MISSING")
         self.assertEqual(self.status(host)["state"], ended)
 
     def test_an_ended_run_is_refused_before_its_removal(self):

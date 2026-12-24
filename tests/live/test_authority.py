@@ -1,6 +1,5 @@
 """Installed authority counterexamples, isolated roots and fake credentials only."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,30 +15,10 @@ from deploy.release_host import route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
 from live import authority, control, notify, release, runs, serve, state
-from tests.live.authority_fixture import WEB, inject_cli, install, launch
+from tests.live.authority_fixture import WEB, inject_cli, install, launch, prepared
 from tests.helpers import refused
 
 OTHER = "trade-release-web-" + "b" * 40
-
-
-def prepared(root, run_id="original"):
-    directory = root / "runs" / run_id
-    for name in ("inputs", "out"):
-        state.private_directory(directory / name)
-    source, universe = b"class Example: pass\n", b"{}"
-    state.write_new(directory / "inputs/strategy.py", source)
-    state.write_new(directory / "inputs/universe.json", universe)
-    manifest = {"format": runs.MANIFEST_FORMAT, "run_id": run_id, "research_at": "a" * 32,
-                "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(source).hexdigest()},
-                "universe_sha256": hashlib.sha256(universe).hexdigest(),
-                "runtime": {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64,
-                            "platform": "linux/amd64"},
-                "candidate": {"strategy_id": "example", "revision": 1},
-                "symbols": ["BTCUSDT"], "config": {"environment": "live", "memory": "2g", "duration_seconds": 60}, "credential_binding": "f" * 64,
-                "evidence": [{"trial_id": 1, "starting_balance_usdt": "100", "image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64}]}
-    state.write_new(directory / "inputs/manifest.json", state.encode(manifest))
-    state.append(directory / "lifecycle.jsonl", "prepared", run_id, credential_ref="a" * 32)
-    return directory, manifest
 
 
 class InstalledAuthorityTests(unittest.TestCase):
@@ -50,9 +29,7 @@ class InstalledAuthorityTests(unittest.TestCase):
         self.root = self.work / "live-root"
         self.fixture = install(self, self.root, mock_inventory=False)
         self.scope = authority.from_file(self.fixture.file, self.fixture.binding)
-        self.no_containers = patch.object(host_runtime, "checked", return_value="")
-        self.no_containers.start()
-        self.addCleanup(self.no_containers.stop)
+        self.enterContext(patch.object(host_runtime, "checked", return_value=""))
 
     def files(self):
         return {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
