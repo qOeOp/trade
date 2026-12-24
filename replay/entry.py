@@ -146,7 +146,7 @@ def _export(market, at: str | None, runner_argv: list[str], fresh: bool, researc
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
                                                      membership_end=membership_end, terms_day=terms_day,
-                                                     **runner["tracks"])
+                                                     tracks=runner["tracks"])
 
 
 def _prepare(workdir: Path, source: bytes, entry_class: str, source_sha256: str, identity: Mapping,
@@ -319,7 +319,7 @@ ASSUMED_FILLS = 20_000
 PRECHECK_FILLS = 2
 
 
-def reserved(inputs: Mapping, window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
+def reserved(inputs: Mapping, window: Mapping, tracks: tuple[str, ...], fills: int | None = None) -> int:
     """The bytes a replay of the exported `inputs` over `window` ({start, end} in UTC ns) reserves among the host's
     replays (`admitted`): what a history segment of its contracts, ticks and `fills` fills is limited to
     (replay.room.reservation). `fills`: a reproduction's sealed count, or a research run's from its precheck

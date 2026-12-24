@@ -21,7 +21,7 @@ def closing_warmup(line: Mapping, identity: dict, market, parsed: Mapping,
         source = seams.current.market(market)
         day = source.resolve_day(str(line["market_day"]))
         first_day, latest = source.days(day)
-        covered = lines.inputs_covered({"selection": parsed["selection"], **parsed["tracks"]},
+        covered = lines.inputs_covered(parsed,
                                        seams.coverage(source, day), listed=True)
     except Refusal as exc:
         return [{"candidate": ref, "unread": exc.code} for ref in sources]

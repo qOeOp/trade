@@ -17,6 +17,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `importers.py` | what the importers share: the contracts named, a month's bounds, the import lock around one month (`import_contracts`), one file per contract written in a pool and placed in order (`contract_files`) |
 | `history.py` | the reads of the stored one-minute bars (`bar_runs`, `read_series`), and what an export takes from each contract's whole stored history (price grid divisors, first and last bars, where its stored trades halt and stop), one read of each bar month file for all the exported contracts (`contract_history`, `trade_halts`) |
 | `export.py` | per-contract Catalogs (one per lifecycle episode): the market reads they take, the export cache and its process pool |
+| `tracks.py` | what a replay may stream besides bars, marks, funding and klines (`TRACKS`: quotes, trades, metrics, `kline_flow`, the index klines): the tables each reads and the runner argument that asks for it |
 | `writers.py` | the Catalog writers of bars, marks, funding, quotes, trades and metrics, exactly at a contract's price precision |
 | `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, their native events written into a Catalog, the native contract names and the episodes a contract's spans of trading split into |
 | `notices.py` | a lifecycle manifest built from Binance's official announcements against the stored trades' halts, every clock by fixed rules (`market lifecycle`) |

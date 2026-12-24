@@ -1,5 +1,5 @@
 """Export one market day as Nautilus ParquetDataCatalogs for a replay window (`market.export_catalogs`,
-`market.export_episode`, `market.split_episodes`, `market.native_symbol`, `market.write_bars`, `market.write_marks`, `market.write_quotes`, `market.write_funding`, `market.write_metrics`, `market.write_kline_flow`).
+`market.export_episode`).
 
 Per contract, `<root>/<SYMBOL>/` holds its receipt `export.json` and one Catalog per piece: the whole
 contract when no lifecycle is given (the Catalog sits in the contract directory), one
@@ -36,6 +36,7 @@ from engine import index_klines
 from engine.config import EXECUTION_BAR_MINUTES
 from market import coverage, files, history, instrument, kline_flow, klines, lifecycle, quotes, schema, series, universe, writers
 from market.sources import DAY, MINUTE
+from market.tracks import TICKS, TRACKS
 from shared import clock, leftovers, pools
 from shared.refusals import refuse
 
@@ -165,7 +166,8 @@ def _export_episode(job: dict, path: Path) -> dict:
                                     stored["edges"], months)
     split = lifecycle.split_episodes(symbol, job.get("episodes"), raw, start_ns, end_ns)
     venue = klines.stored(market, market_day, symbol, end)  # each piece's own: piece_cuts
-    flows = kline_flow.stored(market, market_day, symbol, end) if job.get("include_flow") else None
+    tracks = job["tracks"]
+    flows = kline_flow.stored(market, market_day, symbol, end) if "kline_flow" in tracks else None
     places, grid = writers.price_grid(stored, terms["price_increment"])
     precision = writers.price_precision(terms["price_increment"], places, grid)
     size_increment = instrument.decimals(terms["size_increment"])
@@ -184,12 +186,12 @@ def _export_episode(job: dict, path: Path) -> dict:
         first_ms = max(start, -(-piece["low_ns"] // 1_000_000))
         piece_end = piece["high_ns"] // 1_000_000 if piece["high_ns"] is not None else None
         quoted = writers.write_quotes(catalog, iid, quote_rows(market, market_day, symbol, terms["price_increment"], first_ms, piece_end,
-                                                       end), precision, terms["max_quantity"], size_increment) if job["include_quotes"] else 0
+                                                       end), precision, terms["max_quantity"], size_increment) if "quote" in tracks else 0
         trades = writers.write_trades(catalog, iid, trade_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
-                              size_increment) if job.get("include_trades") else None
+                              size_increment) if "trade" in tracks else None
         metrics = writers.write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end),
                                         metrics_months(market, symbol, first_ms, end if piece_end is None else min(piece_end, end))) \
-            if job.get("include_metrics") else None
+            if "metrics" in tracks else None
         counts = {"last": writers.write_bars(catalog, f"{iid}-1-MINUTE-LAST-EXTERNAL", last, MINUTE, precision, size_increment),
                   "mark": writers.write_marks(catalog, iid, mark, MINUTE, mark_precision),
                   "quote": quoted,
@@ -211,7 +213,7 @@ def _export_episode(job: dict, path: Path) -> dict:
         stop = end if piece_end is None else min(piece_end, end)
         counts.update({table: writers.write_index_klines(root, table, str(iid), *index_rows(market, market_day, table, symbol, first_ms, stop),
                                                          [clock.ms_day(entry.start_ms) for entry in files.entries(market, table, [symbol], first_ms, stop)])
-                       for table in job.get("include_index") or ()})
+                       for table in tracks if table in index_klines.SERIES})
         if piece["episode"] is not None:
             counts.update(lifecycle.write_lifecycle_events(catalog, piece["episode"], start_ns, end_ns))
         low = max(start, -(-piece["low_ns"] // 1_000_000 // MINUTE) * MINUTE)
@@ -232,9 +234,9 @@ def _export_episode(job: dict, path: Path) -> dict:
                "end_ns": end_ns, "coverage": facts, "terms_source": record["terms_source"],
                "terms_observed_at": record["terms_observed_at"], "historical_terms": record["historical_terms"],
                "assumed": record["assumed"], "pieces": pieces}
-    if job.get("include_metrics"):
+    if "metrics" in tracks:
         receipt["metrics_rule"] = writers.METRICS_RULE
-    if job.get("include_index"):
+    if not index_klines.SERIES.keys().isdisjoint(tracks):
         receipt["index_rule"] = writers.INDEX_RULE
     (path / "export.json").write_text(json.dumps(receipt, indent=1, ensure_ascii=False), encoding="utf-8")
     return receipt
@@ -271,7 +273,7 @@ def default_cache() -> Path:
 ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
 EXPORTER_FILES = ("engine/index_klines.py", "market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/importers.py", "market/instrument.py",
-                  "market/kline_flow.py", "market/klines.py", "market/lifecycle.py", "market/metrics.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
+                  "market/kline_flow.py", "market/klines.py", "market/lifecycle.py", "market/metrics.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/tracks.py", "market/universe.py",
                   "market/files.py", "market/schema.py", "market/writers.py", "uv.lock")
 
 
@@ -336,17 +338,15 @@ def usable_workers() -> int:
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
-                    include_quotes: bool = True, include_trades: bool = False, include_metrics: bool = False,
-                    include_flow: bool = False, include_index: tuple[str, ...] = (), split_halts: bool = True,
-                    terms_day: str | None = None) -> dict:
+                    tracks: tuple[str, ...] = (), split_halts: bool = True, terms_day: str | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
-    `include_quotes=False` omits unused quote conversion for bars execution; `include_trades` adds every stored
-    aggregate trade as a TradeTick and its count, `include_metrics` every visible metrics row and its count (the
-    receipt names the visibility rule), `include_flow` the trades, quote volume and taker buys of every kline and their count, `include_index` the closes of
-    each engine.index_klines.SERIES it names and their count (index_rule in the receipt); `split_halts=False` keeps a contract that halted and traded again whole, as a
-    Paper or Live run trades it; `terms_day`, a market day at or before the export's, gives each instrument the terms
-    observed by then instead of by the export's day, as a Live run trades on its manifest's terms (live.compare): an
+    `tracks` (market.tracks) adds to the bars, marks, funding and klines what it names, each with its count: the inferred
+    quotes, every stored aggregate trade as a TradeTick, every visible metrics row and the closes of an index kline
+    series (the receipt names either's visibility rule), and the trades, quote volume and taker buys of every kline.
+    `split_halts=False` keeps a contract that halted and traded again whole, as a Paper or Live run trades it;
+    `terms_day`, a market day at or before the export's, gives each instrument the terms observed by then instead of by
+    the export's day, as a Live run trades on its manifest's terms (live.compare): an
     old day's export then stays the same at every later market day; all other inputs are unchanged.
     """
     step = MINUTE * 1_000_000
@@ -371,13 +371,10 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         leftovers.guard(window)  # removed by registration.inputs.cleanup, or when this process ends
     else:
         cache = Path(root or default_cache()) / market_day
-        made = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
-                f"{'-m1' if include_metrics else ''}{'-k1' if include_flow else ''}{''.join(f'-{name}' for name in include_index)}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
-                f"-x{exporter_sha256()[:16]}-f")
-        read = files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
-            table for table, wanted in (("agg_trade", include_quotes or include_trades),
-                                        ("agg_trade_fill", include_quotes or include_trades),
-                                        ("metrics", include_metrics), ("kline_flow", include_flow)) if wanted) + include_index)
+        made = (f"{start_ns}-{end_ns}{''.join(f'-{name}' for name in tracks)}{'' if split_halts else '-h0'}"
+                f"{f'-T{terms_day}' if terms_day else ''}-x{exporter_sha256()[:16]}-f")
+        read = files_read(market, market_day, symbols, end_ns // 1_000_000,
+                          tuple(table for name in tracks for table in TRACKS[name]))
 
         def marked(value) -> str:
             return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
@@ -400,8 +397,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         else:
             jobs.append({"profile": profile, "market_day": market_day, "symbol": symbol, "start_ns": start_ns,
                          "end_ns": end_ns, "path": str(window / symbol if fresh else own[symbol]),
-                         "include_quotes": include_quotes, "include_trades": include_trades,
-                         "include_metrics": include_metrics, "include_flow": include_flow, "include_index": include_index, "terms_day": terms_day})
+                         "tracks": tracks, "terms_day": terms_day})
     work = window.with_name(f"{WORK}{window.name}-{uuid.uuid4().hex}")
     try:
         if jobs:
@@ -416,7 +412,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"], job["work"] = months[job["symbol"]], str(work)
-            each = worker_memory(len(jobs), start_ns, end_ns, include_quotes or include_trades)
+            each = worker_memory(len(jobs), start_ns, end_ns, not TICKS.isdisjoint(tracks))
             with pools.room(each, workers or usable_workers(), "the export") as count, \
                     pools.worker_pool(count, computes=True) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for

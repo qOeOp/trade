@@ -15,11 +15,12 @@ Closing a line records the Agent's summary: the line's end and an index for late
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 import re
 
 from ledger import db, execution, strategies
+from market.tracks import TRACKS
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -123,7 +124,7 @@ def covered_from(selection: list[str] | None, members: list[tuple[str, str]],
                  tracks: Sequence[list[tuple[str, str]]] = ()) -> date | None:
     """The first day from which every instrument of a replay selection has market coverage in every month, from the
     market day's universe (YYYY-MM, symbol) rows, each kept only when every one of `tracks` (the (YYYY-MM, symbol)
-    months a contract table the replay requires holds: TRACKS) holds it too. A month not kept after the first kept
+    months a contract table the replay requires holds: required_tables) holds it too. A month not kept after the first kept
     one is a hole a replay across it refuses (engine QUOTES_MISSING), so coverage starts after the last one; months
     after the latest month a table holds for any contract are not yet held and are not holes. For the pool
     (`selection` None) the months whose every member is kept, otherwise each symbol's kept months, taking the
@@ -163,16 +164,9 @@ def _calendar(first: str, last: str) -> list[str]:
     return [f"{index // 12:04d}-{index % 12 + 1:02d}" for index in range(start, stop + 1)]
 
 
-# The contract table each market input of a replay reads (quotes are inferred from agg_trade at use), which its runner
-# then requires in every UTC month it trades (engine QUOTES_MISSING, TRADES_MISSING, METRICS_MISSING, KLINE_FLOW_MISSING;
-# engine.index_klines: include_index names the tables themselves).
-TRACKS = {"include_quotes": "agg_trade", "include_trades": "agg_trade", "include_metrics": "metrics",
-          "include_flow": "kline_flow"}
-
-
-def required_tables(given: Mapping) -> tuple[str, ...]:
-    """The contract tables a replay of the market inputs `given` (registration.inputs.market_inputs) requires."""
-    return (*(table for key, table in TRACKS.items() if given[key]), *given["include_index"])
+def required_tables(tracks: Iterable[str]) -> tuple[str, ...]:
+    """The contract tables a replay of `tracks` (market.tracks) requires in every UTC month it trades."""
+    return tuple(dict.fromkeys(TRACKS[name][0] for name in tracks))
 
 
 def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, listed: bool = False,
@@ -189,10 +183,10 @@ def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, li
 
 
 def inputs_covered(given: Mapping, market: Mapping, *, listed: bool = False, known: dict | None = None) -> date | None:
-    """covered_from of market inputs `given` as registration.inputs.market_inputs takes them (`selection` and
-    what required_tables reads) on `market`: run_covered of a run that recorded them."""
+    """covered_from of market inputs `given` as registration.inputs.market_inputs takes them (`selection` and `tracks`)
+    on `market`: run_covered of a run that recorded them."""
     symbols = given["selection"].get("symbols")
-    tables = required_tables(given)
+    tables = required_tables(given["tracks"])
     key = (None if symbols is None else tuple(symbols), tables, listed and symbols is not None)
     if known is not None and key in known:
         return known[key]

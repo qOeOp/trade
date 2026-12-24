@@ -182,7 +182,7 @@ class ImportTests(unittest.TestCase):
             metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
         low, high = START * 10**6, (START + sources.DAY) * 10**6
         found = export.export_catalogs(profile, None, ["BTCUSDT"], low, high, fresh=True, root=self.cache, workers=1,
-                                       include_metrics=True)
+                                       tracks=("metrics",))
         receipt = found["receipts"]["BTCUSDT"]
         # In the window: create_time at or after 00:00 and the visibility (create_time + 10 min) before 24:00.
         self.assertEqual((receipt["metrics_rule"], receipt["pieces"][0]["counts"]["metrics"]),
@@ -209,7 +209,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(load.months_missing(row, "Metrics", low, high), [])
         noon = low + sources.DAY * 10**6 // 2
         later = export.export_catalogs(profile, None, ["BTCUSDT"], noon, high, fresh=True, root=self.cache, workers=1,
-                                       include_metrics=True)
+                                       tracks=("metrics",))
         path, = (Path(later["root"]) / "BTCUSDT" / "data" / "metrics").rglob("*.parquet")
         self.assertEqual(parquet.read_table(path).column("ts_event").to_pylist()[0], noon)
         self.assertEqual(later["receipts"]["BTCUSDT"]["pieces"][0]["counts"]["metrics"], 142)
@@ -295,7 +295,7 @@ class ImportTests(unittest.TestCase):
         profile, exchange = self.pool()
         low, high = START * 10**6, (START + sources.DAY) * 10**6
         found = lambda: export.export_catalogs(profile, None, ["BTCUSDT"], low, high, root=self.cache / "exports", workers=1,  # noqa: E731
-                                               include_metrics=True)
+                                               tracks=("metrics",))
         row = lambda receipt: {"symbol": "BTCUSDT", "episode": None, "catalog_path": str(Path(receipt["root"]) / "BTCUSDT"),  # noqa: E731
                                "instrument_id": run.InstrumentId.from_str(receipt["receipts"]["BTCUSDT"]["pieces"][0]["instrument_id"])}
         before = row(found())

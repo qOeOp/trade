@@ -23,7 +23,7 @@ image that corrects it (`line history --runtime`, owner 2026-12-17): once, whole
 Width: segments replay several at once, each holding room among the host's replays (replay.room) for its stages' limit,
 a bound on what they were measured to hold (_needs, docs/plans/history-width-20261205.zh.md). One killed at a limit
 below the stage limit is replayed again at once at the whole one. Segments of one window, selection, lifecycle bundle
-and flags share one export (_Exports) and start together, from the first of them in the order above; what ran is
+and tracks share one export (_Exports) and start together, from the first of them in the order above; what ran is
 returned in that order whatever finished first.
 
 One test runs on a line at a time (_line_lock). Its progress goes to stderr as it runs, each line with the time since
@@ -48,6 +48,7 @@ import time
 
 from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
+from market.tracks import TICKS
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, room, seams
 from report import history as report_history, measures
@@ -95,7 +96,7 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
         if not isinstance(stored, dict):
             stored = {"run": {"fingerprints": None}}
         fills = ((stored["run"]["fingerprints"] or {}).get("fills") or {}).get("rows")
-        if (item["done"] is not None or given is None or given["include_quotes"] or given["include_trades"]
+        if (item["done"] is not None or given is None or not TICKS.isdisjoint(given["tracks"])
                 or not isinstance(fills, int) or isinstance(fills, bool)):
             needs.append(container.STAGE_MEMORY_BYTES)
             continue
@@ -115,10 +116,10 @@ def _span(window: dict) -> dict:
             "end": clock.moment_ns(window["trade_end"])}
 
 
-def _export_key(window: dict, selection, lifecycle_bundle: str | None, flags: dict) -> str:
-    """The key of a segment's inputs: its window, selection, lifecycle bundle and include_* flags, the arguments of
+def _export_key(window: dict, selection, lifecycle_bundle: str | None, tracks: tuple[str, ...]) -> str:
+    """The key of a segment's inputs: its window, selection, lifecycle bundle and tracks, the arguments of
     registration.inputs.market_inputs besides the market day every segment of a call shares."""
-    return json.dumps([_span(window), selection, lifecycle_bundle, flags], sort_keys=True)
+    return json.dumps([_span(window), selection, lifecycle_bundle, tracks], sort_keys=True)
 
 
 def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str) -> str | None:
@@ -139,24 +140,23 @@ def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str)
 
 def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str, coverage: dict | None) -> str | None:
     """The export key `item` (of lines.history_plan) will have at `market_day`, read from its research run's coverage
-    receipt (the input identity's selection, execution.recorded_inputs' flags, and the lifecycle bundle _lifecycle
+    receipt (the input identity's selection, execution.recorded_inputs' tracks, and the lifecycle bundle _lifecycle
     loads for its recorded one); None when it is unreadable (`coverage` None: _coverages), so the segment exports
     alone and refuses as it would have."""
     if coverage is None:
         return None
     try:
-        flags = execution.recorded_inputs(coverage)
+        given = execution.recorded_inputs(coverage)
     except Refusal:
         return None
-    selection = flags.pop("selection")
     bundle = _lifecycle(conn, coverage["input_identity"].get("lifecycle_bundle"), market_day)
-    return _export_key(item["window"], selection, bundle, flags)
+    return _export_key(item["window"], given["selection"], bundle, given["tracks"])
 
 
 class _Exports:
     """The inputs one history test exports, each once per key (_export_key) and shared by the segments it is
     planned for (`uses`): a segment replays only its window, so participants of one selection, lifecycle bundle and
-    flags read the same export (#4552). An export is removed once the last segment planned on it is `done` (or at
+    tracks read the same export (#4552). An export is removed once the last segment planned on it is `done` (or at
     `close`); an export that raises is not kept, so the next segment of its key exports again. A segment whose
     key differs from the planned one (None: unreadable) exports alone."""
 
@@ -281,7 +281,7 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         replaced = None if item["done"] is None else conn.one(
             f"SELECT t.export_sha256, {db.TRIAL_IMAGE_DIGEST}, t.comparable_config_sha256, r.failure_reasons "
             "FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.trial_id = %s", (item["done"],))
-        recorded, runner_argv, flags = reproduce.stored_runner_argv(
+        recorded, runner_argv, tracks = reproduce.stored_runner_argv(
             stored, window["input_start"], window["trade_start"], window["trade_end"])
         bundle = _lifecycle(conn, recorded.get("lifecycle_bundle"), market_day)
     if bundle is not None and bundle != recorded.get("lifecycle_bundle"):
@@ -292,13 +292,13 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     if item["image"] != stored["trial"]["image_ref"]:
         effective = _corrected(effective)
     selection = dict(recorded["selection"])
-    key = _export_key(window, selection, bundle, flags)
+    key = _export_key(window, selection, bundle, tracks)
     exported, own = None, False
 
     def export_inputs() -> dict:
         stop.check()  # a segment that waited for another's export, which the stop ended, makes none
         return registration_inputs.market_inputs(market, market_day, _span(window), dict(selection), bundle, True,
-                                                 ledger, **flags)
+                                                 ledger, tracks=tracks)
     try:
         exported, own = exports.get(planned, key, export_inputs)
         stop.check()

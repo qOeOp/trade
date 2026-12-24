@@ -29,8 +29,8 @@ from typing import TypeGuard
 
 from engine.compare import TABLES, WORKING
 from engine.config import RUNTIME_CONTRACT
-from engine.index_klines import SERIES
 from ledger import db, evidence, problems
+from market.tracks import TRACKS
 from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.paths import digest_regular, read_regular
@@ -465,21 +465,17 @@ def recorded_coverage(conn: db.LedgerConnection, trial_id: int) -> dict:
 
 def recorded_inputs(coverage: Mapping) -> dict:
     """The market inputs a run's coverage receipt records, as registration.inputs.market_inputs takes them:
-    `selection` (its input identity's, {"universe": true} or {"symbols": [...]}), `include_quotes` (the quote
-    environment), `include_trades`, `include_metrics`, `include_flow` (an export receipt counts trades,
-    --trade-ticks, metrics, --metrics, or klines' taker buys, --kline-flow) and `include_index` (the engine.index_klines
-    series it counts)."""
+    `selection` (its input identity's, {"universe": true} or {"symbols": [...]}) and `tracks` (market.tracks): the quotes
+    of the quote environment, whose count every receipt holds, and what an export receipt counts of the others."""
     identity = coverage.get("input_identity")
     if not isinstance(identity, Mapping) or not isinstance(identity.get("selection"), Mapping):
         raise refuse("EXECUTION_IDENTITY", "the coverage receipt records no input selection",
                      missing=("input_identity.selection",))
-    pieces = [piece for receipt in (coverage.get("export_receipts") or {}).values() for piece in receipt.get("pieces", [])]
-    account = (coverage.get("effective_config") or {}).get("account") or {}
-    return {"selection": dict(identity["selection"]), "include_quotes": account.get("execution") == "quotes",
-            "include_trades": any("trade" in piece.get("counts", {}) for piece in pieces),
-            "include_metrics": any("metrics" in piece.get("counts", {}) for piece in pieces),
-            "include_flow": any("kline_flow" in piece.get("counts", {}) for piece in pieces),
-            "include_index": tuple(name for name in SERIES if any(name in piece.get("counts", {}) for piece in pieces))}
+    counted = {name for receipt in (coverage.get("export_receipts") or {}).values() for piece in receipt.get("pieces", [])
+               for name in piece.get("counts", {}) if name != "quote"}
+    if ((coverage.get("effective_config") or {}).get("account") or {}).get("execution") == "quotes":
+        counted.add("quote")
+    return {"selection": dict(identity["selection"]), "tracks": tuple(name for name in TRACKS if name in counted)}
 
 
 def _require_process(workdir: Path, trial_id: int, argv: list, facts: Mapping) -> None:

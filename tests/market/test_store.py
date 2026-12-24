@@ -360,7 +360,7 @@ class ImportTests(unittest.TestCase):
         start, end = ns(MAR), ns(date(2025, 3, 2))
         root = tempdir(self.addCleanup, prefix="market-export-test-")
         job = {"profile": self.profile, "market_day": self.market_days[MAR], "symbol": "BTCUSDT", "start_ns": start,
-               "end_ns": end, "path": str(root / "market_day" / "key" / "BTCUSDT"), "include_quotes": False}
+               "end_ns": end, "path": str(root / "market_day" / "key" / "BTCUSDT"), "tracks": ()}
         target = Path(job["path"])
         first = export.export_episode(job)
         held = {path.relative_to(target): path.read_bytes() for path in target.rglob("*") if path.is_file()}
@@ -400,7 +400,7 @@ class ImportTests(unittest.TestCase):
                 patch.object(export.os, "process_cpu_count", return_value=16):
             os.environ.pop("TRADE_LOCKS", None)
             assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
-                           ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
+                           ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root, tracks=("quote",))
         self.assertEqual([path.name for path in root.rglob("*") if path.is_dir() and path.parent != root],
                          [f"history-x{export.exporter_sha256()[:16]}-f"])  # what its bar files gave is kept
         self.assertEqual((given, list(cgroup.glob("room-*"))), ([2], []))
@@ -444,7 +444,7 @@ class ImportTests(unittest.TestCase):
             self.assertEqual((again["cached"], again["receipts"]), (2, done["receipts"]))
         market = files.open_market(self.profile, "reader")
         job = {"profile": self.profile, "market_day": day, "symbol": "BTCUSDT", "start_ns": start, "end_ns": end,
-               "path": str(root / "one" / "BTCUSDT"), "include_quotes": False, "months": [FEB, MAR],
+               "path": str(root / "one" / "BTCUSDT"), "tracks": (), "months": [FEB, MAR],
                "history": history.contract_history(market, day, ["BTCUSDT"], start // 10**6)["BTCUSDT"]}
         read, batches = [], files.file_batches
 
@@ -1327,7 +1327,7 @@ class KlineTests(unittest.TestCase):
         low, high = (day_ms(JAN) + 2 * DAY) * 10**6, (day_ms(JAN) + 4 * DAY) * 10**6
         cache = Path(self.cache)
         given, plain = (export.export_catalogs(self.profile, None, ["BTCUSDT"], low, high, fresh=True, root=cache, workers=1,
-                                               include_quotes=False, **track) for track in ({"include_flow": True}, {}))
+                                               tracks=tracks) for tracks in (("kline_flow",), ()))
         counts = given["receipts"]["BTCUSDT"]["pieces"][0]["counts"]
         self.assertNotIn("kline_flow", plain["receipts"]["BTCUSDT"]["pieces"][0]["counts"])
         self.assertFalse(list(Path(plain["root"]).rglob("binance_bars")))
@@ -1765,7 +1765,7 @@ class EpisodeExportTests(unittest.TestCase):
     def export(self, market_day: str, start_ms: int, end_ms: int, name: str) -> dict:
         return export.export_episode({"profile": self.profile, "market_day": market_day, "symbol": "BTCUSDT",
                                       "start_ns": start_ms * 10**6, "end_ns": end_ms * 10**6,
-                                      "path": str(Path(self.temp) / name), "include_quotes": False})
+                                      "path": str(Path(self.temp) / name), "tracks": ()})
 
     def test_a_window_reaching_a_month_without_its_funding_file_is_refused(self):
         """Without the file the replay would settle no funding there and nothing else would notice."""
