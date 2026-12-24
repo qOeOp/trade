@@ -60,10 +60,11 @@ def _text(value, pad: str) -> str:
     return ENCODER.encode(_jsonable(value)).replace("\n", "\n" + pad)
 
 
-def _pieces(value, pad: str = "") -> Iterator[str]:
-    """The text one encoding of the whole of `value` gives, in pieces: each Listed row encoded as it is read, so
-    neither the rows nor the text of a long table are held."""
-    if isinstance(value, Listed):
+def _pieces(value, pad: str = "", rows: bool = False) -> Iterator[str]:
+    """The text one encoding of the whole of `value` gives, in pieces: each Listed row encoded as it is read, and
+    beside Listed rows (`rows`) each item of a list as well, so neither the rows nor the text of a long table are
+    held."""
+    if isinstance(value, Listed) or rows and isinstance(value, (list, tuple)):
         start = "[\n"
         for row in value:
             yield f"{start}{pad}  {_text(row, pad + '  ')}"
@@ -73,7 +74,7 @@ def _pieces(value, pad: str = "") -> Iterator[str]:
         start = "{\n"
         for key, item in {str(key): item for key, item in value.items()}.items():  # as _jsonable: one key a text
             yield f"{start}{pad}  {ENCODER.encode(key)}: "
-            yield from _pieces(item, pad + "  ")
+            yield from _pieces(item, pad + "  ", True)
             start = ",\n"
         yield f"\n{pad}}}"
     else:
