@@ -48,7 +48,7 @@ replay_leftovers() {
     names+=("$name")
     IFS=, read -r -a mounted <<< "$mounts"
     for mount in ${mounted[@]+"${mounted[@]}"}; do
-      case "$mount" in trade-inputs-*) volumes+=("$mount") ;; esac
+      case "$mount" in trade-inputs-*) case " ${volumes[*]-} " in *" $mount "*) ;; *) volumes+=("$mount") ;; esac ;; esac
     done
   done < <(docker ps --all --no-trunc --filter label=trade.temporary \
              --format '{{.Names}}\t{{.Label "trade.temporary"}}\t{{.Mounts}}')
@@ -82,7 +82,9 @@ for name in TRADE_IDE_PORT TRADE_LEDGER_PORT; do
 done
 mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
   "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices" "$D/live-admission"
-temporary="$D/mcp-tmp"  # mcp's TMPDIR (compose.yaml), which its replays' containers carry as their trade.temporary label
+# mcp's TMPDIR (compose.yaml), which its replays' containers carry as their trade.temporary label, without a doubled or
+# trailing slash as that label has it.
+temporary="$(cd "$D/mcp-tmp" && pwd)"
 uv run --frozen python -m deploy.images --env "$env_file"
 research_runtime="$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)"
 if [ -z "$research_runtime" ]; then
