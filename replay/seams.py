@@ -142,7 +142,8 @@ class Stop:
     def note(self) -> None:
         """Only note a signal on the main thread until the next stage, whose start then raises it."""
         self.check()
-        self.noting = threading.current_thread() is threading.main_thread() or self.noting
+        if threading.current_thread() is threading.main_thread():
+            self.noting = True
 
     @contextmanager
     def stage(self) -> Iterator[None]:

@@ -27,7 +27,7 @@ import uvicorn
 
 from cli.main import COMMANDS, REFUSES, build_parser
 from ledger import server as ledger_server
-from mcp_service import ledgers, market, temporary, server, tasks, tools, viewers
+from mcp_service import ledgers, market, temporary, server, sweep, tasks, tools, viewers
 from shared import pools
 
 
@@ -272,6 +272,19 @@ class WorkspacePathTests(unittest.TestCase):
         self.assertEqual(answer, {"path": str(target), "notes": [str(target.parent / "AGENTS.md")]})
         self.assertEqual(target.read_text(), "source")
         self.assertEqual((target.parent / "AGENTS.md").read_text(), "notes")
+
+    def test_a_stopped_replays_private_output_stays_until_its_trial_is_sealed(self) -> None:
+        """#6313: with the ledger stopped too, its trial is sealed from there at the next start, else never."""
+        made = ("import pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+                "if a.startswith('--output=')).removeprefix('--output=')); target.mkdir(); "
+                "(target / 'trial.json').write_text('{}'); ")
+        for ending, kept in (("sys.exit(143)", 1), ("import os; os.kill(os.getpid(), 9)", 1), ("sys.exit(1)", 0)):
+            with self.subTest(ending), tempfile.TemporaryDirectory() as own, \
+                    patch.object(tempfile, "tempdir", own), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(tools, "command", lambda line, end=ending: [sys.executable, "-c", made + end, *line]):
+                tools.call(registry()["replay_run"], {"candidate": "c", "registration": 1, "output": f"run{kept}{len(ending)}"},
+                           self.workspace)
+                self.assertEqual(len(sweep.unsealed(Path(own))), kept)
 
     def test_a_failed_replay_keeps_its_output_in_the_workspace_and_a_failed_write_does_not(self) -> None:
         kept = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
