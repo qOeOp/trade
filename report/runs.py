@@ -201,7 +201,7 @@ remain authoritative; regenerated diagnostics never replace the original executi
             return output
         directory = _verify_cache(profile, directory, {"run": {"trial_id": trial_id, "fingerprints": fingerprint},
                                                        "trial": trial, "capture": captured}, reproduction)
-        pools.ANSWER.enter_context(native_reports.room(directory, "the table read"))
+        pools.until_answered(native_reports.room(directory, "the table read"))
         output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
                       directory=str(directory), reproduction_trial_id=reproduction)
         return output
@@ -331,7 +331,7 @@ def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, 
              "reproduction": None}
     if directory is not None or reproduction is not None:
         directory = _verify_cache(profile, directory, facts, reproduction)
-        pools.ANSWER.enter_context(native_reports.room(directory, "the table read"))
+        pools.until_answered(native_reports.room(directory, "the table read"))
         reports = load_directory(directory)
         cycles = metrics.cycles(reports.positions, reports.fills)
         native = metrics.cycle_rows(reports, cycles)
@@ -519,9 +519,11 @@ def _holding_room(report):
     read as they are printed. A directory with no file to read is refused at once."""
     @functools.wraps(report)
     def held(directory: Path, account: bool = False):
-        with contextlib.ExitStack() if not account else contextlib.nullcontext(pools.ANSWER) as stack:
-            stack.enter_context(native_reports.room(directory))
-            return report(directory, account) if account else report(directory)
+        if account:
+            pools.until_answered(native_reports.room(directory))
+            return report(directory, account)
+        with native_reports.room(directory):
+            return report(directory)
     return held
 
 

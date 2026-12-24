@@ -92,6 +92,13 @@ def _held(path: Path, text: str = ""):
 ANSWER = contextlib.ExitStack()
 
 
+def until_answered(held: contextlib.AbstractContextManager) -> None:
+    """Enter `held` until the command's answer is written. A command holds one such at a time: an earlier one is given
+    back first, so a process that reads twice never waits for its own room."""
+    ANSWER.close()
+    ANSWER.enter_context(held)
+
+
 @contextmanager
 def room(each: int, most: int, label: str) -> Iterator[int]:
     """Holds room in this container's memory limit (cgroup memory.max) for up to `most` uses of `each` bytes, among

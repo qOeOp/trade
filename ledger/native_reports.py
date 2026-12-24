@@ -175,8 +175,8 @@ class AccountRows:
 
     def __iter__(self) -> Generator[dict]:
         """A read after the first gives the rows of the file the first one read, or refuses: a file that changed
-        since (its device, inode, size, modification time or change time, which no writer sets), or that no longer
-        reads."""
+        since (its device, inode, size, modification time or change time, which no writer sets back; a change of
+        its mode, owner or links alone refuses too, and a second read passes), or that no longer reads."""
         changed = refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was read; "
                                               f"its rows are listed from the file",
                          missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))

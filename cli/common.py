@@ -71,8 +71,8 @@ def _pieces(value, pad: str = "") -> Iterator[str]:
         yield "[]" if start == "[\n" else f"\n{pad}]"
     elif _lists(value):
         start = "{\n"
-        for key, item in value.items():
-            yield f"{start}{pad}  {ENCODER.encode(str(key))}: "
+        for key, item in {str(key): item for key, item in value.items()}.items():  # as _jsonable: one key a text
+            yield f"{start}{pad}  {ENCODER.encode(key)}: "
             yield from _pieces(item, pad + "  ")
             start = ",\n"
         yield f"\n{pad}}}"
