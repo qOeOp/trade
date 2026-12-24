@@ -475,8 +475,11 @@ class DoctorTests(unittest.TestCase):
         # #6193: a group whose processes have all ended, unreaped, is refused EPERM by macOS (the first case, as it is
         # there; the second says so on Linux too), which ended the doctor with no row recorded
         for refusal in (contextlib.nullcontext(), mock.patch.object(doctor.os, "killpg", side_effect=PermissionError)):
-            with refusal, doctor._group_process(["true"]) as (ended, killed):
-                os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # ended, and left for the group's own wait
+            try:
+                with refusal, doctor._group_process(["true"]) as (ended, killed):
+                    os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # ended, and left for the group's own wait
+            except PermissionError:
+                self.fail("a group whose processes have all ended ended the doctor")
             self.assertEqual(ended.returncode, 0)
         self.assertFalse(killed[0])
         # SIGTERM or SIGINT arriving during Popen() still kills the child session rather than orphaning it
