@@ -73,8 +73,7 @@ class Engine:
 
     def result(self, *args: str) -> SimpleNamespace:
         """An open run's own image, asked what it writes; Docker fails while `writes` is None."""
-        return SimpleNamespace(returncode=125 if self.writes is None else int(not self.writes),
-                               stdout=self.writes or "", stderr="no such container")
+        return SimpleNamespace(returncode=int(self.writes is None), stdout=self.writes or "", stderr="Cannot connect to the Docker daemon")
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)

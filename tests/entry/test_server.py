@@ -255,7 +255,7 @@ class EntryTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertFalse(error)
         self.assertEqual((status["services"], status["research"], status["release_refusal"]["code"]),
-                         ("0.9.0", "ready", "RELEASE_LIST_UNREADABLE"))
+                         ("0.9.0", "waiting", "RELEASE_LIST_UNREADABLE"))
         self.assertNotIn("services_refusal", status)
 
     def test_status_says_when_the_list_names_nothing_of_this_line(self):

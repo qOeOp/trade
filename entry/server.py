@@ -388,14 +388,14 @@ async def _status(entry: Entry) -> dict:
         refused = _behind(found["outcome"], answer["newest_in_line"], answer["services"])
     confirm = None
     if found["release_refusal"]:
-        answer["release_refusal"] = found["release_refusal"]
+        answer["research"], answer["release_refusal"] = "waiting", found["release_refusal"]  # as _release_refusal
     elif answer["newest_release"] and answer["newest_in_line"] and \
             line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
         confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it",
             "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
-            "and seals their open Paper runs); the services then move once no replay runs. Research goes on on this line meanwhile: "
+            "and seals their open Paper runs); the services then move once no replay runs. Until then this line stays as it is: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past

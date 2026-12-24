@@ -37,9 +37,10 @@ UNSEALED = ("import json\nfrom ledger import db, paper\nfrom paper import runs\n
             "with db.connect(profile, 'reader') as conn:\n found = [{'id': run['paper_id'], "
             "'candidate': run['config'].get('candidate')} for run in paper.paper_runs(conn) if run['seal'] is None]\n"
             "print(json.dumps({'runs': found, 'prefix': 'trade-paper-' + runs.ledger_key(profile) + '-'}))")
-# Run in an open run's runtime image: what its runner writes that a Paper controller reads (kept_running).
-FORMATS = ("from engine.config import RUNTIME_CONTRACT\nfrom engine.paper_checkpoint import FORMAT\n"
-           "print(RUNTIME_CONTRACT, FORMAT)")
+# Run in an open run's runtime image: what its runner writes that a Paper controller reads (kept_running), nothing when
+# it names none. No exit code says that: the docker CLI's own failures share them.
+FORMATS = ("try:\n    from engine.config import RUNTIME_CONTRACT\n    from engine.paper_checkpoint import FORMAT\n"
+           "    print(RUNTIME_CONTRACT, FORMAT)\nexcept ImportError:\n    pass")
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
 # Run in the ledger's container: what its first start's port answers (ledger/first_run.py; compose.yaml --setup).
 FIRST_START = ("import http.client, json\nc = http.client.HTTPConnection('ledger', 8770, timeout=10)\n"
@@ -189,7 +190,7 @@ def kept_running(docker: Docker) -> str | None:
     for image in sorted(images):
         asked = docker.result("run", "--rm", "--network", "none", "--read-only", *limits("256m", "0.5"), *UNPRIVILEGED,
                               "--entrypoint", "python", image, "-c", FORMATS)
-        if asked.returncode not in (0, 1):  # 1: Python found no such name; any other is Docker's or a kill
+        if asked.returncode:
             raise RuntimeError(f"an open run's image could not be asked what it writes: {asked.stderr.strip()[-300:]}")
         written = asked.stdout.split()
         if written != [RUNTIME_CONTRACT, FORMAT]:
