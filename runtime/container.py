@@ -180,13 +180,13 @@ def _check_mounts(mounts: Sequence[tuple[Path | Volume, str, bool]],
 
 
 def _run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], module: str, argv: list[str],
-         modules: set[str], require_reports: bool, run_options: list[str]) -> list[str]:
+         modules: set[str], require_reports: bool, run_options: list[str], start: tuple[str, ...] = ("-m",)) -> list[str]:
     if module not in modules:
         raise _invalid(f"{module!r} is not a module the {identity['runtime_contract']} layout declares")
     head = _docker_run(identity, mounts, require_reports, run_options)
     if any(not isinstance(value, str) for value in argv):
         raise _invalid("every container argument must be a string")
-    return [*head, "-m", module, *argv]
+    return [*head, *start, module, *argv]
 
 
 # A named container's label: the temporary directory of the process that ran it, so the service whose temporary root
@@ -280,27 +280,23 @@ def probe_memory(contracts: int, contract_months: int, metrics: bool, ticks: boo
     return min(STAGE_MEMORY_BYTES, PROBE_MEMORY_BYTES + stage_peak(contracts, contract_months, 0, metrics))
 
 
+# Prints, as a line of JSON, the source paths the image's own engine.config declares (no --describe field says them;
+# runtime.inspect_runtime checks an image against this declaration), then becomes `python -m` of its arguments.
+DECLARED_THEN_RUN = ("import json, os, sys, engine.config\n"
+                     "print(json.dumps(engine.config.RUNTIME_SOURCE_PATHS), flush=True)\n"
+                     "os.execv(sys.executable, [sys.executable, '-m', *sys.argv[1:]])")
+
+
 def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], module: str, argv: list[str], *,
             name: str, memory: int | None = None, held: tuple[str, int] | None = None) -> list[str]:
-    """The identity probe's docker run argument list: the checks of `container_command` without requiring
+    """The identity probe's docker run argument list, which prints the image's declared source paths before the
+    module's own output (DECLARED_THEN_RUN): the checks of `container_command` without requiring
     /reports (the probe writes nothing), limited to `memory` bytes (default PROBE_MEMORY_BYTES, for a probe that
     mounts no export; `probe_memory` for one that does), removed on exit, labelled with the room `held` it
     runs in (`_probe`)."""
     identity = validate_identity(identity)
-    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory, held))
-
-
-# Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
-# them have no --describe field for it (runtime.inspect_runtime checks an image against this declaration).
-DECLARED_SOURCE_PATHS = "import json, engine.config; print(json.dumps(engine.config.RUNTIME_SOURCE_PATHS))"
-
-
-def declaration_command(identity: dict, *, name: str, held: tuple[str, int] | None = None) -> list[str]:
-    """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
-    mount, removed on exit, labelled with the room `held` its probe runs in."""
-    identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, _probe(name, None, held)),
-            "-c", DECLARED_SOURCE_PATHS]
+    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory, held),
+                ("-c", DECLARED_THEN_RUN))
 
 
 # Prints, as JSON, the WARMUP the source at argv[1] (class argv[2], sha256 argv[3]) declares, as the image's own loader
