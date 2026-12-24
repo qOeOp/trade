@@ -1,0 +1,1 @@
+- Changed — IDE: on the Equity chart the equity line's shadow no longer covers the buy and hold and the basket; only the line itself is drawn over them.

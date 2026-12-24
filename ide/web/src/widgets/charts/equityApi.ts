@@ -63,8 +63,8 @@ export function equityApi(host: HTMLElement, extras: EquityExtras, now: () => No
       return r && { ...r, priceRange: extras.reach(reach ?? r.priceRange, view), margins: { above: p.top + HALO.above, below: h - p.bottom + HALO.below } };
     } });
   equity.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 }, entireTextOnly: true });
-  // The notes first, so the line draws over their brackets, and the reference lines between the two; the closes' arrows and the notes'
-  // names above it, the depths over the arrows; the stretches' names over all.
+  // The notes first, so the line draws over their brackets, then its shadow, and the reference lines over both;
+  // the closes' arrows and the notes' names above it, the depths over the arrows; the stretches' names over all.
   const view = () => chart.timeScale().getVisibleLogicalRange(), foot = () => extras.foot(view()), head = (): number => headOf(layers.captionsShown());
   const plot = (): Plot => { const h = chart.paneSize(0).height, v = view(), f = extras.foot(v); return plotOf(h, f, layers.barsHigh(v, h, f), layers.dotsHigh(v, h), head()); };
   const layers = new EquityLayers(plot, foot, head), notes = new EquityNotes(plot), closes = new EquityCloses(plot);
@@ -76,6 +76,7 @@ export function equityApi(host: HTMLElement, extras: EquityExtras, now: () => No
   equity.attachPrimitive(picked);
   equity.attachPrimitive(closes);
   equity.attachPrimitive(notes);
+  equity.attachPrimitive(layers.shadow);
   equity.attachPrimitive(extras.references);
   equity.attachPrimitive(layers);
   equity.attachPrimitive(captions);

@@ -5,7 +5,7 @@
 // wherever they part, in the profit colour where equity is above the balance and the loss colour where
 // below, over the band; on request, an equal-weight buy and hold of the run's contracts and a backtest's
 // equal-weight basket (the market's, as the report reads it) as faint lines (equityReferences.ts), over the
-// deepest drawdowns' hatching and under the equity line. All of it inside the plot (equityZones.ts).
+// deepest drawdowns' hatching and the equity line's shadow and under the line itself. All of it inside the plot (equityZones.ts).
 import type { AutoscaleInfo, IPrimitivePaneView, ISeriesPrimitive, Logical, LogicalRange, Time } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 import type { Reading } from "../../model/equityReadings";
