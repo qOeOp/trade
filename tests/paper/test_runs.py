@@ -617,18 +617,15 @@ class RecoveryCheckTests(unittest.TestCase):
                 # #6271: its stages limited as a replay of its size, not to the whole 16 GiB stage limit
                 self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
                 self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 7)
-        metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}
-        with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
-                {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
-            runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-        self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
-        self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
-        flows = {**metrics, "locator": "replay:KLINE_FLOW_NOT_SERVED"}
-        with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
-                {"status": "invalid", "problems": [metrics]}, {"status": "invalid", "problems": [flows]},
-                {"status": "passed", "problems": []}]) as replay:
-            runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-        self.assertEqual(replay.call_args.args[5][-2:], ["--metrics", "--kline-flow"])
+        from crosscheck import rerun
+        # each input a source may read, alone and after the others
+        for codes in (*((code,) for code in rerun.UNSERVED), tuple(rerun.UNSERVED), tuple(reversed(rerun.UNSERVED))):
+            with self.subTest(codes=codes), declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
+                    *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
+                    {"status": "passed", "problems": []}]) as replay:
+                runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+            self.assertEqual(replay.call_args.args[5][-len(codes):], [rerun.UNSERVED[code] for code in codes])
+            self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
             self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
 

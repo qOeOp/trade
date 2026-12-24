@@ -3,7 +3,7 @@ for the run's window, and the replay of the run's source on its image, compared 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from decimal import Decimal, ROUND_HALF_EVEN
 import functools
 import gzip
@@ -181,7 +181,7 @@ UNSERVED = {"METRICS_NOT_SERVED": "--metrics", "KLINE_FLOW_NOT_SERVED": "--kline
             **{series.not_served: series.flag for series in index_klines.SERIES.values()}}
 
 
-def unserved(refusals, argv: list[str]) -> str | None:
+def unserved(refusals: Collection[str], argv: list[str]) -> str | None:
     """The runner argument a replay refused with `refusals` (texts) needs besides `argv`."""
     return next((flag for code, flag in UNSERVED.items() if flag not in argv and any(code in text for text in refusals)), None)
 

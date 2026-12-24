@@ -374,7 +374,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
                                        memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared)))
     try:
         found = replayed(scratch / "replay")
-        while flag := rerun.unserved(map(str, found["problems"]), argv):
+        while flag := rerun.unserved([str(item) for item in found["problems"]], argv):
             argv = [*argv, flag]
             found = replayed(scratch / flag[2:])
         problems = found["problems"]
