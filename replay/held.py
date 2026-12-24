@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import time
 
@@ -299,6 +300,9 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
                 if placed:  # after the state names its cut: an interrupt before it leaves no instruction behind
                     _instruct(base, cut, exported, _value(runner_argv, "--end"))
                 status = _wait(directory, base, cut, held_name, deadline, timeout)
+                if status.get("exit") == -signal.SIGKILL:  # the cut's forked child, not the container: as _wait reads a kill (#6282)
+                    raise refuse("STAGE_MEMORY_LIMIT", f"the held replay {held_name}'s cut {cut} was killed",
+                                 write_status="not_written")
                 if not {"rebuild", "ended"} & set(status):
                     reports = output / entry.REPORTS
                     shutil.rmtree(reports)
