@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from engine import config
+from runtime.container import UNSIZED_TICKS
 from shared import clock
 from shared.refusals import refuse
 
@@ -111,10 +112,12 @@ TICKS = ("quotes", "trades")  # the Catalog directories (<contract>/**/data/<kin
 DAY_NS = 86_400 * 10**9
 
 
-def busiest_day(inputs: Mapping) -> int:
+def busiest_day(inputs: Mapping, tracks: Mapping) -> int:
     """The most quotes and trade ticks the exported `inputs` (market_inputs) hold in one UTC day, every contract's
-    together: what the native stage holds whole (engine.run.market_events); 0 when they hold none. A file inside one
-    day counts by its footer, one across days by its stamps."""
+    together: what the native stage holds whole (engine.run.market_events). 0 when `tracks` has neither, UNSIZED_TICKS
+    when the export holds none of them. A file inside one day counts by its footer, one across days by its stamps."""
+    if not (tracks["include_quotes"] or tracks["include_trades"]):
+        return 0
     import numpy as np
     import pyarrow as arrow
     import pyarrow.parquet as parquet
@@ -132,4 +135,4 @@ def busiest_day(inputs: Mapping) -> int:
                     counted = list(zip(*np.unique(read // DAY_NS, return_counts=True), strict=True))
             for day, rows in counted:
                 days[int(day)] = days.get(int(day), 0) + int(rows)
-    return max(days.values(), default=0)
+    return max(days.values(), default=UNSIZED_TICKS)

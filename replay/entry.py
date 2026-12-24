@@ -311,35 +311,26 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
 
 
 # The fills a replay is reserved for before a run counted them: MONTH_FILLS for each contract in each month of its
-# window, never fewer than ASSUMED_FILLS. The most measured is 184 a contract month (a probe of 116 contracts over a
-# year, 201,725 fills in 1,095 contract months, docs/plans/history-width-20261205.zh.md); a research line's run made
-# at most 4 (4,325 in as many).
+# window, more than any measured (184), never fewer than ASSUMED_FILLS. A research run is reserved for PRECHECK_FILLS
+# times the fills its cited precheck sealed, scaled to its own window and contracts: the smallest factor that all but
+# one of the ledger's 58 runs stayed under (docs/plans/replay-reservation-by-size-20261224.zh.md).
 MONTH_FILLS = 200
 ASSUMED_FILLS = 20_000
-# A research run is reserved for PRECHECK_FILLS times the fills its cited precheck sealed, scaled from the precheck's
-# trading window and contracts to the run's. Checked 2026-12-24 against the ledger's 58 research runs that sealed fills
-# (docs/plans/replay-reservation-by-size-20261224.zh.md, "研究运行"): unfactored, 10 made more fills than estimated (the
-# median made 0.36 of the estimate); at 2, 3 or 4 times, one (its precheck made one fill); and by the measured model
-# none held more than 55% of its reservation.
 PRECHECK_FILLS = 2
 
 
 def reserved(inputs: Mapping, window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
-    """The bytes a replay of the exported `inputs` over `window` ({start, end} in UTC ns) reserves among the host's replays
-    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts
-    and `fills` fills, a reproduction's sealed count or a research run's
-    from its precheck, `research_fills`; before any run counted
-    them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), with quotes or trade ticks also those of its export's
-    busiest day (registration.runner.busiest_day; the whole stage limit when it holds none). Its stages keep the whole
-    limit (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this
-    (owner decision 2026-12-24, #6179)."""
-    symbols, ticks = inputs["symbols"], 0
-    if tracks["include_quotes"] or tracks["include_trades"]:
-        ticks = registration_runner.busiest_day(inputs)
-        if not ticks:
-            return container.STAGE_MEMORY_BYTES
-    held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
-    return room.reservation(len(symbols), max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills, 0, ticks)
+    """The bytes a replay of the exported `inputs` over `window` ({start, end} in UTC ns) reserves among the host's
+    replays (`admitted`): what a history segment of its contracts, ticks and `fills` fills is limited to
+    (replay.room.reservation). `fills`: a reproduction's sealed count, or a research run's from its precheck
+    (`research_fills`); None before any run counted them. Its stages keep the whole limit
+    (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this (owner decision
+    2026-12-24, #6179)."""
+    contracts = len(inputs["symbols"])
+    if fills is None:
+        months = clock.month_names(window["start"] // 10**6, window["end"] // 10**6)
+        fills = max(ASSUMED_FILLS, MONTH_FILLS * contracts * len(months))
+    return room.reservation(contracts, fills, 0, registration_runner.busiest_day(inputs, tracks))
 
 
 def precheck_fills(conn: db.LedgerConnection, registration: Mapping, source_sha256: str) -> tuple[int, int, int] | None:

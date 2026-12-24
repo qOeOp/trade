@@ -39,13 +39,8 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     """The memory limit in bytes of the identity probe that reads these exported inputs
     (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
     from registration import runner
-    tracks = runner.runner_inputs(list(runner_argv))["tracks"]
-    ticks = 0
-    if tracks["include_quotes"] or tracks["include_trades"]:
-        ticks = runner.busiest_day(inputs)
-        if not ticks:
-            return container.STAGE_MEMORY_BYTES
-    return container.probe_memory(len(inputs["symbols"]), ticks)
+    return container.probe_memory(len(inputs["symbols"]),
+                                  runner.busiest_day(inputs, runner.runner_inputs(list(runner_argv))["tracks"]))
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
