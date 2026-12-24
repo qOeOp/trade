@@ -17,8 +17,9 @@ line). So this code and its compose.yaml are the release's own and an update rea
   the page's link until then), as a new data generation (`deploy.update.Cutover`, resumed from its journal), which
   first stops and seals Paper's runs; the ledger's own line is checked by `deploy.update.Cutover`.
 - Nothing moves while a replay runs, or Paper compares or has another operation under way. Within the line a move
-  goes ahead around open Paper runs (`deploy.update.kept_running`, the owner's 「同线内升级不停运行」, #5290) while
-  new runs start on the same runtime image; their containers are not the project's and are checked untouched after.
+  goes ahead around open Paper runs (`deploy.update.kept_running`, the owner's 「同线内升级不停运行」, #5290), each
+  on the runtime image it started on, while the release's Paper controller reads what that image writes; their
+  containers are not the project's and are checked untouched after.
 - A move ends by removing what nothing uses any more (`deploy.update.clean`), of this product's only: the machine may
   hold another project's volumes and images.
 - A first install starts every service, with the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local,
@@ -267,10 +268,9 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     return None
 
 
-def idle(docker: Docker, runtime: str | None, data: Path | None = None, ends: bool = False) -> bool:
+def idle(docker: Docker, within: bool, data: Path | None = None, ends: bool = False) -> bool:
     """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
-    they can keep running through a move within the ledger's line to a release of runtime image `runtime`
-    (update.kept_running; None: no such move), or the move `ends` them: a cutover the user confirmed, which stops and
+    they can keep running through a move `within` the ledger's line (update.kept_running), or the move `ends` them: a cutover the user confirmed, which stops and
     seals them before its journal (Cutover.seal_paper). Whether runs keep running. With `data`, right before the
     move, Paper's lifecycle lock is taken and released first, so a run admitted before is among those listed."""
     if data:
@@ -283,9 +283,9 @@ def idle(docker: Docker, runtime: str | None, data: Path | None = None, ends: bo
     held = None  # why open runs cannot go on: one without an end never clears by itself
     try:
         if open_runs and not ends:
-            held = "it leaves the ledger's line" if runtime is None else kept_running(docker, runtime)
-    except RuntimeError as error:  # a controller that names no runtime image
-        held = str(error)
+            held = kept_running(docker) if within else "it leaves the ledger's line"
+    except RuntimeError as error:  # Docker's failure, which another try may not meet: no run to stop for it
+        waits.append(str(error))
     if (operation := in_progress(docker, ends)) is not None:
         waits.append(operation)
     refused = [f"not idle ({', '.join(waits)}); prepare again once they end"] if waits else []
@@ -412,9 +412,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     moving = how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
     # Only a move within the ledger's line keeps Paper's runs; a cutover ends them while the confirmation stands.
     within = pending is None and (before is None or (crossed or before)["line"] == release["line"])
-    runtime = release["TRADE_RUNTIME_IMAGE"] if within else None
     if moving:
-        idle(docker, runtime, ends=not within and still())
+        idle(docker, within, ends=not within and still())
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
     if how == "update" and pending is None:  # a pending cutover goes on from its journal
@@ -454,7 +453,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                     databases, placed = cutover.assess(running)
                     agreed = still()  # the user may have taken it back while the ledger was read
                     if placed == "cutover" and agreed:  # its checks before it writes anything; its journal
-                        idle(docker, None, ends=True)  # whatever the releases' lines said
+                        idle(docker, False, ends=True)  # whatever the releases' lines said
                         journal = cutover.begin(databases)
             except Refused:
                 raise
@@ -473,7 +472,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         return how
     # Asked again right before the move: reading the ledger took a while. A cutover asked before its journal. The lock
     # is the ledger's, so one that does not run healthy has none to take.
-    kept = moving and journal is None and idle(docker, runtime, data if ready(docker, services(docker)) else None)
+    kept = moving and journal is None and idle(docker, within, data if ready(docker, services(docker)) else None)
     runs = identities(docker, paper_runs(docker)) if kept else {}
     owned = volumes(docker) if moving else set()
     if how == "first":

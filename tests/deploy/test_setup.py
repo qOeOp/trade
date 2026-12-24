@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,8 @@ from deploy.images import write_env
 from deploy.paper_host import CONTROLLER_PROBE
 from deploy.release_host import IDENTITY
 from deploy.update import PAPER, PROJECT, read_env
+from engine.config import RUNTIME_CONTRACT
+from engine.paper_checkpoint import FORMAT
 
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
@@ -42,7 +45,7 @@ class Engine:
         self.system = "Ubuntu 24.04 LTS"
         self.memory = 8 << 30
         self.runners: list[str] = []  # Paper's runner containers
-        self.runtime = release()["TRADE_RUNTIME_IMAGE"]  # the one its controller starts new runs on
+        self.writes: str | None = f"{RUNTIME_CONTRACT} {FORMAT}"  # what an open run's own runtime image says it writes
         self.listing: dict = {"status": 200, "runs": True, "starting": 0, "states": []}  # what its controller answers
         self.comparing = self.restarts = False  # a `paper compare` in it; whether `up` restarts a runner
         self.replays: list[str] = []
@@ -68,6 +71,11 @@ class Engine:
                                        "com.docker.compose.project.environment_file": item["env"]}}}
                 for name, item in self.containers.items() if name in ids]
 
+    def result(self, *args: str) -> SimpleNamespace:
+        """An open run's own image, asked what it writes; Docker fails while `writes` is None."""
+        return SimpleNamespace(returncode=125 if self.writes is None else int(not self.writes),
+                               stdout=self.writes or "", stderr="no such container")
+
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
         if args[:1] == ("info",):
@@ -91,8 +99,8 @@ class Engine:
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
         if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
             return self.containers.get("paper", {}).get("state", "")
-        if args == ("inspect", "--format", "{{json .Config.Cmd}}", PAPER):
-            return json.dumps(["paper", "serve", f"--runtime={self.runtime}"])
+        if args == ("inspect", "--format", "{{.Config.Image}}", RUNNER):
+            return "ghcr.io/qoeop/trade-runtime" + DIGEST + "\n"
         if args[:2] == ("image", "ls"):
             return "\n".join(image["Id"] for image in self.images)
         if args[:2] == ("volume", "ls"):
@@ -514,20 +522,22 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(self.ups()), 1)
 
     def test_a_move_within_the_line_goes_ahead_around_an_open_paper_run(self):
-        """The owner, 2026-12-12 (#5290), 「同线内升级不停运行」: on an update, and on one resumed."""
+        """The owner, 2026-12-12 (#5290), 「同线内升级不停运行」: on an update, and on one resumed; to a release
+        with another runtime image too, as each of v0.9 so far had: the run stays on its own."""
         self.prepare()
         self.docker.runners, self.docker.listing["states"] = [RUNNER], ["running", "sealed"]
+        newer = release("0.8.6", NEWER, TRADE_RUNTIME_IMAGE="ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64)
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             self.docker.restarts = True
             self.docker.calls.clear()
-            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+            _, state = self.prepare(newer, task="t2")
             self.assertEqual(state["code"], "SERVICES_FAILED")
             self.assertIn(RUNNER, state["message"], "a run container that changed is told, never passed over")
             self.docker.restarts = False
             self.docker.calls.clear()
             self.docker.barriers.clear()
-            code, state = self.prepare(release("0.8.6", NEWER), task="t3")
+            code, state = self.prepare(newer, task="t3")
         self.assertEqual((code, state["message"]), (0, "update"), state)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
         up = next(index for index, call in enumerate(self.docker.calls) if "up" in call)
@@ -561,14 +571,16 @@ class SetupTests(unittest.TestCase):
         cases = {
             "a replay": {"replays": ["replay-x-native"]},
             "a comparison": {"comparing": True},
-            "a run on another runtime image": {"runners": [RUNNER], "runtime": "ghcr.io/qoeop/trade-runtime@sha256:"
-                                               + "0" * 64},
+            "a run of another runtime contract": {"runners": [RUNNER], "writes": f"replay-contract@v7 {FORMAT}"},
+            "a run of another checkpoint format": {"runners": [RUNNER], "writes": f"{RUNTIME_CONTRACT} other-v1"},
+            "a run whose image does not say": {"runners": [RUNNER], "writes": ""},
             "a run starting": {"runners": [RUNNER], "listing": {**quiet, "starting": 1}},
             "a run stopping": {"runners": [RUNNER], "listing": {**quiet, "states": ["running", "stopping"]}},
             "a controller that does not list": {"runners": [RUNNER], "listing": {"status": 502}},
             "a run and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"]},
-            "a run on another runtime image and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"],
-                                                             "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64},
+            "a run Docker cannot ask": {"runners": [RUNNER], "writes": None},
+            "a run of another format and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"],
+                                                     "writes": f"{RUNTIME_CONTRACT} other-v1"},
             "a run and a comparison": {"runners": [RUNNER], "comparing": True},
             "an ended run being sealed": {"listing": {**quiet, "states": ["ended"]}},
         }
@@ -578,22 +590,21 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(state["code"], "BUSY", state)
                 # An open run is named only when it holds the move, and then as the user's to stop: one without an
                 # end never ends by itself, and what does is waited for.
-                message, held = state["message"], "runtime" in change
+                message, held = state["message"], change.get("writes") is not None
                 self.assertEqual((RUNNER in message, "ask the user to stop them" in message), (held, held), message)
                 self.assertEqual("one that stays so did not resume" in message, bool({"starting", "states"} & {
                     key for key, value in change.get("listing", {}).items() if value != quiet.get(key)}), message)
-                self.assertEqual("prepare again once they end" in message, name != "a run on another runtime image")
+                self.assertEqual("prepare again once they end" in message, not held or "replays" in change)
         # One that began while the ledger was read, or by the time the lifecycle lock was free.
         with self.subTest("a replay meanwhile"), patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "replays", ["replay-x"]) or (
                 {}, "same")
             self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-1")[1]["code"], "BUSY")
             self.docker.replays = []
-        other = "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64
         for number, (first, late) in enumerate((
                 ({"runners": [RUNNER]}, {"listing": {**quiet, "states": ["stopping"]}}),
                 ({}, {"listing": {**quiet, "starting": 1}}),
-                ({"runtime": other}, {"runners": [RUNNER]}),
+                ({"writes": "other"}, {"runners": [RUNNER]}),
                 ({}, {"replays": ["replay-x-native"]}))):
             with self.subTest("by the lock", late=late), patch.object(setup, "Cutover") as cutover, \
                     patch.multiple(self.docker, **{"runners": [], "replays": [], "listing": quiet, **first}):
