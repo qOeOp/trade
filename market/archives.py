@@ -25,7 +25,7 @@ def _spent(kind: str, symbol: str, day: str, listing: dict, interval: str = "1m"
     only once the contract's file holds its klines (#5126)."""
     month = date.fromisoformat(day[:7] + "-01")
     if kind == "metrics":
-        return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
+        return len(day) == 10 and date.fromisoformat(day) in listing["metrics_days"](symbol, month)
     if kind in ("aggTrades", "trades"):
         held = listing["trades"].get(symbol, set())
         last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)

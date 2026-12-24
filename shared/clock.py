@@ -40,6 +40,11 @@ def months(first: date, last: date) -> list[date]:
     return found
 
 
+def month_days(month: date) -> list[date]:
+    """Every day of the month whose first day is `month`."""
+    return [month + timedelta(days=count) for count in range((next_month(month) - month).days)]
+
+
 def month_names(start_ms: int, end_ms: int) -> list[str]:
     """Each month (YYYY-MM) that [start_ms, end_ms) touches: none when it is empty."""
     if end_ms <= start_ms:

@@ -190,8 +190,9 @@ The independent review of its fields and encoding is in
 late, one row every five minutes): `sum_open_interest` (a base-asset quantity) and the three ratios
 `count_toptrader_long_short_ratio` (top traders' accounts), `sum_toptrader_long_short_ratio` (top traders'
 positions) and `count_long_short_ratio` (all accounts), keyed by the archive's `create_time` and named as
-the archive names them. Values are exact `decimal128(38,16)`: a value needing more decimals or integer digits
-refuses the day (`SCALE_LOSS`), never rounded. A ratio the archive leaves empty (whole days in 2022) is
+the archive names them. Values are exact `decimal128(38,16)`: an open interest needing more decimals, or any
+value needing more integer digits, refuses the day (`SCALE_LOSS`). A ratio of more decimals (17, in about one contract-month
+in thirteen of 2022-03 and 2023-01) is rounded half-up to 16: a strategy sees ratios at 4 decimals. A ratio the archive leaves empty (whole days in 2022) is
 NULL. The archive's taker volume ratio is a trade aggregate (exact from `agg_trade` where trades are
 imported) and its open interest value is open interest times an exchange price snapshot; neither is stored.
 
@@ -337,9 +338,8 @@ this order:
   the contract's other intervals are still imported;
 - **metrics:** the named contracts' days from `--metrics-from` still missing, and those of every other followed
   contract (above) from the day after its last, so another import never pins the latest day. With `--metrics-pool`,
-  also each member of the newest stored month that is neither named nor followed yet, from that month's first day:
-  a contract entering the pool is kept from the month it enters, and no member's earlier days are imported (a manual
-  `market import-metrics` backfills them). A day closed more than `SETTLE_DAYS` (3)
+  also each member of the newest stored month that is neither named nor followed yet, from that month's first day;
+  its earlier months are the last step's. A day closed more than `SETTLE_DAYS` (3)
   ago with no archive is not asked for again until the process restarts (`unpublished` in the status);
 - **aggTrades:** the named contracts' closed months after their latest (from `--trades-from` for a contract with
   none), oldest first, the contracts due that month in one call, once every daily archive of it (and its eve) is out,
@@ -352,6 +352,13 @@ this order:
   dropped with its `.CHECKSUM`: a held metrics day; an aggTrades day of a held month (its last day once the month
   after is held too, since that import reads it as the eve); bar, mark and funding archives of a month the bars hold
   through its end once the month after has begun. A hole's archives and its eve stay for its retry;
+- **what stored klines lack in `kline_flow`**, then **the metrics pool's history**, each newest month first and for at
+  most an hour a round, the rest left (`left`) as waiting to the next. The history (`--metrics-pool` with
+  `--metrics-from`) is every earlier month's universe members from that day: archives are downloaded side by side
+  before the import takes the lock (which asks once more for a day that had none) and dropped once read. A member's month of which every daily archive is still absent
+  `SETTLE_DAYS` after it ended, while another contract holds rows of it, is stored as a metrics file without rows:
+  Binance published none. A replay then runs without them and names the month in its limitations; a month with no
+  file was not imported and refuses it (`METRICS_MISSING`). `market import-metrics` stores such a month the same way.
 
 It writes a status file (default `market-import/status.json` under the temporary directory), marked running
 at the start of a round, and prints the same status as one JSON line. The first round starts 5 minutes

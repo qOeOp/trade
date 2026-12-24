@@ -153,8 +153,8 @@ class MonthlyTests(unittest.TestCase):
                            ("_import", self.importing), ("_held", self.listed),
                            ("_clear", lambda cache, symbol, month: self.cleared.append((symbol, month))),
                            ("_republished", lambda cache, symbol, month, earlier: True),
-                           ("_sound", lambda cache, symbol, month, earlier: (symbol, month) not in self.broken)):
-            stand_in = patch.object(follow, name, side_effect=side)
+                           ("sound", lambda cache, symbol, month, earlier: (symbol, month) not in self.broken)):
+            stand_in = patch.object(tradeimport if name == "sound" else follow, name, side_effect=side)
             stand_in.start()
             self.addCleanup(stand_in.stop)
 
@@ -356,7 +356,7 @@ class EvictTests(unittest.TestCase):
         partial = self.cache / sources.aggtrades_key("BTCUSDT", "2025-01-02")
         partial = partial.with_name(partial.name + ".part")
         partial.write_bytes(b"downloading")
-        listing = {"trades": {"BTCUSDT": {JAN, FEB}}, "metrics": {"BTCUSDT": {date(2025, 1, 5)}},
+        listing = {"trades": {"BTCUSDT": {JAN, FEB}}, "metrics_days": lambda symbol, month: {date(2025, 1, 5)},
                    "bars": {JAN: FEB, FEB: date(2025, 2, 28)}, "klines": lambda month: {"BTCUSDT": {"1h": 0}}}
         size = sum(path.stat().st_size for key in spent for path in sources._cached(self.cache, key))
         self.assertEqual(archives.evict(self.cache, listing), size)
@@ -949,6 +949,31 @@ class RoundTests(unittest.TestCase):
                          {"BTCUSDT": ("caught_up", 31 * 288), "ETHUSDT": ("caught_up", 288)})
         self.assertEqual(sorted(plain), ["ETHUSDT"])
 
+    def test_the_pools_first_day_fills_the_earlier_months_last_and_without_it_none(self):
+        profile = self.market(("ETHUSDT",))
+        seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "ETHUSDT")])
+        days = {symbol: [*(date(2025, 1, n) for n in range(1, 32)), FEB] for symbol in ("BTCUSDT", "ETHUSDT")}
+        for first, rows in ((None, 0), (date(2025, 1, 30), 2 * 288)):
+            pool = ranges.scope_of(JAN, [], first, None, metrics_pool=True)
+            self.assertEqual(ranges.scope_record(pool)["metrics_from"], first and first.isoformat())
+            with serving(self.exchange(days)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
+                kinds = follow.run_round(profile, pool, self.cache, follow.Memory(), at(date(2025, 2, 2)), lambda _: None)["kinds"]
+            self.assertEqual((kinds["metrics_history"]["*"]["rows"], kinds["metrics_history"]["*"]["state"]), (rows, "caught_up"))
+            self.assertEqual((sorted(kinds["metrics"]), kinds["metrics"]["ETHUSDT"]["state"]), (["ETHUSDT"], "caught_up"))
+        self.assertIsNone(ranges.scope_of(JAN, [], JAN, None).metrics_from)
+
+    def test_a_month_never_published_is_stored_so_for_a_named_contract_and_once_it_settles(self):
+        for symbols, rounds in ((["BTCUSDT"], [date(2025, 2, 10)]), ([], [date(2025, 2, 2), date(2025, 2, 10)])):
+            profile, memory = self.market(("ETHUSDT",)), follow.Memory()
+            seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (JAN, "ETHUSDT"), (FEB, "ETHUSDT")])
+            pool = ranges.scope_of(JAN, symbols, JAN, JAN, metrics_pool=True)
+            days = {"ETHUSDT": [*(date(2025, 1, n) for n in range(1, 32)), *(date(2025, 2, n) for n in range(1, 10))]}
+            for today in rounds:
+                with serving(self.exchange(days)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
+                    follow.run_round(profile, pool, self.cache, memory, at(today), lambda _: None)
+            stored = metrics.stored_days(files.open_market(profile, "reader"))
+            self.assertEqual(stored["BTCUSDT"], {JAN: set()}, symbols)
+
     def test_each_contract_imports_its_own_days_and_an_unsettled_month_end_holds_the_next_month_back(self):
         profile = self.market()
         # Feb 3: BTCUSDT has Jan 31, Feb 1 and 2; ETHUSDT's Jan 31 is not out, its February days are.
@@ -1084,13 +1109,13 @@ class MonthlyImportTests(unittest.TestCase):
         self.assertEqual(held, {JAN, MAR})
         self.assertEqual(follow.holes(held, JAN), [FEB])
         # Read through outside the lock, the gap month is unsound and the month after it sound.
-        self.assertEqual((follow._sound(cache, "BTCUSDT", FEB, True), follow._sound(cache, "BTCUSDT", MAR, True)),
+        self.assertEqual((tradeimport.sound(cache, "BTCUSDT", FEB, True), tradeimport.sound(cache, "BTCUSDT", MAR, True)),
                          (False, True))
 
     def test_a_month_whose_gap_the_raw_trades_fill_is_imported_with_its_fill(self):
         profile, cache = self.market(gap_on=date(2025, 2, 10), filled=True)
         memory = follow.Memory()
-        self.assertTrue(follow._sound(cache, "BTCUSDT", FEB, True))
+        self.assertTrue(tradeimport.sound(cache, "BTCUSDT", FEB, True))
         follow._monthly("trades", profile, JAN, ["BTCUSDT"], cache, memory, APR, lambda _: None, entries("BTCUSDT"))
         self.assertEqual((memory.skipped, memory.stopped), ({}, {}))
         self.assertEqual(follow._held(profile, "trades", ["BTCUSDT"])["BTCUSDT"], {JAN, FEB, MAR})

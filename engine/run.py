@@ -76,7 +76,7 @@ from engine.load import (
     LoadedStrategy,
     catalog_files,
     file_bounds,
-    months_missing,
+    months_missing, metrics_unpublished,
     episode_membership,
     fee_model,
     load_strategy,
@@ -658,12 +658,12 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
-    TRADES_MISSING or METRICS_MISSING. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
+    TRADES_MISSING or METRICS_MISSING; the months Binance published no metrics of are a limitation. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
     hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
-    limitations += terms_approximations(rows, window.end_ns)
+    limitations += terms_approximations(rows, window.end_ns) + (metrics_unpublished(planned, window.end_ns) if metrics else [])
     for kind, code, chosen in (("QuoteTick", "QUOTES_MISSING", "the quote environment is chosen"),
                                ("TradeTick", "TRADES_MISSING", "trade ticks are exported"),
                                ("Metrics", "METRICS_MISSING", "--metrics is given")):

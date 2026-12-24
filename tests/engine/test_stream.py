@@ -10,6 +10,7 @@ import re
 import tempfile
 import unittest
 from dataclasses import dataclass
+from datetime import date
 from unittest.mock import patch
 from decimal import Decimal
 from pathlib import Path
@@ -838,6 +839,15 @@ class StreamTests(unittest.TestCase):
                              error=Refusal)
             self.assertEqual(caught.code, "METRICS_MISSING")
             self.assertIn("CCCUSDT 2026-01", str(caught))
+            # A month Binance published none of (an exported file without rows) is a limitation, not a refusal.
+            contract_c = next(row for row in rows if row["symbol"] == "CCCUSDT")
+            writers.write_metrics(contract_c["catalog_path"], str(contract_c["instrument_id"]), [], [date(2026, 1, 1)])
+            self.assertEqual(list(run._metrics_events(contract_c)), [])
+            _, limitations, _, _ = run.plan(rows, window, loaded, read_universe(None, symbols), False, True)
+            self.assertEqual([text for text in limitations if "published no open interest" in text],
+                             ["Binance published no open interest or long/short ratios of these contracts in these UTC months, "
+                              "and the source got none: CCCUSDT 2026-01"])
+            self.assertEqual(load.months_missing(contract_c, "Metrics", START * 10**6, (START + 40 * DAY) * 10**6), ["2026-02"])
         self.assertEqual(iterations, sum(sum(row["counts"].values()) + row["counts"]["last"] for row in rows))
         for row in rows:
             found = [event for event in seen[row["coin"]] if event[0] == "metrics"]

@@ -237,8 +237,9 @@ COMMANDS = [
          option("--symbols", nargs="+", help="contracts (default: the month's universe members, which the market "
                                              "must know)"), CACHE,
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
-                "Identical repeated rows are merged and counted; any other malformed row refuses, and so does a value "
-                "of more than 16 decimals or 22 integer digits: no rounding. A refusal is the first refused contract's, "
+                "Identical repeated rows are merged and counted; any other malformed row refuses, and so does an open "
+                "interest of more than 16 decimals or a value of more than 22 integer digits; a ratio is rounded half-up to "
+                "16 decimals. A refusal is the first refused contract's, "
                 "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
@@ -252,8 +253,9 @@ COMMANDS = [
         "month after the contract's latest, from --trades-from when it holds none; a month 40 days "
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
         "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
-        "cache or were republished; last, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
-        "first; after each import and each round, every archive under --cache-root whose data the "
+        "cache or were republished; then, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
+        "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from); "
+        "after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
         "--status marked running at the start and rewritten after every "
         "round",
@@ -263,7 +265,7 @@ COMMANDS = [
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled; kline_flow {*}: left (contract months to go on with), quote_outside, "
-        "skipped (intervals with a kline no source gives)}, round_refusal, "
+        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused)}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
@@ -272,8 +274,8 @@ COMMANDS = [
                 "(default: none, bars only); it needs the two options below"),
          option("--metrics-from", type=_day_arg, help="first day of the metrics, YYYY-MM-DD"),
          option("--metrics-pool", action="store_true",
-                help="also keep the metrics of the newest month's universe members, each from the first day "
-                     "of the month it is found in (no earlier days)"),
+                help="also keep the metrics of the newest month's universe members from that month's first day and, "
+                     "with --metrics-from, fill every earlier month's members' from that day"),
          option("--trades-from", type=_month_arg, help="first month of the aggTrades, YYYY-MM"), CACHE,
          option("--status", help="status file rewritten every round (default: market-import/status.json "
                                  "in the temporary directory)"),
