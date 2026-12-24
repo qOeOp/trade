@@ -917,6 +917,22 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, (march + 11 * MIN) * 10**6),
                              ["2026-03"])
 
+    def test_a_long_metrics_file_is_held_a_month_at_a_time(self):
+        """The replay reads every contract's file side by side, each holding the row group it is in: one group a file
+        kept the whole window's rows of the pool in memory."""
+        import pyarrow.parquet as parquet
+        with tempfile.TemporaryDirectory() as temp:
+            native = lifecycle.native_symbol("AAAUSDT", None)
+            stamps = list(range(START, START + 70 * DAY, 5 * MIN))
+            writers.write_metrics(Path(temp), native, [(at, Decimal(number), Decimal("1"), None, Decimal("1"))
+                                                       for number, at in enumerate(stamps)])
+            row = {"catalog_path": temp, "instrument_id": InstrumentId.from_str(native)}
+            footer = parquet.ParquetFile(load.catalog_files(row, "Metrics")[0]).metadata
+            self.assertEqual([footer.row_group(index).num_rows for index in range(footer.num_row_groups)], [8640, 8640, 2880])
+            found = [event.data for event in run._metrics_events(row)]
+            self.assertEqual([(item.sum_open_interest, item.ts_init) for item in found],
+                             [(number, (at + writers.METRICS_VISIBLE_MS) * 10**6) for number, at in enumerate(stamps)])
+
     def test_each_exported_piece_is_its_numbered_episode_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
