@@ -138,13 +138,13 @@ def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], re
 def keep(profile: dict, table: str, members: dict[date, list[str]], today: date, cache: Path, absent: set[tuple[str, str, date]],
          skipped: dict[tuple[str, str], list[date]], log, entry: dict, failed: Callable[[Exception], str],
          superseded: Callable[[], bool]) -> None:
-    """The closed days the `members` of each month lack, newest month first, for SECONDS. `failed(failure)`: "retry" (a later
+    """The closed days the `members` of each month lack, the months in the order given, for SECONDS. `failed(failure)`: "retry" (a later
     round asks the contract again), "contract" (`skipped` in that month until the service restarts) or else this ends.
     `entry`'s left counts the contract months a later round goes on with, all of them once the round is `superseded` or the
     source cannot be reached.
 
-    A day no source gives keeps the days after it out for SETTLE_DAYS, so that no market day through them reads a hole that
-    fills in later, unless the contract's stored bars show it had stopped trading. After that, once others
+    A run of days no source gives keeps the days after it out for SETTLE_DAYS from its first, so that no market day through them reads a hole that
+    fills in later (a later month's too, which is to come after its own), unless the contract's stored bars show it had stopped trading. After that, once others
     hold rows of the month, it is `absent`: not asked for again until the service restarts."""
     until = time.monotonic() + SECONDS
     entry.setdefault("left", 0)
@@ -153,6 +153,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     stored = metrics.stored_days(reader, None, min(members, default=None), None, table)
     ended = False
     down: list[Exception] = []  # the source cannot be reached: nothing more is asked of it
+    behind: dict[str, date] = {}  # the month a contract still has a day to come of
     nothing: dict[str, set[date]] = {}  # of the month at hand: each contract asked for, and the days given up
 
     def refused(symbol: str, exc: Exception) -> None:
@@ -160,17 +161,29 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
         nothing.pop(symbol, None)
         if (action := failed(exc)) == "retry":
             entry["left"] += 1
+            behind[symbol] = month
         elif action == "contract":
             skipped.setdefault((table, symbol), []).append(month)
             log(f"{symbol} {month:%Y-%m}: no {table}: {exc}")
         else:
             ended = True
 
+    missing = set(absent)
+
+    def holds(symbol: str, day: date) -> bool:
+        """Whether the run of missing days `day` is in began within SETTLE_DAYS."""
+        while (table, symbol, day - timedelta(days=1)) in missing:
+            day -= timedelta(days=1)
+        return (today - day).days <= sources.SETTLE_DAYS
+
     with ThreadPoolExecutor(WORKERS) as pool:  # one, for its threads' kept-alive connections
-        for month in sorted(members, reverse=True):
+        for month in members:
             whole = [day for day in clock.month_days(month) if day < today]
             due = {symbol: days for symbol in sorted(members[month]) if month not in skipped.get((table, symbol), ()) and (
                 days := [day for day in whole if day not in stored.get(symbol, {}).get(month, ()) and (table, symbol, day) not in absent])}
+            for symbol in [symbol for symbol in due if behind.get(symbol, month) < month]:
+                del due[symbol]
+                entry["left"] += 1
             others = any(months.get(month) for months in stored.values())
             nothing = {}
             for at in range(0, len(due), GROUP):
@@ -189,22 +202,25 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                             down.append(exc)
                         return exc
                 results = dict(zip(group, pool.map(fetch, group.items()), strict=True))
-                recent = {symbol: min(days) - timedelta(days=1) for symbol, result in results.items() if not isinstance(result, Exception) and (
-                    days := [day for day in result[1] if (today - day).days <= sources.SETTLE_DAYS])}
-                traded = files.traded_after(reader, recent)
+                missing.update((table, symbol, day) for symbol, result in results.items() if not isinstance(result, Exception) for day in result[1])
+                recent = {symbol: days for symbol, result in results.items() if not isinstance(result, Exception) and (
+                    days := sorted(day for day in result[1] if (today - day).days <= sources.SETTLE_DAYS))}
+                traded = files.traded_after(reader, {symbol: days[0] - timedelta(days=1) for symbol, days in recent.items()})
                 ready = {}
                 for symbol, result in results.items():
                     if isinstance(result, Exception):
                         refused(symbol, result)
                         continue
                     opens, closes = result[0]
-                    waits = symbol in recent and (symbol in traded or bars is None or bars <= recent[symbol])
+                    waits = symbol in recent and (symbol in traded or bars is None or bars < recent[symbol][-1])
                     if waits:
                         entry["left"] += 1
-                        early = opens < clock.day_ms(recent[symbol]) + sources.DAY
-                        opens, closes = opens[early], closes[early]
+                        if (first := next((day for day in recent[symbol] if holds(symbol, day)), None)) is not None:
+                            behind[symbol] = month
+                            early = opens < clock.day_ms(first)
+                            opens, closes = opens[early], closes[early]
                     held = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens // sources.DAY)}
-                    nothing[symbol] = {day for day in group[symbol] if day not in held and not (waits and day > recent[symbol])}
+                    nothing[symbol] = {day for day in group[symbol] if day not in held and not (waits and day >= recent[symbol][0])}
                     if len(opens):
                         ready[symbol] = (opens, closes)
                 others = others or bool(ready)

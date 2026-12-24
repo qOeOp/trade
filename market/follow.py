@@ -592,7 +592,7 @@ def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, to
     """Each series of market.index_klines, of the months that end within its days still waited for (`newest`), which hold the
     newest market day back, or of those before them, last."""
     since = today - timedelta(days=sources.SETTLE_DAYS + 1)
-    members = {month: names for month, names in listing["members"].items()
+    members = {month: names for month, names in sorted(listing["members"].items(), reverse=not newest)
                if month < today and (clock.next_month(month) > since) == newest}
     for table in index_klines.SERIES:
         if not members or memory.stop(table, "*"):

@@ -172,6 +172,42 @@ class KeepTests(unittest.TestCase):
                 self.assertEqual(self.held("BTCUSDT"), days_of(JAN, end))
                 self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 1, 9 if volume else 11))
 
+    def test_a_late_day_at_a_months_end_keeps_the_next_month_out(self):
+        for late in (date(2025, 1, 30), date(2025, 1, 31)):
+            with self.subTest(late=late):
+                profile, self.memory, self.exchange = self.profile, follow.Memory(), Exchange(day_ms(FEB))
+                self.profile = directory(self.addCleanup)
+                self.addCleanup(setattr, self, "profile", profile)
+                self.days("ETHUSDT", days_of(JAN, date(2025, 2, 2)))
+                self.days("BTCUSDT", [day for day in days_of(JAN, date(2025, 2, 2)) if day != late])
+                members = {JAN: ["BTCUSDT", "ETHUSDT"], FEB: ["BTCUSDT", "ETHUSDT"]}
+                self.assertEqual(self.keep(members, date(2025, 2, 2))["left"], 2)
+                self.assertEqual((self.held("BTCUSDT"), self.held("BTCUSDT", FEB), self.held("ETHUSDT", FEB)), (days_of(JAN, late), None, [FEB]))
+                self.days("BTCUSDT", [late])
+                self.assertEqual(self.keep(members, date(2025, 2, 2))["left"], 0)
+                self.assertEqual((self.held("BTCUSDT"), self.held("BTCUSDT", FEB)), (days_of(JAN, FEB), [FEB]))
+
+    def test_a_run_of_missing_days_holds_the_later_ones_from_its_first_day_and_is_still_filled(self):
+        gap = [date(2025, 1, 9), date(2025, 1, 10)]
+        self.days("BTCUSDT", [day for day in days_of(JAN, date(2025, 1, 14)) if day not in gap])
+        for today, held in ((date(2025, 1, 12), days_of(JAN, gap[0])),
+                            (date(2025, 1, 13), [day for day in days_of(JAN, date(2025, 1, 13)) if day not in gap])):
+            with self.subTest(today=today):
+                self.assertEqual((self.keep({JAN: ["BTCUSDT"]}, today)["left"], self.held("BTCUSDT")), (1, held))
+        self.days("BTCUSDT", gap[1:])
+        self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, date(2025, 1, 13))["left"], 0)
+        self.assertEqual(self.held("BTCUSDT"), [day for day in days_of(JAN, date(2025, 1, 13)) if day != gap[0]])
+
+    def test_a_day_the_bars_have_not_reached_is_never_given_up(self):
+        quiet = days_of(JAN, date(2025, 1, 11))  # traded through the 8th, no bar yet of the 11th
+        one = [1] * len(quiet)
+        seed(self.profile, month="2025-01", through="2025-01-11", terms=[], members=[(JAN, "BTCUSDT")],
+             bars={("BTCUSDT", "LAST"): {"ts_open": [day_ms(day) for day in quiet], "open": one, "high": one, "low": one, "close": one,
+                                         "volume": [int(day.day < 9) for day in quiet]}})
+        self.days("BTCUSDT", days_of(JAN, date(2025, 1, 9)))
+        self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, date(2025, 1, 12))["left"], 1)
+        self.assertEqual(self.memory.absent, set())
+
     def test_an_unreachable_source_is_asked_by_no_more_contracts_than_there_are_workers(self):
         asked, symbols = [], [f"C{n:02d}USDT" for n in range(60)]
 
