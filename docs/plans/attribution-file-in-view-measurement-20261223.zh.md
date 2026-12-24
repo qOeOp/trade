@@ -156,121 +156,15 @@ unread 的一份以某一概率取自存储解读，其余取自 s4；base 都�
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight8-5155-20261223"); FIFTH = os.environ.get("HIND_FIFTH", "/tmp/hindsight5-5155-20261223"); SIXTH = "/tmp/hindsight6-5155-20261223"
-SEED = 5359; K = 2; SMALL = 0.08; ARMS = ("base", "unread")
-S = os.path.dirname(os.path.abspath(__file__)); AUTHOR = "claude-opus-5-5"; GRADERS = (("opus56", "claude-opus-5-6"), ("sonnet56", "claude-sonnet-5-6"))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return " ".join(t.split()) if isinstance(t, str) and t.strip() else None
-def reasons(result):
-    """[(supported, open)] or None when the grade is not valid"""
-    r = obj(result); r = r.get("reasons") if isinstance(r, dict) else None
-    return [(x["supported"], x["open"]) for x in r] if isinstance(r, list) and all(isinstance(x, dict) and isinstance(x.get("supported"), bool) and isinstance(x.get("open"), bool) for x in r) else None
-def call(job):
-    out, model, text = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", *(["--effort", "medium"] if model == AUTHOR else []), "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=600)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError) as e: err = repr(e)[:300]; continue
-        if d.get("stop_reason") == "refusal" or d.get("is_error") and re.search(r"safeguard|flagged|usage policy|/aup", str(d.get("result")), re.I):
-            open(f"{ROOT}/REFUSED", "a").write(f"{out}: {str(d.get('result'))[:300]}\n"); stop.append(f"refused by safeguards, not resent: {out}"); return
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            err = str(d.get("result"))[:300]; continue
-        used = list(d.get("modelUsage") or {})
-        if not any(m.startswith(model) for m in used): stop.append(f"{model} asked, {used} answered"); return
-        json.dump({"model": model, "prompt": text, "result": d.get("result"), "models": used, "cost": d.get("total_cost_usd")}, open(out + ".part", "w")); os.replace(out + ".part", out); return
-    stop.append(f"two failed attempts: {out}: {err}")
-def run(jobs, name):
-    if os.path.exists(f"{ROOT}/REFUSED"): print("a prompt was refused; this run is over", flush=True); return False
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    n = sum(os.path.exists(j[0]) for j in jobs); print(name, n, "of", len(jobs), "stopped:", stop[:1], flush=True); return n == len(jobs)
-def agree(a, b):
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 46 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/attribution-file-in-view-measurement-20261223.zh.md?plain=1#L160-L205)
 
 `run.py`
 
-````python
-"""usage: run.py answers | grades   (resumable, except after a refusal; never scores)"""
-import random, sys
-from common import *
-FILE = "\n# Interpreting attribution\n"
-def prompt(c, a, skill):
-    """base = s4 of the sixth step; unread = the same without the text of attribution.md"""
-    v = skill[c["skill"]]; v = v if a == "base" else v.split(FILE)[0]
-    return read(f"{S}/session.md").replace("{{WORDS}}", str(len(c["note"].split()))).replace("{{RULES}}", v).replace("{{HISTORY}}", c["history"]).replace("{{CASE}}", c["packet"] + "\n\n" + c["reports"])
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json"); jobs = []
-    for c in cases:
-        for k in range(K):
-            for a in ARMS:
-                i = f"{c['id']}-{a}-{k}"
-                if sys.argv[1] == "answers": jobs.append((f"{ROOT}/answers/{i}.json", AUTHOR, prompt(c, a, skill))); continue
-                n = answer(load(f"{ROOT}/answers/{i}.json")["result"])
-                if n: jobs += [(f"{ROOT}/grades/{i}-{g}.json", m, read(f"{S}/grade.md") + "Record:\n" + c["packet"] + "\n\n" + c["reports"] + "\n\nNote:\n" + n) for g, m in GRADERS]
-    random.Random(SEED).shuffle(jobs)
-    if not run(jobs, sys.argv[1]): sys.exit(3 if os.path.exists(f"{ROOT}/REFUSED") else 1)
-if __name__ == "__main__": main()
-````
+[全文 20 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/attribution-file-in-view-measurement-20261223.zh.md?plain=1#L211-L230)
 
 `score.py`
 
-````python
-"""usage: score.py   refuses while a call is missing."""
-import sys
-import numpy as np
-from common import *
-def fraction(a, b, reps=2000):
-    """unsupported reasons over all reasons, a minus b, cases resampled in pairs; rows are (unsupported, all, ...)"""
-    f = lambda x, i: x[i, 0].sum(-1) / np.maximum(x[i, 1].sum(-1), 1e-9); n = len(a); i = np.random.default_rng(SEED).integers(0, n, (reps, n)); d = f(a, i) - f(b, i); e = np.arange(n)
-    return float(f(a, e) - f(b, e)), *map(float, np.quantile(d, [.025, .975]))
-def decide(X, ratio):
-    d = fraction(X["unread"], X["base"])
-    if any(not .8 <= ratio[a] <= 1.25 for a in ARMS): return "undetermined", d
-    if d[1] > 0: return "without the file more reasons are unsupported" + (", by less than a third of the gap" if d[2] < SMALL else ""), d
-    return ("without the file fewer reasons are unsupported" if d[2] < 0 else "no effect as large as a third of the gap" if d[1] > -SMALL and d[2] < SMALL else "undetermined"), d
-def row(z):
-    """two graders' reasons -> (unsupported, all, supported, open, finds an unsupported one), averaged"""
-    v = [(sum(not s and not o for s, o in x), len(x), sum(s for s, _ in x), sum(o for _, o in x), any(not s and not o for s, o in x)) for x in z if x is not None]; return np.mean(v, 0) if v else None
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); names = ("stored", *ARMS); X = {k: [] for k in names}; one = {g: {k: [] for k in names} for g, _ in GRADERS}; pair = []; bad = unparsed = 0; words = {a: [] for a in ARMS}; none = np.full(5, np.nan)
-    for c in cases:
-        Z = {"stored": [[reasons(load(f"{FIFTH}/grades/{c['id']}-stored-{g}.json")["result"]) for g, _ in GRADERS]]}
-        for a in ARMS:
-            Z[a] = []; L = []
-            for k in range(K):
-                t = answer(load(f"{ROOT}/answers/{c['id']}-{a}-{k}.json")["result"])
-                if t is None: unparsed += 1; continue
-                z = [reasons(load(f"{ROOT}/grades/{c['id']}-{a}-{k}-{g}.json")["result"]) for g, _ in GRADERS]; bad += sum(x is None for x in z); Z[a].append(z); L.append(len(t.split()) / len(c["note"].split()))
-                if None not in z: pair.append([any(not s and not o for s, o in x) for x in z])
-            words[a].append(np.mean(L) if L else np.nan)
-        for k, zs in Z.items():
-            mean = lambda v: np.mean(v, 0) if v else none; X[k].append(mean([r for r in map(row, zs) if r is not None])); [one[g][k].append(mean([r for r in (row([z[j]]) for z in zs) if r is not None])) for j, (g, _) in enumerate(GRADERS)]
-    X = {k: np.array(v) for k, v in X.items()}; ok = ~np.any([np.isnan(v[:, 0]) for v in X.values()], 0); X = {k: v[ok] for k, v in X.items()}; ratio = {a: float(np.nanmedian(words[a])) for a in ARMS}; part = lambda x: float(np.nansum(x[:, 0]) / np.nansum(x[:, 1]))
-    out, d = decide(X, ratio); ag = agree(*map(list, zip(*pair))); gates = dict(agreement=ag[0] >= .75 and ag[1] >= .40, invalid=(bad + 2 * unparsed) / (2 * len(cases) * len(ARMS) * K) <= .02); sub = lambda m: {k: v[m] for k, v in X.items()}
-    r = dict(outcome=out if all(gates.values()) else "undetermined", gates=gates, agreement=ag, invalid=bad, unparsed=unparsed, cases=int(ok.sum()), length_ratio=ratio, fraction={k: part(v) for k, v in X.items()}, unread_minus_base=d, part_of_gap=d[0] / (part(X["stored"]) - part(X["base"])), minus_stored={a: fraction(X[a], X["stored"]) for a in ARMS})
-    diff = lambda j: [float(x) for x in (lambda e: (e.mean(), *np.quantile(e[np.random.default_rng(SEED).integers(0, len(e), (2000, len(e)))].mean(1), [.025, .975])))(X["unread"][:, j] - X["base"][:, j])]; mine = set(load(f"{SIXTH}/posthoc/authors.json")); who = np.array([c["id"] in mine for c in cases])[ok]; line = np.array([c["line"] for c in cases])[ok]
-    r["reported_only"] = dict(per_note={k: dict(zip(("unsupported", "all", "supported", "open", "share"), v.mean(0).round(3).tolist())) for k, v in X.items()}, unread_minus_base_per_note={n: diff(j) for j, n in enumerate(("unsupported", "all", "supported", "open", "share"))}, one_grader={g: {k: part(np.array(v)) for k, v in q.items()} for g, q in one.items()}, confirmed_opus55={n: dict(cases=int(m.sum()), **{k: part(v) for k, v in sub(m).items()}, unread_minus_base=fraction(sub(m)["unread"], sub(m)["base"])) for n, m in (("yes", who), ("no", ~who)) if m.any()}, by_line={str(l): {k: round(part(v), 3) for k, v in sub(line == l).items()} for l in np.unique(line)})
-    json.dump(r, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(r, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 37 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/attribution-file-in-view-measurement-20261223.zh.md?plain=1#L236-L272)
 
 `power.py`
 
@@ -292,30 +186,4 @@ if __name__ == "__main__":
 
 `selftest.py`
 
-````python
-"""Prompt rules, the stop at a refusal, and planted grades through score.py. No model."""
-import random, shutil, sys
-from concurrent.futures import ThreadPoolExecutor
-from common import *
-import run as R
-real = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json")
-for c in real:
-    b, u = (R.prompt(c, a, skill) for a in ARMS); v = skill[c["skill"]]; assert v.count(R.FILE) == 1; rule = v[v.index(R.FILE):]
-    assert b == load(f"{SIXTH}/answers/{c['id']}-s4.json")["prompt"] and b.replace(rule, "", 1) == u and len(rule) > 1500 and c["note"][:150] not in b and "State competing explanations" in b and "State competing explanations" not in u
-print("base equals s4; unread lacks only attribution.md:", len(real))
-root = tempfile.mkdtemp(prefix="selftest-"); fake = f"{root}/claude"; open(fake, "w").write(f"#!/bin/sh\ncat > /dev/null\necho x >> {root}/calls\nprintf '%s' '{{\"is_error\": true, \"result\": \"API Error: safeguards flagged this message (https://www.anthropic.com/legal/aup)\"}}'\n"); os.chmod(fake, 0o755)
-code = "import common as c, os\nos.environ['PATH'] = c.env['PATH'] = c.ROOT + ':' + os.environ['PATH']\nj = [(f'{c.ROOT}/a{i}.json', 'm', 'x') for i in range(50)]\nprint(c.run(j, 'fake'), c.run(j, 'again'))"
-q = subprocess.run([sys.executable, "-c", code], env={**os.environ, "HIND_ROOT": root, "PYTHONPATH": S}, capture_output=True, text=True); n = len(read(f"{root}/calls").split()); assert "False False" in q.stdout and "this run is over" in q.stdout and n <= 2, (q, n); print("refusal: run over, calls sent by two workers:", n); shutil.rmtree(root)
-def plant(t):
-    name, unread, long, want, drop = t; root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(4); [os.mkdir(f"{root}/{d}") for d in ("data", "answers", "grades")]; cs = [dict(id=f"c{i}", line=f"l{i % 6}", note="n " * 100) for i in range(120)]; json.dump(cs, open(f"{root}/data/cases.json", "w"))
-    for c in cs:
-        for a, p in (("stored", .53), ("base", .28), ("unread", unread)):
-            for k in range(1 if a == "stored" else K):
-                i = f"{c['id']}-{a}" + ("" if a == "stored" else f"-{k}"); u = sum(r.random() < p for _ in range(4)); x = json.dumps(dict(reasons=[dict(reason="a", supported=False, open=False)] * u + [dict(reason="b", supported=True, open=False)] * (4 - u))); json.dump(dict(result=json.dumps(dict(interpretation="t " * long))), open(f"{root}/answers/{i}.json", "w")); [json.dump(dict(result=x), open(f"{root}/grades/{i}-{g}.json", "w")) for g, _ in GRADERS]
-    if drop: os.remove(f"{root}/grades/c5-unread-1-opus56.json")
-    q = subprocess.run([sys.executable, f"{S}/score.py"], env={**os.environ, "HIND_ROOT": root, "HIND_FIFTH": root}, capture_output=True, text=True); shutil.rmtree(root)
-    if drop: assert q.returncode and "FileNotFoundError" in q.stderr; return "missing file refused"
-    assert not q.returncode, q.stderr; o = json.loads(q.stdout); assert o["outcome"].startswith(want), (name, o["outcome"], o["unread_minus_base"]); return f"{name}: {o['outcome']}"
-T = [("raises", .45, 100, "without the file more", 0), ("lowers", .10, 100, "without the file fewer", 0), ("no effect", .28, 100, "no effect", 0), ("too long", .45, 300, "undetermined", 0), ("missing", .45, 100, None, 1)]
-with ThreadPoolExecutor(4) as ex: [print(x) for x in ex.map(plant, T)]
-````
+[全文 25 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/attribution-file-in-view-measurement-20261223.zh.md?plain=1#L296-L320)

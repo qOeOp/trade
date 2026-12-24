@@ -6,6 +6,8 @@
 [提交 74073c2c1 的 docs/plans/](https://github.com/qOeOp/trade/tree/74073c2c176f541117345b86e1c69727d074479c/docs/plans)。诊断发现记在带
 `agent-finding` 标签的 GitHub issue 里；[doctor/index.zh.md](doctor/index.zh.md) 只留有意保留的形状。
 
+已出结论的实验，20 行以上的脚本不留在正文里：正文写判定、读数、脚本的 SHA-256，脚本用固定提交的行号链接指过去。
+
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)

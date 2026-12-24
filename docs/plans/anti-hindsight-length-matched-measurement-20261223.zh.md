@@ -195,51 +195,7 @@ Answer with one JSON object and nothing else, both texts in English:
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight6-5155-20261223"); FIFTH = "/tmp/hindsight5-5155-20261223"
-REPO = os.environ.get("HIND_REPO", "/Users/vx/WebstormProjects/trade/.claude/worktrees/silly-turing-2ac1e4"); SEED = 5357; N = 120; NEAR, WIDE = 0.10, 0.20; ARMS = ("s1", "s3", "s4")
-S = os.path.dirname(os.path.abspath(__file__)); AUTHOR = "claude-opus-5-5"; GRADERS = (("opus56", "claude-opus-5-6"), ("sonnet56", "claude-sonnet-5-6"))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return " ".join(t.split()) if isinstance(t, str) and t.strip() else None
-def reasons(result):
-    """[(supported, open)] or None when the grade is not valid"""
-    r = obj(result); r = r.get("reasons") if isinstance(r, dict) else None
-    return [(x["supported"], x["open"]) for x in r] if isinstance(r, list) and all(isinstance(x, dict) and isinstance(x.get("supported"), bool) and isinstance(x.get("open"), bool) for x in r) else None
-def call(job):
-    out, model, text = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=600)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError) as e: err = repr(e)[:300]; continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            err = str(d.get("result"))[:300]; continue
-        used = list(d.get("modelUsage") or {})
-        if not any(m.startswith(model) for m in used): stop.append(f"{model} asked, {used} answered"); return
-        json.dump({"model": model, "prompt": text, "result": d.get("result"), "models": used, "cost": d.get("total_cost_usd")}, open(out + ".part", "w")); os.replace(out + ".part", out); return
-    stop.append(f"two failed attempts: {out}: {err}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    n = sum(os.path.exists(j[0]) for j in jobs); print(name, n, "of", len(jobs), "stopped:", stop[:1], flush=True); return n == len(jobs)
-def agree(a, b):
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 43 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-length-matched-measurement-20261223.zh.md?plain=1#L199-L241)
 
 `run.py`
 
@@ -280,50 +236,7 @@ for m in pick: a = answer(load(f"{ROOT}/pilot/{m['id']}.json")["result"]); w = l
 
 `score.py`
 
-````python
-"""usage: score.py   refuses while a call is missing."""
-import sys
-import numpy as np
-from common import *
-def tq(v, z=1.959963984540054): return z + (z**3 + z) / (4 * v) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * v**2) + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * v**3)
-def interval(d):
-    """95% interval of a mean of paired differences: t interval after adding one +1 and one -1; estimate is the raw mean"""
-    d = np.asarray(d, float); n = len(d) + 2; m = d.sum() / n; h = tq(len(d) - 1) * (((d * d).sum() + 2) / n - m * m)**.5 / n**.5; return float(d.mean()), float(m - h), float(m + h)
-def fraction(a, b, reps=2000):
-    """unsupported reasons over all reasons, a minus b, cases resampled in pairs; rows are (has one, unsupported, all)"""
-    f = lambda x, i: x[i, 1].sum(-1) / np.maximum(x[i, 2].sum(-1), 1e-9); n = len(a); i = np.random.default_rng(SEED).integers(0, n, (reps, n)); d = f(a, i) - f(b, i); every = np.arange(n)
-    return float(f(a, every) - f(b, every)), *map(float, np.quantile(d, [.025, .975]))
-def near(x): return abs(x[0]) <= NEAR and x[1] >= -WIDE and x[2] <= WIDE
-def decide(X, words):
-    """X[name] = rows per case, words[arm] = median ratio of its length to the stored note's. Returns (outcome, arm, differences)"""
-    d = {a: dict(share=interval(X[a][:, 0] - X["stored"][:, 0]), fraction=fraction(X[a], X["stored"])) for a in ARMS}; fits = {a: .8 <= words[a] <= 1.25 for a in ARMS}
-    hit = next((a for a in ARMS if fits[a] and near(d[a]["share"]) and near(d[a]["fraction"])), None)
-    if hit: return "reproduced", hit, d
-    return ("not reproduced with these pieces" if all(fits[a] and (d[a]["share"][2] < -NEAR or d[a]["fraction"][2] < -NEAR) for a in ARMS) else "undetermined"), None, d
-def row(z, only=None):
-    """two graders' reasons -> (share that finds an unsupported one, unsupported, all reasons, supported, open), averaged"""
-    v = [(any(not s and not o for s, o in x), sum(not s and not o for s, o in x), len(x), sum(s for s, _ in x), sum(o for _, o in x)) for j, x in enumerate(z) if x is not None and only in (None, j)]; return np.mean(v, 0) if v else None
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); Z = {}; words = {}; bad = unparsed = 0; pair = []; names = ("stored", *ARMS, "r0", "r1", "r3", "r4")
-    for c in cases:
-        for k in names:
-            old = k not in ARMS; base = os.environ.get("HIND_FIFTH", FIFTH) if old else ROOT; t = c["note"] if k == "stored" else answer(load(f"{base}/answers/{c['id']}-{k}.json")["result"])
-            if t is None: unparsed += 1; Z[c["id"], k] = [None, None]; continue
-            words[c["id"], k] = len(t.split()); z = Z[c["id"], k] = [reasons(load(f"{base}/grades/{c['id']}-{k}-{g}.json")["result"]) for g, _ in GRADERS]
-            if not old: bad += sum(x is None for x in z)
-            if (not old or k == "stored") and None not in z: pair.append([any(not s and not o for s, o in x) for x in z])
-    ok = [c["id"] for c in cases if all(any(x is not None for x in Z[c["id"], k]) for k in names)]
-    X = {k: np.array([row(Z[i, k]) for i in ok]) for k in names}; ratio = {a: float(np.median([words[i, a] / words[i, "stored"] for i in ok])) for a in ARMS}
-    out, arm, d = decide(X, ratio); ag = agree(*map(list, zip(*pair))); gates = dict(agreement=ag[0] >= .75 and ag[1] >= .40, invalid=(bad + 2 * unparsed) / (2 * len(cases) * len(ARMS)) <= .02)
-    part = lambda x: float(x[:, 1].sum() / max(x[:, 2].sum(), 1e-9)); r = dict(outcome=out if all(gates.values()) else "undetermined", arm=arm if all(gates.values()) else None, gates=gates, agreement=ag, invalid=bad, unparsed=unparsed, cases=len(ok), length_ratio=ratio, minus_stored=d)
-    r["share"] = {k: float(x[:, 0].mean()) for k, x in X.items()}; r["fraction"] = {k: part(x) for k, x in X.items()}
-    r["length_only"] = {f"{a} minus r{a[1]}": dict(share=interval(X[a][:, 0] - X["r" + a[1]][:, 0]), fraction=fraction(X[a], X["r" + a[1]])) for a in ARMS}
-    r["reported_only"] = dict(per_note={k: dict(zip(("unsupported", "all", "supported", "open"), x[:, 1:].mean(0).round(3).tolist())) for k, x in X.items()}, median_words={k: float(np.median([words[i, k] for i in ok])) for k in names}, per_100_words={k: float(100 * x[:, 1].sum() / sum(words[i, k] for i in ok)) for k, x in X.items()}, open_counted={k: float(np.mean([np.mean([any(not s for s, _ in y) for y in Z[i, k] if y is not None]) for i in ok])) for k in names})
-    for j, (g, _) in enumerate(GRADERS):
-        Y = {k: np.array([y for i in ok if (y := row(Z[i, k], j)) is not None]) for k in names}; r["reported_only"][f"{g} only"] = {k: dict(share=float(y[:, 0].mean()), fraction=part(y)) for k, y in Y.items()}
-    json.dump(r, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(r, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 42 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-length-matched-measurement-20261223.zh.md?plain=1#L284-L325)
 
 `power.py`
 
@@ -349,31 +262,4 @@ if __name__ == "__main__":
 
 `selftest.py`
 
-````python
-"""Planted grades through score.py; prompt rules on the real cases. No model."""
-import random, shutil, sys
-from concurrent.futures import ThreadPoolExecutor
-from common import *
-import run as R
-real = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json"); before = read(f"{FIFTH}/scripts.frozen/session.md")
-for c in real:
-    p = {a: R.prompt(c, a, skill) for a in ARMS}; n = len(c["note"].split()); line = f"in about {n} words"
-    assert len(p["s1"]) < len(p["s3"]) < len(p["s4"])
-    for a, t in p.items(): assert c["note"][:150] not in t and line in t and "{{" not in t.split("# Record")[0][:3000]
-    for a in ("s1",): assert p[a].replace(line, "as long as the entry needs", 1) == load(f"{FIFTH}/answers/{c['id']}-r1.json")["prompt"]
-    for a in ("s3", "s4"): assert p[a].replace(line, "as long as the entry needs", 1) == load(f"{FIFTH}/answers/{c['id']}-r{a[1]}.json")["prompt"]
-print("prompts equal the fifth step's except the length, and never hold the stored note:", len(real))
-def plant(t):
-    name, like, long, want, drop = t; root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(1); [os.mkdir(f"{root}/{d}") for d in ("data", "answers", "grades")]; cs = [dict(id=f"v0.4-j{i}", note="n " * 100) for i in range(120)]; json.dump(cs, open(f"{root}/data/cases.json", "w"))
-    for c in cs:
-        for k in ("stored", *ARMS, "r0", "r1", "r3", "r4"):
-            p = dict(zip(ARMS, like)).get(k, k == "stored"); json.dump(dict(result=json.dumps(dict(interpretation="t " * (long if k in ARMS else 100)))), open(f"{root}/answers/{c['id']}-{k}.json", "w")); u = (r.random() < .84) * 2 if r.random() < p else (r.random() < .5) * 1; s = 2 if p == 1 else 5
-            for g, _ in GRADERS: json.dump(dict(result=json.dumps(dict(reasons=[dict(reason="a", supported=False, open=False)] * u + [dict(reason="b", supported=True, open=False)] * s))), open(f"{root}/grades/{c['id']}-{k}-{g}.json", "w"))
-    if drop: os.remove(f"{root}/grades/v0.4-j5-s3-opus56.json")
-    q = subprocess.run([sys.executable, f"{S}/score.py"], env={**os.environ, "HIND_ROOT": root, "HIND_FIFTH": root}, capture_output=True, text=True); shutil.rmtree(root)
-    if drop: assert q.returncode and "FileNotFoundError" in q.stderr; return "missing file refused"
-    assert not q.returncode, q.stderr; o = json.loads(q.stdout); assert (o["arm"], o["outcome"]) == want, (name, o["arm"], o["outcome"]); return f"{name}: {o['arm']} {o['outcome']}"
-no = "not reproduced with these pieces"
-T = [("all alike", (1, 1, 1), 100, ("s1", "reproduced"), 0), ("only s4", (0, 0, 1), 100, ("s4", "reproduced"), 0), ("none", (0, 0, 0), 100, (None, no), 0), ("alike but too long", (1, 1, 1), 300, (None, "undetermined"), 0), ("missing", (1, 1, 1), 100, None, 1)]
-with ThreadPoolExecutor(4) as ex: [print(x) for x in ex.map(plant, T)]
-````
+[全文 26 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-length-matched-measurement-20261223.zh.md?plain=1#L353-L378)

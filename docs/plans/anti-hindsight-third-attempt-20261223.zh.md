@@ -77,40 +77,4 @@
 
 `power3.py`
 
-````python
-"""Rule A on the cases that are left. Synthetic data only. An upper bound on power: grader error, the control gate, the arm-A gate and the arm-guessing gate are all left out.
-usage: power3.py exact | sim PART OF"""
-import sys
-from math import comb
-import numpy as np
-D, K = .20, 5
-def tq(v, z=1.959963984540054):
-    return z + (z**3 + z) / (4 * v) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * v**2) + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * v**3)
-def low(d):
-    """lower end of the second attempt's interval, per row of d"""
-    k = d.shape[1]; n = k + 2; m = d.sum(1) / n; return m - tq(k - 1) * np.sqrt((((d * d).sum(1) + 2) / n - m * m) / n)
-def exact():
-    print("cases, all without a loss: largest loss rate not excluded (exact two-sided 95%), and the second attempt's interval lower end")
-    for n in (9, 12, 13, 14, 16, 17, 20, 22): print(f"  {n}: {1 - .025 ** (1 / n):.3f}  {low(np.zeros((1, n)))[0]:.3f}")
-    p = .17; print("P(at least k of 74 cases exclude 0), 17 of 100 did last time:", {k: round(sum(comb(74, i) * p**i * (1 - p) ** (74 - i) for i in range(k, 75)), 3) for k in (14, 17, 20)})
-def sim(cells, n, a, b, ka, kb, reps=4000):
-    """cells: sizes of (era cells..., interval excludes 0); a, b: share of notes with an unsupported claim; ka, kb: share keeping a supported cause"""
-    r = np.random.default_rng(3); q = r.beta(a * 4, (1 - a) * 4, (reps, n))
-    U = (r.binomial(K, q) - r.binomial(K, np.clip(q * b / a, 0, 1))) / K
-    P = (r.binomial(K, kb, (reps, n)) >= 3) * 1.0 - (r.binomial(K, ka, (reps, n)) >= 3)
-    eras, sep = cells; parts = []; s = 0
-    for e in eras: parts.append(np.arange(s, s + e)); s += e
-    order = np.random.default_rng(4).permutation(n); parts += [order[:sep], order[sep:]] if sep else []
-    better = np.random.default_rng(5).permutation(n); parts += [better[:int(.35 * n)], better[int(.35 * n):]]
-    pop = (low(U) > 0) & (P.mean(1) >= -1e-12) & (low(P) >= -D); ok = pop.copy()
-    for x in parts: ok &= (low(U[:, x]) >= -D) & (low(P[:, x]) >= -D)
-    return pop.mean(), ok.mean()
-G = []
-for label, cells, n in (("same 7 cells, 13 exclude 0", ((43, 9, 22), 13), 74), ("same 7 cells, 20 exclude 0", ((43, 9, 22), 20), 74), ("v0.6-v0.8 merged, 13 exclude 0", ((43, 31), 13), 74), ("v0.6-v0.8 merged, 17 exclude 0", ((43, 31), 17), 74), ("merged, that cell dropped", ((43, 31), 0), 74),
-                        ("future: 100, 20 exclude 0", ((50, 50), 20), 100), ("future: 120, 20 exclude 0", ((60, 60), 20), 120), ("future: 150, 26 exclude 0", ((75, 75), 26), 150), ("future: 200, 34 exclude 0", ((100, 100), 34), 200)):
-    for ka, kb in ((.97, .97), (.88, .88), (.80, .80), (.80, .86)): G.append((label, cells, n, .39, .19, ka, kb))
-if __name__ == "__main__":
-    if sys.argv[1] == "exact": exact()
-    else:
-        for g in G[int(sys.argv[2])::int(sys.argv[3])]: print("%-32s keep %.2f -> %.2f  population clauses %.2f  whole rule %.2f" % (g[0], g[5], g[6], *sim(*g[1:])), flush=True)
-````
+[全文 35 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-third-attempt-20261223.zh.md?plain=1#L81-L115)
