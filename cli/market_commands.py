@@ -237,9 +237,9 @@ COMMANDS = [
          option("--symbols", nargs="+", help="contracts (default: the month's universe members, which the market "
                                              "must know)"), CACHE,
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
-                "Identical repeated rows are merged and counted; any other malformed row refuses, and so does an open "
-                "interest of more than 16 decimals or a value of more than 22 integer digits; a ratio is rounded half-up to "
-                "16 decimals. A refusal is the first refused contract's, "
+                "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
+                "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
+                "month, while others hold rows of it, gets a file without rows. A refusal is the first refused contract's, "
                 "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (

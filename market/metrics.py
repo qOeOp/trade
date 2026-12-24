@@ -187,10 +187,14 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                              f"{month:%Y-%m} has no universe members in the market; import its bars first or name "
                              "--symbols", missing=(f"{month:%Y-%m}",))
         per_symbol: dict[str, dict] = {}
-        for symbol in scope:
+        queue = list(scope)
+        for at, symbol in enumerate(queue):  # grows by the contracts without a usable archive: last, once others hold the month
             try:
                 per_symbol[symbol] = _import(market, month, start, end, cache, symbol, log)
             except Refusal as exc:
+                if exc.code == "ARCHIVE_NOT_PUBLISHED" and at < len(scope):
+                    queue.append(symbol)
+                    continue
                 importers.reraise_naming(exc, symbol, list(per_symbol))
         return {"per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, bounds, run, "the market holds no bars yet")
@@ -241,12 +245,12 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
 
 def _nothing_usable(market: files.Market, month: date, symbol: str, first: date) -> bool:
     """Whether a month without a usable archive is written as a file without rows, so that a replay runs through it: asked for
-    from its `first` day, which closed more than SETTLE_DAYS ago, the contract was a member, no file is held yet, and another
-    contract holds rows of the month (else the cause is no one contract's: the month stays not imported). A day
-    published later goes in as into any file."""
+    from its `first` day, the contract was a member, no file is held yet, and another contract holds rows of the month (else
+    the cause is no one contract's: the month stays not imported). Not only once settled: the market's newest day may
+    reach the month before. A file without rows moves that day no further (files.followed_metrics), and a day published
+    later goes in as into any file."""
     held = files.entries(market, "metrics", None, clock.day_ms(month), clock.day_ms(clock.next_month(month)))
-    return (first == month and (datetime.now(UTC).date() - first).days > sources.SETTLE_DAYS
-            and symbol in store._members(market, month) and symbol not in {entry.symbol for entry in held}
+    return (first == month and symbol in store._members(market, month) and symbol not in {entry.symbol for entry in held}
             and any(files.last_time(market, entry) is not None for entry in held))
 
 
@@ -301,17 +305,24 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
 
 
 def fetched(cache: Path, symbol: str, days: list[date], today: date, unpublished: set[tuple[str, date]], newest: date | None,
-            log) -> tuple[bool, bool]:
+            log) -> tuple[bool, bool, date | None]:
     """Download the archives of `days` into the cache outside the import lock, so that retries and back-off never hold it;
-    import_month then reads them from the cache. (whether an import has something to store, whether a day may still come).
+    import_month then reads them from the cache. (whether an import may have something to store, whether a day may still come,
+    `newest` with these days).
     A day closed longer ago than SETTLE_DAYS with nothing usable is `unpublished`, not asked for again until the process
     restarts, once anyone holds a day as late (`newest`): until then the fault may be the source's or this code's, and the
     day stays missing."""
     usable = [day for day in days if day_rows(cache, symbol, day, log) is not None]
-    settled = [day for day in days if day not in usable and (today - day).days > sources.SETTLE_DAYS]
-    passed = [day for day in settled if day <= max([*usable, newest or day - timedelta(days=1)])]
-    unpublished.update((symbol, day) for day in passed)
-    return bool(usable or passed), len(usable) + len(settled) < len(days)
+    newest = max([*usable, *([newest] if newest else [])], default=None)
+    gone = [day for day in days if day not in usable]
+    unpublished.update((symbol, day) for day in _passed(gone, today, newest))
+    empty = days[0].day == 1 and newest is not None and newest >= days[0]  # the month may need its file (_nothing_usable)
+    return bool(usable) or empty, any((today - day).days <= sources.SETTLE_DAYS for day in gone), newest
+
+
+def _passed(gone: list[date], today: date, newest: date | None) -> list[date]:
+    """The days of `gone` (nothing usable) no longer waited for."""
+    return [day for day in gone if (today - day).days > sources.SETTLE_DAYS and newest is not None and day <= newest]
 
 
 # The metrics pool's history (market.follow)
@@ -347,9 +358,10 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
     for SECONDS. `failed(failure)`: "retry" (a later round asks the contract again), "contract" (`skipped` in that month until
     the service restarts) or else the backfill ends. It leaves the rest to a later round (`entry`'s left, contract
     months) too once the round is `superseded` or the source cannot be reached. An `unpublished` day is not asked for again."""
-    until, newest = time.monotonic() + SECONDS, max(members, default=None)
+    until, latest = time.monotonic() + SECONDS, max(members, default=None)
     entry["left"] = 0
     stored = stored_days(files.open_market(profile, "reader"))
+    newest = max((day for months in stored.values() for days in months.values() for day in days), default=None)
 
     def refused(symbol: str, exc: Exception) -> bool:
         """Leave or skip one contract's month; False when the backfill ends."""
@@ -360,7 +372,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             log(f"{symbol} {month:%Y-%m}: no metrics: {exc}")
         return action in ("retry", "contract")
 
-    for month in sorted((at for at in members if first < clock.next_month(at) and at != newest), reverse=True):
+    for month in sorted((at for at in members if first < clock.next_month(at) and at != latest), reverse=True):
         whole, due = clock.month_days(month), {}
         others = any(months.get(month) for months in stored.values())
         for symbol in sorted(members[month]):
@@ -374,6 +386,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
                 entry["left"] += len(wanted)
                 continue
             found, ready = _download(cache, wanted, log), {}
+            newest = max([day for (_, day), usable in found.items() if usable is True] + ([newest] if newest else []), default=None)
             for symbol, days in wanted.items():
                 if exc := next((item for day in days if isinstance(item := found[symbol, day], Exception)), None):
                     if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
@@ -382,9 +395,9 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
                         return
                     continue
                 gone = [day for day in days if not found[symbol, day]]
-                settled = [day for day in gone if (today - day).days > sources.SETTLE_DAYS]
-                unpublished.update((symbol, day) for day in settled)
-                entry["left"] += len(gone) > len(settled)
+                passed = _passed(gone, today, newest)
+                unpublished.update((symbol, day) for day in passed)
+                entry["left"] += len(gone) > len(passed)
                 if len(gone) < len(days):
                     ready[symbol] = {day for day in days if day not in gone}
             others = others or bool(ready)

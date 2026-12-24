@@ -225,7 +225,8 @@ entry's `--metrics` exports every stored row the window shows by the rule `binan
 timestamp of it, and `ts_init = create_time + 10 min`, past REST's publication also in the files Binance labelled 5 minutes
 early (#6272). Its values are the ones REST shows, which Paper and Live read: open interest as
 stored, the position ratio half-up to 4 decimals, each account ratio the quotient of its long share
-`r / (1 + r)` and short share `1 / (1 + r)`, each half-up to 4 decimals first, the quotient too
+`r / (1 + r)` and short share `1 / (1 + r)`, each half-up to 4 decimals first (at half a unit within the
+archive's 8 decimals: up), the quotient too
 (`docs/plans/binance-metrics-rest-parity.zh.md`). A position ratio the archive holds exactly at the midpoint
 of the 4th decimal (about 1 row in 100) is rounded either way by REST, and nothing in the archive tells which:
 `live compare` accepts the midpoint's half-down rounding there too, and no other difference. Both stamps are whole minutes, so in the bar environment an order the row prompts fills at the close

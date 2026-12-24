@@ -588,7 +588,9 @@ def _round_metrics_history(profile, listing, scope, cache, memory, today, log, k
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
     newest = max((day for days in listing["metrics"].values() for day in days), default=None)
-    for symbol, first in _metrics_from(listing, scope).items():
+    # The contracts held furthest first: one without archives is stored so once others hold the month (metrics._nothing_usable).
+    for symbol, first in sorted(_metrics_from(listing, scope).items(), reverse=True,
+                                key=lambda item: max(listing["metrics"][item[0]], default=date.min)):
         if "*" in memory.stopped:
             return
         entry = kinds["metrics"].setdefault(symbol, {"rows": 0})
@@ -597,7 +599,7 @@ def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, sp
         for month, days in missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
             store = waiting = False
             try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
-                store, waiting = metrics.fetched(cache, symbol, days, today, memory.unpublished, newest, log)
+                store, waiting, newest = metrics.fetched(cache, symbol, days, today, memory.unpublished, newest, log)
                 if store:
                     entry["rows"] += metrics.import_month(profile, month, cache, [symbol], log=log, first=first)["rows"]
             except Exception as exc:

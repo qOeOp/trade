@@ -88,6 +88,8 @@ class Overlay(unittest.TestCase):
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
                                              True, Path(temporary) / "market")
+            # Its month has a file all the same: a replay runs through a contract without metrics.
+            self.assertTrue(list((Path(temporary) / "market" / "metrics").rglob("BTCUSDT.parquet")))
         metrics.assert_called_once_with("BTCUSDT", DAY_MS, DAY_MS + 20 * MINUTE, patient=False)
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["metrics"], 0)
 

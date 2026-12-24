@@ -52,17 +52,23 @@ ENDPOINTS = {"sum_open_interest": ("openInterestHist", "sumOpenInterest"),
 
 
 def read(instrument_id, ts_event: int, wanted, proxy_url: str | None, get=klines.get_json) -> dict:
-    """The fields of `wanted` (ENDPOINTS keys) that REST holds for its row stamped ts_event, as exact decimals."""
+    """The fields of `wanted` (ENDPOINTS keys) that REST holds for its row stamped ts_event, as exact decimals. An
+    endpoint's failure loses its own field only; it is raised where the row's open interest is still wanted."""
     symbol = str(instrument_id).split("-PERP.")[0]
     stamp = ts_event // klines.NS_PER_MS
-    found = {}
+    found, failure = {}, None
     for name in wanted:
         endpoint, field = ENDPOINTS[name]
         query = {"symbol": symbol, "period": "5m", "startTime": stamp, "endTime": stamp, "limit": 1}
-        rows = get(f"{klines.REST_BASE}/futures/data/{endpoint}?{urllib.parse.urlencode(query)}", proxy_url)
-        row = next((row for row in rows if int(row["timestamp"]) == stamp), None)
-        if row is not None and row.get(field) not in (None, ""):
-            found[name] = Decimal(str(row[field])).quantize(EXACT)
+        try:
+            rows = get(f"{klines.REST_BASE}/futures/data/{endpoint}?{urllib.parse.urlencode(query)}", proxy_url)
+            row = next((row for row in rows if int(row["timestamp"]) == stamp), None)
+            if row is not None and row.get(field) not in (None, ""):
+                found[name] = Decimal(str(row[field])).quantize(EXACT)
+        except Exception as exc:
+            failure = failure or exc
+    if failure and "sum_open_interest" in wanted and "sum_open_interest" not in found:
+        raise failure
     return found
 
 

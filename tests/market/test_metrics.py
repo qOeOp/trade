@@ -192,6 +192,12 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(table.schema.metadata[b"rule"].decode(), writers.METRICS_RULE)
         self.assertEqual(table.column("ts_init").to_pylist()[:2], [low + 10 * 60 * 10**9, low + 15 * 60 * 10**9])
         self.assertEqual(table.column("ts_event").to_pylist()[-1], high - 15 * 60 * 10**9)
+        market = files.open_market(profile, "reader")
+        kept = export.metrics_rows(market, "2025-01-31", "BTCUSDT", START, None, START + sources.DAY)
+        with files.lock(market := files.open_market(profile, "import")):  # one row with an open interest of 0, as archives hold
+            rows = [("BTCUSDT", *(row if index else (row[0], Decimal(0), *row[2:]))) for index, row in enumerate(kept)]
+            files.place(market, [files.write_file(market, "metrics", JAN, "BTCUSDT", [metrics.batch(rows)])])
+        self.assertEqual(export.metrics_rows(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, None, START + sources.DAY), kept[1:])
         row = {"catalog_path": str(Path(found["root"]) / "BTCUSDT"),
                "instrument_id": run.InstrumentId.from_str(receipt["pieces"][0]["instrument_id"])}
         first = next(run.metrics_events(row, METRICS_RHYTHMS["5-MINUTE"], high))
@@ -253,7 +259,7 @@ class ImportTests(unittest.TestCase):
     def test_an_absent_month_stays_not_imported_unless_binance_published_others_of_it(self):
         profile, _ = self.pool()
         unpublished = set()
-        self.assertEqual(self.backfill(profile, Exchange(START), unpublished, {}), {"rows": 0, "left": 0})
+        self.assertEqual((self.backfill(profile, Exchange(START), unpublished, {}), unpublished), ({"rows": 0, "left": 3}, set()))
         self.assertEqual(files.entries(files.open_market(profile, "reader"), "metrics"), [])
         # Nor does a manual import record one for a contract that was no member, or from a day within the month.
         profile, exchange = self.pool()
@@ -262,6 +268,13 @@ class ImportTests(unittest.TestCase):
             for symbol, first in (("XRPUSDT", None), ("ETHUSDT", date(2025, 1, 2))):
                 self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, [symbol], log=lambda _: None, first=first).code,
                                  "ARCHIVE_NOT_PUBLISHED")
+
+    def test_a_contract_without_a_usable_archive_keeps_no_later_one_from_an_import_of_all_members(self):
+        profile, _ = self.pool()
+        exchange = self.exchange(clock.month_days(JAN), "SOLUSDT")
+        with serving(exchange):
+            found = metrics.import_month(profile, JAN, self.cache, None, log=lambda _: None)["per_symbol"]
+        self.assertEqual({symbol: entry["rows"] for symbol, entry in found.items()}, {"SOLUSDT": 31 * 288, "BTCUSDT": 0, "ETHUSDT": 0})
 
     def test_the_history_leaves_the_rest_when_time_range_or_source_ends(self):
         profile, exchange = self.pool()
@@ -305,6 +318,12 @@ class ImportTests(unittest.TestCase):
         for name, stored, shown in (("count_toptrader_long_short_ratio", "3.60563315", "3.6062"),
                                     ("count_long_short_ratio", "3.49812048", "3.4984"),
                                     ("count_long_short_ratio", "3.49450600", "3.4944"),
+                                    # Shares at half a unit of the 4th decimal, 2026-12-22: CTKUSDT, LDOUSDT, SOPHUSDT;
+                                    # POWERUSDT 4E-9 below one.
+                                    ("count_long_short_ratio", "4.16129032", "4.1605"),
+                                    ("count_long_short_ratio", "1.13333333", "1.1333"),
+                                    ("count_toptrader_long_short_ratio", "1.90065265", "1.9005"),
+                                    ("count_long_short_ratio", "1.26937477", "1.2691"),
                                     ("sum_toptrader_long_short_ratio", "1.83005800", "1.8301"),
                                     ("sum_toptrader_long_short_ratio", "1.83032500", "1.8303")):
             self.assertEqual(writers.shown_ratio(name, Decimal(stored)), Decimal(shown))
@@ -314,7 +333,7 @@ class ImportTests(unittest.TestCase):
         """Above 19999 the short share is 0.0000 at 4 decimals: no value, neither a refusal nor a DivisionByZero."""
         from market import writers
         self.assertEqual(writers.shown_ratio("count_long_short_ratio", Decimal("19999")), Decimal("10000.0000"))
-        for stored in ("19999.0000000000000001", "20000", "1E+21"):
+        for stored in ("20002", "1E+21"):
             self.assertIsNone(writers.shown_ratio("count_long_short_ratio", Decimal(stored)))
 
     def test_later_import_appends_days_published_since_and_records_gaps_before_the_last(self):

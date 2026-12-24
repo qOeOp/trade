@@ -212,7 +212,8 @@ nothing lands; older than that it is a hole, listed in `unpublished`, the later 
 archive appears. Rows come unsorted; identical repeats of one `create_time` (every row of BTCUSDT from 2020-09 to at least 2021-05)
 are merged and counted (`repeated_rows`). A row that cannot be used is left out alone (`dropped_rows`): different ones of one
 `create_time`, a time off the five-minute grid of its day, a number the column cannot hold, and a row without open interest,
-empty or 0: REST gives no row there (seven of seven in 2026-12), so Paper and Live see none. An archive that is not its
+empty or 0: REST gives no row there (seven of seven in 2026-12), so Paper and Live see none. An export leaves out the 0 rows that
+files imported before hold; `market coverage` counts them. An archive that is not its
 checksum's, not metrics or without a usable row counts as absent. `market coverage` reports per contract each month's rows
 and empty ratios, the five-minute rows the stored days lack and the days it does not hold. The decision and field review are in
 [the plan](../docs/plans/binance-open-interest-input.zh.md).
@@ -358,7 +359,7 @@ this order:
   most an hour a round, the rest left (`left`) as waiting to the next. The history (`--metrics-pool` with
   `--metrics-from`) is every earlier month's universe members from that day: archives are downloaded side by side
   before the import takes the lock (which asks once more for a day that had none) and dropped once read. A member's month without a usable
-  archive `SETTLE_DAYS` after its first day, while another contract holds rows of it, is stored as a metrics file without
+  archive, while another contract holds rows of it, is stored as a metrics file without
   rows, by any import. A replay runs through it and counts the days without rows in its limitations; a month with no
   file was not imported and refuses it (`METRICS_MISSING`).
 - One contract's missing metrics hold the market's newest day back for `SETTLE_DAYS`. A day no contract has a usable

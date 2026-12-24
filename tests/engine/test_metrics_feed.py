@@ -266,6 +266,18 @@ class FeedTests(unittest.TestCase):
         self.assertEqual((row.count_toptrader_long_short_ratio, row.count_long_short_ratio, row.ts_event),
                          (None, SHOWN["count_long_short_ratio"], NOON))
 
+    def test_a_failing_endpoint_loses_its_own_field_only(self):
+        def get(url, _proxy, failing):
+            if failing in url:
+                raise OSError("503")
+            return [{"timestamp": NOON // 10**6, "sumOpenInterest": "5", "longShortRatio": "1.5"}]
+        read = lambda failing, wanted=metrics.ENDPOINTS: metrics.read(  # noqa: E731
+            "BTCUSDT-PERP.BINANCE", NOON, list(wanted), None, lambda url, proxy: get(url, proxy, failing))
+        self.assertEqual(sorted(read("globalLongShort")), sorted(set(metrics.ENDPOINTS) - {"count_long_short_ratio"}))
+        self.assertEqual(read("globalLongShort", ["count_long_short_ratio"]), {})
+        with self.assertRaises(OSError):
+            read("openInterestHist")
+
     def test_a_row_without_open_interest_when_due_is_skipped(self):
         host = Host(NOON, lambda iid, ts, wanted: {})
         host.subscribe_data(metrics.metrics_data_type(IID))

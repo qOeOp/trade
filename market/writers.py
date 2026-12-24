@@ -322,18 +322,21 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
 # instant it describes. A whole minute, so an order a row prompts in the bar environment fills at the close of the bar
 # that ends there, not at a price older than the decision. Its values are the ones REST shows, which Paper and Live
 # read (engine.metrics; docs/plans/binance-metrics-rest-parity.zh.md): open interest as stored, the ratios at REST's 4
-# decimals, each account ratio the quotient of its long and short shares, each share rounded to 4 decimals first.
+# decimals, each account ratio the quotient of its long and short shares, each share rounded to 4 decimals first; a row
+# with an open interest of 0, which REST does not give, is not exported (market.export.metrics_rows).
 METRICS_RULE = "binance-metrics-visible-v3"
 METRICS_VISIBLE_MS = 10 * MINUTE  # ts_init less ts_event, the create_time
 METRICS_GROUP = 8_640  # rows, about a month: the runner reads every contract's file side by side, a row group held each
 RATIO_PLACES = Decimal("0.0001")
+ARCHIVE_HALF = Decimal("5E-9")  # how far the archive's 8-decimal account ratio may be from Binance's own
 ACCOUNT_RATIOS = ("count_toptrader_long_short_ratio", "count_long_short_ratio")
 
 
 def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
     """The long/short ratio `name` as Binance's REST shows the archive's `ratio` (None stays None): half-up to 4
     decimals, an account ratio as round(long) / round(short) with long = ratio / (1 + ratio) and short = 1 / (1 +
-    ratio). The archive's position ratio has 6 decimals, so one at exactly half a unit of the 4th (about 1 in 90 rows)
+    ratio), each of the ratio within ARCHIVE_HALF that makes it largest: a share at exactly half a unit of the 4th, which REST
+    rounds up, comes a hair below it from the archive's 8 decimals. The archive's position ratio has 6 decimals, so one at exactly half a unit of the 4th (about 1 in 90 rows)
     is a tie REST may have resolved either way. An account ratio above 19999 rounds short to 0.0000, a quotient
     REST cannot show: None."""
     if ratio is None:
@@ -342,8 +345,8 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
         return ratio.quantize(RATIO_PLACES, ROUND_HALF_UP)
     with localcontext() as context:
         context.prec = 60
-        long = (ratio / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
-        short = (1 / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
+        long = (1 - 1 / (1 + ratio + ARCHIVE_HALF)).quantize(RATIO_PLACES, ROUND_HALF_UP)
+        short = (1 / (1 + ratio - ARCHIVE_HALF)).quantize(RATIO_PLACES, ROUND_HALF_UP)
         return (long / short).quantize(RATIO_PLACES, ROUND_HALF_UP) if short else None
 
 

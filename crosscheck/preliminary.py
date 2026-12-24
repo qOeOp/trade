@@ -153,7 +153,9 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
         fetched.setdefault(symbol, {})["metrics"] = len(rows)
-        for month, part in sorted(_by_month(rows, lambda row: row[1]).items()):
+        # A month REST gives no row of gets its file too: a replay runs through a contract without metrics.
+        months: dict[date, list[tuple]] = {clock.ms_day(at).replace(day=1): [] for at in (*range(low, end, DAY), end - 1) if low < end}
+        for month, part in sorted({**months, **_by_month(rows, lambda row: row[1])}.items()):
             written.append(_whole(market, "metrics", month, symbol, [stored_metrics.batch(part)]))
     return written
 

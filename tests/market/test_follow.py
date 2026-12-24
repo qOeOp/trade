@@ -505,7 +505,7 @@ class AdditionTests(unittest.TestCase):
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
-                patch.object(follow.metrics, "fetched", return_value=(False, False)), patch.object(follow, "_holes"):
+                patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes"):
             path = Path(temp) / "status.json"
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
                        "kinds": {"klines": {"*": {"state": "caught_up"}}}}
@@ -619,7 +619,7 @@ class RoundOrderTests(unittest.TestCase):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
                 patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
-                patch.object(follow.metrics, "fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
+                patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes
 
@@ -1021,7 +1021,7 @@ class RoundTests(unittest.TestCase):
             imported.assert_not_called()
 
     def test_one_contracts_broken_archives_hold_the_market_for_settle_days_and_a_replay_runs_through_them(self):
-        """#6272: a broken file is a missing one. Its contract's month is stored without rows once the day settles."""
+        """#6272: a broken file is a missing one. Its contract's month is stored without rows before the market's day enters it."""
         profile, memory = self.market(), follow.Memory()
         self.member(profile, "BTCUSDT", "ETHUSDT")
         jan, feb = date(2025, 1, 31), [date(2025, 2, n) for n in range(1, 8)]
@@ -1038,6 +1038,20 @@ class RoundTests(unittest.TestCase):
         with serving(self.exchange({"ETHUSDT": days["ETHUSDT"][:-2], "BTCUSDT": days["BTCUSDT"][:-2]})):
             self.round(profile, memory, at(date(2025, 2, 6), 2))
         self.assertEqual(metrics.held_days(files.open_market(profile, "reader"), "ETHUSDT", FEB), set(feb[:5]))
+
+    def test_the_market_enters_no_month_a_member_has_no_file_of(self):
+        pool = ranges.scope_of(JAN, [], None, None, metrics_pool=True)
+        for never in (False, True):
+            with self.subTest(never=never):
+                profile, memory = self.market(("BTCUSDT",) if never else ("BTCUSDT", "ETHUSDT")), follow.Memory()
+                self.member(profile, "BTCUSDT", "ETHUSDT")
+                self.cache = Path(tempfile.mkdtemp(dir=self.cache))
+                for day in range(2, 7):
+                    with serving(self.exchange({"BTCUSDT": [date(2025, 1, 31), *(date(2025, 2, n) for n in range(1, day))]})):
+                        with patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
+                            follow.run_round(profile, pool, self.cache, memory, at(date(2025, 2, day)), lambda _: None)
+                    market = files.open_market(profile, "reader")
+                    self.assertIn(files._metrics_day(market).replace(day=1), metrics.stored_days(market)["ETHUSDT"], day)
 
     def test_archives_nobody_can_use_stay_missing_and_are_reported(self):
         """A changed format is no contract's hole: the market stops at its last sound day and says so."""
