@@ -475,15 +475,15 @@ class ReservationTests(unittest.TestCase):
         # than about HEADROOM times what it measures.
         measured = {(526, 230, 0): 3.83, (525, 2398, 0): 3.87, (116, 340, 0): 1.50, (116, 4325, 0): 1.53,
                     (638, 17323, 0): 4.74, (298, 1971, 0): 2.27, (37, 207, 0): 1.07, (37, 2098, 0): 1.07,
-                    # a source that only subscribes; the last two with metrics, over a year and 58 months
-                    (600, 0, 0): 4.19, (300, 0, 0): 2.27, (604, 0, 1): 5.77, (300, 0, 1): 2.86, (150, 0, 1): 2.03,
+                    # a source that only subscribes; 604 (a whole year), 600 with one period and 3 with metrics
+                    (600, 0, 0): 4.19, (300, 0, 0): 2.27, (604, 0, 1): 5.99, (300, 0, 1): 2.86, (150, 0, 1): 2.03,
                     (600, 0, 3): 8.18, (300, 0, 3): 4.23, (600, 0, 1): 5.81, (3, 0, 1): 1.11}
         for (contracts, fills, periods), held in measured.items():
             with self.subTest(contracts=contracts, fills=fills, periods=periods):
                 reserved = room.reservation(contracts, fills, periods) / 2**30
                 self.assertGreaterEqual(reserved, 1.8 * held, "room for a peak between samples")
                 self.assertLessEqual(reserved, 2.5 * held, "the bound tracks what the replay holds")
-                # A caller that does not know the periods: three still fit, and more are killed and replayed at 16 GiB.
+                # A caller that does not know the periods: three over a week still fit; a stage killed is replayed at 16 GiB.
                 self.assertGreater(room.reservation(contracts, fills) / 2**30, 1.05 * held)
         # A probe that opens and closes every contract every four hours: what a fill costs grows with the fills.
         self.assertGreaterEqual(room.reservation(116, 55_119) / 2**30, 1.8 * 1.95)
