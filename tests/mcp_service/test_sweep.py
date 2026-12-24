@@ -64,7 +64,8 @@ class SweepTests(unittest.TestCase):
                 (workdir / name).write_text("{}")
         for name in ("mcp-call-old", "replay-run-old"):
             os.utime(self.root / name, (0, 0))
-        (self.made("mcp-call-unstarted") / "trial.json").write_text("{}")
+        (new[1] / "process.json").unlink()  # stopped before its first stage was recorded (#6313)
+        self.made("mcp-call-no-trial/in/out")
         self.assertEqual(sweep.sweep(self.root, NOW)["calls"], 1)
         replays = sweep.unsealed(self.root)
         self.assertEqual(replays, sorted((*new, *old)))
@@ -127,6 +128,23 @@ class ContainerTests(unittest.TestCase):
         with patch.object(sweep, "containers", side_effect=away), patch.object(sweep, "ENGINE_SECONDS", 0), \
                 self.assertRaises(subprocess.CalledProcessError):
             sweep.containers_once_up(Path("/x"))
+
+    def test_a_docker_api_away_at_the_start_is_asked_on_and_only_the_earlier_runs_stages_go(self):
+        """#6313: by then this run's own replays may have containers, and read an earlier run's inputs volume."""
+        started = 1_800_000_000
+        old, new = (time.strftime("%Y-%m-%d %H:%M:%S +0000 UTC", time.gmtime(started + after)) for after in (-1, 0))
+        volume, calls = f"trade-inputs-0123abcd-{'0' * 32}", []
+        listed = (f"replay-old\t/x\t{volume}\t{old}\t\nreplay-own\t/x\t{volume}\t{new}\t\n"
+                  f"keeper\t/x\t{volume}\t{old}\t/x/export\nreplay-other\t/y\t\t{old}\t\n")
+
+        def run(command, **_):
+            calls.append(command)
+            if len(calls) == 1:
+                raise subprocess.CalledProcessError(1, command)
+            return subprocess.CompletedProcess(command, 0, listed if command[1] == "ps" else "", "")
+        with patch.object(sweep.time, "sleep"):
+            sweep.containers_later(Path("/x"), started, run)
+        self.assertEqual([call for call in calls if call[1] != "ps"], [["docker", "rm", "--force", "replay-old"]])
 
     def test_only_containers_run_from_under_its_own_root_are_removed(self):
         own = tempfile.TemporaryDirectory()

@@ -113,7 +113,7 @@ def execution_identity(receipt: bytes) -> dict:
 def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runtime_identity: Mapping,
                input_coverage: bytes, window: Mapping, start_context: Mapping, binder: Binder | None = None) -> dict:
     """Write the trial row, its instruments and start bundle and run the registration checks as one write;
-    returns the trial ID and marks the working directory as the trial's.
+    returns the trial ID. The working directory is marked as the trial's first, so no committed trial is without it.
 
     `runtime_identity`: image_ref, image_digest, platform, runtime_contract, build_revision and `inspection`
     (the probe report). `input_coverage`: the coverage receipt bytes. `window`: start, trade_start, end in UTC
@@ -189,9 +189,9 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     def replay(c, row):
         return {"trial_id": row["trial_id"], "start_bundle": f"trial-{row['trial_id']}-start"}
 
-    written = db.write(conn, "open_trial", payload, "trial", insert, replay, op_id=op, attempts=db.WRITE_ATTEMPTS)
     if start_context.get("workdir") is not None:
-        execution.write_marker(Path(start_context["workdir"]), written["record"]["trial_id"], op)
+        execution.write_marker(Path(start_context["workdir"]), op)
+    written = db.write(conn, "open_trial", payload, "trial", insert, replay, op_id=op, attempts=db.WRITE_ATTEMPTS)
     return {**written["record"], "replayed": written["replayed"], "ledger_commit": written["commit"]}
 
 

@@ -86,7 +86,8 @@ class OpenTrialTests(unittest.TestCase):
             (opened["trial_id"], opened["trial_id"], opened["start_bundle"]))}
         self.assertEqual(commits, {opened["ledger_commit"]})
         marker = json.loads((Path(workdir) / execution.WORKDIR_MARKER).read_bytes())
-        self.assertEqual(marker["trial_id"], opened["trial_id"])
+        self.assertEqual(self.service.sql(self.profile, "SELECT trial_id FROM trial WHERE op_id = %s",
+                                          (marker["op_id"],)), [(opened["trial_id"],)])
         again = self.open("explore", data=data, start_context=context(data, workdir))
         self.assertEqual((again["trial_id"], again["replayed"]), (opened["trial_id"], True))
         retry = self.open("explore", data=data, start_context=context(data, self.directory()))
