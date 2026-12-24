@@ -241,7 +241,7 @@ def patient_connection(config: dict, **options) -> pymysql.Connection:
             spent = time.monotonic() - started
             pause = CONNECT_PAUSES[retries] if retries < len(CONNECT_PAUSES) else None
             if (pause is not None and spent + pause <= patience and exc.args and exc.args[0] in UNANSWERED
-                    and _may_run(config)):
+                    and may_run(config)):
                 time.sleep(pause)
                 retries += 1
                 continue
@@ -249,7 +249,8 @@ def patient_connection(config: dict, **options) -> pymysql.Connection:
                 from exc
 
 
-def _may_run(config: dict) -> bool:
+def may_run(config: dict) -> bool:
+    """Whether a service that does not answer may answer later: this host did not simply stop it."""
     return managed(config) or bool(os.environ.get(DOLT_HOST)) or _server_here(Path(config["socket"]).parent) is not None
 
 

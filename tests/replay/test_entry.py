@@ -3,6 +3,7 @@ sealed research replays become runs, and every failure is recorded rather than h
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import dataclasses
 import hashlib
@@ -15,9 +16,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from unittest.mock import patch
+
+import pymysql
 
 from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, strategies, trials
 from shared import pools
@@ -299,6 +303,64 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
         self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
         return trial_id, self.world.output(name), watched[0]
+
+    def test_a_ledger_restart_while_a_replay_is_stored_costs_no_result(self):
+        """#6302: a connection lost at the seal's commit, and a service away at the next try, are waited out."""
+        seal, connect, tries = execution.seal_capture, db.connect, []
+
+        def lost_at_commit(*args, **kwargs):
+            written = seal(*args, **kwargs)
+            tries.append("sealed")
+            if len(tries) == 1:
+                raise db.sql_error(pymysql.OperationalError(2013, "lost"), operation_id="x") \
+                    from pymysql.OperationalError(2013, "lost")
+            return written
+
+        def away_once(*args):
+            if tries == ["sealed"]:
+                tries.append("away")
+                raise server.connection_error(pymysql.OperationalError(2003, "away")) \
+                    from pymysql.OperationalError(2003, "away")
+            return connect(*args)
+        with patch.object(db, "BACK_PAUSE", 0), patch.object(entry.execution, "seal_capture", lost_at_commit), \
+                patch.object(db, "connect", away_once):
+            self.explore("restarted")
+        self.assertEqual(tries, ["sealed", "away", "sealed"])
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "completed")
+
+    def test_a_trial_left_unsealed_stays_with_its_watch(self):
+        """#6302: told "sealed" for a seal that was not made, the watch would leave the trial spent for good. A stop
+        does not go on asking the ledger itself: a further SIGTERM would not end that wait."""
+        away = server.connection_error(pymysql.OperationalError(2003, "away"))
+        away.__cause__ = pymysql.OperationalError(2003, "away")
+
+        def stop(command, stdout, stderr, timeout):
+            raise KeyboardInterrupt
+        for name, run, sealing, raised, told in (
+                ("stop-in-seal", None, [SystemExit(143)], SystemExit, []),
+                ("hour-over", None, [away], Refusal, []),
+                ("stopped-ledger-away", stop, [away], KeyboardInterrupt, []),
+                ("seal-refused", None, [refuse("COVERAGE_MISMATCH", "no")], Refusal, ["sealed"])):
+            heard: list[str] = []
+            with self.subTest(name), seams.use(**{"watch": lambda *args, heard=heard: lambda: heard.append("sealed"),
+                                                  **({"run": run} if run else {})}), \
+                    patch.object(entry.execution, "seal_capture", side_effect=sealing) as seal, \
+                    patch.object(db, "BACK_PATIENCE", 0 if name == "hour-over" else 3600), self.assertRaises(raised):
+                self.explore(name)
+            self.assertEqual((heard, seal.call_count), (told, 1))
+
+    def test_a_stop_ends_the_wait_for_the_ledger_on_a_worker_thread(self):
+        """A history test's segments run on threads, where no signal cuts a sleep short."""
+        lost = server.connection_error(pymysql.OperationalError(2003, "away"))
+        lost.__cause__ = pymysql.OperationalError(2003, "away")
+        with patch.object(db, "connect", side_effect=lost), patch.object(db, "BACK_PAUSE", 60), \
+                seams.stopping() as stop, ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(entry._write, self.world.profile, lambda conn: None)
+            time.sleep(0.3)
+            self.assertFalse(waiting.done())
+            stop.ask()
+            self.assertIsInstance(waiting.exception(10), KeyboardInterrupt)
 
     def test_a_killed_replay_is_stopped_and_sealed_as_interrupted_by_its_watch(self):
         """#4559: a host's Stop SIGKILLs the process group; the watch stops the containers and seals, so retry_of

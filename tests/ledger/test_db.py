@@ -772,6 +772,26 @@ class UnansweredServiceTests(unittest.TestCase):
         self.assertEqual((refusal.code, pauses), ("LEDGER_UNAVAILABLE", [5, 10]))
         self.assertLess(clock[0] - began, tools.TIMEOUT_SECONDS - 5)
 
+    def test_a_replays_write_outlasts_an_absent_service_only_while_it_may_return(self):
+        """#6302: an ordinary connection's refusal is waited out for BACK_PATIENCE; another refusal, or a socket
+        service this host stopped, is not."""
+        for config, error, tries in (({"port": 1}, 2003, 3), ({"port": 1}, 1045, 1), ({"socket": "/nowhere/s"}, 2003, 1)):
+            clock, asked = [0.0], []
+
+            def sleep(seconds, clock=clock):
+                clock[0] += seconds
+
+            def attempt(config, asked=asked, error=error, **options):
+                asked.append(1)
+                raise pymysql.err.OperationalError(error, "no")
+
+            with self.subTest(config=config, error=error), patch.object(server, "CONNECT_PAUSES", ()), \
+                    patch.object(db, "BACK_PATIENCE", 10), patch.object(server, "service_connection", attempt), \
+                    patch.object(db.time, "monotonic", lambda clock=clock: clock[0]):
+                self.service(**config)
+                self.refused(lambda: db.write_once_back(self.profile, lambda conn: None, pause=sleep))
+                self.assertEqual(len(asked), tries)
+
     def test_an_account_error_or_a_stopped_socket_service_is_refused_at_once(self):
         for config, error, code in (
                 ({"port": 1}, pymysql.err.OperationalError(1045, "denied"), "LEDGER_PERMISSION"),

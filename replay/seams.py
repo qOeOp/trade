@@ -244,7 +244,7 @@ ENGINE_SECONDS = 900.0  # how long a stage waits for a Docker engine (or docker-
 TRIES = 3  # to start a container Docker never started, and to read the output of one that exited
 
 
-def _pause(seconds: float) -> None:
+def pause(seconds: float) -> None:
     """Sleep, in short steps between which the command's stop is seen."""
     end = time.monotonic() + seconds
     while (left := end - time.monotonic()) > 0:
@@ -277,7 +277,7 @@ def _ended(name: str, left: Callable[[], float | None]) -> tuple[str, int]:
             print(f"{name}: Docker does not answer; waiting for it, as the container may run on", file=sys.stderr,
                   flush=True)
             said = True
-        _pause(2)
+        pause(2)
 
 
 def _client(command: list[str], outputs: tuple[_Output, _Output], timeout: float | None,
@@ -341,7 +341,7 @@ def _follow(name: str, code: int, command: list[str], outputs: tuple[_Output, _O
             if not whole:
                 print(f"{name}: Docker did not give the end of its output", file=sys.stderr, flush=True)
             return exited
-        _pause(1)
+        pause(1)
 
 
 def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:

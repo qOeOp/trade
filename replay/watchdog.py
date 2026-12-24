@@ -42,18 +42,17 @@ def watch(ledger: db.LedgerProfile, trial_id: int, workdir: Path, names: list[st
     record = Path(workdir) / execution.PROCESS
     if not record.exists():  # killed before its first process record: no container started, nothing to seal
         return False
-    with db.connect(ledger, "writer") as conn:
-        if execution.read_capture(conn, trial_id)["status"] != "missing":
-            return False
+    if db.write_once_back(ledger, lambda conn: execution.read_capture(conn, trial_id))["status"] != "missing":
+        return False
     process = json.loads(record.read_text(encoding="utf-8"))
     try:
-        with db.connect(ledger, "writer") as conn:
-            execution.seal_capture(conn, trial_id, Path(workdir), process["stages"],
-                                   {"kind": "interrupted", "detail": KILLED}, table_hashes=table_hashes)
+        db.write_once_back(ledger, lambda conn: execution.seal_capture(
+            conn, trial_id, Path(workdir), process["stages"], {"kind": "interrupted", "detail": KILLED},
+            table_hashes=table_hashes))
     except Refusal as refusal:  # as replay.entry.execute does with a refused seal of a failed replay
         if refusal.code == "EXECUTION_CAPTURE_LIMIT" and process["purpose"] in trials.RUN_PURPOSES:
-            with db.connect(ledger, "writer") as conn:
-                trials.ingest_capture_refusal(conn, trial_id, refusal.message)
+            message = refusal.message
+            db.write_once_back(ledger, lambda conn: trials.ingest_capture_refusal(conn, trial_id, message))
         print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
               file=sys.stderr)
         return False

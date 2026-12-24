@@ -1,0 +1,1 @@
+- Fixed — Research replays: a finished replay waits up to an hour for a ledger service that is away as its result is stored, and stores it once the ledger is back. Before, a ledger restart at that moment lost the result, and one longer than 90 seconds left a trial that could never be retried.

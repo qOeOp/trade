@@ -17,7 +17,7 @@ run's native reports (kept, and printed, when anything fails after a container s
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import contextlib
 import hashlib
 import json
@@ -179,6 +179,11 @@ def _strategy_argv(workdir: Path, identity: Mapping, inspection: Mapping, entry_
             "--output", container.REPORTS]
 
 
+def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T], patience: float | None = None) -> T:
+    """db.write_once_back, whose wait the command's stop ends on any thread (a history test's segments run on several)."""
+    return db.write_once_back(ledger, write, patience, seams.pause)
+
+
 def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision: Mapping, identity: Mapping,
                 inspection: Mapping, inputs: Mapping, runner_argv: list[str], window: Mapping,
                 binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
@@ -189,11 +194,9 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
-        with db.connect(ledger, "writer") as conn:
-            opened = trials.open_trial(conn, purpose, revision["source_sha256"],
-                                       {**_built(identity), "inspection": dict(inspection)}, coverage, window,
-                                       {"argv": list(argv), "workdir": str(workdir),
-                                        "source_bytes": revision["source"]}, binder)
+        opened = _write(ledger, lambda conn: trials.open_trial(
+            conn, purpose, revision["source_sha256"], {**_built(identity), "inspection": dict(inspection)}, coverage,
+            window, {"argv": list(argv), "workdir": str(workdir), "source_bytes": revision["source"]}, binder))
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
@@ -467,23 +470,34 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
             raise
         finally:
+            told = True  # whether the watch is told that nothing is left to seal; it outlives this process if not
+            # A stopped replay asks an absent ledger once (one connection's patience), not for an hour: the watch does.
+            patience = 0 if outcome["kind"] == "interrupted" else None
             try:  # sealed from the process record, as replay.watchdog seals: an interrupt can stop this process
                 # before its first record (no container started, nothing to seal) or while it writes one (the
                 # record keeps the stage as started), so the record, not `stages`, is what ran
                 if (workdir / execution.PROCESS).exists():
                     recorded = json.loads((workdir / execution.PROCESS).read_text(encoding="utf-8"))["stages"]
-                    with db.connect(ledger, "writer") as conn:
-                        execution.seal_capture(conn, trial_id, workdir, recorded, outcome, table_hashes=table_hashes)
+                    told = False
+                    try:
+                        _write(ledger, lambda conn: execution.seal_capture(
+                            conn, trial_id, workdir, recorded, outcome, table_hashes=table_hashes), patience)
+                    except Refusal as refusal:
+                        message = refusal.message
+                        if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+                            _write(ledger, lambda conn: trials.ingest_capture_refusal(
+                                conn, trial_id, message), patience)
+                        told = not db.is_lost(refusal)
+                        raise
+                    told = True
             except Refusal as refusal:
-                if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
-                    with db.connect(ledger, "writer") as conn:
-                        trials.ingest_capture_refusal(conn, trial_id, refusal.message)
                 if not failed:
                     raise
                 print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
                       file=sys.stderr)
             finally:
-                sealed()
+                if told:
+                    sealed()
     return native_exit, audit_exit
 
 
@@ -739,8 +753,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             except Refusal as exc:
                 if exc.code != "EXECUTION_CAPTURE_LIMIT":
                     raise
-                with db.connect(ledger, "writer") as conn:  # execute stored the invalid run before it raised
-                    stored = trials.ingest_capture_refusal(conn, trial_id, exc.message)
+                message = exc.message
+                stored = _write(  # execute stored the invalid run before it raised
+                    ledger, lambda conn: trials.ingest_capture_refusal(conn, trial_id, message))
                 print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
                 return {"trial_id": trial_id, "image_ref": identity["image_ref"], "status": stored["status"],
                         "failure_reasons": stored["failure_reasons"], "ledger_commit": stored["ledger_commit"]}
@@ -749,9 +764,8 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
                 != inputs["export_bytes_sha256"]):  # since market_inputs wrote it, however long a history test held it
             host.append(problems.reason("INPUTS_CHANGED", "exported inputs changed during the replay",
                                         "export_content_sha256"))
-        with db.connect(ledger, "writer") as conn:
-            stored = trials.ingest_run(conn, trial_id, workdir, inputs["identity"], host_reasons=host,
-                                       checkout=checkout)
+        stored = _write(ledger, lambda conn: trials.ingest_run(
+            conn, trial_id, workdir, inputs["identity"], host_reasons=host, checkout=checkout))
     except BaseException:
         if (workdir / execution.PROCESS).exists():
             print(f"replay directory kept for diagnosis: {workdir}", file=sys.stderr)
