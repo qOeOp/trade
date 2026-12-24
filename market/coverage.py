@@ -106,12 +106,15 @@ def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_
 
 def _kline_facts(market: files.Market, market_day: str, symbols: list[str], start_ms: int, end_ms: int
                  ) -> dict[str, dict]:
-    """{symbol: {intervals {interval: {rows}}, unlike_minutes [{day, intervals {interval: klines}}]}} at the market day:
+    """{symbol: {intervals {interval: {rows}}, unlike_minutes [{day, intervals {interval: klines}}], volume_short [{day,
+    intervals {interval: klines}, least (the smallest share of its minutes' volume one holds)}]}} at the market day:
     the stored klines (market.klines) that open and close in [start_ms, end_ms), and per UTC day those whose bucket
     holds every stored minute and whose open, high, low or close differs from those minutes (market.derive_bars). The
     import stores such a kline only as public REST gives it (Binance incident days, #5095), so this is its unlike_minutes
-    read again from what is stored. Every bucket lies in one month, so each bar file is read once for every contract."""
-    found: dict[str, dict] = {symbol: {"intervals": {}, "unlike_minutes": {}} for symbol in symbols}
+    read again from what is stored; volume_short likewise lists those holding less volume than their minutes
+    (klines.compare). Every bucket lies in one month, so each bar file is read once for every contract."""
+    least: dict[tuple[str, str], float] = {}
+    found: dict[str, dict] = {symbol: {"intervals": {}, "unlike_minutes": {}, "volume_short": {}} for symbol in symbols}
     for entry in files.entries(market, "bar", None, start_ms, files.visible("bar", market_day, end_ms)):
         for symbol, price_type, minutes in history.bar_runs(market, market_day, entry, sorted(symbols)):
             if price_type != "LAST":
@@ -126,13 +129,19 @@ def _kline_facts(market: files.Market, market_day: str, symbols: list[str], star
                 bars = {name: values[keep] for name, values in bars.items()}
                 held = found[symbol]["intervals"].setdefault(interval, {"rows": 0})
                 held["rows"] += int(keep.sum())
-                for opened in klines.compare(bars, minutes, step)[2][3]:
-                    day = found[symbol]["unlike_minutes"].setdefault(clock.ms_day(opened).isoformat(), {})
-                    day[interval] = day.get(interval, 0) + 1
+                *_, differs, short = klines.compare(bars, minutes, step)[2]
+                for kind, opens in (("unlike_minutes", differs), ("volume_short", short)):
+                    for opened in opens:
+                        day = found[symbol][kind].setdefault(clock.ms_day(opened).isoformat(), {})
+                        day[interval] = day.get(interval, 0) + 1
+                for opened, share in short.items():
+                    at = symbol, clock.ms_day(opened).isoformat()
+                    least[at] = min(share, least.get(at, 1.0))
     order = schema.KLINE_INTERVALS.__getitem__
     return {symbol: {"intervals": {interval: facts["intervals"][interval] for interval in sorted(facts["intervals"], key=order)},
-                     "unlike_minutes": [{"day": day, "intervals": {interval: counts[interval] for interval in sorted(counts, key=order)}}
-                                        for day, counts in sorted(facts["unlike_minutes"].items())]}
+                     **{kind: [{"day": day, "intervals": {interval: counts[interval] for interval in sorted(counts, key=order)},
+                                **({"least": round(least[symbol, day], 4)} if kind == "volume_short" else {})}
+                               for day, counts in sorted(facts[kind].items())] for kind in ("unlike_minutes", "volume_short")}}
             for symbol, facts in found.items()}
 
 

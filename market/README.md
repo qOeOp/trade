@@ -95,7 +95,10 @@ that costs.
   low and close those minutes give; an archive kline that does not is public REST's, which Paper's and Live's
   warm-up reads (#5095: on incident days the longer archives hold the placeholders too, and REST's kline is sometimes
   built from part of the trades its own minutes hold; the import counts those as `unlike_minutes`), and
-  `SOURCE_CONFLICT` when REST holds none. Volume is not compared (Binance's archives disagree on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
+  `SOURCE_CONFLICT` when REST holds none. On incident days a stored kline can hold less volume than its
+  minutes, over half of them with equal prices (#6231: 7,748 of 135 million klines over 1% short, all on 13 days from
+  2020-01 to 2025-01; on every other day at most 0.31%). It is stored as given; the import counts it and coverage lists its day
+  (`volume_short`), and a replay names those it reads in its limitations. `market follow` keeps 15m to 1d without being asked and every other interval once held.
 - **Trades and taker buys of each kline** (`kline_flow.py`, docs/plans/kline-taker-flow-20261224.zh.md): the trade
   count, quote volume, and base and quote volume of the taker buys Binance gives with a stored kline, taken only from a
   source row that is that kline and holds no more taker buys than volume: the archives', then public REST's. A minute's

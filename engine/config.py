@@ -60,6 +60,8 @@ METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 5 * MINUTE_NS, 4 
 # value); an older MARK leaves the position unvalued (CAPITAL_VALUATION_GAP). It is also the auditor's tolerance
 # for bars that stop before the window's end (DATA_ENDS_WITHOUT_TERMINATION): a shorter trailing hole is a hole.
 MARK_CARRY_MAX_MINUTES = 60
+KLINE_VOLUME_SHORT = 0.01  # a longer kline holding this share less volume than its minutes is reported (#6231:
+# outside Binance's incident days none lacks over 0.31%)
 
 
 def instrument_id(symbol: str) -> str:
