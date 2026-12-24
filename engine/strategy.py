@@ -95,7 +95,7 @@ def fed(data) -> str | None:
 
 # What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): Binance's LAST klines, one-minute
 # and of each period its WARMUP declares, as EXTERNAL bars (docs/plans/venue-klines-20261208.zh.md), MARK, funding, instrument status and close, and the
-# custom trades and metrics a replay streams. Quotes, books, index prices, option data and native trades exist in
+# custom trades and metrics a replay streams. Quotes, books, native index prices, option data and native trades exist in
 # none of replay, Paper and Live alike, nor do instrument updates, signals, topics or socket states a source
 # could act on, so the run is refused once the current chunk (replay) or tick (Paper) ends,
 # or at once (Live). Trades and metrics reach a strategy only as custom data (trade_data_type, metrics_data_type) of
@@ -156,7 +156,8 @@ def deferred_start(callbacks: dict) -> dict:
 def _refused(name: str):
     def subscribe(self, *args, **kwargs):
         return self._runner_breach(OUTSIDE, f"{self.strategy_id}: {name} {args[0] if args else ''}; no run serves it"
-                                   + ("; declare history in WARMUP" if name.startswith("request_") else ""))
+                                   + ("; declare history in WARMUP" if name.startswith("request_") else
+                                      "; subscribe_data IndexPrice gives one every 5 minutes" if name == "subscribe_index_prices" else ""))
     subscribe.__name__ = name
     return subscribe
 
