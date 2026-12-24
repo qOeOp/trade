@@ -16,6 +16,7 @@
 - [Binance 持仓量与多空比：市场库导入与回放输入](binance-open-interest-input.zh.md)
 - [研究线改用紧缩夏普判定，不再设收益目标和回撤（2026-12-20，所有者已批准）](sharpe-closing-rule-20261220.zh.md)
 - [检查与拒绝的"仪式"审查（2026-12-12，所有者已批准）](ceremony-audit-20261212.zh.md)
+- [规则 A 会让多少没有效果的改动通过：预注册模拟（2026-12-25）](rule-a-false-pass-simulation-20261225.zh.md)
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [数据代际随版本发布自动切换（2026-11-23）](data-generation-in-release-20261123.zh.md)
 - [deploy/remote/README.md 移出的段落原文](deploy-remote-readme-rationale-20261214.zh.md)
