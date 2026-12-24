@@ -177,8 +177,9 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
     """A new held container, detached, on the mounts of a replay from the start but /inputs (inputs/), /held (in/)
     and /reports (out/) of a new directory in `directory` (a path Docker Desktop never saw: it may still see one
     removed there), which it returns. It carries no room label, unlike a replay from the
-    start (runtime.container.UNRECORDED): it lives for days, between cuts holding only its state, so it counts at what it holds, not at a limit
-    that would take that room from research replays for good (#6271)."""
+    start (runtime.container.UNRECORDED): it lives for days, between cuts holding only its state, so it counts at what it holds
+    and what a day's cut may add (runtime.container.GROWS), not at a limit that would take that room from research
+    replays for good (#6271)."""
     stop(directory)
     directory = directory / f"held-{secrets.token_hex(4)}"
     directory.mkdir()
@@ -193,7 +194,8 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
                    (directory / OUT, container.REPORTS, False)]
     command = seams.current.container_command(dict(identity), held_mounts, LAYOUT["runner_module"],
                                               [*argv, "--held", INSTRUCTIONS_MOUNT], name, memory=memory)
-    started = docker([command[1], "--detach", *command[2:]])
+    grows = container.CUT_BYTES * len(exported["symbols"])  # counted beside what it holds (replay.room, #6285)
+    started = docker([command[1], "--detach", "--label", f"{container.GROWS}={grows}", *command[2:]])
     if started.returncode != 0:
         raise refuse("HELD_REPLAY_FAILED", f"the held replay {name} did not start: {started.stderr[-1500:]}")
     return directory

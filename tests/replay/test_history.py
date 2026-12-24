@@ -506,7 +506,9 @@ class ReservationTests(unittest.TestCase):
                  "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}},
                  "probe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
                  "theirprobe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
-                 "compared": {"memory_stats": {"usage": 2**27, "limit": 3 * 2**30, "stats": {}}}}
+                 "compared": {"memory_stats": {"usage": 2**27, "limit": 3 * 2**30, "stats": {}}},
+                 "kept": {"memory_stats": {"usage": 2**31, "limit": 3 * 2**30, "stats": {}}},
+                 "begun": {"memory_stats": {"usage": 2**20, "limit": 3 * 2**30, "stats": {}}}}
         mine, elsewhere = "2" * 16, "1" * 16
         labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
                   "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {},
@@ -519,7 +521,10 @@ class ReservationTests(unittest.TestCase):
                   "probe": {container.ROOM: mine, container.RESERVED: str(4 * 2**30)},
                   "theirprobe": {container.ROOM: elsewhere, container.RESERVED: str(4 * 2**30)},
                   # #6271: a comparison's stage, which no place reserved, limited to 3 GiB and just started
-                  "compared": {container.ROOM: container.UNRECORDED}}
+                  "compared": {container.ROOM: container.UNRECORDED},
+                  # a held replay's container, which says no room: what it holds and what a day's cut may add
+                  "kept": {container.GROWS: str(2**28)},
+                  "begun": {container.GROWS: str(2**28)}}  # one just started: half its limit
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
         class Engine(http.server.BaseHTTPRequestHandler):
@@ -551,13 +556,14 @@ class ReservationTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
             self.assertEqual(room.engine_memory(mine),
-                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30, (16 + 2 + 5 + 4 + 3) * 2**30),
+                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30 + 2**31 + 2**28 + 3 * 2**29, (16 + 2 + 5 + 4 + 3) * 2**30),
                              "without the inactive page cache, this place's stage, and containers that ended; a "
                              "replay's stage reserved elsewhere by its limit. #6179: a stage whose replay reserved "
                              "less than its limit counts here for the 1 GiB it holds over that, elsewhere for what "
                              "it reserved or holds, the more of the two. #6265: a probe elsewhere counts for its "
                              "replay's whole reservation, one here for nothing beside it. #6271: an unrecorded "
-                             "replay's stage counts for its limit in every place")
+                             "replay's stage counts for its limit in every place, a held replay's "
+                             "container for what it holds and may add at once, never under half its limit")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
                 f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
             answers["/info"] = {}

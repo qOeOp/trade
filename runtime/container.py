@@ -205,6 +205,12 @@ RESERVED = "trade.replay.reserved"
 # stage and probe containers at their limits from their start, as replays reserved elsewhere. They take no reservation
 # and wait for none: a Paper or Live service does not stall behind research replays (#6271).
 UNRECORDED = "0" * 16
+# The bytes a held replay's container (replay.held), which lives for days and says no room, may add at once: a look
+# counts it at what it holds plus this, and never under half its limit. Measured 2026-12-24 (#6285): at a day's cut
+# its engine forks and the container adds, within ten seconds, 0.07 GiB at 21 contracts and 0.61 to 0.73 GiB at 209
+# (3.5 MiB a contract), counted here at CUT_BYTES each; its start reaches 0.19 to 0.53 of its limit within a minute.
+GROWS = "trade.replay.grows"
+CUT_BYTES = 4 * 2**20
 
 
 def _named(name: object, room: str | None = None, reserved: int | None = None) -> list[str]:
