@@ -173,7 +173,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reviewed["precheck_trial"], found["trial_id"])
         return reviewed["review_id"]
 
-    def lifecycle(self, market_day: str, op_id: str | None = None, codes: tuple[str, ...] = ("a" * 32,)) -> dict:
+    def lifecycle(self, market_day: str, codes: tuple[str, ...] = ("a" * 32,)) -> dict:
         """market lifecycle's function on the temporary ledger, with one notice and one halt standing in for Binance's
         CMS API and the stored trades (the fixture contract never halts)."""
         code = "a" * 32
@@ -187,7 +187,7 @@ class CommandTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)}), seams.use(market=Halted), \
                 mock.patch.object(notices, "fetch_notice", lambda found: raw), mock.patch.object(notices.time, "sleep"):
             return inputs.record_lifecycle(db.profile(self.ledger, holds="research"), profiles.market(None), market_day,
-                                           list(codes), op_id=op_id)
+                                           list(codes))
 
     def test_a_research_line_from_selection_to_the_comparison(self):
         ledger = ("--ledger", self.ledger)
@@ -291,13 +291,8 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(Refusal) as first:
             self.lifecycle(commit, codes=())
         self.assertEqual((first.exception.code, first.exception.missing), ("LIFECYCLE_INPUT", ("BTCUSDT",)))
-        # An operation ID another bundle holds is refused, never replayed as this bundle (#4844).
-        self.ok("evidence", "add", *ledger, "--bundle", "op-owner", "--note", "owner", "--op-id", "lifecycle:taken")
-        with self.assertRaises(Refusal) as taken:
-            self.lifecycle(commit, op_id="lifecycle:taken")
-        self.assertEqual(taken.exception.code, "OP_ID_CONFLICT")
-        written = self.lifecycle(commit, op_id="lifecycle:own")
-        self.assertEqual(self.lifecycle(commit, op_id="lifecycle:own")["write_status"], "replayed")
+        written = self.lifecycle(commit)
+        self.assertEqual(self.lifecycle(commit)["write_status"], "replayed")
         self.assertEqual((written["bundle"], written["episodes"], written["uncovered"]),
                          (f"lifecycle-{commit}", {"BTCUSDT": 1}, {}))
         listed = self.ok("market", "coverage", "--symbols", "BTCUSDT", "--start", "2025-12-31T00:00:00Z",

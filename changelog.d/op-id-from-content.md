@@ -1,0 +1,1 @@
+- Breaking — research: `candidate publish`, `evidence add`, `judgment add` and `market lifecycle` take no `--op-id` (over MCP: no `op_id`). The same content again is a replay, as before; nothing gave these commands an ID of their own.

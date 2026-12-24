@@ -112,7 +112,7 @@ def _is_ancestor(conn: db.LedgerConnection, ancestor: str, descendant: str) -> b
 
 
 def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on_commit: str, body: str,
-                 subjects: list[dict] | None = None, supersedes: int | None = None, op_id: str | None = None,
+                 subjects: list[dict] | None = None, supersedes: int | None = None,
                  variants: int | None = None, decision: str | None = None) -> dict:
     """Append one judgment and its subjects in one write; the same payload again is a replay."""
     if not body.strip():
@@ -158,22 +158,6 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
                        [(judgment_id, seq, *row) for seq, row in enumerate(rows, start=1)])
             return {"judgment_id": judgment_id}
 
-        def replay(c, row):
-            stored = c.dicts("SELECT s.role, c.strategy_id, c.revision, s.trial_id, s.research_registration_id "
-                             "FROM judgment_subject s LEFT JOIN candidate c ON c.source_sha256 = s.source_sha256 "
-                             "WHERE s.judgment_id = %s ORDER BY s.seq", (row["judgment_id"],))
-            stored_subjects = [{"role": item["role"], **(
-                {"candidate": f"{item['strategy_id']}@{item['revision']}"} if item["strategy_id"] is not None else
-                {"trial_id": item["trial_id"]} if item["trial_id"] is not None else
-                {"registration_id": item["research_registration_id"]})} for item in stored]
-            original = {"kind": row["kind"], "line": lines.read_line(c, row["line_id"])["name"],
-                        "based_on_commit": row["based_on_commit"], "body": row["body"],
-                        "variants": row["variants"], "decision": row["decision"], "subjects": stored_subjects, "supersedes": row["supersedes"]}
-            if original != payload:
-                raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another judgment",
-                             missing=(row["op_id"],))
-            return {"judgment_id": row["judgment_id"]}
-
-        written = db.write(conn, "add_judgment", payload, "judgment", insert, replay, op_id=op_id)
+        written = db.write(conn, "add_judgment", payload, "judgment", insert)
     return {"judgment_id": written["record"]["judgment_id"], "ledger_commit": written["commit"],
             "replayed": written["replayed"]}

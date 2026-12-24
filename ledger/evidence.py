@@ -234,32 +234,24 @@ def _write(conn: db.LedgerConnection, bundle: str, hashes: dict[str, str], files
     return {"bundle": bundle, "files": hashes}
 
 
-def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path], op_id: str | None = None) -> dict:
+def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path]) -> dict:
     """Append an Agent bundle from files or directories; the same content again is a replay."""
     check_name(bundle)
     if RESERVED.fullmatch(bundle):
         raise refuse("RESERVED_BUNDLE", f"{bundle} lies in a product namespace", missing=(bundle,))
     files, hashes, size = _read_sources(sources)
-    op = op_id or db.derive_op_id("evidence", {"bundle": bundle, "files": hashes})
+    payload = {"bundle": bundle, "files": hashes}
 
     def insert(c, operation):
         if bundle_digests(c, bundle) is not None:
             raise refuse("BUNDLE_EXISTS", f"bundle {bundle} already exists with other content", missing=(bundle,))
         return _write(c, bundle, hashes, files, "agent", None, operation)
 
-    def replay(c, row):
-        stored = bundle_digests(c, row["bundle"])
-        if row["bundle"] != bundle or stored != hashes:
-            raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another bundle or content",
-                         missing=(row["op_id"],))
-        return {"bundle": bundle, "files": stored}
-
     here = size >= SMALL and server.server_pid(conn.profile.service_root) is not None
     with pools.room(SERVICE_MEMORY_PER_BYTE * size, 1, "the evidence write") if here else contextlib.nullcontext():
-        written = db.write(conn, "add_bundle", {"bundle": bundle, "files": hashes}, "evidence_bundle", insert, replay,
-                           op_id=op)
-    return {"bundle": written["record"]["bundle"], "files": written["record"]["files"],
-            "write_status": written["write_status"], "ledger_commit": written["commit"]}
+        written = db.write(conn, "add_bundle", payload, "evidence_bundle", insert,
+                           op_id=db.derive_op_id("evidence", payload))
+    return {**payload, "write_status": written["write_status"], "ledger_commit": written["commit"]}
 
 
 def _fetch(conn: db.LedgerConnection, bundle: str) -> tuple[dict | None, list[tuple]]:

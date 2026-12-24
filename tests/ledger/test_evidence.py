@@ -178,18 +178,6 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("BUNDLE_EXISTS", "not_written"))
         self.assertEqual(self.service.sql(self.profile, "SELECT seq FROM ledger_head"), seq)
 
-    def test_an_operation_id_never_returns_another_bundle(self):
-        first = evidence.add_bundle(self.conn, "mine", [self.directory("mine", **{"a.txt": b"mine"})],
-                                    op_id="evidence:x")
-        for bundle, content in (("theirs", b"mine"), ("mine", b"changed")):
-            with self.subTest(bundle=bundle):
-                caught = refused(evidence.add_bundle, self.conn, bundle,
-                                 [self.directory(bundle + "-src", **{"a.txt": content})], op_id="evidence:x")
-            self.assertEqual(caught.code, "OP_ID_CONFLICT")
-        again = evidence.add_bundle(self.conn, "mine", [self.directory("mine", **{"a.txt": b"mine"})],
-                                    op_id="evidence:x")
-        self.assertEqual((again["write_status"], again["files"]), ("replayed", first["files"]))
-
     def test_product_code_writes_its_namespaces_with_write_files(self):
         with self.assertRaises(ValueError):
             evidence.write_files(self.conn, "product-solo", {"a": b"a"}, kind="agent")

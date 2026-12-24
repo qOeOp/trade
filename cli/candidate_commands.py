@@ -11,7 +11,7 @@ import re
 import shutil
 import tempfile
 
-from cli.common import (AT, CANDIDATE, LEDGER, OP_ID, OUTPUT, _new_temporary, _regular_file, command, option,
+from cli.common import (AT, CANDIDATE, LEDGER, OUTPUT, _new_temporary, _regular_file, command, option,
                         research_profile)
 from cli.strategy_stub import STRATEGY_STUB, STUB_NAMES
 from ledger import db, evidence, judgments, lines, strategies
@@ -60,7 +60,7 @@ def candidate_publish(args):
     """One single-file UTF-8 source as a candidate, a root without --parent."""
     source = _regular_file(args.file)
     published = strategies.publish_candidate(research_profile(args), source, args.strategy_id, args.entry_class,
-                                             args.description, args.parent, args.difference, args.op_id)
+                                             args.description, args.parent, args.difference)
     return {"candidate": published["candidate"], "source_sha256": published["source_sha256"], "parent": args.parent,
             "ledger_commit": published["ledger_commit"],
             "replayed": published["replayed"]}
@@ -139,7 +139,7 @@ def evidence_add(args):
                 work = Path(tempfile.mkdtemp(prefix="evidence-note-"))
                 (work / "note.md").write_text(args.note, encoding="utf-8")
                 sources.append(work / "note.md")
-            added = evidence.add_bundle(conn, args.bundle, sources, args.op_id)
+            added = evidence.add_bundle(conn, args.bundle, sources)
         finally:
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)
@@ -201,7 +201,7 @@ def judgment_add(args):
     except UnicodeDecodeError as exc:
         raise refuse("JUDGMENT_BODY_UNREADABLE", f"{args.body} is not UTF-8", missing=(args.body,)) from exc
     added = judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
-                                   [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id,
+                                   [_subject(item) for item in args.subjects or ()], args.supersedes,
                                    args.variants, args.decision)
     if args.kind in ("recommendation", "priority"):
         with contextlib.suppress(Refusal), db.connect(profile, "reader") as conn:  # the judgment is written either way
@@ -223,7 +223,7 @@ COMMANDS = [
                 help="the entry class name: exactly one top-level class of that name in the file"),
          option("--description", required=True, help="one line on what the candidate does"),
          option("--parent", help="parent candidate as ID@N (omit for a root); given with --difference"),
-         option("--difference", help="what changed from the parent; given with --parent"), OP_ID),
+         option("--difference", help="what changed from the parent; given with --parent")),
     command(candidate_show, "candidate", "show", "a candidate record without its source", (
         "nothing",
         "candidate, strategy_id, revision, source_sha256 (recomputed from the source), entry_class, description, "
@@ -259,7 +259,7 @@ COMMANDS = [
          option("--file", action="append", dest="files", default=[],
                 help="a file to add (repeatable); a directory is walked; no links, no video, audio, subtitles or "
                      "complete transcript, no empty file, none over 64 MiB"),
-         option("--note", help="text stored as note.md (a bundle needs files or a note)"), OP_ID),
+         option("--note", help="text stored as note.md (a bundle needs files or a note)")),
     command(evidence_export, "evidence", "export", "a bundle's files into a new temporary directory", (
         "the bundle's files, each hash recomputed, into a new directory under the temporary root; no ledger write",
         "bundle, at_commit, path, files [{name, sha256, bytes}]"), LEDGER,
@@ -279,7 +279,7 @@ COMMANDS = [
          option("--decision", choices=judgments.DECISIONS, help="priority only: the decision made for the user it "
                 "records; required when the body's first line names one"),
          option("--supersedes", type=int,
-                help="the judgment ID this one replaces: of the same kind and line, not already superseded"), OP_ID,
+                help="the judgment ID this one replaces: of the same kind and line, not already superseded"),
          epilog="A judgment binds to a line, its subjects and the --based-on commit and is never edited. --supersedes "
                 "corrects the same conclusion; an independent conclusion is a new judgment, and both stay readable "
                 "(research state --history)."),
