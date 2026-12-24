@@ -199,11 +199,12 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # cycles built from them keep) and 2 for the audit result while it is parsed. The order events hold their gzip and the
 # stream that reads it. The account report is read as a stream and keeps three columns, 0.6 KiB a row whatever the
 # row's length: one per byte up to ACCOUNT_WHOLE and an eighth beyond, since a report that long has rows of several
-# KiB (a row lists the margin of every contract held). The exposure report holds its gzip and half a KiB per bar of the trade window, since the
-# exposure table and the equity path keep per bar, not per row; with a summary that states no window, the old six
-# per byte. Reads of 178, 592, 707 and 791 MiB of real reports over three years of one-minute bars peaked at 1.13,
-# 1.61, 2.26 and 1.70 GiB; one of 411 MiB over 14 days, nearly all orders, fills and account rows, at 2.02 GiB, and
-# at 2.42 GiB with every file's bytes kept (#6248).
+# KiB (a row lists the margin of every contract held); three per byte when the read lists its rows. The exposure
+# report holds its gzip and half a KiB per bar of the trade window, since the exposure table and the equity path keep
+# per bar, not per row; with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681
+# and 3,427 MiB of real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB, their runs' ingests at 0.90,
+# 1.23, 1.41, 1.34, 1.40 and 2.54 GiB, under 1.26, 1.71, 1.96, 1.88, 2.00 and 3.36 GiB held; one of 791 MiB that lists
+# its account rows at 2.11 GiB under 2.36 (#6248, #6270).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
 ACCOUNT_WHOLE, ACCOUNT_SHARE_BEYOND, ACCOUNT_LISTED_PER_BYTE = 2**28, 8, 3
