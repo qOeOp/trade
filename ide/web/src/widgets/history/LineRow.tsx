@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { hiddenWords, invalidElsewhere, leading, lineAnswer, needWords, partGate, partReading, partReadings, pctTo, REREAD, segmentReturns, shortName, unjudged, type Column, type Gate, type Group, type Hidden } from "../../model/historyLine";
+import { hiddenWords, invalidElsewhere, leading, lineAnswer, needWords, partGate, partReading, partReadings, pctTo, REREAD, segmentReturns, shortName, unjudged, type Column, type Gate, type Group, type Hidden, type Texts } from "../../model/historyLine";
 import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { InsideFocusable, Tip } from "../../ui/Tip";
@@ -21,14 +21,16 @@ export const listColumns = (narrow: boolean): string =>
   ["max-content", "minmax(max-content,1fr)", "minmax(max-content,1fr)", "repeat(4,minmax(max-content,0.8fr))", ...(narrow ? [] : ["288px"]), "96px"].join(" ");
 
 /** A head row's cell, the first on the row's inset; RULE opens a group of them (the leading one, its line). */
-const CELL = "flex min-w-0 items-center px-2 whitespace-nowrap first:pl-0";
-const RULE = "col-rule pl-3";
-const ROW = "col-span-full grid grid-cols-subgrid";
+export const CELL = "flex min-w-0 items-center px-2 whitespace-nowrap first:pl-0";
+export const RULE = "col-rule pl-3";
+/** A part's drawdown, the last of its two columns, on the right edge its gate mirrors on the left. */
+export const ENDS = "justify-end pr-3";
+export const ROW = "col-span-full grid grid-cols-subgrid";
 
 /** The line list's column heads, raised; each gate's rule in its head. */
 export function HeadColumns() {
   const narrow = useNarrow();
-  const reading = (head: string, rule: string, first: boolean) => <div key={head} className={`${CELL} gap-1.5 ${first ? RULE : ""}`}>
+  const reading = (head: string, rule: string, first: boolean) => <div key={head} className={`${CELL} gap-1.5 ${first ? RULE : ENDS}`}>
     {head}{rule && <span className="text-small font-normal text-fg-faint">{rule}</span>}</div>;
   return (
     <div className={`${ROW} h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg`}>
@@ -75,7 +77,7 @@ function PartCells({ row, line, part, prefix }: { row: HistoryRow; line: History
         <span data-part={`${part}-invalid-elsewhere`} className="text-fail-fg">· {bad.length} invalid</span></Tip>}</>}</div>;
   }
   return <><GateCell g={g} part={part} why={partReading(row, part).why} />
-    <div className={`${CELL} items-center tabular-nums`}><span data-part={`${part}-DD-value`} className="text-fg">{pctTo(dd, 1)}</span></div></>;
+    <div className={`${CELL} ${ENDS} tabular-nums`}><span data-part={`${part}-DD-value`} className="text-fg">{pctTo(dd, 1)}</span></div></>;
 }
 
 /** A line's head row: its name and state (a line opened before the closing rule said a re-read), its answer over the
@@ -129,16 +131,19 @@ function partWords(row: HistoryRow, part: Part): ReactNode {
   return <span>{name} not judged{r.why ? ` · ${r.why}` : ""}</span>;
 }
 
-/** An opened line: a line on its leading participant and its counts, its table, then its closing summary folded. */
-function Body({ line, cols, near, prefix, groups, metric, shortDays, picked, hidden, summary }: {
-  line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric; shortDays: number;
+/** An opened line's box, and its line of counts as wide as the page. */
+export const BODY = "col-span-full border-t border-line bg-island pb-4 [contain:inline-size]";
+export const COUNTS = "sticky left-0 flex h-9 w-[calc(100cqw-18px)] items-center gap-3 px-4 whitespace-nowrap text-fg-faint";
+/** An opened line: a line on its leading participant and its counts, its closing summary folded, then its table. */
+function Body({ line, cols, texts, near, prefix, groups, metric, shortDays, picked, hidden, summary }: {
+  line: HistoryLine; cols: readonly Column[]; texts: Texts; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric; shortDays: number;
   picked: Picked; hidden: Hidden; summary: string | null | undefined;
 }) {
   const left = line.without_economic_evidence ?? [], n = priorTrials(line);
   const waits = near?.summary && near.summary.passes === null ? needWords(near.summary.missing) : [];
   return (
-    <div className="col-span-full overflow-x-auto border-t border-line bg-island pb-4 [contain:inline-size]">
-      <div className="sticky left-0 flex h-9 w-[calc(100cqw-18px)] items-center gap-3 px-4 whitespace-nowrap text-fg-faint">
+    <div className={BODY}>
+      <div className={COUNTS}>
         <span className="min-w-0 flex-1 truncate">{line.reread && <span className="text-fg-muted">{REREAD} · </span>}{near ? <>leading <Tip content={near.candidate ?? near.source_sha256}><span className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
           {" · "}{partWords(near, "veto")}{" · "}{partWords(near, "holdout")}{waits.length > 0 && ` · waits on ${waits.join(", ")}`}</>
           : noLeading(line, hidden)}</span>
@@ -147,14 +152,14 @@ function Body({ line, cols, near, prefix, groups, metric, shortDays, picked, hid
         <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="shrink-0">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip>
         {hiddenWords(hidden) && !(!near && leading(line) !== null) && <Tip content={hiddenWords(hidden)}><span className="shrink-0">· {hidden.passes + hidden.fails + hidden.undecided} hidden</span></Tip>}
       </div>
-      <div className="px-4"><LineTable line={line} cols={cols} groups={groups} prefix={prefix} near={near} metric={metric} shortDays={shortDays} picked={picked} /></div>
       {summary && <LineSummary text={summary} />}
+      <LineTable line={line} cols={cols} texts={texts} groups={groups} prefix={prefix} near={near} metric={metric} shortDays={shortDays} picked={picked} />
     </div>
   );
 }
 
 /** One line of the page: its head row, and when open its body. */
-export function LineRow(props: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric;
+export function LineRow(props: { line: HistoryLine; cols: readonly Column[]; texts: Texts; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric;
   shortDays: number; picked: Picked; hidden: Hidden; summary: string | null | undefined; open: boolean; toggle: () => void }) {
   return (
     <div className={`${ROW} border-b border-line last:border-b-0`}>

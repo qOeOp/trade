@@ -4,8 +4,8 @@ import type { HistoryLine } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
 
 /** A small badge: a tinted fill, no border; `fail` in the fail colour, else muted. */
-export const Badge = ({ children, fail = false }: { children: ReactNode; fail?: boolean }) => (
-  <span className={`inline-flex h-[18px] shrink-0 items-center rounded-control px-1 text-small whitespace-nowrap ${fail ? "bg-fail/18 text-fail-fg" : "bg-grid text-fg-muted"}`}>{children}</span>
+export const Badge = ({ children, fail = false, wrap = false }: { children: ReactNode; fail?: boolean; wrap?: boolean }) => (
+  <span className={`rounded-control px-1 text-small ${wrap ? "inline-block leading-tight wrap-anywhere" : "inline-flex h-[18px] shrink-0 items-center whitespace-nowrap"} ${fail ? "bg-fail/18 text-fail-fg" : "bg-grid text-fg-muted"}`}>{children}</span>
 );
 
 /** The instruments named, at most six, sorted, then how many more: "BTCUSDT, ETHUSDT +412 more". */

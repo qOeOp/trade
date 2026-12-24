@@ -71,12 +71,11 @@ function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; inde
 }
 
 /** One segment tile: the chosen metric in its own colour, a star when a segment the verdict reads passes its gate, grey when it is too short to count, muted when no verdict reads it (a cut holdout), "Invalid" over
- *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell; the `first` tile column opens with a
- *  rule. */
-export function SegmentCell({ row, column, line, metric, shortDays, picked, first }: {
-  row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked; first: boolean;
+ *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell. */
+export function SegmentCell({ row, column, line, metric, shortDays, picked }: {
+  row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked;
 }) {
-  const td = first ? "border-l border-line-strong p-0.5 pl-1" : "p-0.5";
+  const td = "p-0.5";
   if (column.kind === "holdout_year") return <YearCell row={row} index={column.index ?? 0} metric={metric} shortDays={shortDays} td={td} />;
   const cell = cellAt(row, column);
   if (!cell) return <Absent td={td} why={notRun(row, column.kind === "veto" ? column.label : column.kind) ? NOT_RUN : EMPTY[column.kind]} />;

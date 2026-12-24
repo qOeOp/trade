@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
-import { commonPrefix, leading, groups, openingLine, pageSlots, slotted, type Slots } from "../../model/historyLine";
+import { commonPrefix, leading, groups, openingLine, pageSlots, pageTexts, slotted, type Slots } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
@@ -16,6 +16,7 @@ import { useSize } from "../../ui/hooks/useSize";
 import { NARROW_AT, Pane, useNarrow, usePaneWidth } from "./narrow";
 import { PickedBar, usePicked, type Picked } from "./LinePanels";
 import { HeadColumns, LineRow, listColumns } from "./LineRow";
+import { LoadingLine } from "./LoadingLines";
 import { TextButton } from "../../ui/TextButton";
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
@@ -26,6 +27,25 @@ const ORDERS = [{ value: "verdict", label: "Verdict, holdout DSR" }, { value: "d
 type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
 
+/** The box the lines sit in: its question over what it counts, `actions` at its right end, then the column heads and
+ *  the lines on one grid as wide as a line's table fills, never narrower than its columns' content. */
+function Box({ note, actions, children }: { note: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const narrow = useNarrow(), paneWidth = usePaneWidth();
+  return (
+    <section className="w-max min-w-full rounded-card border border-card-border bg-island">
+      <div className="sticky left-0 flex h-12 w-[calc(100cqw-18px)] items-center gap-3 px-4">
+        <h3 className="text-ui font-semibold whitespace-nowrap">Does any participant pass the closing rule?</h3>
+        <span className="min-w-0 flex-1 truncate text-fg-faint">{note}</span>
+        {actions}
+      </div>
+      <div className="grid min-w-min" style={{ gridTemplateColumns: listColumns(narrow), width: paneWidth + 32 }}>
+        <HeadColumns />
+        {children}
+      </div>
+    </section>
+  );
+}
+
 /** Every line as an accordion in one box, "Does any participant pass the closing rule?": the column heads, then a head row
  *  per line, the first line open; a click on a head row opens or closes its line, and the box's bar opens or closes all. */
 function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
@@ -33,26 +53,29 @@ function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
   const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
-  const narrow = useNarrow(), paneWidth = usePaneWidth(), toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
+  const texts = useMemo(() => pageTexts(lines), [lines]), toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
   return (
-    <section className="w-max min-w-full rounded-card border border-card-border bg-island">
-      <div className="sticky left-0 flex h-12 w-[calc(100cqw-18px)] items-center gap-3 px-4">
-        <h3 className="text-ui font-semibold whitespace-nowrap">Does any participant pass the closing rule?</h3>
-        <span className="min-w-0 flex-1 truncate text-fg-faint">{plural(lines.length, "line")} · each segment replayed from flat</span>
-        <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
-        <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton>
-      </div>
-      {/* the list as wide as a line's table fills, never narrower than its columns' content */}
-      <div className="grid min-w-min" style={{ gridTemplateColumns: listColumns(narrow), width: paneWidth + 32 }}>
-      <HeadColumns />
+    <Box note={`${plural(lines.length, "line")} · each segment replayed from flat`} actions={<>
+      <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
+      <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton></>}>
       {lines.map((line) => {
         const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r));
-        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
+        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} texts={texts} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
                         groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
                         summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
       })}
-      </div>
-    </section>
+    </Box>
+  );
+}
+
+/** The page's scroll pane, its size told to what it holds; a component of its own, so that a page that first showed why
+ *  the history cannot be read measures the pane once it draws it. */
+function Scroller({ children }: { children: ReactNode }) {
+  const [pane, size] = useSize();
+  return (
+    <div ref={pane} className="@container relative min-h-0 flex-1 overflow-auto">
+      <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 50) }}><div className="w-max min-w-full p-2 pb-6">{children}</div></Pane>
+    </div>
   );
 }
 
@@ -66,7 +89,6 @@ export function HistoryPage() {
   const [only, setOnly] = useState<Causes>("all");
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
   const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
-  const [pane, size] = useSize();
   const lines = history?.lines ?? [], slots = useMemo(() => pageSlots(lines), [lines]), picked = usePicked(lines);
   if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
@@ -88,11 +110,10 @@ export function HistoryPage() {
             + "Rows run by verdict, passes, fails, then undecided; the leading one is the first by verdict, then by its holdout deflated Sharpe. A line opened before the rule is a re-read that decides nothing. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
-      <div ref={pane} className="@container relative min-h-0 flex-1 overflow-auto">
-        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 50) }}><div className="w-max min-w-full p-2 pb-6">
-          <Lines lines={lines} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days} picked={picked} />
-        </div></Pane> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
-      </div>
+      <Scroller>
+        {history ? <Lines lines={lines} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days} picked={picked} />
+          : <div role="status" aria-label="Reading the history tests"><div inert><Box note={<Skeleton className="w-64" />}><LoadingLine /></Box></div></div>}
+      </Scroller>
     </div>
   );
 }

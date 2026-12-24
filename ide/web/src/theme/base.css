@@ -40,6 +40,19 @@ body {
 .group:hover[data-selected] > .row-end { background: var(--selection-inactive); }
 [data-island-active] .group:hover[data-selected] > .row-end { background: var(--selection); }
 
+/* An opaque fill for what lies over other content: its tint (--tint) and its row's hover (--row) over the island's
+   own. A table cell with .pin stays in place while the rest scrolls under it; a table too narrow to keep them (no
+   data-pinned) scrolls whole. */
+.tinted { background: linear-gradient(var(--tint, transparent) 0 0), linear-gradient(var(--row, transparent) 0 0), var(--island); }
+.tint-veto { --tint: --alpha(var(--fg) / 4%); }
+.tint-veto-head { --tint: --alpha(var(--fg) / 8%); }
+.tint-holdout { --tint: --alpha(var(--link) / 6%); }
+.tint-holdout-head { --tint: --alpha(var(--link) / 12%); }
+.tint-note { --tint: --alpha(var(--link) / 10%); }
+.tint-meets { --tint: --alpha(var(--meets) / 12%); }
+.tint-misses { --tint: --alpha(var(--misses) / 16%); }
+[data-pinned] .pin { position: sticky; z-index: 1; }
+
 /* Linked highlight: marks carry data-v; one injected rule dims the rest (shell/Dimming). */
 [data-v] { transition: opacity var(--t-fast) var(--ease); }
 
