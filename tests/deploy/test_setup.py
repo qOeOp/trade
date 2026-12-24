@@ -580,6 +580,8 @@ class SetupTests(unittest.TestCase):
                 # end never ends by itself, and what does is waited for.
                 message, held = state["message"], "runtime" in change
                 self.assertEqual((RUNNER in message, "ask the user to stop them" in message), (held, held), message)
+                self.assertEqual("one that stays so did not resume" in message, bool({"starting", "states"} & {
+                    key for key, value in change.get("listing", {}).items() if value != quiet.get(key)}), message)
                 self.assertEqual("prepare again once they end" in message, name != "a run on another runtime image")
         # One that began while the ledger was read, or by the time the lifecycle lock was free.
         with self.subTest("a replay meanwhile"), patch.object(setup, "Cutover") as cutover:

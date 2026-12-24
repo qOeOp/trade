@@ -260,9 +260,9 @@ def _unmoved(ended: dict, release: str) -> dict | None:
                            "refuse until they run the newest release of their line",
         "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
         "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
-        "Paper run starting or stopping). BUSY that says Paper runs cannot keep running does not pass by itself while a "
-        "run has no end: ask the user to stop them on the Paper page. Any other refusal that repeats waits for a later "
-        "release of the line, or for the user.")
+        "Paper run starting or stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that "
+        "says Paper runs cannot keep running does not pass by itself while a run has no end: ask the user to stop them "
+        "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.")
 
 
 def _behind(ended: dict, release: str, services: str) -> dict:

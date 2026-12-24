@@ -176,7 +176,7 @@ def kept_running(docker: Docker, runtime: str) -> str | None:
     """Why Paper's open runs cannot keep running through this update, or None. The owner, 2026-12-12 (#5290), 「同线内升
     级不停运行」: within this ledger's line (a cutover ends them instead) and while new runs start on the runtime
     image `runtime` the running controller starts them on. A Paper operation in progress is asked apart
-    (`in_progress`): it ends by itself."""
+    (`in_progress`)."""
     command = docker("inspect", "--format", "{{json .Config.Cmd}}", PAPER, check=False)
     if not command:
         return "there is no Paper controller to say which runtime image its runs start on"
@@ -225,7 +225,8 @@ def in_progress(docker: Docker, ends: bool = False) -> str | None:
     if listed.get("status") != 200 or listed.get("runs") is not True:
         return f"the Paper controller did not list its runs ({answered(listed)})"
     if not quiet(listed["starting"], [state for state in listed["states"] if not (ends and state == "ended")]):
-        return "a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed)"
+        return ("a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed; one "
+                "that stays so did not resume, and is the user's to stop on the Paper page)")
     return None
 
 

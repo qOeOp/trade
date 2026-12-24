@@ -280,7 +280,7 @@ def idle(docker: Docker, runtime: str | None, data: Path | None = None, ends: bo
             raise Refused("BUSY", f"not idle ({error}); prepare again once they end") from error
     open_runs = runners(docker)
     waits = [work for work in paper_busy(docker) if work not in open_runs] + replays(docker)
-    held = None  # why open runs cannot go on: unlike the rest, one without an end never clears by itself
+    held = None  # why open runs cannot go on: one without an end never clears by itself
     try:
         if open_runs and not ends:
             held = "it leaves the ledger's line" if runtime is None else kept_running(docker, runtime)
