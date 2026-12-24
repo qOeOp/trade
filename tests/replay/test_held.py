@@ -64,7 +64,7 @@ class Replays(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.directory = self.root / "held"
         self.running, self.started, self.full, self.holds = set(), [], [], "engine/held.py"
-        self.rebuild, self.diverged, self.said = False, False, []
+        self.rebuild, self.diverged, self.said, self.exit = False, False, [], 0
         patches = [mock.patch.object(held, "docker", side_effect=self.docker),
                    mock.patch.object(held.seams, "state", side_effect=lambda name: (
                        "running" if name in self.running else "", False)),
@@ -121,7 +121,7 @@ class Replays(unittest.TestCase):
             self.directory.glob("held-*"), key=lambda path: path.stat().st_mtime_ns)
         out = base / held.OUT / f"cut-{cut}"
         out.mkdir(parents=True)
-        status = {"rebuild": "terms"} if self.rebuild and cut > 1 else {"cut": cut, "exit": 0}
+        status = {"rebuild": "terms"} if self.rebuild and cut > 1 else {"cut": cut, "exit": self.exit}
         (out / "status.json").write_text(json.dumps(status))
 
     def instructed(self, base, cut, exported, end):
@@ -190,6 +190,13 @@ class Replays(unittest.TestCase):
         self.assertEqual([path.name for path in self.full], ["out-2-start"], "replayed from the start this once")
         self.day(4)
         self.assertEqual((len(self.full), len(self.started)), (1, 2), "the next day is held again")
+        # #6282: the kernel may kill the cut's forked child instead; the container lives on and reports the child's exit
+        self.exit = -9
+        self.day(5)
+        self.exit = 0
+        self.assertEqual([path.name for path in self.full[1:]], ["out-4-start"], "replayed from the start as well")
+        self.day(6)
+        self.assertEqual((len(self.full), len(self.started)), (2, 3), "and the day after is held again")
 
     def test_an_interrupt_before_the_next_instruction_starts_the_held_replay_again(self):
         self.day(2)
