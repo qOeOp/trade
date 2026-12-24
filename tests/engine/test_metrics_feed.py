@@ -277,6 +277,11 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(read("globalLongShort", ["count_long_short_ratio"]), {})
         with self.assertRaises(OSError):
             read("openInterestHist")
+        asked = []
+        with self.assertRaises(TimeoutError):
+            metrics.read("BTCUSDT-PERP.BINANCE", NOON, list(metrics.ENDPOINTS), None,
+                         lambda url, _: (asked.append(url), (_ for _ in ()).throw(TimeoutError()))[0])
+        self.assertEqual(len(asked), 2)
 
     def test_a_row_without_open_interest_when_due_is_skipped(self):
         host = Host(NOON, lambda iid, ts, wanted: {})

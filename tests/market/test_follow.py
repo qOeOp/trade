@@ -1040,16 +1040,21 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(metrics.held_days(files.open_market(profile, "reader"), "ETHUSDT", FEB), set(feb[:5]))
 
     def test_the_market_enters_no_month_a_member_has_no_file_of(self):
+        """With no archive at all, or none of the month's first day yet (the days after it wait)."""
         pool = ranges.scope_of(JAN, [], None, None, metrics_pool=True)
-        for never in (False, True):
-            with self.subTest(never=never):
+        for never, late in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(never=never, late=late):
                 profile, memory = self.market(("BTCUSDT",) if never else ("BTCUSDT", "ETHUSDT")), follow.Memory()
                 self.member(profile, "BTCUSDT", "ETHUSDT")
                 self.cache = Path(tempfile.mkdtemp(dir=self.cache))
                 for day in range(2, 7):
-                    with serving(self.exchange({"BTCUSDT": [date(2025, 1, 31), *(date(2025, 2, n) for n in range(1, day))]})):
-                        with patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
-                            follow.run_round(profile, pool, self.cache, memory, at(date(2025, 2, day)), lambda _: None)
+                    now = at(date(2025, 2, day))
+                    days = {"BTCUSDT": [date(2025, 1, 31), *(date(2025, 2, n) for n in range(1, day))],
+                            "ETHUSDT": [date(2025, 2, n) for n in range(2, day)] if late else []}
+                    with serving(self.exchange(days)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), \
+                            patch.object(follow, "_holes"), patch.object(metrics, "datetime", wraps=datetime) as clocked:
+                        clocked.now.return_value = now
+                        follow.run_round(profile, pool, self.cache, memory, now, lambda _: None)
                     market = files.open_market(profile, "reader")
                     self.assertIn(files._metrics_day(market).replace(day=1), metrics.stored_days(market)["ETHUSDT"], day)
 

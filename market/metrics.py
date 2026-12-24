@@ -209,24 +209,21 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
         raise refuse("MONTH_EXISTS",
                      f"the market already holds every closed day of {label} metrics of {symbol}", missing=(label,))
     found = {day: usable for day in days if (usable := day_rows(cache, symbol, day, log)) is not None}
-    if not found:
-        if _nothing_usable(market, month, symbol, days[0]):
-            files.place(market, [files.write_file(market, "metrics", month, symbol, [])])
-            log(f"{symbol} {label}: Binance has published no usable metrics")
-            return {"from": days[0].isoformat(), "through": (days[-1] + timedelta(days=1)).isoformat(), "readings": {},
-                    "unpublished": [day.isoformat() for day in days], "rows": 0}
-        raise refuse("ARCHIVE_NOT_PUBLISHED", f"{symbol}: no usable metrics archive of {days[0]}..{days[-1]} is published",
-                     missing=(symbol,))
     # A day missing within SETTLE_DAYS may still be published: the days after it wait, so a market day through them cannot
     # read a hole that fills in later. Older than that it is a hole the archive left.
     settled = datetime.now(UTC).date() - timedelta(days=sources.SETTLE_DAYS)
-    waiting = [day for day in days if day not in found and day < max(found) and day >= settled]
+    waiting = [day for day in days if day not in found and day < max(found, default=day) and day >= settled]
     if waiting:
         found = {day: usable for day, usable in found.items() if day < waiting[0]}
-        if not found:
-            raise refuse("ARCHIVE_NOT_PUBLISHED",
-                         f"{symbol}: the metrics archive of {waiting[0]} is not published yet; the days after it wait",
-                         missing=(symbol,))
+    if not found:
+        if _nothing_usable(market, month, symbol, days[0]):
+            files.place(market, [files.write_file(market, "metrics", month, symbol, [])])
+            log(f"{symbol} {label}: Binance has published no usable metrics to import yet")
+            return {"from": days[0].isoformat(), "through": (days[-1] + timedelta(days=1)).isoformat(), "readings": {},
+                    "unpublished": [day.isoformat() for day in days], "rows": 0}
+        raise refuse("ARCHIVE_NOT_PUBLISHED",
+                     f"{symbol}: the metrics archive of {waiting[0]} is not published yet; the days after it wait" if waiting else
+                     f"{symbol}: no usable metrics archive of {days[0]}..{days[-1]} is published", missing=(symbol,))
     readings, new = {}, []
     for day in sorted(found):
         kept, readings[day.isoformat()] = found[day]

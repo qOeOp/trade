@@ -53,7 +53,8 @@ ENDPOINTS = {"sum_open_interest": ("openInterestHist", "sumOpenInterest"),
 
 def read(instrument_id, ts_event: int, wanted, proxy_url: str | None, get=klines.get_json) -> dict:
     """The fields of `wanted` (ENDPOINTS keys) that REST holds for its row stamped ts_event, as exact decimals. An
-    endpoint's failure loses its own field only; it is raised where the row's open interest is still wanted."""
+    endpoint's failure loses its own field only, a second ends the read (each may take the request's whole timeout); it is
+    raised where the row's open interest is still wanted."""
     symbol = str(instrument_id).split("-PERP.")[0]
     stamp = ts_event // klines.NS_PER_MS
     found, failure = {}, None
@@ -66,7 +67,9 @@ def read(instrument_id, ts_event: int, wanted, proxy_url: str | None, get=klines
             if row is not None and row.get(field) not in (None, ""):
                 found[name] = Decimal(str(row[field])).quantize(EXACT)
         except Exception as exc:
-            failure = failure or exc
+            if failure:
+                break
+            failure = exc
     if failure and "sum_open_interest" in wanted and "sum_open_interest" not in found:
         raise failure
     return found

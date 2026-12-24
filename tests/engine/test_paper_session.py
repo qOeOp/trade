@@ -862,6 +862,17 @@ class MetricsRecoveryTests(unittest.TestCase):
         self.assertEqual(source._metrics_followed[IID]["ts_event"], T - 5 * MINUTE_NS, "the Feed goes on with the row due after T")
         self.assertIsNone(session.handing)
 
+    def test_a_ratio_one_read_lacks_is_read_once_more(self):
+        """An endpoint's failure is not raised (engine.metrics.read): the row comes without that field."""
+        asked: list = []
+
+        def read(_iid, _ts_event, wanted):
+            asked.append(len(wanted))
+            return {name: Decimal("1.5") for name in wanted if len(wanted) == 1 or name != "count_long_short_ratio"}
+        _, _, refused, seen, _ = self.recover(read=read)
+        self.assertEqual((refused, asked), (None, [4, 1] * len(self.ROWS)))
+        self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
+
     def test_the_back_fill_waits_for_binances_futures_data_limit_and_hands_every_row(self):
         """#4226: the back-fill reads as the Feed does, within Binance's 1 000 requests in 5 minutes."""
         now = [0.0]

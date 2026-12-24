@@ -230,7 +230,7 @@ COMMANDS = [
         "sum_open_interest and the three long/short ratios at each create_time in metrics: each contract's month file "
         "with the published days it lacks added, through the last closed UTC day; a refused contract leaves the earlier "
         "ones' files; no change to bars, quotes, trades or replay exports",
-        "month, per_symbol (each contract in symbol order: from, through (exclusive end day), readings (daily rows, "
+        "month, per_symbol (each contract: from, through (exclusive end day), readings (daily rows, "
         "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
          month("a month with a closed UTC day not yet held (at least one day published)"),

@@ -474,6 +474,7 @@ class Session:
                 for ts_event in range(state["ts_event"], self.warm_at - rhythm.visible_ns + 1, rhythm.period_ns):
                     known = metrics.row_of(other, ts_event)  # read before T (metrics.preread), or for another source
                     wanted = [] if known["final"] else [name for name in metrics.ENDPOINTS if name not in known["found"]]
+                    failed = False
                     for _ in range(2 if wanted and lost < LOST_ROWS else 0):
                         # As the Feed reads (#4226). A pause lets the back-fill end, so that it leaves a checkpoint,
                         # unless it had to wait for the limit: the runner is killed first, without a summary.
@@ -481,11 +482,12 @@ class Session:
                             return "the run was stopped while its back-fill waited for Binance's request limit"
                         try:
                             known["found"].update(source._metrics_read(other, ts_event, wanted))
-                            break
+                            failed = False
                         except Exception as exc:  # the network or an answer REST changed: then a row REST lacks, as in the Feed
-                            known["error"] = f" ({type(exc).__name__}: {exc})"
-                    else:
-                        lost += bool(wanted)
+                            known["error"], failed = f" ({type(exc).__name__}: {exc})", True
+                        if not (wanted := [name for name in wanted if name not in known["found"]]):
+                            break  # else once more: one endpoint's failure is not raised (engine.metrics.read)
+                    lost += failed
                     known["final"] = True
                     row, due = known["found"], ts_event + rhythm.visible_ns
                     order = contracts.index(other) if other in contracts else len(contracts)
