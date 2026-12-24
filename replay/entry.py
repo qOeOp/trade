@@ -324,12 +324,12 @@ def reserved(inputs: Mapping, window: Mapping, tracks: Mapping, fills: int | Non
     and `fills` fills, a reproduction's sealed count or a research run's
     from its precheck, `research_fills`; before any run counted
     them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), with quotes or trade ticks also those of its export's
-    busiest day (registration.inputs.busiest_day; the whole stage limit when it holds none). Its stages keep the whole
+    busiest day (registration.runner.busiest_day; the whole stage limit when it holds none). Its stages keep the whole
     limit (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this
     (owner decision 2026-12-24, #6179)."""
     symbols, ticks = inputs["symbols"], 0
     if tracks["include_quotes"] or tracks["include_trades"]:
-        ticks = registration_inputs.busiest_day(inputs)
+        ticks = registration_runner.busiest_day(inputs)
         if not ticks:
             return container.STAGE_MEMORY_BYTES
     held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))

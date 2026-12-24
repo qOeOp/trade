@@ -197,7 +197,7 @@ metrics 的上限照旧按合约月算。bars 探针全池实测不到 1 GiB（#
 所以峰值看最忙的那一天所有合约的 quote 加 trade 总数，与窗口多长无关。审计和指纹阶段不读这些事件，最多占住 0.32 GiB。
 
 **模型**：bars 的模型（已含一窗 200 万事件）加上 `TICK_BYTES`（256 字节）×（最忙一天的事件数 − 200 万）。预约仍是模型的两倍，最多 16 GiB。
-事件数在预约之前从导出文件里数（`registration.inputs.busiest_day`），一个月 3 个合约的 4,530 万条 quote 数 0.4 秒。
+事件数在预约之前从导出文件里数（`registration.runner.busiest_day`），一个月 3 个合约的 4,530 万条 quote 数 0.4 秒。
 导出里数不到事件时保持整额。
 
 @TABLE@

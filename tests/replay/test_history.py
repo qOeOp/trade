@@ -518,7 +518,7 @@ class ReservationTests(unittest.TestCase):
             for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES),
                                 (0, STAGE_MEMORY_BYTES)):  # none found: nothing sizes it
                 with self.subTest(track=track, ticks=ticks), \
-                        patch.object(entry.registration_inputs, "busiest_day", return_value=ticks) as counted:
+                        patch.object(entry.registration_runner, "busiest_day", return_value=ticks) as counted:
                     self.assertEqual(entry.reserved(inputs, week, {**bars, track: True}), need)
                     counted.assert_called_once_with(inputs)
         self.assertLess(3 * room.reservation(1, 20_000, 0, 3_000_000), 13.5 * 2**30, "three at once on that computer")

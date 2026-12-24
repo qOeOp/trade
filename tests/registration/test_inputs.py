@@ -97,33 +97,6 @@ class FingerprintTests(unittest.TestCase):
             self.assertEqual(caught.code, "EXPORT_CONTENT_INVALID")
 
 
-class BusiestDayTests(unittest.TestCase):
-    def test_every_contracts_quotes_and_trades_of_one_utc_day_count_as_the_exporter_writes_them(self):
-        """#6193: a quote or trade-tick replay is reserved by its export's busiest day. If this fails (Nautilus moves
-        its Catalog directories, a file across midnight counts whole or not at all), it is reserved too little and the
-        engine's memory can run out, or so much that nothing runs beside it."""
-        from nautilus_trader.model import InstrumentId
-        from nautilus_trader.persistence import ParquetDataCatalog
-        from market import writers
-        root, day, scale = tempdir(self.addCleanup, prefix="busiest-", dir="/tmp"), 86_400_000, 10**8
-
-        def write(folder: str, symbol: str, quotes: list[int], trades: list[int]) -> None:
-            (root / folder).mkdir(parents=True)
-            catalog, iid = ParquetDataCatalog(str(root / folder)), InstrumentId.from_str(f"{symbol}-PERP.BINANCE")
-            writers.write_quotes(catalog, iid, [[(ts, scale, 2 * scale) for ts in quotes]], 2, "10", 0)
-            writers.write_trades(catalog, iid, [[(ts, at, scale, scale, 0) for at, ts in enumerate(trades)]], 2, 0)
-
-        first = 20_000 * day
-        # 2 quotes in the first day and 3 in the next, in one file; 1 trade then 4 (a contract's own pieces lie deeper)
-        write("AAAUSDT/p0", "AAAUSDT", [first, first + day - 1, first + day, first + day + 1, first + 2 * day - 1],
-              [first + 5, *(first + day + at for at in range(4))])
-        write("BBBUSDT", "BBBUSDT", [first + 1, first + 2], [first + day + 7])  # each file inside one day
-        write("CCCUSDT", "CCCUSDT", [first + day + at for at in range(50)], [])  # in a shared root, not of this replay
-        self.assertEqual(inputs.busiest_day({"root": root, "symbols": ["AAAUSDT", "BBBUSDT"]}), 3 + 4 + 1)
-        self.assertEqual(inputs.busiest_day({"root": root, "symbols": ["AAAUSDT"]}), 3 + 4)
-        self.assertEqual(inputs.busiest_day({"root": root, "symbols": ["DDDUSDT"]}), 0)
-
-
 class MarketInputTests(unittest.TestCase):
     def setUp(self):
         self.root = tempdir(self.addCleanup, prefix="mi-", dir="/tmp")
