@@ -15,7 +15,7 @@ async function harness(saved = new Map(), stateMode = false) {
     Headers, Response, console,
     crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`, getRandomValues: (bytes) => bytes.fill(3) },
     document: { querySelector: () => meta, hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
-    window: { setTimeout: (callback) => timers.push(callback), clearTimeout: () => {}, sessionStorage: storage(saved) },
+    window: { setTimeout: (callback) => { timers.push(callback); return callback; }, clearTimeout: (callback) => { if (timers.includes(callback)) timers.splice(timers.indexOf(callback), 1); }, sessionStorage: storage(saved) },
     fetch: async (url, init) => { const call = { url, method: init.method, token: init.headers?.get?.("x-trade-paper-token"), body: init.body === undefined ? null : JSON.parse(init.body) }; calls.push(call); return handler(call); },
   });
   const graph = loader({ context });
@@ -139,6 +139,13 @@ test("an IDE without Live is read once, not every 15 s: its answer does not chan
     assert.equal(h.calls.length, 1);
     assert.equal(h.timers.length, 0, "no next read is scheduled");
     assert.equal(h.state.liveTrading.get().view.reason, code);
+    h.handle(() => ok({ availability: "ready", write_enabled: false, write_reason: null, credentials: { live: [], demo: [] }, runs: [],
+      defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } }));
+    await h.state.refreshLiveTrading();
+    assert.equal(h.timers.length, 1, "Live found by a refresh is read on");
+    h.handle(() => refused(code, 503));
+    await h.state.refreshLiveTrading();
+    assert.equal(h.timers.length, 1, "Live once read is asked for again, whatever one answer says");
   }
   const h = await harness(new Map(), true);
   h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));

@@ -16,7 +16,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
     AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
     LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
     LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
-    EXEC_REMOTE_UNCONFIGURED: "No remote execution host is registered. Register one on this computer: python3 -m deploy.exec_register (README, Remote execution), then reload this page.",
+    EXEC_REMOTE_UNCONFIGURED: "No remote execution host is registered. Register one on this computer: python3 -m deploy.exec_register (README, Remote execution), then refresh.",
     EXEC_REMOTE_UNAVAILABLE: "The remote execution host is not answering over SSH. Check that it is on, then refresh.",
     EXEC_REMOTE_HOST_KEY: "The remote host's key is not the one registered. Check the host before you register it again.",
   }[code] ?? "Live takes no new runs right now. You can check its service on the server.";

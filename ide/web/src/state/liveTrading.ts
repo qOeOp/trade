@@ -6,7 +6,7 @@ import { brakeFraction, durationSeconds } from "../model/liveSettings";
 import { liveApi, LiveApiError } from "../lib/liveTradingApi";
 import { createLiveCommands, newLiveRunId, type LiveRequest } from "../lib/liveTradingCommands";
 import { askPassphrase } from "../lib/livePassphrase";
-import { polled } from "../lib/polled";
+import { polled, type Poll } from "../lib/polled";
 import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 
 /** `read` is false, and the view's reason `LIVE_READING`, until the first read of Live has answered or failed, so that
@@ -14,7 +14,7 @@ import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions; read: boolean }>({ view: { ...LIVE_UNAVAILABLE, reason: "LIVE_READING", notice: "Reading Live." }, actions: {}, read: false });
 export const useLiveTrading = () => useAtom(liveTrading);
 let home: LiveHomeDto | null = null, readError: string | null = null, readCode: string | null = null, commandNotice: string | null = null;
-let reading: Promise<void> | null = null, started = false, read = false;
+let reading: Promise<void> | null = null, poll: Poll | null = null, read = false;
 const reviews = new Map<string, LiveRunDto>(), requests = new Map<string, LiveRequest>(), inspecting = new Map<string, Promise<void>>();
 const safeError = (error: unknown) => error instanceof LiveApiError ? error : new LiveApiError("LIVE_UNAVAILABLE", "Live observations are unavailable. Previously received facts may be stale.");
 const recordError = (error: LiveApiError) => {
@@ -112,12 +112,12 @@ async function inspectLiveRun(id: string): Promise<void> {
 }
 
 /** Startup, visibility changes and manual refresh read only; none sends a command again. */
-export async function refreshLiveTrading(): Promise<void> { await readLiveHome(); }
+export async function refreshLiveTrading(): Promise<void> { await (poll ? poll.read() : readLiveHome()); }
 /** What an IDE without Live answers: none here, or no remote host registered. It does not change by itself. */
 const NO_LIVE = ["LIVE_NOT_CONFIGURED", "EXEC_REMOTE_UNCONFIGURED"];
-/** Reads Live every 15 s, except on an IDE without Live (NO_LIVE): the page asks again only when reloaded. */
+/** Reads Live every 15 s, except on an IDE that has shown none (NO_LIVE): the page asks again when refreshed or reloaded. */
 export async function detectLiveTrading(): Promise<void> {
-  if (started) return;
-  started = true;
-  await polled(refreshLiveTrading, () => NO_LIVE.includes(readCode ?? "") ? null : 15_000).read();
+  if (poll) return;
+  poll = polled(readLiveHome, () => !home && NO_LIVE.includes(readCode ?? "") ? null : 15_000);
+  await poll.read();
 }
