@@ -90,3 +90,12 @@ def native_cache_mock(**kwargs: Any) -> mock.Mock:
     cache = mock.Mock(**kwargs)
     cache.configure_mock(**order_indexes(lambda **filters: cache.orders(**filters)))
     return cache
+
+
+def subscribe(source, kind: str, now: int) -> None:
+    """What the runner notes when a fake `source` subscribes to the kline `kind` at `now` (engine.strategy.Subscriptions,
+    engine.boundary.Ordered)."""
+    from engine import boundary, strategy
+
+    strategy.klines_of(source)["bars"].add(kind)
+    boundary.subscribed(source, kind, now)

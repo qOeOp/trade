@@ -21,7 +21,7 @@ from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, Instr
                                    TriggerType)
 from nautilus_trader.trading import Strategy
 
-from engine import (boundary, flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
+from engine import (flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
                     paper_session, paper_source, realtime, warmup_read, warmup_venue)
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
@@ -29,7 +29,7 @@ from engine.cadence import Cadence
 from engine.config import METRICS_RHYTHMS, MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from crosscheck import run_journal
-from tests.engine.helpers import READ_WAIT_S, open_interest, order_indexes, new_paper_session, paper_start
+from tests.engine.helpers import READ_WAIT_S, open_interest, order_indexes, new_paper_session, paper_start, subscribe
 from tests.helpers import refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
@@ -112,7 +112,7 @@ class HoldTests(unittest.TestCase):
         btc = self.source(seen)
         close, ran = 1000 * 5 * MINUTE_NS, []
         for period in ("1-MINUTE", "5-MINUTE"):  # subscribed just before the close
-            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
+            subscribe(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
         for at, period in ((1, "5-MINUTE"), (2, "1-MINUTE"), (3, "1-MINUTE"), (4, "1-MINUTE"), (5, "1-MINUTE")):
             ended = close + (at - 2) * MINUTE_NS if at > 2 else close
             btc.on_bar(SimpleNamespace(bar_type=f"{IID}-{period}-LAST-EXTERNAL", ts_event=ended - 1_000_000,
@@ -136,7 +136,7 @@ class HoldTests(unittest.TestCase):
         strategy_runtime = paper.strategy_runtime
         strategy_runtime.STRATEGIES["BTC"] = btc
         for period in ("1-MINUTE", "5-MINUTE"):
-            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
+            subscribe(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
         strategy_runtime.klines_of(btc)["flows"].add(kind)
 
         def follow(ended):
