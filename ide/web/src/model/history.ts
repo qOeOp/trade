@@ -93,7 +93,7 @@ export function colourWords(metric: Metric): string {
 
 /** A row with no edge, hidden unless asked for (3.7, P3): the combined verdict rejects it (a missing reading included: #3895) and
  *  neither part outside the development period made money: its whole veto years' median annual return (when the test
- *  has whole years) and its holdout's annual return are each at most 0. A row the verdict passes, leaves undecided or
+ *  has whole years; not run since the holdout failed, the holdout alone counts) and its holdout's annual return are each at most 0. A row the verdict passes, leaves undecided or
  *  voids (no summary) is never hidden. */
 export function noEdge(row: HistoryRow): boolean {
   const s = row.summary;
@@ -104,7 +104,7 @@ export function noEdge(row: HistoryRow): boolean {
 
 /** A row's cause class, for display only, derived from its readings: `sign_flip` when the development period made money
  *  but the whole veto years' median or the holdout lost it; `positive_outside` when the holdout and the whole veto
- *  years' median (if the test has whole years) both made money; `other` for the rest (a development period that lost,
+ *  years' median (if the test has whole years) both made money, all of them run; `other` for the rest (a development period that lost,
  *  a flat or missing reading, or no summary). */
 export function cause(row: HistoryRow): Cause {
   const s = row.summary;
@@ -112,7 +112,7 @@ export function cause(row: HistoryRow): Cause {
   const dev = row.development.measures?.annual_return ?? null, held = s.holdout.annual_return, years = s.veto.whole_years > 0,
         median = s.veto.median_annual_return;
   if (dev !== null && dev > 0 && ((held !== null && held < 0) || (years && median !== null && median < 0))) return "sign_flip";
-  if (held !== null && held > 0 && (!years || (median !== null && median > 0))) return "positive_outside";
+  if (held !== null && held > 0 && !vetoNotRun(row) && (!years || (median !== null && median > 0))) return "positive_outside";
   return "other";
 }
 

@@ -433,8 +433,8 @@ COMMANDS = [
         "nothing",
         "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
-        "withheld (the kinds of cell left out); a line with a segment not run since a holdout failed shows no cell, summary "
-        "or control at all, since which are there would tell. With --holdout: "
+        "withheld (the kinds of cell left out); a line with a segment not run since a holdout failed shows no cell, summary, "
+        "control or progress at all, since which are there would tell. With --holdout: "
         "ledger_commit, short_days, lines [{line, closed, reread (opened before the closing rule of 2026-12-20: its "
         "verdicts are re-read under it for display and decide nothing, Live included), image (the corrected one the test moved to, or null), "
         "dev_start, dev_end, participants, research_trials, "

@@ -406,8 +406,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
          memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
     """run_history on the open line `record`, holding its lock: every candidate's holdout first, then, once each has a
-    run, the other segments of the candidates whose holdout did not fail its gate (report.history.failed_holdouts) and
-    the invalid ones again; then what a holdout replayed again made needed."""
+    run, the other segments but those a candidate whose holdout failed its gate has no run of (report.history.not_run)
+    and the invalid ones again; then what a holdout replayed again made needed."""
     source = registration_seams.current.market(market)
     began = time.monotonic()
     # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which a later day loads only
@@ -437,7 +437,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             # The gate reads every holdout, so while one has no run (refused, --limit, a pending upgrade) nobody has
             # failed, no other segment starts and all of them count as left.
             failed = set() if holdouts else report_history.failed_holdouts(conn, record["line_id"], days)
-            needed = [item for item in plan if item["window"] is not None and item["source_sha256"] not in failed
+            needed = [item for item in plan if item["window"] is not None and not report_history.not_run(item, failed)
                       and (item["done"] is None or item["status"] == "invalid")
                       and (item["source_sha256"], item["label"]) not in attempted]
             todo = [item for item in needed if item["done"] is None and item["kind"] == "holdout"] if holdouts else needed
@@ -459,7 +459,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
         ran += ended
         refused += stopped
         rest += unrun
-    rest += needed
+    # What one pass left, a holdout replayed again may have made unneeded.
+    rest = [item for item in rest if not report_history.not_run(item, failed)] + needed
     return {"paused": paused, "line": record["name"], "market_day": market_day,
             "ran": [item for item in ran if "skipped" not in item],
             "skipped": [item for item in ran if "skipped" in item], "refused": refused,

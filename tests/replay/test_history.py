@@ -2317,7 +2317,8 @@ class HoldoutFirstTests(unittest.TestCase):
         bad, good = ({key: value for key, value in rows[sha].items() if key not in
                       ("source_sha256", "candidate", "run", "development")} for sha in (self.bad, self.good))
         self.assertEqual(bad, good, "which segments a candidate has would tell")
-        self.assertEqual((line["withheld"], line["next_actions"]), (["control", "holdout", "veto"], []))
+        self.assertEqual((line["withheld"], line["next_actions"], line["progress"]),
+                         (["control", "holdout", "veto"], [], None), "a count of what was not run would tell too")
         self.deflated[self.bad] = 0.5  # nobody fails: the veto and the control show as ever
         self.run_test()
         self.assertEqual(sorted(cell["kind"] for cell in self.rows(holdout=False)[1][self.bad]["cells"]),
@@ -2402,6 +2403,39 @@ class HoldoutFirstTests(unittest.TestCase):
             self.assertEqual((len(done["ran"]), done["left"], done["not_run"]), (1 + 4 + 1 + 4, 0, 0))
             self.assertEqual([item["source_sha256"] for item in done["ran"][-4:]], [other] * 4)
             self.close()
+
+    def test_an_invalid_control_run_before_the_holdout_failed_is_replayed_once_more(self):
+        with patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
+                item for item in segments(*args) if item["kind"] == "control"]):
+            self.w.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1}
+            self.run_test()
+        self.w.scenario = {"returns": [0.002, -0.001]}
+        with rerun_differs():
+            done = self.run_test()
+        self.assertIn((self.bad, "development"), {(item["source_sha256"], item["segment"]) for item in done["ran"]})
+        self.assertEqual((done["not_run"], done["invalid_left"]), (3, 0))
+        bad = self.rows()[1][self.bad]
+        self.assertEqual((bad["control_reproduces"], bad["summary"]["passes"]), (True, False))
+
+    def test_a_segment_refused_before_its_holdout_failed_on_a_rerun_is_not_left(self):
+        self.w.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1}
+        invalid = self.run_test(1)["ran"][0]["source_sha256"]
+        (other,) = {self.bad, self.good} - {invalid}
+        self.w.scenario = {"returns": [0.002, -0.001]}
+        self.deflated.update({invalid: 0.2, other: 0.8})
+        replay = history._replay
+
+        def refusing(*args):  # the first veto year of the one whose holdout is invalid refuses
+            chosen = args[4]
+            kept = [i for i, item in enumerate(chosen) if (item["source_sha256"], item["label"]) != (invalid, "2023-01")]
+            pick = lambda values: [values[i] for i in kept]  # noqa: E731
+            ran, stopped, unrun, paused = replay(*args[:4], *(pick(values) for values in args[4:7]), *args[7:])
+            gone = [item for i, item in enumerate(chosen) if i not in kept]
+            return ran, stopped, unrun + gone, paused
+        with patch.object(history, "_replay", refusing), rerun_differs():
+            done = self.run_test()
+        self.assertEqual((done["left"], done["not_run"]), (0, 1), "counted once")
+        self.close()
 
     def test_a_test_begun_in_the_old_order_finishes(self):
         """Before, each candidate's veto years and control ran before its holdout."""

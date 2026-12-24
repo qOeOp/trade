@@ -496,9 +496,6 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
     record = lines.read_line(conn, line_id)
     trials = _trials_of(conn, record, qualified(conn, line_id))
     _, _, kind, segments = trials
-    if not segments or any(not any(kind(row) == "holdout" and row["status"] is not None for row in own)
-                           for own in segments.values()):
-        return set()  # _failed's own rule, before any run is read
     passed = {row["trial_id"] for own in segments.values() for row in own
               if kind(row) == "holdout" and row["status"] == "passed"}
     readings, returns, _, _ = _readings(conn, passed, passed)
@@ -671,11 +668,11 @@ def without_holdout(found: dict) -> dict:
     """research_history's answer without what its tests read past the development period, which every line opened in
     the same quarter holds out: the holdout and forward cells, the summary's readings and verdicts of them (its veto
     part stays) and the holdout `discount`. Each line's `withheld` names the cells left out. Which segments a candidate
-    has tells whether its holdout failed once one stays `not_run`, so such a line shows no cell, veto part or control."""
+    has tells whether its holdout failed once one stays `not_run`, so such a line shows no cell, veto part, control or progress."""
     shown = []
     for line in found["lines"]:
         if any(row["not_run"] for row in line["rows"]):
-            shown.append({**line, "discount": None, "next_actions": [], "withheld": sorted(
+            shown.append({**line, "discount": None, "progress": None, "next_actions": [], "withheld": sorted(
                 {cell["kind"] for row in line["rows"] for cell in row["cells"]}), "rows": [
                     {**row, "cells": [], "control_reproduces": None, "not_run": [], "summary": None}
                     for row in line["rows"]]})

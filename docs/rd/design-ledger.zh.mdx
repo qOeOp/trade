@@ -200,7 +200,7 @@ Dolt 为每张表自动维护的系统表：`dolt_diff_<table>` 给出两次提�
 
 经济证据用的是 `research status` 的同一个读时判定（<Ref id="G.4">7.4</Ref>）：源码审查失败、或运行没有真实成交的源码不是候选，不回放、不占一行，也不计入 `participants`；`line history` 与 `research history` 都在 `without_economic_evidence` 里列出它和原因，不给读数。
 
-同一季度开的线共用保留期，所以 `research history` 默认只给否决段和对照的读数，`withheld` 写明略去了哪几段；一条线只要有因保留期没过而没跑的段，就整条不给各段读数，否则缺哪几段就等于说出谁没过；收线时加 `--holdout` 才给保留期、前向段和合并判定。已关线的总结也只在 `research state --full` 和 `line list --full` 里给出（#5454）。
+同一季度开的线共用保留期，所以 `research history` 默认只给否决段和对照的读数，`withheld` 写明略去了哪几段；一条线只要有因保留期没过而没跑的段，就整条不给各段读数和进度，否则缺哪几段就等于说出谁没过；收线时加 `--holdout` 才给保留期、前向段和合并判定。已关线的总结也只在 `research state --full` 和 `line list --full` 里给出（#5454）。
 
 `research history --holdout` 读出每个候选每段的度量（年化、标记价最大回撤、夏普、周期数、计划胜率、最差单日）并按关线规则判定。门槛由产品写死，用户不给研究目标（所有者 2026-12-20：「选 0.5，批准设计」，`docs/plans/sharpe-closing-rule-20261220.zh.md`）；年化、回撤和最差单日只是读数，不判定：
 

@@ -353,6 +353,7 @@ test("segments not run since the holdout failed are said so, never as passed, mi
   assert.equal(hl.unjudged(r, "veto").word, "not run · holdout failed", "not 'no whole veto year'");
   assert.equal(h.combinedTip(r.summary, true), "Fails the closing rule on the holdout; the other segments were not run once the holdout failed");
   assert.equal(hr.verdictOf(r), false);
+  assert.equal(h.cause(r), "other", "no gain claimed for veto years not run");
   assert.equal(h.vetoNotRun({ ...r, not_run: ["development on the run's own image", "forward"] }), false, "neither is a veto year");
   assert.equal(h.vetoNotRun(row(2, [])), false, "an older server names none");
 });
