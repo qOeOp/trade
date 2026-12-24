@@ -10,6 +10,7 @@ import io
 import json
 import tempfile
 import unittest
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -64,6 +65,33 @@ LOW_NEARER = ("100.00", "101.00", "99.60", "100.20")
 HIGH_NEARER = ("100.00", "100.40", "99.00", "99.80")
 
 
+@contextlib.contextmanager
+def native_engine(*strategies: Strategy) -> Iterator[BacktestEngine]:
+    """A native engine with a replay's trader ID and venue, INSTRUMENT and `strategies`, disposed on the way out."""
+    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
+                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+    try:
+        add_venue(engine, fees())
+        engine.add_instrument(INSTRUMENT)
+        for strategy in strategies:
+            engine.add_strategy(strategy)
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def closes(count: int) -> list[int]:
+    """The stamps of the first `count` minutes from START, each a millisecond before its end as Binance's."""
+    return [START + (index + 1) * BAR_NS - 1_000_000 for index in range(count)]
+
+
+def minute(ts: int, ohlc=FLAT, volume: str = "40.000") -> list:
+    """The minute stamped `ts`: its MARK price, the bar's close, and the bar."""
+    prices = [Price.from_str(value) for value in ohlc]
+    return [MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts),
+            Bar(BAR_TYPE, *prices, Quantity.from_str(volume), ts, ts)]
+
+
 class Orders(Strategy):
     def __init__(self, case):
         super().__init__(StrategyConfig(strategy_id=StrategyId("P-1")))
@@ -89,27 +117,14 @@ class Orders(Strategy):
 
 def replay(case: str, ohlc=FLAT) -> list[dict]:
     """Every fill with its order's type, side, limit and trigger price."""
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(Orders(case))
-        data = []
-        for index in range(12):
-            ts = START + (index + 1) * BAR_NS - 1_000_000
-            prices = [Price.from_str(value) for value in (FLAT if index < 2 else ohlc)]
-            data += [Bar(BAR_TYPE, *prices, Quantity.from_str("40.000"), ts, ts),
-                     MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts)]
-        engine.add_data(data)
+    with native_engine(Orders(case)) as engine:
+        engine.add_data([item for index, ts in enumerate(closes(12)) for item in minute(ts, FLAT if index < 2 else ohlc)])
         engine.run()
         orders = {row["client_order_id"]: row for row in engine.generate_orders_report().reset_index().to_dict("records")}
         return [{"type": orders[row["client_order_id"]]["type"], "side": str(row["order_side"]),
                  "px": Decimal(str(row["last_px"])), "price": orders[row["client_order_id"]].get("price"),
                  "trigger": orders[row["client_order_id"]].get("trigger_price")}
                 for row in engine.generate_fills_report().reset_index().to_dict("records")]
-    finally:
-        engine.dispose()
 
 
 class ProtectedEntry(Strategy):
@@ -140,19 +155,8 @@ class ProtectedEntry(Strategy):
 def audited_replay(output: Path, count: int = 12) -> dict:
     """A native replay whose reports the product writes and audits: the packaged-runtime check in
     .github/scripts/check-native-runtime.py runs it in the image and compares its reports across CPUs."""
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        source = ProtectedEntry()
-        engine.add_strategy(source)
-        data = []
-        for index in range(count):
-            ts = START + (index + 1) * BAR_NS - 1_000_000
-            prices = [Price.from_str(value) for value in FLAT]
-            data += [Bar(BAR_TYPE, *prices, Quantity.from_str("40.000"), ts, ts),
-                     MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts)]
+    with native_engine(source := ProtectedEntry()) as engine:
+        data = [item for ts in closes(count) for item in minute(ts)]
         engine.add_data(data)
         engine.run()
         end = START + count * BAR_NS
@@ -172,8 +176,6 @@ def audited_replay(output: Path, count: int = 12) -> dict:
             "membership": {"market_day": "c" * 32, "membership": {"AAAUSDT": [[START, end]]}},
             "export_receipts": {"AAAUSDT": {"assumed": ASSUMED, "pieces": [
                 {"index": None, "instrument_id": str(INSTRUMENT_ID), "last_bar_ns": end - 1_000_000}]}}}))
-    finally:
-        engine.dispose()
     return audit(output)
 
 
@@ -230,26 +232,16 @@ def passed_stop(close: bool, thin: int, side: OrderSide, recovered: bool = False
     a position of `side`, past its stop's trigger and limit, and it and the minutes after it, `thin` in all, trade
     2.000."""
     away = -1 if side == OrderSide.BUY else 1
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(PassedStop(close, side, recovered))
+    with native_engine(PassedStop(close, side, recovered)) as engine:
         data = []
-        for index in range(12):
-            ts = START + (index + 1) * BAR_NS - 1_000_000
+        for index, ts in enumerate(closes(12)):
             last, run = 100 if index < 3 else 100 + away * (47 + index), 100 + away * 50
             path = (100, max(100, run), min(100, run), run) if index == 3 else (last,) * 4
-            prices = [Price.from_str(f"{value}.00") for value in path]
-            volume = Quantity.from_str("2.000" if 3 <= index < 3 + thin else "400.000")
-            data += [MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts), Bar(BAR_TYPE, *prices, volume, ts, ts)]
+            data += minute(ts, [f"{value}.00" for value in path], "2.000" if 3 <= index < 3 + thin else "400.000")
         engine.add_data(data)
         engine.run()
         events = [event.to_dict() for order in engine.cache.orders() for event in order.events()]
         return uncovered_intervals(events, ts), events, len(engine.cache.positions_open())
-    finally:
-        engine.dispose()
 
 
 def held(order) -> Decimal:
@@ -300,26 +292,14 @@ class GrowingEntry(Strategy):
 def growing_entry(replace: bool) -> tuple[Decimal, Decimal, Decimal, list[dict]]:
     """(the open stop's native quantity, what Binance would hold of it, the position's quantity, uncovered intervals)
     after an entry filled 0.500 a minute while bars alternate."""
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(GrowingEntry(replace))
-        data = []
-        for index in range(12):
-            ts = START + (index + 1) * BAR_NS - 1_000_000
-            close = ("100.00", "100.20")[index % 2]
-            prices = [Price.from_str(value) for value in (close, "101.00", "99.00", close)]
-            data += [Bar(BAR_TYPE, *prices, Quantity.from_str("2.000"), ts, ts), MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts)]
-        engine.add_data(data)
+    with native_engine(GrowingEntry(replace)) as engine:
+        engine.add_data([item for ts, close in zip(closes(12), ("100.00", "100.20") * 6, strict=True)
+                         for item in minute(ts, (close, "101.00", "99.00", close), "2.000")])
         engine.run()
         events = [event.to_dict() for order in engine.cache.orders() for event in order.events()]
         stop = next(order for order in engine.cache.orders() if order.is_reduce_only and order.is_open)
         return (stop.quantity.as_decimal(), held(stop), engine.cache.positions_open()[0].quantity.as_decimal(),
-                uncovered_intervals(events, ts))
-    finally:
-        engine.dispose()
+                uncovered_intervals(events, closes(12)[-1]))
 
 
 class FillModelTests(unittest.TestCase):

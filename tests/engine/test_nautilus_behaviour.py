@@ -42,7 +42,7 @@ from engine.warmup import bar_type
 from engine.live_records import strategy_ids
 from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
-from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
+from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees, native_engine
 
 GATE = ExecAlgorithmId("TEST-GATE")
 
@@ -278,13 +278,9 @@ class ThinMinuteTests(unittest.TestCase):
             if count == sent:
                 source.submit_order(source.order_factory.limit(other, OrderSide.SELL, Quantity.from_str("500.000"),
                                                                Price.from_str("99.00")))
-        engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        self.addCleanup(engine.dispose)
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
+        engine = self.enterContext(native_engine(Script(lambda source, count: source.submit_order(
+            source.order_factory.market(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000"))))))
         engine.add_instrument(CryptoPerpetual.from_dict(terms))
-        engine.add_strategy(Script(lambda source, count: source.submit_order(source.order_factory.market(
-            INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000")))))
         engine.add_strategy(second := Other(resting))
         data = [Bar(bar, *map(Price.from_str, prices), Quantity.from_str(volume), START + index * BAR_NS, START + index * BAR_NS)
                 for index, own in enumerate(bars, 1)
@@ -325,12 +321,8 @@ class ThinMinuteTests(unittest.TestCase):
                     self.submit_order(self.order_factory.limit(other, side, Quantity.from_str(quantity),
                                                                Price.from_str(price)))
 
-        engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        self.addCleanup(engine.dispose)
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
+        engine = self.enterContext(native_engine(Script(lambda source, count: None)))
         engine.add_instrument(CryptoPerpetual.from_dict(INSTRUMENT.to_dict() | {"id": str(other), "raw_symbol": "BBBUSDT"}))
-        engine.add_strategy(Script(lambda source, count: None))
         engine.add_strategy(Other(lambda source, count: None))
         own = ((("100.55",) * 4, "4.000"), (("100.55", "100.58", "100.55", "100.58"), "48.289"))
         data = [Bar(bar, *map(Price.from_str, prices), Quantity.from_str(volume), START + index * BAR_NS,
