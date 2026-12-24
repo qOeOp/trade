@@ -1651,6 +1651,40 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
+    def test_a_research_run_reserves_for_its_prechecks_fills_over_its_window(self):
+        """#6179: a research run's cited precheck counted its fills, so the run holds room for PRECHECK_FILLS times as
+        many a contract a trading day over its own contracts and window, and for a first replay's estimate when that
+        precheck counted none or sealed no count. If this fails, a research run over a long window holds the whole
+        stage limit whatever it trades, one whose precheck traded a few of its contracts is admitted as if it traded
+        no more, or one whose precheck never traded as if it made no fills."""
+        world = ReplayWorld("research-precheck-fills")
+        self.addCleanup(world.close)
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        sealed = {"counted": 5, "none": 0, "unsealed": None}
+        refs, reviews = [], {}
+        for tag, fills in sealed.items():
+            published = world.publish(tag, parent=None)
+            refs.append(published["candidate"])
+            reviews[refs[-1]] = world.prechecked(published["source"], days=2, **(
+                {} if fills is None else {"fingerprint": {"fills": {"rows": fills, "sha256": "0" * 64}}}))
+        registration, needs = world.register(world.body(refs, reviews))["registration_id"], []
+        for ref, fills in zip(refs, sealed.values(), strict=True):
+            with (patch.object(entry, "reserved", wraps=entry.reserved) as reserved,
+                  patch.object(entry, "admitted", wraps=entry.admitted) as admitted, replay_seams.use(memory=self.memory(1))):
+                done = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+            self.assertEqual(done["status"], "passed")
+            symbols, window, tracks, given = reserved.call_args.args
+            # the precheck traded one contract for two days, the run trades the pool's two for January
+            self.assertEqual(given, math.ceil(entry.PRECHECK_FILLS * fills * 31 / 2 * len(symbols) / 1) if fills else None, ref)
+            self.assertEqual(len(symbols), 2)
+            needs.append(admitted.call_args.args[2])
+            self.assertEqual(needs[-1], entry.reserved(symbols, window, tracks, given))
+        self.assertLess(needs[0], needs[1], "fewer fills than a first replay is assumed to make")
+        self.assertEqual(needs[1], needs[2])
+        day, week = 86_400 * 10**9, {"trade_start": 0, "end": 7 * 86_400 * 10**9}
+        self.assertEqual([entry.research_fills((100, 7 * day, 200), week, 50), entry.research_fills((100, 14 * day, 50), week, 50)],
+                         [entry.PRECHECK_FILLS * 100] * 2, "never fewer than the precheck's, for fewer contracts or days")
+
     def test_a_waiting_replay_gets_room_before_later_takers(self):
         """#5920 (change check): a line history's segments end and start one after another in one step; a replay
         waiting for room holds a ticket, and nothing is reserved past it. If this fails, one line history keeps
