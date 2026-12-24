@@ -19,7 +19,9 @@ from engine.config import utc_text
 from paper import compare, runs
 from paper.comparisons import compare_root
 from crosscheck import rerun
+from ledger import db, paper as records
 from runtime import container
+from shared.errors import Refusal
 from shared.files import atomic_write
 
 DAY_NS = 86_400 * 10**9
@@ -44,15 +46,14 @@ def due(start: int, now: int) -> int | None:
     return first + ((1 << (day.bit_length() - 1)) - 1) * DAY_NS
 
 
-def need_mib(run: dict, boundary: int) -> int:
+def need_mib(run: dict, boundary: int, periods: int) -> int:
     """The Paper memory (paper.runs.memory_state) a running run's comparison for `boundary` waits for: its replay
-    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far and the kline periods it warmed up on) and its own process's
+    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far and the `periods` its source declares) and its own process's
     (runtime.container.compare_child_mib of the days it replays). The process runs in the controller's container, whose
     limit holds it, but takes that memory from the host, which Paper's accounting otherwise does not see (#5241)."""
     readings = run.get("readings") or {}
     start, until = readings["input_start_ns"], boundary + CUT_NS
-    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), int(readings.get("fills") or 0),
-                                     int(readings.get("kline_periods") or 0))
+    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), int(readings.get("fills") or 0), periods)
             + container.compare_child_mib((until - start) // DAY_NS))
 
 
@@ -120,10 +121,21 @@ class Gate:
 
     def __init__(self, owner) -> None:
         self.owner = owner
+        self.declared: dict[tuple[str, str], int] = {}  # (source, image) -> `periods`
         self.root = root(runs.ledger_key(owner.profile))
 
     def place(self, paper_id: int) -> Path:
         return self.root / str(paper_id)
+
+    def periods(self, run: dict) -> int:
+        """The kline periods over a minute the run's source declares, read once on its image as its comparison reads
+        them (paper.compare)."""
+        key = run["source_sha256"], run["image_ref"]
+        if key not in self.declared:
+            with db.connect(self.owner.profile, "reader") as conn:
+                source = records.read_source(conn, key[0])
+            self.declared[key] = len(rerun.kline_intervals(source["source"], source["entry_class"], key[1]))
+        return self.declared[key]
 
     def check(self, run: dict, now: int | None = None) -> None:
         """Start a running run's comparison for its due boundary, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
@@ -152,7 +164,13 @@ class Gate:
             return
         present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
         state = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))
-        need, free = need_mib(run, boundary), state["free"]
+        try:
+            need, free = need_mib(run, boundary, self.periods(run)), state["free"]
+        except Refusal as exc:  # Docker or its image did not answer: tried again as any failure
+            keeper.hold(self.place(paper_id), self.noted(paper_id, {
+                "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
+                "reason": f"{exc.code}: {exc.message}"[:300]}))
+            return
         if need > state["room"]:
             keeper.hold(self.place(paper_id), self.noted(paper_id, {
                 "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,

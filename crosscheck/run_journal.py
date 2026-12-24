@@ -497,7 +497,6 @@ class Reading:
         self.last_bar: dict[str, int] = {}  # contract -> its latest bar close
         self.latest_close: int | None = None  # of any bar
         self.held: set[str] = set()  # the contracts of the position lines
-        self.warmed: set[str] = set()  # the kline periods (and FUNDING) of the warmup lines
         self.points: list[tuple[int, Decimal]] = []  # each snapshot's minute and equity without funding, journal order
         # contract -> (settlement_ns, rate, mark) as the stream gave them right after each settlement
         self.streamed: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
@@ -559,8 +558,6 @@ class Reading:
         elif kind == KLINE_EVENTS:
             for iid, at, sent in sent_times(line):
                 self.closes.event(iid, at, sent)
-        elif kind == "warmup":
-            self.warmed.add(str(line.get("period")))
         elif kind == "started":
             self.started = self.started or line
         elif kind == "waiting":

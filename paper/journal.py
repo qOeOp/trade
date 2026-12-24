@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS
-from crosscheck import rerun, run_journal
+from crosscheck import run_journal
 
 # How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
 # chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
@@ -278,6 +278,5 @@ def readings(row: dict, journal: Journal, stopped_ns: int | None = None) -> dict
             "input_start_ns": read.input_start, "equity": [[minute, float(equity)] for minute, equity in path]}
     return journal.known[1] | {
         "bars": read.kinds["bar"], "last_bar_ns": read.latest_close, "late_bars": read.closes.late,
-        "kline_periods": rerun.kline_periods(read.warmed),  # what sizes its comparison (paper.parity)
         "handled_late_bars": journal.handled_late_bars,
         "missing_bars": run_journal.missing_bars(read, stopped_ns or (read.last["wall_ns"] if read.last else None))}

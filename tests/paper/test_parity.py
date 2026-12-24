@@ -18,7 +18,9 @@ from deploy import notices as notices_module
 from engine import paper_checkpoint, paper_journal, paper_redis
 from paper import compare, comparisons, parity, serve
 from crosscheck import comparison, rerun, run_journal
+from registration import seams as registration_seams
 from shared import paths
+from shared.refusals import refuse
 from tests.helpers import refused
 from tests.paper.test_serve import new_daemon
 
@@ -107,12 +109,11 @@ class Verdict(unittest.TestCase):
     def test_the_wait_holds_the_comparison_process_which_grows_with_the_runs_age(self):
         run = {"symbols": ["BTCUSDT"] * 209, "readings": {"input_start_ns": D - 30 * DAY, "fills": 0}}
         stages = compare.in_run_stage_mib(209, 0, 0)
-        self.assertGreaterEqual(parity.need_mib(run, D) - stages, 1372, "#5241: the process tree's measured peak")
+        self.assertGreaterEqual(parity.need_mib(run, D, 0) - stages, 1372, "#5241: the process tree's measured peak")
         older = {**run, "readings": {"input_start_ns": D - 300 * DAY, "fills": 0}}
-        self.assertGreater(parity.need_mib(older, D) - stages,
-                           parity.need_mib(run, D) - stages)
-        klines = {**run, "readings": {**run["readings"], "kline_periods": 4}}
-        self.assertEqual(parity.need_mib(klines, D) - parity.need_mib(run, D), compare.in_run_stage_mib(209, 0, 4) - stages,
+        self.assertGreater(parity.need_mib(older, D, 0) - stages,
+                           parity.need_mib(run, D, 0) - stages)
+        self.assertEqual(parity.need_mib(run, D, 4) - parity.need_mib(run, D, 0), compare.in_run_stage_mib(209, 0, 4) - stages,
                          "it waits for the limit its comparison takes, its kline periods included")
         self.assertGreater(compare.in_run_stage_mib(209, 0, 4) - stages, 209 * 4 * 2.4)
 
@@ -155,6 +156,7 @@ class Scheduling(unittest.TestCase):
                    mock.patch.object(parity.runs, "containers", return_value=[]),
                    mock.patch.object(parity.runs, "paused_runs", return_value=set()),
                    mock.patch.object(parity, "need_mib", return_value=NEED),
+                   mock.patch.object(self.gate, "periods", return_value=0),
                    mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED, "room": NEED}),
                    mock.patch.object(parity.runs, "run_dir", return_value=self.root / "run")]
         for patch in patches:
@@ -291,6 +293,21 @@ class Scheduling(unittest.TestCase):
             self.check(D + 3 * DAY + parity.WAIT_NS)
         self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("waiting", 2))
+
+    def test_the_wait_counts_every_period_the_source_declares_and_a_probe_that_fails_is_a_failure(self):
+        """An in-run comparison's killed stage is not replayed at a higher limit, and a period declared with no history
+        has no warmup line: if this fails, a pool run with several is killed at every try."""
+        run = {"source_sha256": "a" * 64, "image_ref": "image"}
+        declared = mock.Mock(return_value={"1-MINUTE": 0, "1-HOUR": 0, "4-HOUR": 24, "FUNDING": 3})
+        gate = parity.Gate(self.daemon)
+        with mock.patch.object(parity.db, "connect"), \
+                mock.patch.object(parity.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
+                registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref}, declared_warmup=declared):
+            self.assertEqual([gate.periods(run), gate.periods(run)], [2, 2])
+        self.assertEqual(declared.call_count, 1, "read once")
+        with mock.patch.object(self.gate, "periods", side_effect=refuse("RUNTIME_UNAVAILABLE", "no Docker")):
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((self.calls, self.gate.of(3)["state"], self.gate.of(3)["failures"]), ([], "failed", 1))
 
     def test_a_try_that_wrote_a_comparison_and_then_failed_reads_back_failed(self):
         cli = self.daemon.cli

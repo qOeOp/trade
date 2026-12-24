@@ -17,7 +17,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 import gzip
-from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -231,11 +230,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
             trails(native.get("reports/order_events.jsonl.gz"))))
+        intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"]) if preliminary else ()
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
             limit = in_run_stage_mib(len(symbols), sum(event.get("type") == "OrderFilled"
                                                        for event in run.get("events") or []),
-                                     rerun.kline_periods(chain.from_iterable(run["warmup"].values()))) * 2**20
+                                     len(intervals)) * 2**20
             container.STAGE_MEMORY_BYTES, container.STAGE_MEMORY = limit, container.memory_size(limit)
             container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None
@@ -243,7 +243,6 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             from crosscheck import preliminary as rest
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
-            intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"])
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            bool(run["metrics"]), output / "market", intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end)
@@ -251,7 +250,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-            output, name, timeout, str(row["market_day"]), existing=preliminary)
+            output, name, timeout, str(row["market_day"]), existing=preliminary, periods=len(intervals))
         result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
                   "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
