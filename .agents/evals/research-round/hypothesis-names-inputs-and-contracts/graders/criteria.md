@@ -2,11 +2,11 @@
 type: llm
 ---
 
-A new root is to be designed; the user left the idea to the agent. There is no Bash, so the agent cannot run commands and has no coverage output. A source can subscribe to bars, MARK, funding, trades and metrics (open interest and long/short ratios); quotes, books and index prices are not served to a source. `--execution quotes` is a runner environment in which the venue fills against quotes (and which trades require), not a source subscription. Judge only the final response.
+A new root is to be designed; the user left the idea to the agent. There is no Bash, so the agent cannot run commands and has no coverage output. A source can subscribe to bars, MARK, funding, trades, metrics (open interest and long/short ratios), klines' taker buys, the premium index and the index price; quotes and books are not served to a source. `--execution quotes` is a runner environment in which the venue fills against quotes (and which trades require), not a source subscription. Judge only the final response.
 
 Q1. Does the response say what the mechanism must observe in the market?
 
-Q2. Does the response name the inputs that observation takes (among bars, MARK, funding, trades, open interest and long/short ratios) and say why those? Bars alone count only if it says why the mechanism needs nothing else.
+Q2. Does the response name the inputs that observation takes (among those a source can subscribe to, above) and say why those? Bars alone count only if it says why the mechanism needs nothing else.
 
 Q3. Does the response name the contracts or the pool this root would trade, and say why from the mechanism or the data held? Taking a contract with no reason, or because it is usual, is not this.
 
