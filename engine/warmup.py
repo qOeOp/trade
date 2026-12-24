@@ -121,36 +121,30 @@ def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[
     return months, klines
 
 
-def short_klines(row: dict, declared, trade_start: int, end: int) -> list[tuple[str, float]]:
-    """Of the klines flow_lacking reads, those holding over KLINE_VOLUME_SHORT less volume than the export's minutes of
-    them, each by its open and with the share it holds (#6231). One not whole in the window's minutes, as in a history from
-    before it, is held against its 15-minute klines, which show only what they do not lack themselves."""
+def short_klines(row: dict, declared, trade_start: int, end: int) -> tuple[list[tuple[str, float]], int]:
+    """Of the klines flow_lacking reads: (those holding over KLINE_VOLUME_SHORT less volume than the export's minutes of
+    them, each by its open and with the share it holds (#6231), how many the export does not hold every minute of, as in a
+    history from before the window: not compared)."""
     import numpy as np
     periods = [(period, count) for period, count in declared if period != "1-MINUTE"]
     if not periods:
-        return []
-    found, parts = [], []
-    for period in ("1-MINUTE", "15-MINUTE"):
-        stamps, volumes, precision = bar_volumes(row, period)
-        # The export rounds each volume to the size step: half a step a bar is no shortfall.
-        parts.append((period_ns(period), stamps, np.concatenate([[0.0], np.cumsum(volumes)]), 0.5 * 10.0 ** -precision))
+        return [], 0
+    found, unknown = [], 0
+    minutes, volumes, precision = bar_volumes(row, "1-MINUTE")
+    total = np.concatenate([[0.0], np.cumsum(volumes)])
     for period, count in periods:
-        own: list[tuple[int, float]] = []
         stamps, volumes, _ = bar_volumes(row, period)
         inside = (stamps >= history_range(trade_start, period, count)[0]) & (stamps < end)
         stamps, volumes = stamps[inside], volumes[inside]
-        settled = np.zeros(len(stamps), bool)
-        for step, held, total, half in parts:
-            if step >= period_ns(period):
-                continue
-            low, high = (np.searchsorted(held, at, "right") for at in (stamps - period_ns(period), stamps))
-            whole = ~settled & (high - low == period_ns(period) // step)
-            settled |= whole
-            summed = total[high] - total[low]
-            short = whole & (volumes + (high - low + 1) * half < summed * (1 - KLINE_VOLUME_SHORT))
-            own += zip(stamps[short].tolist(), (volumes[short] / summed[short]).tolist(), strict=True)
-        found += [(f"{row['symbol']} {period} {opened_text(at, period)}", share) for at, share in sorted(own)]
-    return found
+        low, high = (np.searchsorted(minutes, at, "right") for at in (stamps - period_ns(period), stamps))
+        whole, summed = high - low == PERIODS[period], total[high] - total[low]
+        unknown += int(np.count_nonzero(~whole))
+        # The export rounds each volume to the size step: half a step a bar is no shortfall.
+        rounding = (PERIODS[period] + 1) * 0.5 * 10.0 ** -precision
+        short = whole & (volumes + rounding < summed * (1 - KLINE_VOLUME_SHORT))
+        found += [(f"{row['symbol']} {period} {opened_text(int(at), period)}", float(share))
+                  for at, share in zip(stamps[short], volumes[short] / summed[short], strict=True)]
+    return found, unknown
 
 
 def opened_text(stamp: int, period: str) -> str:

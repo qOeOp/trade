@@ -550,13 +550,16 @@ def require_flow(planned: list[tuple[dict, int]], declared, end_ns: int) -> list
 
 
 def volume_short(planned: list[tuple[dict, int]], declared, end_ns: int) -> list[str]:
-    """The limitation naming the klines of the declared periods that the planned instances (row and trading start) read
-    and that hold less volume than their minutes (engine.warmup.short_klines), if any."""
-    found = [item for row, start in planned for item in short_klines(row, declared, start, trading_end(row["episode"], end_ns))]
-    return [f"{len(found)} klines hold over {KLINE_VOLUME_SHORT:.0%} less volume than their own minutes, as Binance gave them "
-            "(their taker buys may be whole, so a buy share is then too high); by open, with the share of the volume held: "
-            + "; ".join(f"{name} {share:.1%}" for name, share in found[:200])
-            + (f"; and {len(found) - 200} more" if len(found) > 200 else "")] if found else []
+    """The limitations naming the klines of the declared periods that the planned instances (row and trading start) read
+    and that hold less volume than their minutes, and counting those not compared (engine.warmup.short_klines), if any."""
+    read = [short_klines(row, declared, start, trading_end(row["episode"], end_ns)) for row, start in planned]
+    found, unknown = [item for short, _ in read for item in short], sum(count for _, count in read)
+    return ([f"{len(found)} klines hold over {KLINE_VOLUME_SHORT:.0%} less volume than their own minutes, as Binance gave them "
+             "(their taker buys may be whole, so a buy share is then too high); by open, with the share of the volume held: "
+             + "; ".join(f"{name} {share:.1%}" for name, share in found[:200])
+             + (f"; and {len(found) - 200} more" if len(found) > 200 else "")] if found else []) + (
+        [f"The volume of {unknown} klines was not compared with their minutes, which the export does not hold (a history from "
+         "before --start): a source that reads it needs market coverage --klines over those days (volume_short)"] if unknown else [])
 
 
 def fee_model(rows: list[dict]) -> MakerTakerFeeModel:

@@ -188,14 +188,12 @@ class FlowTests(unittest.TestCase):
                 self.assertIn(f"AAAUSDT 1-HOUR {month}", str(caught))
 
     def test_a_kline_holding_less_volume_than_its_minutes_is_listed_and_the_run_goes_on(self):
-        """#6231: its bar and its taker buys reach the source as given; within 1% it is not listed, nor before the history."""
+        """#6231: its bar and its taker buys reach the source as given; within 1% it is not listed; the history,
+        older than the export's minutes, is counted as not compared."""
         hour = 60 * MIN
         export(self.root / "market", "AAAUSDT", short={
             ("1-HOUR", START - 5 * hour): 0.5, ("1-HOUR", START - 2 * hour): 0.25, ("1-HOUR", START + 30 * hour): 0.6,
             ("1-HOUR", START + 31 * hour): 0.995, ("4-HOUR", START + 4 * hour): 0.9})
-        # The history is older than the window's minutes: its 15-minute klines show it.
-        writers.write_bars(ParquetDataCatalog(str(self.root / "market" / "AAAUSDT")), "AAAUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL",
-                           quarters(series(1, np.arange(-1440, 0)), 15), 15 * MIN, 2, 3)
         for given in (True, False):
             with self.subTest(kline_flow=given):
                 source = WATCHER if given else WATCHER.replace("for period in FOLLOW", "for period in ()").replace(
@@ -203,9 +201,9 @@ class FlowTests(unittest.TestCase):
                 [seen] = self.replay(["AAAUSDT"], source=source, kline_flow=given).values()
                 self.assertEqual(sum("-1-HOUR-" in event[1] for event in seen if event[0] == "bar"), DAYS * 24)
                 [limit] = [text for text in self.limits if "less volume" in text]
-                self.assertTrue(limit.startswith("3 klines hold over 1% less volume than their own minutes"), limit)
-                self.assertEqual(limit.partition("volume held: ")[2], "AAAUSDT 1-HOUR 2025-12-31T22:00Z 25.0%; "
-                                 "AAAUSDT 1-HOUR 2026-01-02T06:00Z 60.0%; AAAUSDT 4-HOUR 2026-01-01T04:00Z 90.0%")
+                self.assertTrue(limit.startswith("2 klines hold over 1% less volume than their own minutes"), limit)
+                self.assertEqual(limit.partition("volume held: ")[2], "AAAUSDT 1-HOUR 2026-01-02T06:00Z 60.0%; AAAUSDT 4-HOUR 2026-01-01T04:00Z 90.0%")
+                self.assertEqual([text[:26] for text in self.limits if "not compared" in text], ["The volume of 3 klines was"])
 
     def test_a_subscription_names_a_longer_kline_the_source_has(self):
         export(self.root / "market", "AAAUSDT")
