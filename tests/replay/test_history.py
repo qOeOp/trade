@@ -1727,6 +1727,13 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertIsNotNone(after, "an ended holder's ticket counts for nothing")
         reservations.release(after)
         self.assertFalse((reservations.folder / "wait-0").exists())
+        places = []
+
+        def look(place):  # called within the look: its replay's ticket is there before it can be refused
+            places.append(len(list(reservations.folder.glob("wait-*"))))
+            return room_for(place)
+        with replay_seams.use(memory=look), entry.admitted(world.profile, "the research run"):
+            self.assertEqual((places, list(reservations.folder.glob("wait-*"))), ([1], []))
 
     def test_a_look_never_finds_a_file_its_holder_has_not_locked_yet(self):
         """#6193: a ticket was opened, then flocked, beside every look. If this fails, a look between the two removes
