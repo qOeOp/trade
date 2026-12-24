@@ -1,1 +1,0 @@
-- Fixed — skills: a new session whose first message already names the research line, a pasted option or a Goal now goes through `research-start` before `research-round`, so readiness is checked and a new line is recorded with `line_select` before its first registration. Before, only `research-round` was loaded and its text went straight to registration (#6155).

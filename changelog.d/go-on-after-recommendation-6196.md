@@ -1,1 +1,0 @@
-- Changed — Research tools: the answer to a recorded recommendation or priority, and `research_state` when no gate stands, now say to go on with the line's next experiment. A session that had just passed the development gate read nothing there and stopped to ask for the closing test, which only the user can start.
