@@ -6,7 +6,7 @@ Claude Code plugin marketplace and its release list. The release workflow of
 
 ## Install
 
-You need Docker (Docker Desktop on macOS, Docker Engine on Linux; Windows is not supported). In Claude Code:
+You need Docker (Docker Desktop on macOS, Docker Engine on Linux; Windows is not supported) on a computer with at least 32 GiB of memory, which leaves Docker's engine about 16 GiB at Docker Desktop's default share. In Claude Code:
 
 ```text
 /plugin marketplace add qOeOp/atelier
