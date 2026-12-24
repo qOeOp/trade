@@ -194,7 +194,7 @@ canvas's x), Annual return vs drawdown (the scatter with the non-dominated front
 Trades (`⌥9`, the paper run's trades, events, exceptions and comparison) at the bottom, switched by the stripe as on
 the sides; each island has the same header with its actions (locate, expand all, collapse all, hide).
 `⌥1`–`⌥7` and `⌥9` toggle the tool windows, `⌘B` and `⌘J` the right and bottom sides, `⇧Esc` hides the active one.
-Runs (`⌥8`, the third left stripe button, one of the three at a time) closes the left tool window and turns the editor
+Runs (`⌥8`, on the left stripe, where one of Market, Versions, Sources, Runs and Line-close history is open at a time) closes the left tool window and turns the editor
 into the Runs page of the selected version (design: `docs/plans/ide-runs-page-design.zh.md`): its paper runs as one
 chart (`[` and `]` once the chart has the focus show another run's stretch, `F` fits the view to it and `⇧F` to all),
 the run picked in the toolbar's run menu (every run by version; runs naming no version of this line under

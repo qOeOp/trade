@@ -1,10 +1,10 @@
 // The shell's state: the page the editor shows (the research view, Market, Runs or History), which tool
 // window is open in each slot (one per slot, as IntelliJ), the last one opened there, each slot's size in
 // pixels, the island the user last worked in, and the command palette.
-// The page and the left tool window are apart: a left tool window opens beside any page. The slots and
-// sizes persist in browser storage when it is available. Entering Market, Runs or History closes the left
-// side. Right tools are shared; bottom tools follow the page, including when a saved layout or the side
-// shortcut reopens them.
+// The left side is the research view's: opening a left tool window shows that view, and Market, Runs and
+// History have none beside them, so the left stripe marks one thing at a time. The slots and sizes persist
+// in browser storage when it is available. Right tools are shared; bottom tools follow the page, including
+// when a saved layout or the side shortcut reopens them.
 import { atom, persistedAtom, useAtom } from "./atom";
 import { bottomToolOnPage, DEFAULT_BOTTOM, TOOL_PAGES, type ToolPage } from "../model/toolScope";
 import { chooseStage } from "./stage";
@@ -42,7 +42,7 @@ export const useOnMarketPage = () => useAtom(shell).page === "market";
 const update = (f: (s: ShellState) => ShellState) => {
   const s = f(shell.get()), fallback = DEFAULT_BOTTOM[s.page];
   shell.set({ ...s,
-    open: { ...s.open, bottom: s.open.bottom === null || bottomToolOnPage(s.open.bottom, s.page) ? s.open.bottom : fallback },
+    open: { ...s.open, left: s.page === "research" ? s.open.left : null, bottom: s.open.bottom === null || bottomToolOnPage(s.open.bottom, s.page) ? s.open.bottom : fallback },
     last: { ...s.last, bottom: bottomToolOnPage(s.last.bottom, s.page) ? s.last.bottom : fallback ?? s.last.bottom },
   });
 };
@@ -58,15 +58,18 @@ if (shell.get().page !== "research" && new URLSearchParams(window.location.searc
   update((s) => ({ ...s, page: "research" }));
 }
 
-/** Opens `id` on `side`, or hides the side when `id` is what it shows. */
-export function toggleToolWindow(id: string, side: Side): void {
-  update((s) => (s.open[side] === id
-    ? { ...s, open: { ...s.open, [side]: null } }
-    : { ...s, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
+// A saved layout with a left tool window beside another page.
+if (shell.get().page !== "research" && shell.get().open.left) update((s) => s);
+
+/** Opens `id` on `side`; at the left, with the research view in the editor: the lineage, or the open file while
+ *  `id` is Sources (shell/Editor.tsx). */
+export function showToolWindow(id: string, side: Side): void {
+  update((s) => ({ ...s, page: side === "left" ? "research" : s.page, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
 }
 
-export function showToolWindow(id: string, side: Side): void {
-  update((s) => ({ ...s, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
+/** Opens `id` on `side`, or hides the side when `id` is what it shows. */
+export function toggleToolWindow(id: string, side: Side): void {
+  if (shell.get().open[side] === id) hideSide(side); else showToolWindow(id, side);
 }
 
 /** Hides a side, or reopens the tool window last shown there. */
@@ -74,18 +77,13 @@ export function toggleSide(side: Side): void {
   update((s) => ({ ...s, open: { ...s.open, [side]: s.open[side] ? null : s.last[side] } }));
 }
 
-/** The research view in the editor: the lineage, or the open file while Sources is the left tool window
- *  last chosen (shell/Editor.tsx). `left` opens that left tool window. */
-export const showResearchPage = (left: string) => update((s) => ({ ...s, page: "research",
-  open: { ...s.open, left }, last: { ...s.last, left } }));
-
-/** `page` in place of the editor, the left side closed. The first time it shows it opens Details at the right
+/** `page` in place of the editor. The first time it shows it opens Details at the right
  *  and `first` at the bottom; after that the sides stay as the user
  *  leaves them. */
 const showPage = (page: "runs" | "market", flag: "runsShown" | "marketShown", first: string) => update((s) => {
   const shown = !!s[flag], right = shown ? s.open.right : "inspector";
   const bottom = shown ? s.open.bottom : first;
-  return { ...s, page, [flag]: true, open: { ...s.open, left: null, right, bottom },
+  return { ...s, page, [flag]: true, open: { ...s.open, right, bottom },
            last: { ...s.last, right: right ?? s.last.right, bottom: bottom ?? s.last.bottom } };
 });
 
@@ -94,8 +92,8 @@ export const showRunsPage = () => showPage("runs", "runsShown", "trades");
 /** The Market page, the first time with Coins at the bottom. */
 export const showMarketPage = () => showPage("market", "marketShown", "coins");
 
-/** The History page (the line-close heatmap) in place of the editor, with no left or bottom tool window. */
-export const showHistoryPage = () => update((s) => ({ ...s, page: "history", open: { ...s.open, left: null, bottom: null } }));
+/** The History page (the line-close heatmap) in place of the editor, with no bottom tool window. */
+export const showHistoryPage = () => update((s) => ({ ...s, page: "history", open: { ...s.open, bottom: null } }));
 
 /** Live inside Runs. */
 export const showLivePage = () => { chooseStage("live"); showRunsPage(); };

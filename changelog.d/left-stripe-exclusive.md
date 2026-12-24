@@ -1,0 +1,1 @@
+- Changed — IDE: the left stripe marks one thing at a time again. Opening Versions or Sources on the Market, Runs or Line-close history page now goes to the lineage or the source, where it used to open the list beside that page.

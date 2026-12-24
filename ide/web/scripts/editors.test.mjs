@@ -12,7 +12,7 @@ const { namespace } = loader({
     "state/atom": { ...atomModule, useAtom: (a) => a.get() },
     "state/selection": { useSelection: () => selected, select: () => {} },
     "state/linking": { requestFocus: () => {} },
-    "state/shell": { showResearchPage: (id) => shown.push(`left:${id}`) },
+    "state/shell": { showToolWindow: (id) => shown.push(`left:${id}`) },
   },
 });
 const { useOpenFile, openSource, previewSource, togglePin, openDiff, toggleDiff } = await namespace("state/editors.ts");

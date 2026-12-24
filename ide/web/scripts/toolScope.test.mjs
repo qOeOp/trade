@@ -25,7 +25,7 @@ test("20261106-07: bottom tools follow Market, Runs and research across repeated
     state.toggleSide("bottom");
     state.toggleSide("bottom");
     assert.equal(state.shell.get().open.bottom, "trades", "the side shortcut reopens a tool on the current page");
-    state.showResearchPage("versions");
+    state.showToolWindow("versions", "left");
     assert.deepEqual(visible(), ["progress", "readings", "table", "gaps"]);
     assert.equal(state.shell.get().open.bottom, "progress");
     state.toggleToolWindow("sources", "left");
@@ -38,23 +38,33 @@ test("20261106-07: a hidden bottom side stays hidden on navigation and reopens w
   state.showMarketPage();
   state.showToolWindow("news", "bottom");
   state.hideSide("bottom");
-  state.showResearchPage("versions");
+  state.showToolWindow("versions", "left");
   assert.equal(state.shell.get().open.bottom, null);
   state.toggleSide("bottom");
   assert.equal(state.shell.get().open.bottom, "progress");
 });
 
-test("a left tool window opens beside the Runs page without leaving it", () => {
+test("the left stripe marks one thing: a left tool window shows the research view, and another page closes it", async () => {
+  const at = (s = state) => [s.shell.get().page, s.shell.get().open.left];
   state.resetShell();
+  for (const [page, show] of [["runs", state.showRunsPage], ["market", state.showMarketPage], ["history", state.showHistoryPage]]) {
+    show();
+    assert.deepEqual(at(), [page, null]);
+    state.toggleToolWindow("sources", "left");
+    assert.deepEqual(at(), ["research", "sources"], `Sources pressed on ${page}`);
+  }
+  assert.equal(state.shell.get().last.left, "sources");
+  state.toggleToolWindow("sources", "left");
+  assert.deepEqual(at(), ["research", null], "pressed again, it hides and the view stays");
   state.showRunsPage();
-  state.toggleToolWindow("versions", "left");
-  assert.equal(state.shell.get().page, "runs", "⌥1 opens the Versions drawer, the page stays");
-  assert.equal(state.shell.get().open.left, "versions");
-  assert.equal(state.shell.get().open.bottom, "trades");
-  state.toggleToolWindow("versions", "left");
-  assert.deepEqual([state.shell.get().page, state.shell.get().open.left], ["runs", null]);
-  state.showResearchPage("sources");
-  assert.deepEqual([state.shell.get().page, state.shell.get().open.left], ["research", "sources"]);
+  state.toggleToolWindow("inspector", "right");
+  assert.equal(state.shell.get().page, "runs", "a right tool window leaves the page");
+
+  const [key, saved] = [...kept].find(([k]) => k.startsWith("rg-shell"));
+  const both = JSON.parse(saved);
+  both.open.left = "sources";
+  kept.set(key, JSON.stringify(both));
+  assert.deepEqual(at(await loader().namespace("state/shell.ts")), ["runs", null], "a layout saved with both");
 });
 
 test("the former Live destination selects the Live stage inside Runs with shared Details and Trades", () => {

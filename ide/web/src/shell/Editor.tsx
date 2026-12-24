@@ -18,8 +18,7 @@ import { Island } from "./Island";
 /** The editor island shows the shell's page: Market, Runs, History, or the research view, which follows
  *  the left tool window last chosen, as the views of one IDE window do: with Versions it shows the
  *  lineage, with Sources the open file (a version's source, or its change from its parent) under a
- *  header naming it. A left tool window opened on another page leaves that page in place. The
- *  lineage stays mounted while another view shows, so its view is kept. Before there is a view, Versions and
+ *  header naming it. The lineage stays mounted while another view shows, so its view is kept. Before there is a view, Versions and
  *  Sources have nothing to show, so the editor says why. Each page draws inside its own Crashed, reset by
  *  what it shows, so a page whose render throws says so in place and the tool windows keep working. */
 export function Editor() {
