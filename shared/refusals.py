@@ -120,7 +120,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "HISTORY_IMAGE_UNNEEDED": ("Run `line history` without --runtime: each candidate replays on its own image.",),
     "HISTORY_RUNNING": ("Wait for the line's running `line history` and read its result; a later call resumes what "
                         "it leaves.",),
-    "HISTORY_INCOMPLETE": ("Run `line history` for the line (it resumes where it stopped), then close again.",),
+    "HISTORY_INCOMPLETE": ("Run `line history` for the line (it resumes where it stopped), then close again; only a "
+                           "candidate whose own holdout has its reading and fails needs no other segment.",),
     "LINE_CLOSED": ("Read its summary (`research state --line LINE --full`, or line_close with `ledger sql`); leave it as it is.",),
     "LINE_SUMMARY_INVALID": ("Shorten the summary to the line's directions, results, failures and lessons, then "
                              "close again.",),

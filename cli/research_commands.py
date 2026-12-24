@@ -70,7 +70,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     backup as behind until a sync succeeds."""
     from report import history as report_history
     closed = lines.close_line(profile, line, summary, lambda own: report_history.market_days(market, own),
-                              report_history.qualified)
+                              report_history.qualified, report_history.not_needed)
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:
@@ -232,8 +232,8 @@ COMMANDS = [
     command(line_history, "line", "history", "run the line's closing history test", (
         "after probing each run's runtime image, one history trial and its run per segment left (each year of four quarters counted back from the development "
         "period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the "
-        "two-year holdout after it as one segment, the forward segment after the holdout), candidates by "
-        "development-period Sharpe; segments replay several at once, as many as Docker's memory (less what its "
+        "two-year holdout after it as one segment, the forward segment after the holdout), every candidate's holdout first, "
+        "then the others of the candidates whose holdout does not fail its gate, by development-period Sharpe; segments replay several at once, as many as Docker's memory (less what its "
         "containers hold) has room for at each segment's own stage limit (twice a measured bound from its contracts "
         "and its run's fills, at most 16 GiB); a segment with a passed history run is skipped, so a rerun resumes; "
         "then one more per segment whose latest run is invalid (replaces) unless it would repeat (skipped)",
@@ -241,7 +241,8 @@ COMMANDS = [
         "trial a rerun supersedes, else null), causes (an invalid run's, as research history names them)}], skipped [{source_sha256, segment, run, skipped: "
         "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
-        "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
+        "run, reasons}] (the participants left out), segments_without_trading, not_run (segments never replayed since "
+        "their candidate's holdout failed its gate; not in left), refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1), paused "
         "(the services' upgrade was pending: no other segment started, those running sealed; rerun once it is done)"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"),
@@ -258,20 +259,24 @@ COMMANDS = [
                 "economic evidence (the judgment `research status` reads), replays that run over each year before the "
                 "development period, counted back from its start (veto), the period again (a control that must "
                 "reproduce the run), the two-year holdout after it in one run and the forward segment after the "
-                "holdout: same source, image and configuration, another window. The sources that can take part are "
+                "holdout: same source, image and configuration, another window. The holdouts replay first: once each has a run, "
+                "a candidate whose holdout fails the closing rule's gate starts no other segment (one already run and invalid still replays), since nothing else could make it "
+                "pass; while a holdout has no run (refused, --limit) no other segment starts. The sources that can take part are "
                 "fixed by the line's first history trial; one without economic evidence is left out and named. Rerun "
                 "to resume; a segment whose latest run is invalid replays once more per call unless that would repeat "
-                "it; `line close` needs every segment to have a run. With --runtime every segment of every candidate, passed "
+                "it; `line close` needs every segment to have a run but those of a candidate whose holdout failed. With --runtime every segment of every candidate, passed "
                 "ones included, replays on that image, whose configuration may differ only in the corrected fill model; "
                 "earlier runs stay as superseded, and the control also runs on the run's own image. One line history of a "
                 "line runs at a time; its line-wide checks (market day, image) refuse before any trial. A segment's own "
                 "refusal (its configuration, runtime or export, STAGE_MEMORY_LIMIT at the whole limit) is listed in "
-                "refused while the others run; any other failure of a segment stops the test: the segments already "
+                "refused while the others started with it run; any other failure of a segment stops the test: the segments already "
                 "running still seal and no other starts."),
     command(line_progress, "line", "progress", "how far the line's closing history test got", (
         "nothing; reads the ledger's history trials and runs and the running replay containers, so it answers "
         "whoever started the test and whether its process still lives",
-        "line, market_day, total (segments to replay at the line's own market day), passed, invalid (latest history "
+        "line, market_day, total (segments to replay at the line's own market day, without not_run), holdouts_left (the "
+        "holdouts without a run: until 0, total, left and the time are the most it can take), not_run (segments no longer "
+        "needed since their candidate's holdout failed its gate), passed, invalid (latest history "
         "run invalid; line close takes it, and the next line history replays it once more unless that would repeat it), running "
         "[{source_sha256, segment, run, history_trial_id, seconds}] (null when Docker does not answer), left "
         "(segments without a run and not running), interrupted (of them, those whose last trial has no run: an "
@@ -297,7 +302,8 @@ COMMANDS = [
                      "searches (its holdout_prior_trials, and any this ledger cannot count, such as those of an earlier "
                      "ledger, when known); the date the closing history test read the forward segment, after which only "
                      "Paper and later data are unseen; other numbers stay in the reports"),
-         epilog="Needs a history run for every segment of the closing history test; only the "
+         epilog="Needs a history run for every segment of the closing history test, except those of a candidate whose own "
+                "holdout has its reading and fails its gate; only the "
                 "segments of its candidates count, the participants whose run carries economic evidence."),
     command(registration_add, "registration", "add", "lock a registration", (
         "one research_registration row with its grid points and comparison design, and one source-<sha256> "
@@ -427,11 +433,12 @@ COMMANDS = [
         "nothing",
         "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
-        "withheld (the kinds of cell left out). With --holdout: "
+        "withheld (the kinds of cell left out); a line with a not_run segment shows no cell, summary or "
+        "progress. With --holdout: "
         "ledger_commit, short_days, lines [{line, closed, reread (opened before the closing rule of 2026-12-20: its "
         "verdicts are re-read under it for display and decide nothing, Live included), image (the corrected one the test moved to, or null), "
         "dev_start, dev_end, participants, research_trials, "
-        "progress {segments (the planned ones with something to trade), with_run, invalid}, next_actions (before "
+        "progress {segments (the planned ones with something to trade), with_run, invalid, not_run}, next_actions (before "
         "an open line closes: rows whose control does not reproduce, why, what to do), rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
         "left to trade after the warm-up), untradable (a veto run refused because no contract held the declared WARMUP), measures {annual_return, "
@@ -439,7 +446,8 @@ COMMANDS = [
         "reads, a whole veto year that is not short and the countable holdout; null without a reading), "
         "causes (an invalid run's: audit finding kinds, refusal codes), years (as --holdout says), "
         "superseded (the segment's earlier "
-        "history trials: an invalid run `line history` replayed again, or any run before the test moved to `image`)}], control_reproduces, summary "
+        "history trials: an invalid run replayed again, or one before the move to `image`)}], control_reproduces, not_run [label] (segments "
+        "never replayed since its holdout failed: neither read nor missing), summary "
         "{veto {whole_years, profitable_years, losing_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
         "worst_day_return, passes, uncovered [YEAR] (whole years of the line this run's data does not cover "
         "whole, or untradable)}, holdout {annual_return, mark_max_drawdown, worst_day_return, passes, "
@@ -449,13 +457,12 @@ COMMANDS = [
         "trials}]} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
-        "`research status` judges it; `participants` counts them. A source whose run does not (a failed source "
-        "review, no real activity) is named in without_economic_evidence with the reasons and no reading, also "
-        "when it lost the evidence after its history runs. "
+        "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
+        "when lost after its history runs. "
         "The closing rule (fixed by the product, no user target): the veto passes when every whole veto year trading "
-        "short_days or more has a compound annual return of at least 0 (a shorter whole year is shown and judged on "
-        "nothing); the holdout and a summary's passes as --holdout says. Annual return, drawdown and the worst day are readings "
-        "only. whole_years counts every whole veto year replayed. The verdict "
+        "short_days or more has a compound annual return of at least 0 (a shorter one is not judged); "
+        "the holdout and a summary's passes as --holdout says. Annual return, drawdown and the worst day are readings "
+        "only. The verdict "
         "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
         "market; an untradable one is no reading) without a history run yet, a whole veto year whose run is invalid or missing or lacks its annual return, "
         "a part veto year without a passed run (a passed one is read in no summary), a control without a run (or, on `image`, without a passed one), a holdout without a countable reading or a computable deflated Sharpe are named in "

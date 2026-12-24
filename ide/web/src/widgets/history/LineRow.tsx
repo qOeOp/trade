@@ -106,7 +106,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
         {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} width={264} /></div>}
       </> : <div className={`${CELL} ${RULE} ${narrow ? "col-span-5" : "col-span-6"}`}><span className="truncate text-fg-faint">{noLeading(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end gap-2`}>
-        {p ? (() => { const said = `${p.with_run} of ${p.segments} replayed · ${p.invalid} invalid`;
+        {p ? (() => { const said = `${p.with_run} of ${p.segments} replayed · ${p.invalid} invalid${p.not_run ? ` · ${p.not_run} not run, their holdout failed` : ""}`;
           return <Tip content={said}><span className="flex h-full w-full items-center"><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} label={said} slot="replayed-bar" /></span></Tip>; })()
           : <span className="text-fg-ghost">–</span>}
       </div>

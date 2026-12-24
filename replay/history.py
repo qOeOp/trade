@@ -6,7 +6,10 @@ development period, counted back from its start), the period again as the contro
 forward segment after the holdout. Each segment replays the
 candidate's latest passed research run by its identity (source, image, configuration, instrument rule),
 only over another window, on one market day, from zero position and the same starting balance; it is a
-history trial, sealed as a run like any other. Candidates go by their development-period Sharpe, highest
+history trial, sealed as a run like any other. The holdouts replay first. Once every candidate's has a run, a
+candidate whose holdout fails its gate (report.history.failed_holdouts, read anew by each call) gets no other segment started for the first time, since
+no other segment could make it pass (owner 2026-12-24, docs/plans/closing-holdout-first-20261224.zh.md); the others'
+remaining segments follow. In each of the two, candidates go by their development-period Sharpe, highest
 first; a segment that already has a history run is skipped, so an interrupted test resumes. A segment whose latest
 history run is invalid (an environment or transient failure, or the strategy's own audit failure) is replayed
 again, once per call and after every segment without a run; the new trial supersedes the invalid one, which
@@ -373,12 +376,13 @@ def _raised(future: Future) -> bool:
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
                 memory: Callable[[str], tuple[int, int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
-    latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
+    latest history run is invalid, the holdouts' first and then the others' (_run), at most `limit` runs in all, several at once as `memory` (default
     replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
     it is on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None; an invalid
     run's `causes`, as research history names them), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
-    segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
+    segments left without a run (`left`; all the others' too while a holdout has none), those that need none since
+    their candidate's holdout failed (`not_run`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. While the services' upgrade is pending (shared.locks.held in
     the lock directory, #5898) no other segment starts: those running seal, the rest is left, and `paused` says so. A
     segment refused before its run sealed (a Refusal: the participant's image of another contract, another effective configuration, an export refused, killed at the whole
@@ -401,142 +405,175 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
          memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
-    """run_history on the open line `record`, holding its lock."""
+    """run_history on the open line `record`, holding its lock: every candidate's holdout first, then, once each has a
+    run, the other segments but those a candidate whose holdout failed its gate has no run of (report.history.not_run)
+    and the invalid ones again; then what a holdout replayed again made needed."""
     source = registration_seams.current.market(market)
     began = time.monotonic()
     # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which a later day loads only
     # when its own bundle extends it (_lifecycle).
     market_day = source.resolve_day(at or str(record["market_day"]))
     first_day, latest = source.days(market_day)
-    after_last = latest + timedelta(days=1)
+    covered = registration_seams.coverage(source, market_day)
+    days = first_day, latest + timedelta(days=1), covered
     with db.connect(ledger, "reader") as conn:
         if date.fromisoformat(market_day) < date.fromisoformat(str(record["market_day"])):
             raise refuse("HISTORY_MARKET_DAY_EARLY", f"market day {market_day} is before {record['name']}'s own, "
                                                      f"{record['market_day']}: its market can end inside the holdout",
                          expected=f"{record['market_day']} or later")
         candidates, without = report_history.candidates(conn, record["line_id"])
-        covered = registration_seams.coverage(source, market_day)
         image = None if runtime is None else _moved_image(conn, record, runtime)
-        plan = lines.history_plan(conn, record["line_id"], first_day, after_last, covered, candidates, image)
-        order = {trial_id: _sharpe(conn, trial_id) for trial_id in {item["trial_id"] for item in plan}}
-        todo = [item for item in plan if item["window"] is not None
-                and (item["done"] is None or item["status"] == "invalid")]
-        # The moved segments first: the first of them records the move, and the runs' own controls wait for it.
-        todo.sort(key=lambda item: (not item["moved"], item["done"] is not None, order[item["trial_id"]] is None,
-                                    -(order[item["trial_id"]] or 0), item["trial_id"]))
-        chosen = todo[:limit]
-        coverages = _coverages(conn, chosen)
-        needs = _needs(conn, chosen, covered["members"], coverages) if chosen else []
-        planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
-    ran = []
-    if chosen:
-        _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay", began)
-        slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
-        # Segments to start: in order, but those of one export key together from the first of them, so an export
-        # is held while its segments run, not from the first participant's segment to the last one's.
-        first = {key: index for index, key in reversed(list(enumerate(planned)))}
-        queue = sorted(range(len(chosen)), key=lambda index: (
-            index if planned[index] is None else first[planned[index]], index))
-        running: dict[Future, int] = {}  # running attempts' segments
-        reserved: dict[Future, object] = {}  # their reservations
-        reservations, waited = room.Reservations(ledger), None  # since when the next segment waits for room on the host
-        ticket = None  # its place among the replays waiting on the host while it waits
-        since: dict[int, float] = {}  # when each segment's latest attempt started
-        exports = _Exports(Counter(key for key in planned if key is not None))
-        paused = False
-
-        def failed() -> bool:
-            return any(slot is not None and slot.done() and _raised(slot) for slot in slots)
-        # SIGTERM out through the stop and the exports' removal, as SIGINT goes (seams.stopping).
-        with (seams.stopping() as stop, contextlib.ExitStack() as cleanup,
-              ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
-            cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
-            cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
-            cleanup.callback(lambda: ticket is not None and reservations.release(ticket))
-            try:
-                while queue or running:
-                    # The services' upgrade is pending (shared.locks.hold, #5898): start no other segment, let those
-                    # running seal, and end with the rest left, which the next call replays after the upgrade.
-                    if not paused and queue and locks.held(room.folder(ledger)):
-                        paused = True
-                        _progress(f"the services' upgrade is pending: no other segment starts; {len(running)} "
-                                  f"running finish, {len(queue)} queued are left for the next call", began)
-                    if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
-                        ticket = waited = reservations.release(ticket)
-                    while queue and not failed() and not paused:
-                        handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
-                        if handle is None:
-                            if ticket is None:
-                                ticket = reservations.ticket()
-                            if waited is None:
-                                waited = time.monotonic()
-                                _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
-                                          f"room in the host's reservations", began)
-                            break
-                        if ticket is not None:
-                            reservations.release(ticket)
-                        index, waited, ticket = queue.pop(0), None, None
-                        with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
-                            attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],
-                                                  chosen[index], planned[index], exports, stop, needs[index])
-                            slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
-                            reserved[attempt] = handle
-                        _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
-                    if not running and waited is None:
-                        break
-                    until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
-                    ended: set[Future] = set()
-                    while not ended and (left := until - time.monotonic()) > 0:
-                        with stop.stage():  # at most 1 s: a signal inside wait() could leave a future's lock held
-                            if running:
-                                ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
-                            else:  # wait() returns at once on no futures
-                                time.sleep(min(left, 1))
-                    if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
-                        if waited is not None:  # the next line while it still waits, HEARTBEAT later
-                            waited = time.monotonic()
-                        names = ", ".join(f"{chosen[index]['label']} of {chosen[index]['trial_id']} for "
-                                          f"{_clock(since[index])}" for index in running.values())
-                        _progress(f"{len(running)} running ({names}), {len(queue)} queued", began)
-                    for future in ended:
-                        index, error = running.pop(future), future.exception()
-                        reservations.release(reserved.pop(future))
-                        # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
-                        # killed attempt has no run, so a later call would not see it as invalid).
-                        if (isinstance(error, Refusal) and error.code == "STAGE_MEMORY_LIMIT"
-                                and needs[index] < container.STAGE_MEMORY_BYTES):
-                            needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
-                            queue.insert(0, index)
-                            outcome = "killed below the stage limit, queued again at the whole limit"
-                        else:
-                            exports.done(planned[index])
-                            outcome = _outcome(future)
-                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']} after "
-                                  f"{_clock(since[index])}: {outcome} ({len(running)} running, {len(queue)} queued)", began)
-            except BaseException:
-                stop.ask()  # the pool's exit then waits for the running segments to seal as interrupted
-                while wait(running, timeout=1).not_done:  # an export among them would run on, or hang for good (#6151)
-                    pools.stop()
-                raise
-        started = [(item, slot) for item, slot in zip(chosen, slots, strict=True) if slot is not None]
-        for _, future in started:
-            if _raised(future):
-                raise future.exception()  # type: ignore[misc]
-        ran = [future.result() for _, future in started if future.exception() is None]
-        refused = [{"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
-                    "code": error.code, "message": error.message}
-                   for item, future in started if isinstance(error := future.exception(), Refusal)]
-        rest = [item for item, slot in zip(chosen, slots, strict=True) if slot is None or slot.exception() is not None
-                ] + todo[len(chosen):]
-    else:
-        rest, refused, paused = todo, [], False
+        order = {item["trial_id"]: _sharpe(conn, item["trial_id"]) for item in candidates}
+    ran: list[dict] = []
+    refused: list[dict] = []
+    rest: list[dict] = []
+    attempted: set[tuple[str, str]] = set()  # each segment runs once per call
+    paused = False
+    while True:
+        with db.connect(ledger, "reader") as conn:
+            plan = lines.history_plan(conn, record["line_id"], *days, candidates, image)
+            holdouts = [item for item in plan if item["kind"] == "holdout" and item["window"] is not None
+                        and item["done"] is None]
+            # The gate reads every holdout, so while one has no run (refused, --limit, a pending upgrade) nobody has
+            # failed, no other segment starts and all of them count as left.
+            failed = set() if holdouts else report_history.failed_holdouts(conn, record["line_id"], days)
+            needed = [item for item in plan if item["window"] is not None and not report_history.not_run(item, failed)
+                      and (item["done"] is None or item["status"] == "invalid")
+                      and (item["source_sha256"], item["label"]) not in attempted]
+            todo = [item for item in needed if item["done"] is None and item["kind"] == "holdout"] if holdouts else needed
+            # The moved segments first: the first of them records the move, and the runs' own controls wait for it.
+            todo.sort(key=lambda item: (not item["moved"], item["done"] is not None, order[item["trial_id"]] is None,
+                                        -(order[item["trial_id"]] or 0), item["trial_id"]))
+            chosen = [] if paused else todo if limit is None else todo[:limit - len(attempted)]
+            if not chosen:
+                break
+            coverages = _coverages(conn, chosen)
+            needs = _needs(conn, chosen, covered["members"], coverages)
+            planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
+        _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} "
+                  f"{'holdouts' if holdouts else 'other segments'} to replay"
+                  + (f"; {len(failed)} of {len(candidates)} candidates fail on their holdout and start no other segment"
+                     if failed else ""), began)
+        ended, stopped, unrun, paused = _replay(ledger, market, market_day, record, chosen, needs, planned, memory, began)
+        attempted |= {(item["source_sha256"], item["label"]) for item in chosen}
+        ran += ended
+        refused += stopped
+        rest += unrun
+    # What one pass left, a holdout replayed again may have made unneeded.
+    rest = [item for item in rest if not report_history.not_run(item, failed)] + needed
     return {"paused": paused, "line": record["name"], "market_day": market_day,
             "ran": [item for item in ran if "skipped" not in item],
             "skipped": [item for item in ran if "skipped" in item], "refused": refused,
             "left": sum(item["done"] is None for item in rest),
             "invalid_left": sum(item["done"] is not None for item in rest),
             "participants": len({item["source_sha256"] for item in plan}), "without_economic_evidence": without,
-            "segments_without_trading": sum(item["window"] is None for item in plan)}
+            "segments_without_trading": sum(item["window"] is None for item in plan),
+            "not_run": sum(report_history.not_run(item, failed) for item in plan)}
+
+
+def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, chosen: list[dict], needs: list[int],
+            planned: list[str | None], memory: Callable[[str], tuple[int, int, int]] | None,
+            began: float) -> tuple[list[dict], list[dict], list[dict], bool]:
+    """Replay the segments `chosen` (each with its reservation in `needs` and export key in `planned`), several at once,
+    as run_history says: (what ran, what was refused before its run sealed, the segments left as they were, whether a
+    pending upgrade paused it)."""
+    slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
+    # Segments to start: in order, but those of one export key together from the first of them, so an export
+    # is held while its segments run, not from the first participant's segment to the last one's.
+    first = {key: index for index, key in reversed(list(enumerate(planned)))}
+    queue = sorted(range(len(chosen)), key=lambda index: (
+        index if planned[index] is None else first[planned[index]], index))
+    running: dict[Future, int] = {}  # running attempts' segments
+    reserved: dict[Future, object] = {}  # their reservations
+    reservations, waited = room.Reservations(ledger), None  # since when the next segment waits for room on the host
+    ticket = None  # its place among the replays waiting on the host while it waits
+    since: dict[int, float] = {}  # when each segment's latest attempt started
+    exports = _Exports(Counter(key for key in planned if key is not None))
+    paused = False
+
+    def failed() -> bool:
+        return any(slot is not None and slot.done() and _raised(slot) for slot in slots)
+    # SIGTERM out through the stop and the exports' removal, as SIGINT goes (seams.stopping).
+    with (seams.stopping() as stop, contextlib.ExitStack() as cleanup,
+          ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
+        cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
+        cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
+        cleanup.callback(lambda: ticket is not None and reservations.release(ticket))
+        try:
+            while queue or running:
+                # The services' upgrade is pending (shared.locks.hold, #5898): start no other segment, let those
+                # running seal, and end with the rest left, which the next call replays after the upgrade.
+                if not paused and queue and locks.held(room.folder(ledger)):
+                    paused = True
+                    _progress(f"the services' upgrade is pending: no other segment starts; {len(running)} "
+                              f"running finish, {len(queue)} queued are left for the next call", began)
+                if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
+                    ticket = waited = reservations.release(ticket)
+                while queue and not failed() and not paused:
+                    handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
+                    if handle is None:
+                        if ticket is None:
+                            ticket = reservations.ticket()
+                        if waited is None:
+                            waited = time.monotonic()
+                            _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
+                                      f"room in the host's reservations", began)
+                        break
+                    if ticket is not None:
+                        reservations.release(ticket)
+                    index, waited, ticket = queue.pop(0), None, None
+                    with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
+                        attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],
+                                              chosen[index], planned[index], exports, stop, needs[index])
+                        slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
+                        reserved[attempt] = handle
+                    _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
+                if not running and waited is None:
+                    break
+                until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
+                ended: set[Future] = set()
+                while not ended and (left := until - time.monotonic()) > 0:
+                    with stop.stage():  # at most 1 s: a signal inside wait() could leave a future's lock held
+                        if running:
+                            ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
+                        else:  # wait() returns at once on no futures
+                            time.sleep(min(left, 1))
+                if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
+                    if waited is not None:  # the next line while it still waits, HEARTBEAT later
+                        waited = time.monotonic()
+                    names = ", ".join(f"{chosen[index]['label']} of {chosen[index]['trial_id']} for "
+                                      f"{_clock(since[index])}" for index in running.values())
+                    _progress(f"{len(running)} running ({names}), {len(queue)} queued", began)
+                for future in ended:
+                    index, error = running.pop(future), future.exception()
+                    reservations.release(reserved.pop(future))
+                    # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
+                    # killed attempt has no run, so a later call would not see it as invalid).
+                    if (isinstance(error, Refusal) and error.code == "STAGE_MEMORY_LIMIT"
+                            and needs[index] < container.STAGE_MEMORY_BYTES):
+                        needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
+                        queue.insert(0, index)
+                        outcome = "killed below the stage limit, queued again at the whole limit"
+                    else:
+                        exports.done(planned[index])
+                        outcome = _outcome(future)
+                    _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']} after "
+                              f"{_clock(since[index])}: {outcome} ({len(running)} running, {len(queue)} queued)", began)
+        except BaseException:
+            stop.ask()  # the pool's exit then waits for the running segments to seal as interrupted
+            while wait(running, timeout=1).not_done:  # an export among them would run on, or hang for good (#6151)
+                pools.stop()
+            raise
+    started = [(item, slot) for item, slot in zip(chosen, slots, strict=True) if slot is not None]
+    for _, future in started:
+        if _raised(future):
+            raise future.exception()  # type: ignore[misc]
+    ran = [future.result() for _, future in started if future.exception() is None]
+    refused = [{"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
+                "code": error.code, "message": error.message}
+               for item, future in started if isinstance(error := future.exception(), Refusal)]
+    return ran, refused, [item for item, slot in zip(chosen, slots, strict=True)
+                          if slot is None or slot.exception() is not None], paused
 
 
 def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
@@ -555,7 +592,8 @@ def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
 def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     """How far `line`'s closing history test got, from any process at any time, read from the ledger and the running
     replay containers alone (stored nothing): its segments at the line's own market day as `line close` requires
-    them (`total`), those whose latest history run passed or is invalid (`line close` takes both; the next `line
+    them (`total`, without those `not_run` since their candidate's holdout failed; while `holdouts_left`, the holdouts
+    without a run, is not 0 nobody has failed yet, so total, left and the work left are the most it can take), those whose latest history run passed or is invalid (`line close` takes both; the next `line
     history` replays an invalid one once more unless that would repeat it), those `running` now (lines.history_plan's
     `attempt` whose stage container runs, with its seconds since the trial opened), those `left` without a run (of
     them, `interrupted`: an attempt no container runs, lost to an interrupt, a restart or a kill, which the next
@@ -569,11 +607,15 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
         plan = [item for item in lines.history_plan(conn, record["line_id"], *days,
                                                      report_history.qualified(conn, record["line_id"]))
                 if item["window"] is not None]
+        holdouts_left = sum(item["kind"] == "holdout" and item["done"] is None for item in plan)
+        failed = set() if holdouts_left or all(item["done"] is not None for item in plan) else \
+            report_history.failed_holdouts(conn, record["line_id"], days)
+        needed = [item for item in plan if not report_history.not_run(item, failed)]
         sealed = [row for row in lines.history_trials(conn, record["line_id"]) if row["status"] == "passed"]
         (now,), = conn.rows("SELECT UTC_TIMESTAMP(6)")
     containers = running_trials(ledger)
     running, interrupted, passed, invalid, left = [], 0, 0, 0, 0
-    for item in plan:
+    for item in needed:
         attempt = item["attempt"]
         if attempt is not None and containers is not None and attempt["trial_id"] in containers:
             running.append({"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
@@ -599,12 +641,16 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     elif left:
         steps = [f"No segment runs: `line history --line {name}` resumes from the {left} segments left."]
     else:
-        steps = [f"Every segment has a history run: read `research history --line {name} --holdout` and "
+        steps = [f"Every segment the test needs has a history run: read `research history --line {name} --holdout` and "
                  f"follow its next_actions, then `line close --line {name}`."]
         if invalid:
             steps.append(f"`line history --line {name}` would replay the {invalid} invalid ones once more, skipping "
                          "those a rerun would only repeat.")
-    return {"line": name, "market_day": str(record["market_day"]), "total": len(plan), "passed": passed,
+    if holdouts_left:
+        steps.append(f"{holdouts_left} holdouts have no run yet: until all have one, total, left and the time are the "
+                     "most it can take, since a candidate whose holdout then fails needs no other segment.")
+    return {"line": name, "market_day": str(record["market_day"]), "total": len(needed),
+            "holdouts_left": holdouts_left, "not_run": len(plan) - len(needed), "passed": passed,
             "invalid": invalid, "running": None if containers is None else running, "left": left,
             "interrupted": interrupted, "mean_segment_seconds": mean, "sealed_runs": len(durations),
             "work_left_seconds": None if work is None else round(work), "estimated_finish": finish,

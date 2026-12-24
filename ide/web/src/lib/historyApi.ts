@@ -48,14 +48,18 @@ export type HistorySummary = {
 export type HistoryRow = {
   source_sha256: string; candidate: string | null; run: number; development: HistoryCell; cells: HistoryCell[];
   control_reproduces: boolean | null; summary: HistorySummary | null;
+  /** The segments (their labels; the control's starts with `development`) never replayed since the candidate's holdout failed its gate: no reading and not
+   *  missing. Absent from an older server. */
+  not_run?: string[];
 };
 export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
   /** Opened before the closing rule: its verdicts are a display-only re-read and decide nothing. */
   reread: boolean;
   participants: number; research_trials: number;
-  /** The planned segments with something to trade, how many have a run, and how many of those are invalid. */
-  progress?: { segments: number; with_run: number; invalid: number };
+  /** The planned segments with something to trade, how many have a run, how many of those are invalid, and apart from
+   *  them those not run since their candidate's holdout failed. */
+  progress?: { segments: number; with_run: number; invalid: number; not_run?: number };
   /** The corrected runtime image the whole test moved to (`line history --runtime`); null while each run replays on its own. */
   image?: string | null;
   discount?: { trials: number; trials_with_prior?: number | null; holdouts_with_returns: number; daily_sharpe_variance: number | null };
