@@ -315,16 +315,16 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
     return written
 
 
-# Open interest and long/short ratios (market/metrics.py): a row stamped create_time describes create_time + 5 min
-# (public REST's row of that timestamp) and reaches a strategy 5 minutes later, past REST's publication (at most
-# 183 s after its stamp, measured 2026-10-31; docs/plans/binance-open-interest-input.zh.md). Both are whole minutes,
-# so a row arrives on a minute boundary: an order it prompts in the bar environment fills at the close of the bar
+# Open interest and long/short ratios (market/metrics.py): a row stamped create_time is REST's row of that timestamp and
+# reaches a strategy 10 minutes later. Binance has stamped archives with the start of a row's five minutes (its values are
+# those at create_time + 5 min) as well as, today, with their end, and rewrites old files without saying so (#6272,
+# binance/binance-public-data#491): one rule for both is never early, REST having published a row at most 183 s after the
+# instant it describes. A whole minute, so an order a row prompts in the bar environment fills at the close of the bar
 # that ends there, not at a price older than the decision. Its values are the ones REST shows, which Paper and Live
 # read (engine.metrics; docs/plans/binance-metrics-rest-parity.zh.md): open interest as stored, the ratios at REST's 4
 # decimals, each account ratio the quotient of its long and short shares, each share rounded to 4 decimals first.
-METRICS_RULE = "binance-metrics-visible-v2"
-METRICS_DESCRIBES_MS = 5 * MINUTE  # ts_event = create_time + 5 min
-METRICS_VISIBLE_MS = 10 * MINUTE  # ts_init = create_time + 10 min
+METRICS_RULE = "binance-metrics-visible-v3"
+METRICS_VISIBLE_MS = 10 * MINUTE  # ts_init less ts_event, the create_time
 METRICS_GROUP = 8_640  # rows, about a month: the runner reads every contract's file side by side, a row group held each
 RATIO_PLACES = Decimal("0.0001")
 ACCOUNT_RATIOS = ("count_toptrader_long_short_ratio", "count_long_short_ratio")
@@ -335,7 +335,7 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
     decimals, an account ratio as round(long) / round(short) with long = ratio / (1 + ratio) and short = 1 / (1 +
     ratio). The archive's position ratio has 6 decimals, so one at exactly half a unit of the 4th (about 1 in 90 rows)
     is a tie REST may have resolved either way. An account ratio above 19999 rounds short to 0.0000, a quotient
-    REST cannot show: refused (SOURCE_SHAPE), never given a made-up value."""
+    REST cannot show: None."""
     if ratio is None:
         return None
     if name not in ACCOUNT_RATIOS:
@@ -344,36 +344,31 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
         context.prec = 60
         long = (ratio / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
         short = (1 / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
-        if not short:
-            raise refuse("SOURCE_SHAPE", f"{name}: {ratio} leaves a short share of 0.0000, so REST shows no ratio",
-                         missing=(name,))
-        return (long / short).quantize(RATIO_PLACES, ROUND_HALF_UP)
+        return (long / short).quantize(RATIO_PLACES, ROUND_HALF_UP) if short else None
 
 
-def write_metrics(root: Path, instrument_id: str, rows: list[tuple], unpublished: Sequence[date] = ()) -> int:
+def write_metrics(root: Path, instrument_id: str, rows: list[tuple], months: Sequence[date]) -> int:
     """market.write_metrics: one file of the rows under data/metrics/<instrument>/ (named by its first and last
     ts_init), ts_event and ts_init in nanoseconds by the visibility rule and the values as REST shows them (shown_ratio;
-    a ratio the archive left empty stays null); the runner streams each row as custom data. Each `unpublished` month, which
-    Binance published none of, is a file without rows named by the month's first and last ts_init."""
+    a ratio the archive left empty stays null); the runner streams each row as custom data. Its metadata names the `months`
+    the market has imported, rows or none (engine.load.months_missing): without a row the file is named by their bounds."""
     stamps = np.array([row[0] for row in rows], dtype=np.int64)
     if len(stamps) > 1 and not np.all(np.diff(stamps) > 0):
         raise refuse("SERIES_UNSORTED", f"{instrument_id}: metrics times are not strictly increasing",
                      missing=(instrument_id,))
-    columns = {"ts_event": pa.array((stamps + METRICS_DESCRIBES_MS) * 1_000_000, pa.int64()),
+    columns = {"ts_event": pa.array(stamps * 1_000_000, pa.int64()),
                "ts_init": pa.array((stamps + METRICS_VISIBLE_MS) * 1_000_000, pa.int64())}
     for index, name in enumerate(schema.METRICS_VALUES, start=1):
         shown = [row[index] for row in rows] if index == 1 else [shown_ratio(name, row[index]) for row in rows]
         columns[name] = pa.array(shown, pa.decimal128(38, 16))
     table = pa.table(columns).replace_schema_metadata({"type_name": "Metrics", "instrument_id": instrument_id,
-                                                       "rule": METRICS_RULE})
+                                                       "rule": METRICS_RULE,
+                                                       "months": ",".join(f"{month:%Y-%m}" for month in months)})
+    if not rows and not months:
+        return 0
+    first, last = (stamps[0], stamps[-1]) if rows else (clock.day_ms(months[0]), clock.day_ms(clock.next_month(months[-1])) - 5 * MINUTE)
     directory = Path(root) / "data" / "metrics" / instrument_id
-    if rows or unpublished:
-        directory.mkdir(parents=True, exist_ok=True)
-    for month in unpublished:
-        name = lifecycle.file_name(*((at + METRICS_VISIBLE_MS) * 1_000_000 for at in
-                                     (clock.day_ms(month), clock.day_ms(clock.next_month(month)) - 5 * MINUTE)))
-        pq.write_table(table.slice(0, 0), directory / name, compression="snappy")
-    if rows:
-        name = lifecycle.file_name(int(columns["ts_init"][0].as_py()), int(columns["ts_init"][-1].as_py()))
-        pq.write_table(table, directory / name, compression="snappy", row_group_size=METRICS_GROUP)
+    directory.mkdir(parents=True, exist_ok=True)
+    name = lifecycle.file_name(*((int(at) + METRICS_VISIBLE_MS) * 1_000_000 for at in (first, last)))
+    pq.write_table(table, directory / name, compression="snappy", row_group_size=METRICS_GROUP)
     return len(rows)

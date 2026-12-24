@@ -25,6 +25,8 @@ from tests.helpers import refused
 JAN = date(2025, 1, 1)
 START = day_ms(JAN)
 HEADER = ",".join(metrics.COLUMNS) + "\n"
+LACKING = ("The market holds no usable open interest or long/short ratios of these contracts on this many UTC days, and the "
+           "source got none: ")
 
 
 def stamp(at: int) -> str:
@@ -82,27 +84,29 @@ class ParseTests(unittest.TestCase):
             found, readings = metrics.rows(path_of(temp, text), "BTCUSDT", "2025-01-01")
         self.assertEqual(found, [("BTCUSDT", a, "1000.5000000000000000", "1.25", "2.50000000", "0.75"),
                                  ("BTCUSDT", b, "1000.5000000000000000", None, "2.5", None)])
-        self.assertEqual(readings, {"rows": 2, "repeated_rows": 2,
+        self.assertEqual(readings, {"rows": 2, "repeated_rows": 2, "dropped_rows": 0,
                                     "empty": {"count_toptrader_long_short_ratio": 1, "sum_toptrader_long_short_ratio": 0,
                                               "count_long_short_ratio": 1}})
 
-    def test_a_row_that_cannot_be_stored_as_given_refuses_the_day(self):
-        cases = {
-            "two rows differ": HEADER + line(START) + line(START, oi="1"),
-            "off the grid": HEADER + line(START + 60_000),
-            "another day": HEADER + line(START + sources.DAY),
-            "another contract": HEADER + line(START, symbol="ETHUSDT"),
-            "no open interest": HEADER + line(START, oi=""),
-            "a negative ratio": HEADER + line(START, ratios=("-1", "1", "1")),
-            "another header": HEADER.replace("create_time", "time") + line(START),
-            "a short row": HEADER + "2025-01-01 00:00:00,BTCUSDT,1\n",
-            "a zoned time": HEADER + line(START).replace("00:00:00", "00:00:00Z"),
-        }
+    def test_a_bad_row_is_dropped_alone_and_a_file_that_is_not_the_contracts_metrics_is_refused(self):
+        good, bad = START + metrics.STEP, {
+            "off the grid": line(START + 2_000), "the next day's midnight": line(START + sources.DAY),
+            "no open interest": line(START, oi=""), "open interest 0, which REST does not give": line(START, oi="0E-16"),
+            "a negative ratio": line(START, ratios=("-1", "1", "1")), "too large": line(START, oi="1" + "0" * 22),
+            "a zoned time": line(START).replace("00:00:00", "00:00:00Z"),
+            "two rows differ": line(START) + line(START, oi="1") + line(START)}
+        broken = {"another contract": line(START, symbol="ETHUSDT"), "a short row": "2025-01-01 00:00:00,BTCUSDT,1\n"}
         with tempfile.TemporaryDirectory() as temp:
-            for name, text in cases.items():
+            for name, text in bad.items():
                 with self.subTest(name):
-                    caught = refused(metrics.rows, path_of(temp, text), "BTCUSDT", "2025-01-01")
-                self.assertEqual(caught.code, "SOURCE_SHAPE")
+                    found, readings = metrics.rows(path_of(temp, HEADER + text + line(good)), "BTCUSDT", "2025-01-01")
+                    self.assertEqual(([row[1] for row in found], readings["rows"] + readings["dropped_rows"] + readings["repeated_rows"]),
+                                     ([good], text.count("\n") + 1))
+            texts = {**{name: HEADER + text + line(good) for name, text in broken.items()},
+                     "another header": HEADER.replace("create_time", "time") + line(good)}
+            for name, text in texts.items():
+                with self.subTest(name):
+                    self.assertEqual(refused(metrics.rows, path_of(temp, text), "BTCUSDT", "2025-01-01").code, "SOURCE_SHAPE")
 
 
 class ImportTests(unittest.TestCase):
@@ -124,6 +128,10 @@ class ImportTests(unittest.TestCase):
              funding={"BTCUSDT": [(START - sources.DAY + 8 * 3_600_000 * i, Decimal("0.0001")) for i in range(6)]},
              members=[(JAN, "BTCUSDT")])
         return profile
+
+    @staticmethod
+    def raising(code: str):
+        raise refuse(code, "refused")
 
     def exchange(self, days, symbol="BTCUSDT", **kw) -> Exchange:
         exchange = Exchange(START)
@@ -176,30 +184,29 @@ class ImportTests(unittest.TestCase):
         found = export.export_catalogs(profile, None, ["BTCUSDT"], low, high, fresh=True, root=self.cache, workers=1,
                                        include_metrics=True)
         receipt = found["receipts"]["BTCUSDT"]
-        # In the window: the described instant (create_time + 5 min) at or after 00:00 and the visibility
-        # (create_time + 10 min) before 24:00, so create times 00:00 (the archive's first) through 23:45.
+        # In the window: create_time at or after 00:00 and the visibility (create_time + 10 min) before 24:00.
         self.assertEqual((receipt["metrics_rule"], receipt["pieces"][0]["counts"]["metrics"]),
                          (writers.METRICS_RULE, 286))
         path, = (Path(found["root"]) / "BTCUSDT" / "data" / "metrics").rglob("*.parquet")
         table = parquet.read_table(path)
         self.assertEqual(table.schema.metadata[b"rule"].decode(), writers.METRICS_RULE)
         self.assertEqual(table.column("ts_init").to_pylist()[:2], [low + 10 * 60 * 10**9, low + 15 * 60 * 10**9])
-        self.assertEqual(table.column("ts_event").to_pylist()[-1], high - 10 * 60 * 10**9)
+        self.assertEqual(table.column("ts_event").to_pylist()[-1], high - 15 * 60 * 10**9)
         row = {"catalog_path": str(Path(found["root"]) / "BTCUSDT"),
                "instrument_id": run.InstrumentId.from_str(receipt["pieces"][0]["instrument_id"])}
         first = next(run.metrics_events(row, METRICS_RHYTHMS["5-MINUTE"], high))
         # Stored 1.25, 2.5 and 0.75, shown as REST shows them: account ratios from 4-decimal shares (5556 / 4444,
         # 4286 / 5714), the position ratio to 4 decimals.
         self.assertEqual(first.data, run.strategy_runtime.Metrics(row["instrument_id"], Decimal("1000.5"), Decimal("1.2502"),
-                                                 Decimal("2.5"), Decimal("0.7501"), low + 5 * 60 * 10**9,
+                                                 Decimal("2.5"), Decimal("0.7501"), low,
                                                  low + 10 * 60 * 10**9))
         self.assertEqual(load.months_missing(row, "Metrics", low, high), [])
         noon = low + sources.DAY * 10**6 // 2
         later = export.export_catalogs(profile, None, ["BTCUSDT"], noon, high, fresh=True, root=self.cache, workers=1,
                                        include_metrics=True)
         path, = (Path(later["root"]) / "BTCUSDT" / "data" / "metrics").rglob("*.parquet")
-        self.assertEqual(parquet.read_table(path).column("ts_event").to_pylist()[0], noon)  # 11:55, visible 12:05
-        self.assertEqual(later["receipts"]["BTCUSDT"]["pieces"][0]["counts"]["metrics"], 143)
+        self.assertEqual(parquet.read_table(path).column("ts_event").to_pylist()[0], noon)
+        self.assertEqual(later["receipts"]["BTCUSDT"]["pieces"][0]["counts"]["metrics"], 142)
         plain = export.export_catalogs(profile, None, ["BTCUSDT"], low, high, fresh=True, root=self.cache, workers=1)
         self.assertNotIn("metrics", plain["receipts"]["BTCUSDT"]["pieces"][0]["counts"])
         self.assertNotIn("metrics_rule", plain["receipts"]["BTCUSDT"])
@@ -207,7 +214,7 @@ class ImportTests(unittest.TestCase):
 
     def pool(self) -> tuple[dict, Exchange]:
         """January's members BTCUSDT, ETHUSDT and SOLUSDT, February's BTCUSDT; Binance published January's metrics of BTCUSDT
-        but the 10th, none of ETHUSDT and a broken archive of SOLUSDT."""
+        but the 10th, none of ETHUSDT and, of SOLUSDT, one archive that is not metrics."""
         profile = self.market()
         seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, symbol) for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT")]
              + [(date(2025, 2, 1), "BTCUSDT")])
@@ -215,7 +222,7 @@ class ImportTests(unittest.TestCase):
         for day in clock.month_days(JAN):
             if day != date(2025, 1, 10):
                 put(exchange, day, day_text(day))
-        put(exchange, JAN, day_text(JAN, "SOLUSDT") + line(START + 60_000, symbol="SOLUSDT"), "SOLUSDT")
+        put(exchange, JAN, day_text(JAN, "SOLUSDT").replace("create_time", "time"), "SOLUSDT")
         return profile, exchange
 
     def backfill(self, profile, exchange, unpublished, skipped, first=JAN, superseded=lambda: False) -> dict:
@@ -230,11 +237,10 @@ class ImportTests(unittest.TestCase):
     def test_the_pools_history_fills_and_records_a_month_binance_never_published(self):
         profile, exchange = self.pool()
         unpublished, skipped = set(), {}
-        # SOLUSDT's refusal ends its group's import, whose result has the rows: BTCUSDT's are in, uncounted.
-        self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 0, "left": 0})
+        self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 30 * 288, "left": 0})
         stored = metrics.stored_days(files.open_market(profile, "reader"))
-        self.assertEqual(stored, {"BTCUSDT": {JAN: set(clock.month_days(JAN)) - {date(2025, 1, 10)}}, "ETHUSDT": {JAN: set()}})
-        self.assertEqual(skipped, {("metrics_history", "SOLUSDT"): [JAN]})  # not imported: a replay still refuses it
+        self.assertEqual(stored, {"BTCUSDT": {JAN: set(clock.month_days(JAN)) - {date(2025, 1, 10)}}, "ETHUSDT": {JAN: set()}, "SOLUSDT": {JAN: set()}})
+        self.assertEqual(skipped, {})
         self.assertEqual([path for path in self.cache.rglob("*.zip*")], [])
         with patch.object(sources, "published", side_effect=AssertionError("asked again")):
             self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 0, "left": 0})
@@ -251,9 +257,9 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(files.entries(files.open_market(profile, "reader"), "metrics"), [])
         # Nor does a manual import record one for a contract that was no member, or from a day within the month.
         profile, exchange = self.pool()
-        self.backfill(profile, exchange, set(), {})
         with serving(exchange):
-            for symbol, first in (("XRPUSDT", None), ("SOLUSDT", date(2025, 1, 2))):
+            metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
+            for symbol, first in (("XRPUSDT", None), ("ETHUSDT", date(2025, 1, 2))):
                 self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, [symbol], log=lambda _: None, first=first).code,
                                  "ARCHIVE_NOT_PUBLISHED")
 
@@ -277,21 +283,23 @@ class ImportTests(unittest.TestCase):
         low, high = START * 10**6, (START + sources.DAY) * 10**6
         found = lambda: export.export_catalogs(profile, None, ["BTCUSDT"], low, high, root=self.cache / "exports", workers=1,  # noqa: E731
                                                include_metrics=True)
-        row = lambda receipt: {"catalog_path": str(Path(receipt["root"]) / "BTCUSDT"),  # noqa: E731
+        row = lambda receipt: {"symbol": "BTCUSDT", "episode": None, "catalog_path": str(Path(receipt["root"]) / "BTCUSDT"),  # noqa: E731
                                "instrument_id": run.InstrumentId.from_str(receipt["receipts"]["BTCUSDT"]["pieces"][0]["instrument_id"])}
         before = row(found())
-        self.assertEqual((load.months_missing(before, "Metrics", low, high), load.months_unpublished(before)), (["2025-01"], []))
+        self.assertEqual((load.months_missing(before, "Metrics", low, high), load.metrics_absent([(before, low)], high)),
+                         (["2025-01"], [LACKING + "BTCUSDT 1 (2025-01-01)"]))
         market = files.open_market(profile, "import")
         with files.lock(market):
             files.place(market, [files.write_file(market, "metrics", JAN, "BTCUSDT", [])])
         after = row(found())  # not the cached export
-        self.assertEqual((load.months_missing(after, "Metrics", low, high), load.months_unpublished(after)), ([], ["2025-01"]))
+        self.assertEqual((load.months_missing(after, "Metrics", low, high), load.metrics_absent([(after, low)], high)),
+                         ([], [LACKING + "BTCUSDT 1 (2025-01-01)"]))
         self.assertEqual(files.latest_day(files.open_market(profile, "reader")), files.last_day(files.open_market(profile, "reader"), "bar"))
         facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, START + sources.DAY)
         self.assertEqual((facts["months"][0]["rows"], len(facts["months"][0]["missing_days"])), (0, 31))
 
     def test_an_exported_ratio_is_the_value_binance_rest_shows(self):
-        """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at +5 min: an
+        """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at the instant they describe: an
         account ratio is the quotient of 4-decimal shares, not the archive's ratio rounded (3.6056, 3.4981)."""
         from market import writers
         for name, stored, shown in (("count_toptrader_long_short_ratio", "3.60563315", "3.6062"),
@@ -302,13 +310,12 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(writers.shown_ratio(name, Decimal(stored)), Decimal(shown))
         self.assertIsNone(writers.shown_ratio("count_long_short_ratio", None))
 
-    def test_an_account_ratio_whose_short_share_rounds_to_zero_is_refused(self):
-        """Above 19999 the short share is 0.0000 at 4 decimals: refused, not a DivisionByZero."""
+    def test_an_account_ratio_whose_short_share_rounds_to_zero_is_none(self):
+        """Above 19999 the short share is 0.0000 at 4 decimals: no value, neither a refusal nor a DivisionByZero."""
         from market import writers
         self.assertEqual(writers.shown_ratio("count_long_short_ratio", Decimal("19999")), Decimal("10000.0000"))
         for stored in ("19999.0000000000000001", "20000", "1E+21"):
-            self.assertEqual(refused(writers.shown_ratio, "count_long_short_ratio", Decimal(stored)).code,
-                             "SOURCE_SHAPE")
+            self.assertIsNone(writers.shown_ratio("count_long_short_ratio", Decimal(stored)))
 
     def test_later_import_appends_days_published_since_and_records_gaps_before_the_last(self):
         profile = self.market()
@@ -386,13 +393,12 @@ class ImportTests(unittest.TestCase):
         days = [date(2025, 1, n) for n in range(1, 32)]
         exchange = self.exchange(days)
         for day in days:
-            text = day_text(day, "ETHUSDT")
-            if day == days[-1]:
-                text += line(day_ms(day) + 60_000, symbol="ETHUSDT")
-            put(exchange, day, text, "ETHUSDT")
-        with serving(exchange):
+            put(exchange, day, day_text(day, "ETHUSDT"), "ETHUSDT")
+        write = files.write_file
+        with serving(exchange), patch.object(files, "write_file", side_effect=lambda market, table, month, symbol, rows: (
+                write(market, table, month, symbol, rows) if symbol == "BTCUSDT" else self.raising("SCALE_LOSS"))):
             caught = refused(metrics.import_month, profile, JAN, self.cache, ["ETHUSDT", "BTCUSDT"], log=lambda _: None)
-        self.assertEqual(caught.code, "SOURCE_SHAPE")
+        self.assertEqual(caught.code, "SCALE_LOSS")
         self.assertIn("written meanwhile: BTCUSDT", caught.message)
         stored = read(profile, "metrics")["symbol"].to_pylist()
         self.assertEqual((set(stored), len(stored)), ({"BTCUSDT"}, 31 * 288))

@@ -859,7 +859,7 @@ class MetricsRecoveryTests(unittest.TestCase):
         expected = sorted([(due, ("row", due)) for due in self.ROWS] + [(end + DELAY, ("bar", end)) for end in self.ENDS])
         self.assertEqual(seen, [step for _, item in expected for step in (item, "released")])
         self.assertEqual(reads, [due - FIVE.visible_ns for due in self.ROWS], "each row read once, by its stamp")
-        self.assertEqual(source._metrics_followed[IID]["ts_event"], T, "the Feed goes on with the row due after T")
+        self.assertEqual(source._metrics_followed[IID]["ts_event"], T - 5 * MINUTE_NS, "the Feed goes on with the row due after T")
         self.assertIsNone(session.handing)
 
     def test_the_back_fill_waits_for_binances_futures_data_limit_and_hands_every_row(self):
@@ -904,15 +904,26 @@ class MetricsRecoveryTests(unittest.TestCase):
         self.assertEqual(reads, [self.ROWS[-1] - FIVE.visible_ns])
         self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
 
-    def test_a_row_rest_cannot_give_refuses_before_anything_is_handed(self):
-        def failing(iid, ts_event, wanted):
-            if ts_event == T - 30 * MINUTE_NS:
-                raise OSError("reset")
-            return {name: Decimal("1.5") for name in wanted}
-        _, _, refused, seen, _ = self.recover(read=failing)
-        self.assertIn("metrics row stamped", refused)
-        self.assertIn("OSError: reset", refused)
-        self.assertEqual(seen, [])
+    def test_a_row_whose_read_fails_twice_is_skipped_as_the_feed_skips_one_and_three_end_the_asking(self):
+        """#6272: one failed read used to refuse the whole recovery."""
+        asked: list = []
+        for name, fails, lost, reads in (
+                ("one read", lambda ts, count: ts == self.ROWS[4] - FIVE.visible_ns and count == 1, [], 12),
+                ("one row", lambda ts, count: ts == self.ROWS[4] - FIVE.visible_ns, [self.ROWS[4]], 12),
+                ("Binance out of reach", lambda ts, count: True, self.ROWS, 2 * paper_session.LOST_ROWS)):
+            def failing(iid, ts_event, wanted, fails=fails):
+                asked.append(ts_event)
+                if fails(ts_event, asked.count(ts_event)):
+                    raise OSError("reset")
+                return {field: Decimal("1.5") for field in wanted}
+            with self.subTest(name):
+                asked.clear()
+                metrics.ROWS.clear()
+                _, source, refused, seen, _ = self.recover(read=failing)
+                self.assertIsNone(refused)
+                self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"],
+                                 [due for due in self.ROWS if due not in lost])
+                self.assertEqual((len(asked), source.log.warning.call_count), (reads, len(lost)))
 
     def test_an_unfollow_on_a_back_filled_row_stops_the_later_rows_and_any_other_change_refuses(self):
         """#3832: a follow or subscription made on a back-filled row would start at T, not with that row, and the bars

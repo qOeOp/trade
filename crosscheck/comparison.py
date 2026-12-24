@@ -472,7 +472,7 @@ def _followed(arrivals: Iterable[int], unsubscribed: list[int], end: int) -> lis
 
 
 def compare_metrics(run_rows: Iterable[Mapping], archive: Mapping[str, list[list]], end: int,
-                    visible_ns: int = 5 * MINUTE_NS) -> dict[str, dict]:
+                    visible_ns: int = 10 * MINUTE_NS) -> dict[str, dict]:
     """Per contract whose source received metrics (Live's evidence pack, Paper's journal), the rows it received
     against those a replay streams (`archive`: {symbol: [[ts_event, four values as text or None, ties]]},
     archive_metrics), each by the instant it reached the source (ts_event + `visible_ns`, the source's METRICS), while it followed
@@ -707,7 +707,7 @@ def _listed_metrics(item: Mapping) -> dict:
 def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str, list[list]],
             reports: Path | None, start: int, end: int, *, archived_warmup: Mapping | None = None,
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
-            archived_metrics: Mapping | None = None, metrics_visible_ns: int = 5 * MINUTE_NS,
+            archived_metrics: Mapping | None = None, metrics_visible_ns: int = 10 * MINUTE_NS,
             archived_marks: Callable[[str], Mapping | None] = lambda symbol: None) -> dict:
     """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), metrics (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity

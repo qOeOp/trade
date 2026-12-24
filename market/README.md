@@ -190,15 +190,15 @@ The independent review of its fields and encoding is in
 late, one row every five minutes): `sum_open_interest` (a base-asset quantity) and the three ratios
 `count_toptrader_long_short_ratio` (top traders' accounts), `sum_toptrader_long_short_ratio` (top traders'
 positions) and `count_long_short_ratio` (all accounts), keyed by the archive's `create_time` and named as
-the archive names them. Values are exact `decimal128(38,16)`: an open interest needing more decimals, or any
-value needing more integer digits, refuses the day (`SCALE_LOSS`). A ratio of more decimals (17, in about one contract-month
+the archive names them. Values are exact `decimal128(38,16)`. A ratio of more decimals (17, in about one contract-month
 in thirteen of 2022-03 and 2023-01) is rounded half-up to 16: a strategy sees ratios at 4 decimals. A ratio the archive leaves empty (whole days in 2022) is
 NULL. The archive's taker volume ratio is a trade aggregate (exact from `agg_trade` where trades are
 imported) and its open interest value is open interest times an exchange price snapshot; neither is stored.
 
-A row stamped t describes t + 5 min: its open interest equals public REST's at t + 5 min on 288 of 288
-rows, and REST publishes a sample one to two and a half minutes after its stamp (measured 2026-10-31).
-The import stores `create_time` as given; a replay export decides when a row is visible.
+The import stores `create_time` as given. Binance has labelled a row with the end of its five minutes, as REST does (all
+archives published since 2026-11-16 and nearly all older ones, which it rewrote by 2026-12-22), and with their start (files
+imported before that rewrite, and a few still); the values are the same (#6272, binance/binance-public-data#491). One rule
+serves both: a replay hands a row over 10 minutes after its label ([engine](../engine/README.md)).
 
 ```bash
 uv run --frozen python -m cli.main market import-metrics --month 2025-10 --symbols BTCUSDT ETHUSDT SOLUSDT
@@ -207,11 +207,13 @@ uv run --frozen python -m cli.main market import-metrics --month 2025-10 --symbo
 Each call adds, for each contract (default: the month's universe members), the days of the month the file does not
 hold, through the last closed UTC day, keeping the stored rows as they are (`MONTH_EXISTS` once every closed day is
 held). The archive carries no sequence to check across an interruption, so a month may be completed by later calls. A
-day closed within `SETTLE_DAYS` (3) with no archive holds the contract's later days back, `ARCHIVE_NOT_PUBLISHED` when
+day closed within `SETTLE_DAYS` (3) without a usable archive holds the contract's later days back, `ARCHIVE_NOT_PUBLISHED` when
 nothing lands; older than that it is a hole, listed in `unpublished`, the later days land and it still fills in if the
 archive appears. Rows come unsorted; identical repeats of one `create_time` (every row of BTCUSDT from 2020-09 to at least 2021-05)
-are merged and counted (`repeated_rows`), different ones refuse (`SOURCE_SHAPE`), as do a time off the
-five-minute grid of its day and a row without open interest. `market coverage` reports per contract each month's rows
+are merged and counted (`repeated_rows`). A row that cannot be used is left out alone (`dropped_rows`): different ones of one
+`create_time`, a time off the five-minute grid of its day, a number the column cannot hold, and a row without open interest,
+empty or 0: REST gives no row there (seven of seven in 2026-12), so Paper and Live see none. An archive that is not its
+checksum's, not metrics or without a usable row counts as absent. `market coverage` reports per contract each month's rows
 and empty ratios, the five-minute rows the stored days lack and the days it does not hold. The decision and field review are in
 [the plan](../docs/plans/binance-open-interest-input.zh.md).
 
@@ -355,10 +357,13 @@ this order:
 - **what stored klines lack in `kline_flow`**, then **the metrics pool's history**, each newest month first and for at
   most an hour a round, the rest left (`left`) as waiting to the next. The history (`--metrics-pool` with
   `--metrics-from`) is every earlier month's universe members from that day: archives are downloaded side by side
-  before the import takes the lock (which asks once more for a day that had none) and dropped once read. A member's month of which every daily archive is still absent
-  `SETTLE_DAYS` after it ended, while another contract holds rows of it, is stored as a metrics file without rows:
-  Binance published none. A replay then runs without them and names the month in its limitations; a month with no
-  file was not imported and refuses it (`METRICS_MISSING`). `market import-metrics` stores such a month the same way.
+  before the import takes the lock (which asks once more for a day that had none) and dropped once read. A member's month without a usable
+  archive `SETTLE_DAYS` after its first day, while another contract holds rows of it, is stored as a metrics file without
+  rows, by any import. A replay runs through it and counts the days without rows in its limitations; a month with no
+  file was not imported and refuses it (`METRICS_MISSING`).
+- One contract's missing metrics hold the market's newest day back for `SETTLE_DAYS`. A day no contract has a usable
+  archive of, or of any later day, stays missing (`lagging`) and the newest day stays before it: the cause is then Binance's
+  format or this import.
 
 It writes a status file (default `market-import/status.json` under the temporary directory), marked running
 at the start of a round, and prints the same status as one JSON line. The first round starts 5 minutes

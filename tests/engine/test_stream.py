@@ -274,10 +274,10 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
                 for number, offset in enumerate((20_000, 20_000, 30_000))]
         counts["trade"] = writers.write_trades(store, iid, [rows], 2, 3)
     if metrics:
-        stamps = range(START - writers.METRICS_DESCRIBES_MS, END - writers.METRICS_VISIBLE_MS, 5 * MIN)
+        stamps = range(START, END - writers.METRICS_VISIBLE_MS, 5 * MIN)
         counts["metrics"] = writers.write_metrics(catalog_path, str(iid), [
             (at, Decimal("1234.5") + number, Decimal("1.25"), Decimal("0.875"), None if number % 7 else Decimal("2"))
-            for number, at in enumerate(stamps)])
+            for number, at in enumerate(stamps)], [date(2026, 1, 1)])
     if episode is not None:
         counts.update(lifecycle.write_lifecycle_events(store, episode, START * 10**6, END * 10**6))
     piece = {"index": index, "instrument_id": str(iid), "catalog_dir": "episode-1" if index else "", "counts": counts,
@@ -813,8 +813,7 @@ class StreamTests(unittest.TestCase):
                 self.assertTrue(1000 <= consumed[0] < total)
 
     def test_metrics_arrive_on_minute_boundaries_as_exact_custom_data_and_fill_at_the_bar_ending_there(self):
-        """Exported metrics reach the strategy in time order as engine.Metrics, 10 minutes after create_time and
-        describing 5 minutes after it, with exact decimals and empty ratios as None, and count in the consumed
+        """Exported metrics reach the strategy in time order as engine.Metrics, 10 minutes after create_time, with exact decimals and empty ratios as None, and count in the consumed
         events; a contract exported without them streams none. A market buy a row prompts in the bar environment
         fills at the close of the bar that ends where the row arrives. With --metrics, an active contract whose
         export holds none is refused."""
@@ -839,14 +838,14 @@ class StreamTests(unittest.TestCase):
                              error=Refusal)
             self.assertEqual(caught.code, "METRICS_MISSING")
             self.assertIn("CCCUSDT 2026-01", str(caught))
-            # A month Binance published none of (an exported file without rows) is a limitation, not a refusal.
+            # A day without rows of an imported month (here an exported file without any) is a limitation, not a refusal.
             contract_c = next(row for row in rows if row["symbol"] == "CCCUSDT")
             writers.write_metrics(contract_c["catalog_path"], str(contract_c["instrument_id"]), [], [date(2026, 1, 1)])
             self.assertEqual(list(run.metrics_events(contract_c, METRICS_RHYTHMS["5-MINUTE"], END * 10**6)), [])
             _, limitations, _, _ = run.plan(rows, window, loaded, read_universe(None, symbols), False, True)
-            self.assertEqual([text for text in limitations if "published no open interest" in text],
-                             ["Binance published no open interest or long/short ratios of these contracts in these UTC months, "
-                              "and the source got none: CCCUSDT 2026-01"])
+            self.assertEqual([text for text in limitations if "usable open interest" in text],
+                             ["The market holds no usable open interest or long/short ratios of these contracts on this many UTC days, "
+                              "and the source got none: CCCUSDT 2 (2026-01-01 to 2026-01-02)"])
             self.assertEqual(load.months_missing(contract_c, "Metrics", START * 10**6, (START + 40 * DAY) * 10**6), ["2026-02"])
         self.assertEqual(iterations, sum(sum(row["counts"].values()) + row["counts"]["last"] for row in rows))
         for row in rows:
@@ -854,8 +853,8 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(len(found), row["counts"].get("metrics", 0))
             if not found:
                 continue
-            self.assertEqual(found[0][1:3], ((START + 5 * MIN) * 10**6, START * 10**6))
-            self.assertTrue(all(event[1] % (MIN * 10**6) == 0 and event[1] - event[2] == 5 * MIN * 10**6
+            self.assertEqual(found[0][1:3], ((START + 10 * MIN) * 10**6, START * 10**6))
+            self.assertTrue(all(event[1] % (MIN * 10**6) == 0 and event[1] - event[2] == 10 * MIN * 10**6
                                 for event in found))
             self.assertEqual([event[1] for event in found], sorted(event[1] for event in found))
             self.assertEqual(found[0][3], row["instrument_id"])
@@ -940,12 +939,12 @@ class StreamTests(unittest.TestCase):
             february, march = START + 31 * DAY, START + (31 + 28) * DAY
             value = (Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1"))
             january = [(stamp, *value) for stamp in range(START, february, 5 * MIN)]
-            writers.write_metrics(catalog_path, native, january)
+            writers.write_metrics(catalog_path, native, january, [date(2026, 1, 1)])
             row = {"catalog_path": str(catalog_path), "instrument_id": native}
             self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, march * 10**6), ["2026-02"])
             self.assertEqual(load.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6),
                              ["2026-02"])
-            writers.write_metrics(catalog_path, native, [(stamp, *value) for stamp in range(february, march, 5 * MIN)])
+            writers.write_metrics(catalog_path, native, [(stamp, *value) for stamp in range(february, march, 5 * MIN)], [date(2026, 2, 1)])
             self.assertEqual(load.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6), [])
             self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, (march + 5 * MIN) * 10**6), [])
             self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, (march + 11 * MIN) * 10**6),
@@ -959,7 +958,7 @@ class StreamTests(unittest.TestCase):
             native = lifecycle.native_symbol("AAAUSDT", None)
             stamps = list(range(START, START + 70 * DAY, 5 * MIN))
             writers.write_metrics(Path(temp), native, [(at, Decimal(number), Decimal("1"), None, Decimal("1"))
-                                                       for number, at in enumerate(stamps)])
+                                                       for number, at in enumerate(stamps)], [date(2026, 1, 1)])
             row = {"catalog_path": temp, "instrument_id": InstrumentId.from_str(native)}
             footer = parquet.ParquetFile(load.catalog_files(row, "Metrics")[0]).metadata
             self.assertEqual([footer.row_group(index).num_rows for index in range(footer.num_row_groups)], [8640, 8640, 2880])

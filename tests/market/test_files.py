@@ -191,7 +191,7 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 2, 10))
 
     def test_a_contract_whose_trades_ended_with_its_metrics_holds_nothing_back(self):
-        """#3977: a delisted contract's last metrics day is its last bar day; one still trading, or within SETTLE_DAYS, holds the head back."""
+        """#3977: a delisted contract's last metrics day is its last bar day; one still trading holds the head back, for SETTLE_DAYS."""
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 2 * DAY, 1),
                                                 ("DELUSDT", "LAST", FEB + 9 * DAY, 0),  # Binance goes on giving its minutes
                                                 ("ETHUSDT", "LAST", FEB + 9 * DAY, 1)])]),
@@ -204,9 +204,10 @@ class Commits(Directory):
             self.assertEqual(files.latest_day(market), date(2025, 2, 8))
         self.assertEqual({tuple(call.args[2]) for call in read.call_args_list}, {("DELUSDT",)})
         self.write([("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 4 * DAY])])])
-        self.assertEqual(files.latest_day(market), date(2025, 2, 5))
+        self.assertEqual(files.latest_day(market), date(2025, 2, 8))
+        self.assertEqual(files.followed_metrics(market)["ETHUSDT"], date(2025, 2, 5))  # still asked for
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 9 * DAY, 1)])])])
-        self.assertEqual(files.latest_day(market), date(2025, 2, 3))  # its trading resumed: waited for again
+        self.assertIn("DELUSDT", files.followed_metrics(market))  # its trading resumed
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)

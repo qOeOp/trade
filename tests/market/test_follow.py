@@ -21,7 +21,7 @@ from tests.market.directory import directory, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
 from tests.market.test_gapfill import raw_archive
-from tests.market.test_metrics import JAN, START, day_text, line, put
+from tests.market.test_metrics import JAN, START, day_text, put
 from tests.helpers import refused
 
 
@@ -505,7 +505,7 @@ class AdditionTests(unittest.TestCase):
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
-                patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes"):
+                patch.object(follow.metrics, "fetched", return_value=(False, False)), patch.object(follow, "_holes"):
             path = Path(temp) / "status.json"
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
                        "kinds": {"klines": {"*": {"state": "caught_up"}}}}
@@ -619,7 +619,7 @@ class RoundOrderTests(unittest.TestCase):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
                 patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
-                patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
+                patch.object(follow.metrics, "fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes
 
@@ -888,12 +888,16 @@ class RoundTests(unittest.TestCase):
             metrics.import_month(profile, JAN, self.cache, list(symbols), log=lambda _: None)
         return profile
 
+    @staticmethod
+    def raising(code: str):
+        raise refusal(code)
+
     def exchange(self, days: dict[str, list[date]], broken=()) -> Exchange:
+        """Sound archives of `days`, but of the `broken` (contract, day), whose files are not metrics."""
         exchange = Exchange(START)
         for symbol, listed in days.items():
             for day in listed:
-                text = day_text(day, symbol) + (line(day_ms(day) + 60_000, symbol=symbol) if (symbol, day) in broken
-                                                else "")
+                text = day_text(day, symbol).replace("create_time", "time" if (symbol, day) in broken else "create_time")
                 put(exchange, day, text, symbol)
         return exchange
 
@@ -1004,16 +1008,63 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({entry["retry"]["code"] for entry in status["contracts"].values()}, {"CONCURRENT_IMPORT"})
         self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"waiting"})
         self.assertEqual(stopped.stopped, {})
-        broken = self.exchange(days, broken={("ETHUSDT", date(2025, 1, 31))})
         self.cache = Path(tempfile.mkdtemp(dir=self.cache))  # the first round cached the sound archives
-        with serving(broken):
+        original = metrics.import_month
+        with serving(self.exchange(days)), patch.object(follow.metrics, "import_month", side_effect=lambda *a, **k: (
+                original(*a, **k) if a[3] == ["BTCUSDT"] else self.raising("DATA_SHAPE"))):
             status = self.round(profile, stopped, at(FEB, 2))
         self.assertEqual(status["contracts"]["BTCUSDT"]["state"], "caught_up")
         eth = status["contracts"]["ETHUSDT"]
-        self.assertEqual((eth["state"], eth["refusal"]["code"]), ("stopped", "SOURCE_SHAPE"))
+        self.assertEqual((eth["state"], eth["refusal"]["code"]), ("stopped", "DATA_SHAPE"))
         with serving(self.exchange(days)), patch.object(follow.metrics, "import_month") as imported:
             self.assertEqual(self.round(profile, stopped, at(FEB, 3))["contracts"]["ETHUSDT"]["state"], "stopped")
             imported.assert_not_called()
+
+    def test_one_contracts_broken_archives_hold_the_market_for_settle_days_and_a_replay_runs_through_them(self):
+        """#6272: a broken file is a missing one. Its contract's month is stored without rows once the day settles."""
+        profile, memory = self.market(), follow.Memory()
+        self.member(profile, "BTCUSDT", "ETHUSDT")
+        jan, feb = date(2025, 1, 31), [date(2025, 2, n) for n in range(1, 8)]
+        days = {symbol: [jan, *feb] for symbol in ("BTCUSDT", "ETHUSDT")}
+        broken = {("ETHUSDT", day) for day in days["ETHUSDT"]}
+        newest = lambda: files._metrics_day(files.open_market(profile, "reader"))  # noqa: E731
+        for today, state, head, months in ((date(2025, 2, 3), "waiting", date(2025, 1, 30), [JAN]), (date(2025, 2, 6), "waiting", date(2025, 2, 5), [JAN, FEB])):
+            until = {symbol: [day for day in listed if day < today] for symbol, listed in days.items()}
+            with serving(self.exchange(until, broken)):
+                status = self.round(profile, memory, at(today))
+            self.assertEqual((status["contracts"]["ETHUSDT"]["state"], newest(), sorted(metrics.stored_days(files.open_market(profile, "reader"))["ETHUSDT"])),
+                             (state, head, months))
+        # Sound after all, a later day goes into the file without rows, and the settled ones with it.
+        with serving(self.exchange({"ETHUSDT": days["ETHUSDT"][:-2], "BTCUSDT": days["BTCUSDT"][:-2]})):
+            self.round(profile, memory, at(date(2025, 2, 6), 2))
+        self.assertEqual(metrics.held_days(files.open_market(profile, "reader"), "ETHUSDT", FEB), set(feb[:5]))
+
+    def test_archives_nobody_can_use_stay_missing_and_are_reported(self):
+        """A changed format is no contract's hole: the market stops at its last sound day and says so."""
+        profile, memory = self.market(), follow.Memory()
+        days = {symbol: [date(2025, 1, 31), *(date(2025, 2, n) for n in range(1, 9))] for symbol in ("BTCUSDT", "ETHUSDT")}
+        for now in (at(date(2025, 2, 9)), at(date(2025, 2, 9), 2)):
+            with serving(self.exchange(days, {(symbol, day) for symbol in days for day in days[symbol]})):
+                status = self.round(profile, memory, now)
+            self.assertEqual({(entry["state"], entry["missing_from"]) for entry in status["contracts"].values()}, {("lagging", "2025-01-31")})
+        self.assertEqual((memory.unpublished, files._metrics_day(files.open_market(profile, "reader"))), (set(), date(2025, 1, 30)))
+        with serving(self.exchange(days)):  # after the fix, without a restart
+            status = self.round(profile, memory, at(date(2025, 2, 9), 3))
+        self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"caught_up"})
+
+    def test_a_day_binance_never_published_of_anyone_does_not_hold_the_next_month_back(self):
+        profile, memory = self.market(("BTCUSDT",)), follow.Memory()
+        with serving(self.exchange({"BTCUSDT": [date(2025, 2, n) for n in range(1, 6)]})):
+            for hour in (1, 2):
+                status = self.round(profile, memory, at(date(2025, 2, 6), hour), ("BTCUSDT",))
+        btc = status["contracts"]["BTCUSDT"]
+        self.assertEqual((btc["state"], btc["unpublished"], files._metrics_day(files.open_market(profile, "reader"))),
+                         ("caught_up", ["2025-01-31"], date(2025, 2, 5)))
+
+    @staticmethod
+    def member(profile, *symbols: str) -> None:
+        seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={},
+             members=[(month, symbol) for month in (JAN, FEB) for symbol in symbols])
 
     def test_an_unreachable_market_while_importing_is_retried_next_round(self):
         profile = self.market(("BTCUSDT",))

@@ -1,18 +1,17 @@
 """Paper and Live: open interest and long/short ratios read from Binance's public REST, as the engine.strategy.Metrics
-row a replay streams from its export (market.export, the rule binance-metrics-visible-v2) at the same stamps
+row a replay streams from its export (market.export, the rule binance-metrics-visible-v3) at the same stamps
 (docs/plans/binance-metrics-rest-parity.zh.md). Outside the replay image: a replay never imports it.
 
-A row describes ts_event, REST's timestamp (the archive's create_time + 5 min), and reaches the strategy at ts_init,
-5 minutes later; a source that declares METRICS = "1-HOUR" gets the row of minute 35 alone, 20 minutes later
+A row describes ts_event, REST's timestamp (the archive's create_time), and reaches the strategy at ts_init,
+10 minutes later; a source that declares METRICS = "1-HOUR" gets the row of minute 35 alone, 20 minutes later
 (engine.config.METRICS_RHYTHMS, docs/plans/metrics-pool-20261224.zh.md). The export gives the values REST shows, so REST's row of a timestamp is the replay's: open interest
 equal, the ratios equal but where the archive's 6 or 8 decimals sit at a tie of REST's 4 (probe 2026-11-15, four
 contracts over 27 days: 141 of 31,104 position ratios off by 0.0001, 2 of each account ratio).
 
 No credential: ``futures/data/*`` is public. REST publishes a row 23 to 183 s after its timestamp (probes 2026-10-31
-and 2026-11-14), within the 5 minutes the rule allows; Paper and Live read it from PUBLISHED_NS after ts_event and
+and 2026-11-14), within the 10 minutes the rule allows; Paper and Live read it from PUBLISHED_NS after ts_event and
 again every RETRY_NS for what is still missing, keep what they read, and hand the row over on the first tick at or
-after ts_init, never before. A row still incomplete at ts_init is handed over once a read completes it, or `late_ns` later
-(every five minutes: half a minute before the next row is due; every hour: at once); a row whose open interest is still missing then is skipped, and a
+after ts_init, never before. A row still incomplete then is not waited for: one without open interest is skipped, and a
 ratio still missing is None, as the archive leaves an empty one.
 
 REST allows an IP 1 000 requests in 5 minutes and a row costs 4, so a process reads each row once for all its sources
@@ -187,7 +186,7 @@ class Feed:
         if thread is not None and not thread.done():
             return False
         complete = len(row["found"]) == len(ENDPOINTS)
-        if now >= due and (complete or (thread is not None or row["error"]) and now >= due + self._metrics_rhythm.late_ns):
+        if now >= due and (complete or thread is not None or row["error"]):
             self._metrics_hand(state)
             return True
         if not complete and now >= row["retry_ns"]:

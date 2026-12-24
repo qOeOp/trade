@@ -77,15 +77,15 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
 
 
 def metered(at: int, position_ratio: str = "1.8441", wall_ns: int | None = None) -> dict:
-    """A metrics row Live's source received, reaching it at `at` (ts_event 5 minutes earlier)."""
-    return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - 5 * MINUTE,
+    """A metrics row Live's source received, reaching it at `at` (ts_event 10 minutes earlier)."""
+    return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - 10 * MINUTE,
             "wall_ns": at + 10**9 if wall_ns is None else wall_ns, "sum_open_interest": "97897.5650000000000000",
             "count_toptrader_long_short_ratio": "3.6904000000000000", "sum_toptrader_long_short_ratio": position_ratio,
             "count_long_short_ratio": None}
 
 
 def stored_metrics(*arrivals: int) -> list[list]:
-    return [[at - 5 * MINUTE, "97897.565", "3.6904", "1.8441", None, {}] for at in arrivals]
+    return [[at - 10 * MINUTE, "97897.565", "3.6904", "1.8441", None, {}] for at in arrivals]
 
 
 def bracket(prefix: str, at: int, filled_at: int, position: str, *, qty: str = "1", px: str = "100.0",
@@ -815,10 +815,10 @@ class Metrics(unittest.TestCase):
         create = START // 10**6
         row = (create, Decimal("97897.56500000"), Decimal("3.60563315"), Decimal("1.790050"), None)
         with mock.patch.object(export, "metrics_rows", return_value=[row]) as read:
-            found = rerun.archive_metrics(object(), "d", "BTCUSDT", START + 5 * MINUTE, START + MINUTE * 20)
-        self.assertEqual(read.call_args.args[3:], (create + 5 * 60_000, None, create + 20 * 60_000))
+            found = rerun.archive_metrics(object(), "d", "BTCUSDT", START, START + MINUTE * 20)
+        self.assertEqual(read.call_args.args[3:], (create, None, create + 20 * 60_000))
         # 1.790050 lies at the midpoint of the 4th decimal: REST may show it rounded either way.
-        self.assertEqual(found, [[START + 5 * MINUTE, "97897.565", "3.6062", "1.7901", None,
+        self.assertEqual(found, [[START, "97897.565", "3.6062", "1.7901", None,
                                   {"sum_toptrader_long_short_ratio": "1.79"}]])
         self.assertEqual(schema.METRICS_VALUES, comparison.METRICS_VALUES)
 
@@ -830,9 +830,9 @@ class Metrics(unittest.TestCase):
         with mock.patch.object(export, "metrics_rows", return_value=rows):
             archive = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", hour, end, METRICS_RHYTHMS["1-HOUR"])}
             later = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", hour, end + 1, METRICS_RHYTHMS["1-HOUR"])}
-        self.assertEqual([row[:2] for row in archive["BTCUSDT"]], [[hour + 35 * MINUTE, "6"]])
+        self.assertEqual([row[:2] for row in archive["BTCUSDT"]], [[hour + 35 * MINUTE, "7"]])
         received = [{"kind": "metrics", "instrument_id": BTC, "ts_event": hour + 35 * MINUTE, "wall_ns": hour + 55 * MINUTE + 10**9,
-                     "sum_open_interest": "6"}]
+                     "sum_open_interest": "7"}]
         found = comparison.compare_metrics(received, later, end + 1, 20 * MINUTE)["BTCUSDT"]
         self.assertEqual((found["late"], found["missing"], found["live_only"], found["differing"]), ([], [end], [], {}))
 
@@ -847,7 +847,7 @@ class Metrics(unittest.TestCase):
             archive = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", START, START + MINUTE * 20)}
         # An account ratio at a midpoint gives no alternative: its shown value is a quotient of rounded shares.
         self.assertEqual([row[-1] for row in archive["BTCUSDT"]], [{"sum_toptrader_long_short_ratio": "1.79"}, {}])
-        at = [row[0] + 5 * MINUTE for row in archive["BTCUSDT"]]
+        at = [row[0] + 10 * MINUTE for row in archive["BTCUSDT"]]
 
         def differing(first: str, second: str) -> dict:
             received = [{**metered(at[0], first), "count_toptrader_long_short_ratio": archive["BTCUSDT"][0][2],

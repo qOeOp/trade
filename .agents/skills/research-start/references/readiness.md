@@ -63,8 +63,8 @@ not a substitute for the disposition.
   [lifecycle.md](lifecycle.md).
 - For a source that reads open interest or long/short ratios (`--metrics`), also read
   `coverage[].metrics`: a month of the trading window with no file refuses the replay
-  (`METRICS_MISSING`) and is a missing month in the disposition above. A listed month with 0 rows is one Binance never
-  published for that contract: the replay runs without it and names it in the limitations. Missing days and rows and empty
+  (`METRICS_MISSING`) and is a missing month in the disposition above. In a listed month the replay runs
+  through days without rows and counts them in the limitations. Missing days and rows and empty
   ratios are input facts. Report them by contract and month beside the ratio the source reads; months where that
   ratio is mostly empty are a gap on an input value the strategy reads (part 4 above).
 - A source that reads klines' taker buys, quote volume or trade count (`--kline-flow`) needs them for every month it
