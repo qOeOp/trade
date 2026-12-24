@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from engine.config import METRICS_RHYTHMS
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
@@ -217,6 +218,12 @@ class Compare(unittest.TestCase):
                                  "terms_day": "2026-11-10"})
         self.assertEqual((result["kind"], result["starting_balance_usdt"]), ("live", "57.5"))
 
+    @staticmethod
+    def declares(rhythm: str):
+        """The source's METRICS as its image would read it."""
+        from registration import seams
+        return seams.use(resolve_runtime=lambda reference: {}, declared_metrics=lambda identity, source, entry_class: rhythm)
+
     def test_the_metrics_live_received_are_compared_with_the_archives(self):
         pack = Pack(self.root)
         row = {"kind": "metrics", "instrument_id": BTC, "ts_event": START, "wall_ns": START + 5 * MINUTE + 10**9,
@@ -226,9 +233,9 @@ class Compare(unittest.TestCase):
             stream.write(json.dumps(row) + "\n")
         stored = [[START, "97897.565", "3.6904", "1.8441", None, {}],
                   [START + 5 * MINUTE, "97900", "3.6", "1.8", "3.1", {}]]
-        with mock.patch.object(rerun, "archive_metrics", return_value=stored) as archive:
+        with mock.patch.object(rerun, "archive_metrics", return_value=stored) as archive, self.declares("5-MINUTE"):
             _, result = self.compared(pack)
-        self.assertEqual(archive.call_args.args[2:], ("BTCUSDT", START, close_of(pack.minutes - 1) + 10**6))
+        self.assertEqual(archive.call_args.args[2:], ("BTCUSDT", START, close_of(pack.minutes - 1) + 10**6, METRICS_RHYTHMS["5-MINUTE"]))
         metrics = result["inputs"]["BTCUSDT"]["metrics"]
         self.assertEqual((metrics["live"], metrics["missing"], metrics["differing"]),
                          (1, ["2026-11-11T00:10:00Z"], [{"at": "2026-11-11T00:05:00Z", "fields": {
@@ -243,7 +250,7 @@ class Compare(unittest.TestCase):
         with (self.root / "runs" / pack.run_id / "out" / "evidence" / "market.jsonl").open("a") as stream:
             stream.write(json.dumps(received) + "\n" + json.dumps(unsubscribed) + "\n")
         stored = [[START, "97900", "3.6", "1.8", "3.1", {}], [START + 5 * MINUTE, "97900", "3.6", "1.8", "3.1", {}]]
-        with mock.patch.object(rerun, "archive_metrics", return_value=stored):
+        with mock.patch.object(rerun, "archive_metrics", return_value=stored), self.declares("5-MINUTE"):
             _, result = self.compared(pack)
         metrics = result["inputs"]["BTCUSDT"]["metrics"]
         self.assertEqual((metrics["archive"], metrics["live"], metrics["missing"]), (1, 1, []))

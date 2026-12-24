@@ -26,7 +26,7 @@ from engine import order_rules, strategy as strategy_runtime
 from engine import load, report, run, warmup
 from engine.audit_prices import fill_price_findings
 from engine.report import write_fill_volumes
-from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
+from engine.config import ACCOUNT_CONTRACT, METRICS_RHYTHMS, Refusal, execution_account, parse_window, read_universe, utc_text
 from engine.fill import fill_model
 from engine.load import load_strategy, read_market
 from market import instrument, lifecycle, writers
@@ -842,7 +842,7 @@ class StreamTests(unittest.TestCase):
             # A month Binance published none of (an exported file without rows) is a limitation, not a refusal.
             contract_c = next(row for row in rows if row["symbol"] == "CCCUSDT")
             writers.write_metrics(contract_c["catalog_path"], str(contract_c["instrument_id"]), [], [date(2026, 1, 1)])
-            self.assertEqual(list(run._metrics_events(contract_c)), [])
+            self.assertEqual(list(run.metrics_events(contract_c, METRICS_RHYTHMS["5-MINUTE"], END * 10**6)), [])
             _, limitations, _, _ = run.plan(rows, window, loaded, read_universe(None, symbols), False, True)
             self.assertEqual([text for text in limitations if "published no open interest" in text],
                              ["Binance published no open interest or long/short ratios of these contracts in these UTC months, "
@@ -864,6 +864,30 @@ class StreamTests(unittest.TestCase):
         first = next(event for event in seen["AAA"] if event[0] == "metrics" and event[1] >= window.trade_start_ns)
         close = next(event[2] for event in seen["AAA"] if event[0] == "bar" and event[1] == first[1] - 10**6)
         self.assertEqual([str(fill["last_px"]) for fill in fills], [close])
+
+    def test_an_hourly_source_gets_the_row_of_minute_35_at_minute_55_and_the_count_check_holds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            symbols, seen = market(root / "market", metrics=True), {}
+            window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
+            rows = read_market(root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
+            for rhythm in ("5-MINUTE", "1-HOUR"):
+                source = root / f"watcher{rhythm[0]}.py"
+                source.write_text(METRICS_WATCHER.replace('    SUBSCRIBE = "served"', f'    METRICS = "{rhythm}"\n    SUBSCRIBE = "served"'))
+                loaded = load_strategy(source, "MetricsWatcher", hashlib.sha256(source.read_bytes()).hexdigest())
+                with patch.dict(METRICS_RHYTHMS, {"1-HOUR": METRICS_RHYTHMS["1-HOUR"]._replace(contracts=1)}):
+                    finished, strategies, limitations = run.replay(rows, window, loaded, read_universe(None, symbols), root)
+                finished.engine.dispose()
+                seen[rhythm] = [event for event in strategies["AAA"].seen if event[0] == "metrics"]
+                self.assertEqual(sum("followed the open interest" in text for text in limitations), int(rhythm == "1-HOUR"))
+            source.write_text(METRICS_WATCHER.replace("    SUBSCRIBE = \"served\"", '    METRICS = "2-HOUR"\n    SUBSCRIBE = "served"'))
+            self.assertEqual(refused(load_strategy, source, "MetricsWatcher", hashlib.sha256(source.read_bytes()).hexdigest(),
+                                     error=Refusal).code, "METRICS_INVALID")
+        minute = MIN * 10**6
+        expected = [(event[0], event[2] + 20 * minute, *event[2:]) for event in seen["5-MINUTE"]
+                    if event[2] % (60 * minute) == 35 * minute and event[2] + 20 * minute < END * 10**6]
+        self.assertGreater(len(expected), 1)
+        self.assertEqual(seen["1-HOUR"], expected)
 
     def test_a_metrics_subscription_the_run_does_not_serve_refuses_after_its_first_chunk(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -939,7 +963,7 @@ class StreamTests(unittest.TestCase):
             row = {"catalog_path": temp, "instrument_id": InstrumentId.from_str(native)}
             footer = parquet.ParquetFile(load.catalog_files(row, "Metrics")[0]).metadata
             self.assertEqual([footer.row_group(index).num_rows for index in range(footer.num_row_groups)], [8640, 8640, 2880])
-            found = [event.data for event in run._metrics_events(row)]
+            found = [event.data for event in run.metrics_events(row, METRICS_RHYTHMS["5-MINUTE"], (START + 71 * DAY) * 10**6)]
             self.assertEqual([(item.sum_open_interest, item.ts_init) for item in found],
                              [(number, (at + writers.METRICS_VISIBLE_MS) * 10**6) for number, at in enumerate(stamps)])
 

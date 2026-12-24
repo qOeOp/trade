@@ -176,14 +176,14 @@ class Compare(unittest.TestCase):
         fives = [START + i * 5 * MINUTE for i in range(1, 5)]  # instants the rows reach the source
 
         def received(at: int, position_ratio: str) -> dict:
-            return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - shared.METRICS_VISIBLE_NS,
+            return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - 5 * MINUTE,
                     "wall_ns": at + 10**9, "sum_open_interest": "97897.5650000000000000",
                     "count_toptrader_long_short_ratio": "3.6904000000000000",
                     "sum_toptrader_long_short_ratio": position_ratio, "count_long_short_ratio": None}
 
         lines = journal([], 20) + [received(fives[0], "1.8441000000000000"), received(fives[1], "1.8442000000000000"),
                                    {"kind": "metrics_unsubscribed", "instrument_id": BTC, "wall_ns": fives[2] - MINUTE}]
-        stored = {"BTCUSDT": [[at - shared.METRICS_VISIBLE_NS, "97897.565", "3.6904", "1.8441", None, {}]
+        stored = {"BTCUSDT": [[at - 5 * MINUTE, "97897.565", "3.6904", "1.8441", None, {}]
                               for at in fives]}
         run = record(lines, [])
         self.assertEqual([line["kind"] for line in run["metrics"]], ["metrics", "metrics", "metrics_unsubscribed"])

@@ -76,6 +76,8 @@ class Held:
             leave(0)
         begun = self.window.end_ns
         self.rows, self.window, self.limitations = rows, window, limitations
+        from engine import strategy as strategy_runtime
+        strategy_runtime.metrics_ends(rows)  # a contract that ends after the last cut
         return events(rows, (begun, window.end_ns))
 
     def __call__(self, end: int | None) -> bool:

@@ -77,7 +77,6 @@ CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", "metrics"
           "window_end", "entry_gate", "held", "unbooked_funding")  # in this order
 METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
                   "count_long_short_ratio")
-METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes after ts_event (market.export)
 # A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list or dict of
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
 BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
@@ -472,10 +471,11 @@ def _followed(arrivals: Iterable[int], unsubscribed: list[int], end: int) -> lis
     return spans
 
 
-def compare_metrics(run_rows: Iterable[Mapping], archive: Mapping[str, list[list]], end: int) -> dict[str, dict]:
+def compare_metrics(run_rows: Iterable[Mapping], archive: Mapping[str, list[list]], end: int,
+                    visible_ns: int = 5 * MINUTE_NS) -> dict[str, dict]:
     """Per contract whose source received metrics (Live's evidence pack, Paper's journal), the rows it received
     against those a replay streams (`archive`: {symbol: [[ts_event, four values as text or None, ties]]},
-    archive_metrics), each by the instant it reached the source (ts_event + METRICS_VISIBLE_NS), while it followed
+    archive_metrics), each by the instant it reached the source (ts_event + `visible_ns`, the source's METRICS), while it followed
     them: from the first it received to its unsubscribe (`metrics_unsubscribed`, at its wall_ns), and again from the
     first it received after one, up to `end`: {archive, live, missing, late, live_only, differing: {instant: {field:
     [live, archive]}}} ("live" is the run's side, Paper's too). A row due before the unsubscribe and not received
@@ -492,14 +492,14 @@ def compare_metrics(run_rows: Iterable[Mapping], archive: Mapping[str, list[list
     for line in run_rows:
         if line.get("kind") == "metrics_unsubscribed":
             unsubscribed.setdefault(symbol_of(line["instrument_id"]), []).append(line["wall_ns"])
-        elif line["ts_event"] + METRICS_VISIBLE_NS < end:
-            live.setdefault(symbol_of(line["instrument_id"]), {})[line["ts_event"] + METRICS_VISIBLE_NS] = line
+        elif line["ts_event"] + visible_ns < end:
+            live.setdefault(symbol_of(line["instrument_id"]), {})[line["ts_event"] + visible_ns] = line
     result = {}
     for symbol, mine in live.items():
         spans = _followed(mine, unsubscribed.get(symbol, []), end)
-        stored = {row[0] + METRICS_VISIBLE_NS: (dict(zip(METRICS_VALUES, row[1:-1], strict=True)), row[-1])
+        stored = {row[0] + visible_ns: (dict(zip(METRICS_VALUES, row[1:-1], strict=True)), row[-1])
                   for row in archive.get(symbol, [])
-                  if any(low <= row[0] + METRICS_VISIBLE_NS < high for low, high in spans)}
+                  if any(low <= row[0] + visible_ns < high for low, high in spans)}
         differing = {}
         for at, (row, ties) in stored.items():
             if at in mine:
@@ -707,7 +707,7 @@ def _listed_metrics(item: Mapping) -> dict:
 def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str, list[list]],
             reports: Path | None, start: int, end: int, *, archived_warmup: Mapping | None = None,
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
-            archived_metrics: Mapping | None = None,
+            archived_metrics: Mapping | None = None, metrics_visible_ns: int = 5 * MINUTE_NS,
             archived_marks: Callable[[str], Mapping | None] = lambda symbol: None) -> dict:
     """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), metrics (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
@@ -726,7 +726,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     for symbol, item in found.items():
         item["late_aggregate"] = aggregates.get(symbol, [])
     warmed = warmup(run.get("warmup") or {}, archived_warmup or {})
-    metered = compare_metrics(run.get("metrics") or [], archived_metrics or {}, end)
+    metered = compare_metrics(run.get("metrics") or [], archived_metrics or {}, end, metrics_visible_ns)
     contract = terms(sorted(archive), run.get("terms") or {}, traded_terms(replay_terms or {}, reports), run.get("fees"),
                      replay_fees)
     counts = {symbol: _bar_counts(item) for symbol, item in found.items()}

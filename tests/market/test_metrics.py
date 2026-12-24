@@ -168,6 +168,7 @@ class ImportTests(unittest.TestCase):
         import pyarrow.parquet as parquet
         from market import export, writers
         from engine import load, run
+        from engine.config import METRICS_RHYTHMS
         profile = self.market()
         with serving(self.exchange([JAN])):
             metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
@@ -186,10 +187,10 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(table.column("ts_event").to_pylist()[-1], high - 10 * 60 * 10**9)
         row = {"catalog_path": str(Path(found["root"]) / "BTCUSDT"),
                "instrument_id": run.InstrumentId.from_str(receipt["pieces"][0]["instrument_id"])}
-        first = next(run._metrics_events(row))
+        first = next(run.metrics_events(row, METRICS_RHYTHMS["5-MINUTE"], high))
         # Stored 1.25, 2.5 and 0.75, shown as REST shows them: account ratios from 4-decimal shares (5556 / 4444,
         # 4286 / 5714), the position ratio to 4 decimals.
-        self.assertEqual(first.data, run.Metrics(row["instrument_id"], Decimal("1000.5"), Decimal("1.2502"),
+        self.assertEqual(first.data, run.strategy_runtime.Metrics(row["instrument_id"], Decimal("1000.5"), Decimal("1.2502"),
                                                  Decimal("2.5"), Decimal("0.7501"), low + 5 * 60 * 10**9,
                                                  low + 10 * 60 * 10**9))
         self.assertEqual(load.months_missing(row, "Metrics", low, high), [])

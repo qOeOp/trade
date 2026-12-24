@@ -25,7 +25,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import source_check
 from engine.warmup import declared as declared_warmup, declared_funding, flow_lacking
-from engine.config import (EXECUTION_BAR_MINUTES, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
+from engine.config import (EXECUTION_BAR_MINUTES, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
                            read_regular_file, utc_text)
 
 
@@ -46,6 +46,7 @@ class LoadedStrategy:
     strategy_class: type[Strategy]
     warmup: tuple[tuple[str, int], ...] = ()  # engine.warmup.declared
     funding: int = 0  # engine.warmup.declared_funding
+    metrics: str = "5-MINUTE"  # METRICS: which rows of open interest and ratios it gets (engine.config.METRICS_RHYTHMS)
 
 
 def load_strategy(
@@ -94,6 +95,9 @@ def load_strategy(
         if not callable(getattr(strategy_class, name, None)):
             raise Refusal("HOOK_MISSING", f"{RUNTIME_CONTRACT} strategy requires {name}")
     warmup = declared_warmup(strategy_class)
+    rhythm = getattr(strategy_class, "METRICS", "5-MINUTE")
+    if not isinstance(rhythm, str) or rhythm not in METRICS_RHYTHMS:
+        raise Refusal("METRICS_INVALID", f"METRICS is {rhythm!r}: one of {', '.join(METRICS_RHYTHMS)}")
     if getattr(strategy_class, "USES_STOP_LOSS", True) is not True:
         raise Refusal("STOP_LOSS_REQUIRED", "every source protects its positions with a stop: USES_STOP_LOSS is True "
                                             "or absent")
@@ -105,7 +109,7 @@ def load_strategy(
         raise Refusal("ENVIRONMENT_DECLARED", "the execution environment is the runner's --execution and margin rates, "
                                               "not the source's " + ", ".join(declared))
     return LoadedStrategy(source_path, actual_sha256, entry_class, strategy_class, warmup,
-                          declared_funding(strategy_class))
+                          declared_funding(strategy_class), rhythm)
 
 
 def strategy_metadata(loaded: LoadedStrategy) -> dict:

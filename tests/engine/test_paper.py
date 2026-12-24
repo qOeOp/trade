@@ -26,7 +26,7 @@ from engine import (boundary, flow, history, klines, order_rules, paper, paper_j
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
-from engine.config import MINUTE_NS, Refusal
+from engine.config import METRICS_RHYTHMS, MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from crosscheck import run_journal
 from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_start
@@ -35,6 +35,7 @@ from tests.helpers import refused
 DAYS = 200  # a declared WARMUP 1-DAY
 
 IID = InstrumentId.from_str("BTCUSDT-PERP.BINANCE")
+VISIBLE_NS = METRICS_RHYTHMS["5-MINUTE"].visible_ns
 DAY = int(datetime(2026, 10, 25, tzinfo=UTC).timestamp() * 1e9)
 
 
@@ -292,9 +293,11 @@ class MetricsJournalTests(unittest.TestCase):
         source = object.__new__(cls)
         source._metrics_setup(None)
         found = {name: Decimal("1.5").quantize(metrics.EXACT) for name in metrics.ENDPOINTS}
-        state = {"instrument_id": str(IID), "ts_event": DAY, "found": found, "thread": None, "retry_ns": 0}
+        state = {"instrument_id": str(IID), "ts_event": DAY}
+        metrics.row_of(str(IID), DAY)["found"] = found
+        self.addCleanup(metrics.ROWS.clear)
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
-            self.assertTrue(source._metrics_step(state, DAY + metrics.VISIBLE_NS))
+            self.assertTrue(source._metrics_step(state, DAY + VISIBLE_NS))
         self.assertEqual(journal.write.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
                                                             **{name: "1.5000000000000000" for name in metrics.ENDPOINTS})])
 
@@ -318,11 +321,13 @@ class MetricsJournalTests(unittest.TestCase):
         source._paper_cadence = {str(IID): mock.Mock(**{"mark.return_value": False})}
         source._metrics_setup(None)
         paper.strategy_runtime.STRATEGIES["BTC"] = source
-        due = DAY + metrics.VISIBLE_NS
+        due = DAY + VISIBLE_NS
         self.now[0] = due
         source.on_bar(HoldTests.bar(due))  # held for the fills the Sandbox matched on it
         found = {name: Decimal("1.5").quantize(metrics.EXACT) for name in metrics.ENDPOINTS}
-        state = {"instrument_id": str(IID), "ts_event": DAY, "found": found, "thread": None, "retry_ns": 0}
+        state = {"instrument_id": str(IID), "ts_event": DAY}
+        metrics.row_of(str(IID), DAY)["found"] = found
+        self.addCleanup(metrics.ROWS.clear)
         filled = type("OrderFilled", (), {"strategy_id": "R1-BTCUSDT", "client_order_id": "O-1", "ts_event": due})()
         with mock.patch.object(paper_journal, "JOURNAL") as journal, mock.patch.object(paper_source, "_event_fields", return_value={}):
             self.assertTrue(source._metrics_step(state, due))  # the Feed's tick
@@ -1017,7 +1022,7 @@ class StartedTests(unittest.TestCase):
                 backend = mock.Mock(output=root, restored=None, **{"state.return_value": None})
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
-                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0)), \
+                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0, metrics="5-MINUTE")), \
                         mock.patch.object(paper, "read_universe"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
                         mock.patch.object(paper_journal, "Journal", return_value=written), \
@@ -1100,7 +1105,7 @@ class LoadRefusalTests(unittest.TestCase):
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend), \
                         mock.patch.object(paper, "load_strategy",
-                                          return_value=SimpleNamespace(strategy_class=Strategy, warmup=())), \
+                                          return_value=SimpleNamespace(strategy_class=Strategy, warmup=(), metrics="5-MINUTE")), \
                         mock.patch.object(paper, "read_universe", side_effect=refusal if step == "read_universe" else None), \
                         mock.patch.object(paper.warmup_read, "preread_source"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={}), \

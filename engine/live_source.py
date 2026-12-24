@@ -64,7 +64,8 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, deli
                                               proxy_url=session.manifest["config"].get("proxy_url"),
                                               base=VENUES[session.manifest["config"]["environment"]]["rest"]),
                             follows=self._runner_reads_funding)
-        self._metrics_setup(functools.partial(metrics.read, proxy_url=session.manifest["config"].get("proxy_url")))
+        self._metrics_setup(functools.partial(metrics.read, proxy_url=session.manifest["config"].get("proxy_url")),
+                            loaded.metrics)
         super().__init__(*args, **kwargs)
         self._replay_input_start_ns = kwargs["trade_start_ns"]
         self._live_cadence: dict[str, Cadence] = {}  # instrument ID -> its updates'

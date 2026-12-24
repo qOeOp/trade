@@ -61,6 +61,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
     _source_constructor_args: tuple[tuple, dict]
     _runner_warmup: tuple[tuple[str, int], ...]
     _runner_funding: int
+    _runner_metrics: str
     _runner_reads_funding: bool
 
     def __new__(cls, inputs: PaperInputs):
@@ -86,7 +87,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
                             follows=vars(type(self))["_runner_reads_funding"],
                             reads=inputs.instrument_id in paper_journal.SESSION.working,
                             since=paper_journal.SESSION.since)
-        self._metrics_setup(inputs.read_metrics)
+        self._metrics_setup(inputs.read_metrics, vars(type(self))["_runner_metrics"])
         super().__init__(*args, **kwargs)
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = inputs.input_start_ns
@@ -396,7 +397,8 @@ def paper_callbacks(strategy_class: type) -> dict:
 @functools.cache
 def paper_class(loaded: LoadedStrategy) -> type:
     return type(f"PaperExternal_{loaded.content_hash}_{loaded.entry_class}", (_PaperConfigured, loaded.strategy_class),
-                {"__module__": __name__, "_runner_warmup": loaded.warmup, "_runner_funding": loaded.funding,
+                {"__module__": __name__, "_runner_warmup": loaded.warmup, "_runner_metrics": loaded.metrics,
+                 "_runner_funding": loaded.funding,
                  **paper_callbacks(loaded.strategy_class)})
 
 

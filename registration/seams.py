@@ -78,6 +78,11 @@ def _declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[st
     return image.declared_warmup({key: identity[key] for key in IDENTITY_FIELDS}, source, entry_class)
 
 
+def _declared_metrics(identity: dict, source: bytes, entry_class: str) -> str:
+    from runtime import image
+    return image.declared({key: identity[key] for key in IDENTITY_FIELDS}, source, entry_class)[1]
+
+
 def _build_identity(identity: dict) -> dict:
     fields = (*IDENTITY_FIELDS, *(("build_revision",) if identity.get("build_revision") else ()))
     return {key: identity[key] for key in fields}
@@ -204,6 +209,7 @@ class Seams:
     inspect_runtime: Callable[..., dict]
     probe_runtime: Callable[[dict, list[str]], dict]
     declared_warmup: Callable[[dict, bytes, str], dict[str, int]]
+    declared_metrics: Callable[[dict, bytes, str], str]
     require_ci_build: Callable[[dict, dict], str]
     require_main_build: Callable[[dict, dict], str]
     checkout: Callable[[], Path]
@@ -215,7 +221,7 @@ class Seams:
 
 
 DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, probe_runtime=_probe_runtime,
-                declared_warmup=_declared_warmup, require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
+                declared_warmup=_declared_warmup, declared_metrics=_declared_metrics, require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
                 market=Market, qualification_require=None, qualification_assess=None)
 current = DEFAULT
 

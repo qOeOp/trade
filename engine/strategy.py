@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from nautilus_trader.adapters import binance
-from nautilus_trader.model import DataType, InstrumentId, OmsType, StrategyId
+from nautilus_trader.model import CustomData, DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import flow, history, order_rules
-from engine.config import Refusal, atomic
-from engine.load import LoadedStrategy
+from engine.config import MetricsRhythm, Refusal, atomic
+from engine.load import LoadedStrategy, catalog_files, file_bounds, termination
 
 
 STRATEGIES: dict[str, Strategy] = {}
@@ -31,10 +31,11 @@ STRATEGIES: dict[str, Strategy] = {}
 
 @dataclass(frozen=True)
 class Metrics:
-    """engine.Metrics: one five-minute row of Binance open interest and long/short ratios, the payload of
+    """engine.Metrics: one row, of five minutes, of Binance open interest and long/short ratios, the payload of
     metrics_data_type, at the values Binance's public REST shows (the export receipt's metrics_rule). sum_open_interest
     is in the base asset; a ratio Binance left empty is None. ts_event is the archive's create_time + 5 min, the
-    instant the row describes (REST's timestamp); ts_init is create_time + 10 min, when the run delivers it."""
+    instant the row describes (REST's timestamp); ts_init is when the run delivers it, 5 min after ts_event, or 20 to a source
+    that declares METRICS = "1-HOUR" (engine.config.METRICS_RHYTHMS)."""
 
     instrument_id: InstrumentId
     sum_open_interest: Decimal
@@ -52,6 +53,35 @@ def metrics_data_type(instrument_id) -> DataType:
     (engine.metrics)."""
     return DataType("Metrics", metadata={"instrument_id": str(instrument_id)})
 
+
+METRICS_BATCH = 288  # rows read at a time: one day of a contract
+
+
+def metrics_events(row: dict, rhythm: MetricsRhythm, end: int):
+    """The exported metrics of one contract its source's `rhythm` delivers before `end`, in ts_init order, lazily, file by
+    file."""
+    import pyarrow.parquet as parquet
+    data_type, instrument_id = metrics_data_type(row["instrument_id"]), row["instrument_id"]
+    files = [(bounds, path) for path in catalog_files(row, "Metrics") if (bounds := file_bounds(path)) is not None]
+    for _, path in sorted(files):
+        for batch in parquet.ParquetFile(path).iter_batches(batch_size=METRICS_BATCH):
+            for item in batch.to_pylist():
+                due = item["ts_event"] + rhythm.visible_ns
+                if rhythm.takes(item["ts_event"]) and due < end:
+                    yield CustomData(data_type, Metrics(instrument_id, **item | {"ts_init": due}))
+
+
+def metrics_held(rows: list[dict], rhythm: MetricsRhythm, end: int) -> int:
+    """How many exported metrics rows `rhythm` delivers before `end`, from the files' ts_event alone: no receipt counts
+    them."""
+    import pyarrow.compute as compute
+    import pyarrow.parquet as parquet
+    found = 0
+    for path in (path for row in rows if "metrics" in row["counts"] for path in catalog_files(row, "Metrics")):
+        for batch in parquet.ParquetFile(path).iter_batches(columns=["ts_event"]):
+            stamps = batch.column(0).filter(compute.less(batch.column(0), end - rhythm.visible_ns)).to_numpy()
+            found += int((stamps % rhythm.period_ns == rhythm.offset_ns).sum())
+    return found
 
 
 # What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): Binance's LAST klines, one-minute
@@ -77,6 +107,17 @@ SERVED_SUBSCRIPTIONS = frozenset({"subscribe_mark_prices", "subscribe_funding_ra
                                   "subscribe_instrument_close"})
 # Per strategy ID: the periods its WARMUP declares (engine.warmup), the Binance klines it may subscribe to.
 DECLARED: dict[str, frozenset[str]] = {}
+# The (strategy ID, contract) metrics subscriptions of the process, and the most contracts they held at a time.
+METRICS_FOLLOWED: set[tuple[str, str]] = set()
+METRICS_PEAK = [0]
+METRICS_ENDS: dict[str, int] = {}  # a replay: when a contract that ends does; Paper and Live would follow it no more
+
+
+def metrics_ends(rows: list[dict]) -> None:
+    """Take the ends of the contracts of a replay's rows into METRICS_ENDS."""
+    for row in rows:
+        if row["episode"] and (end := termination(row["episode"])) is not None:
+            METRICS_ENDS[str(row["instrument_id"])] = end
 
 
 def contract_bar_type(bar_type, periods=frozenset()) -> bool:
@@ -149,8 +190,17 @@ class Subscriptions:
             if served not in SERVED[kind]:
                 return self._runner_breach(NOT_SERVED[kind], f"{self.strategy_id}: subscribe_data {kind} for {served}, "
                                                              "which this run does not stream")
-            if kind == "Metrics" and hasattr(self, "_metrics_follow"):
-                return self._metrics_follow(served)
+            if kind == "Metrics":
+                now = self.clock.timestamp_ns() if METRICS_ENDS else 0  # type: ignore[attr-defined]
+                contracts = len({contract for _, contract in METRICS_FOLLOWED if METRICS_ENDS.get(contract, now + 1) > now} | {served})
+                rhythm = getattr(self, "_metrics_rhythm", None)  # Paper's and Live's (engine.metrics.Feed)
+                if rhythm is not None and contracts > rhythm.contracts:
+                    return self._runner_breach("METRICS_OVER_LIMIT", f"{self.strategy_id}: subscribe_data Metrics for "
+                                               f"{served}, contract {contracts} of at most {rhythm.contracts}")
+                METRICS_FOLLOWED.add((str(self.strategy_id), served))
+                METRICS_PEAK[0] = max(METRICS_PEAK[0], contracts)
+                if rhythm is not None:
+                    return self._metrics_follow(served)
         return super().subscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def _runner_flow(self, bar_type: str):
@@ -173,8 +223,11 @@ class Subscriptions:
                 return None
             klines_of(self)["flows"].discard(bar_type)
             return super().unsubscribe_data(flow.data_type(bar_type))  # type: ignore[misc]
-        if data_type.type_name == "Metrics" and hasattr(self, "_metrics_unfollow"):
-            return self._metrics_unfollow((data_type.metadata or {}).get("instrument_id"))
+        if data_type.type_name == "Metrics":
+            served = (data_type.metadata or {}).get("instrument_id")
+            METRICS_FOLLOWED.discard((str(self.strategy_id), served))
+            if hasattr(self, "_metrics_unfollow"):
+                return self._metrics_unfollow(served)
         return super().unsubscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def publish_data(self, data_type, *args, **kwargs):
@@ -326,6 +379,9 @@ def begin_run(output: Path, served: dict[str, set[str]]) -> None:
     STRATEGIES.clear()
     BREACHES.clear()
     DECLARED.clear()
+    METRICS_FOLLOWED.clear()
+    METRICS_PEAK[0] = 0
+    METRICS_ENDS.clear()
     for kind, ids in SERVED.items():
         ids.clear()
         ids.update(served.get(kind, ()))

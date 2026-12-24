@@ -17,7 +17,7 @@ from nautilus_trader.trading import Strategy
 from engine import strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint
 from engine.cadence import Cadence
-from engine.config import MINUTE_NS
+from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine import klines, metrics, paper_session, protection, rest_pace
 from engine.paper_session import Session
 from tests.engine.helpers import order_indexes
@@ -798,6 +798,9 @@ class BackfillTests(unittest.TestCase):
 
 
 
+FIVE = METRICS_RHYTHMS["5-MINUTE"]
+
+
 class Metered(metrics.Feed):
     """A source following metrics through the runner's Feed (engine.metrics), its on_data and on_bar recorded."""
 
@@ -827,10 +830,12 @@ class MetricsRecoveryTests(unittest.TestCase):
     ROWS = list(range(T - 50 * MINUTE_NS, T + 1, 5 * MINUTE_NS))  # due after the cut and by T + 1 minute
     ENDS = [T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T]
 
-    def recover(self, warmup=(("15-MINUTE", 3),), read=None, minutes=None, on_row=None, built=True, subscribed=()):
+    def recover(self, warmup=(("15-MINUTE", 3),), read=None, minutes=None, on_row=None, built=True, subscribed=(), preread=None, stopped=None):
         with mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session = BackfillTests.recovery(self, T + MINUTE_NS, warmup)  # type: ignore[arg-type]
         self.assertEqual(session.metrics_after(), self.CUT, "a recovery's on_start follows from the cut")
+        metrics.ROWS.clear()
+        self.addCleanup(metrics.ROWS.clear)
         seen: list = []
         reads: list = []
 
@@ -841,7 +846,7 @@ class MetricsRecoveryTests(unittest.TestCase):
                          [aggregated(end) for end in self.ENDS] if built and dict(warmup).keys() - {"1-MINUTE"} else None)
         source._paper_subscriptions.update(subscribed)
         clock = mock.Mock(**{"timer_names.return_value": []})
-        session.release = lambda _: seen.append("released")
+        session.release, session.preread, session.stopped = lambda _: seen.append("released"), preread, stopped
         with mock.patch.object(Metered, "_metrics_clock", return_value=clock), \
                 mock.patch.dict(strategy_runtime.STRATEGIES, {IID: source}, clear=True):
             source._metrics_follow(IID, session.metrics_after())
@@ -853,7 +858,7 @@ class MetricsRecoveryTests(unittest.TestCase):
         # A kline, stamped 1 ms before its bucket's end (DELAY), comes before a row due at that end.
         expected = sorted([(due, ("row", due)) for due in self.ROWS] + [(end + DELAY, ("bar", end)) for end in self.ENDS])
         self.assertEqual(seen, [step for _, item in expected for step in (item, "released")])
-        self.assertEqual(reads, [due - metrics.VISIBLE_NS for due in self.ROWS], "each row read once, by its stamp")
+        self.assertEqual(reads, [due - FIVE.visible_ns for due in self.ROWS], "each row read once, by its stamp")
         self.assertEqual(source._metrics_followed[IID]["ts_event"], T, "the Feed goes on with the row due after T")
         self.assertIsNone(session.handing)
 
@@ -872,6 +877,31 @@ class MetricsRecoveryTests(unittest.TestCase):
             session, source, refused, seen, reads = self.recover()
         self.assertIsNone(refused)
         self.assertEqual(waited, [300.0], "one row fits; the next waits until the window frees")
+        self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
+
+    def test_a_stopped_back_fill_reads_what_the_limit_allows_and_does_not_wait_for_more(self):
+        """A pause keeps its checkpoint when the back-fill can end now; waiting ended in a kill without a summary."""
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        _, _, refused, _, reads = self.recover(stopped=lambda: True)
+        self.assertEqual((refused, len(reads)), (None, len(self.ROWS)))
+        rest_pace.clear()
+        self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES - 4))
+        _, _, refused, seen, reads = self.recover(stopped=lambda: True)
+        self.assertIn("stopped while its back-fill waited", refused)
+        self.assertEqual((seen, len(reads)), ([], 1))
+
+    def test_rows_the_start_did_not_read_ahead_are_read_in_bulk_and_only_what_that_lacks_one_by_one(self):
+        asked: list = []
+
+        def bulk(contracts, after_ns, rhythm):
+            asked.append((list(contracts), after_ns, rhythm))
+            for due in self.ROWS[:-1]:
+                metrics.row_of(IID, due - FIVE.visible_ns).update(final=True, found={"sum_open_interest": Decimal(2)})
+        _, _, refused, seen, reads = self.recover(preread=bulk)
+        self.assertIsNone(refused)
+        self.assertEqual(asked, [([IID], self.CUT, FIVE)])
+        self.assertEqual(reads, [self.ROWS[-1] - FIVE.visible_ns])
         self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
 
     def test_a_row_rest_cannot_give_refuses_before_anything_is_handed(self):
@@ -950,8 +980,9 @@ class MetricsRecoveryTests(unittest.TestCase):
     def test_a_cut_waits_for_a_row_due_and_the_feeds_timer_is_not_a_source_timer(self):
         session = SessionTests.session(self)  # type: ignore[arg-type]
         strategy = SessionTests.strategy(self)  # type: ignore[arg-type]
-        due = 10 * metrics.PERIOD_NS
-        strategy._metrics_owed = lambda now: [{"instrument_id": IID, "ts_event": due - metrics.VISIBLE_NS}] if (
+        due = 10 * FIVE.period_ns
+        strategy._metrics_rhythm = FIVE
+        strategy._metrics_owed = lambda now: [{"instrument_id": IID, "ts_event": due - FIVE.visible_ns}] if (
             now >= due) else []
         timers = [metrics.TIMER]
         strategy.clock = SimpleNamespace(timer_names=lambda: list(timers), cancel_timer=timers.remove)
