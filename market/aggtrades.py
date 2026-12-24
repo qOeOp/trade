@@ -77,6 +77,19 @@ def follows(last_id: int | None, last_time: int | None, last_trade: int | None, 
                 and first > last_trade))
 
 
+def broken(ids: np.ndarray, times: np.ndarray, firsts: np.ndarray, lasts: np.ndarray) -> np.ndarray:
+    """Of consecutive aggTrades (their ids, transact times, first and last raw trade ids), whether each after the first
+    does not continue the one before it: `follows`, row by row."""
+    steps = np.diff(ids)
+    return (steps != 1) & ~((steps == 0) & (np.diff(times) > 0) & (firsts[1:] > lasts[:-1]))
+
+
+def joined(before: tuple[int, int, int, int] | None, *columns: np.ndarray) -> list[np.ndarray]:
+    """The columns `broken` takes, after the row `before` them when there is one."""
+    return list(columns) if before is None else [np.concatenate(([value], column))
+                                                 for value, column in zip(before, columns, strict=True)]
+
+
 class Every:
     """The breaks a read accepts when it only looks for them (market.gapfill): all."""
 
@@ -157,9 +170,7 @@ def _checked(batch: pa.RecordBatch, symbol: str, day: str, previous: tuple[int |
     identity, first, last, moment = (_integers(column) for column in (identities, firsts, lasts, moments))
     price, quantity = _decimals(prices), _decimals(quantities)
     ids = np.append(-1 if previous[0] is None else previous[0], identity)
-    steps, moves = np.diff(identity), np.diff(moment)
-    gaps = np.append(not follows(*previous, identity[0], moment[0], first[0]),
-                     (steps != 1) & ~((steps == 0) & (moves > 0) & (first[1:] > last[:-1])))
+    gaps = np.append(not follows(*previous, identity[0], moment[0], first[0]), broken(identity, moment, first, last))
     for at in np.flatnonzero(gaps).tolist():
         gaps[at] = (int(ids[at]), int(ids[at + 1])) not in accepted
     faults = {
@@ -167,7 +178,7 @@ def _checked(batch: pa.RecordBatch, symbol: str, day: str, previous: tuple[int |
         "invalid first/last trade ID or maker flag":
             (first > last) | ~pc.is_in(makers, value_set=MAKERS).to_numpy(zero_copy_only=False),
         "gap": gaps,
-        "transact_time goes backwards": np.append(previous[1] is not None and moment[0] < previous[1], moves < 0),
+        "transact_time goes backwards": np.append(previous[1] is not None and moment[0] < previous[1], np.diff(moment) < 0),
         "transact_time is outside its UTC archive day": (moment < low) | (moment >= low + sources.DAY),
         "price": price < 1, "quantity": quantity < 1}
     faulty = np.logical_or.reduce(list(faults.values()))
