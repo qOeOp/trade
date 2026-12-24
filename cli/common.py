@@ -22,7 +22,9 @@ from shared.refusals import refuse
 
 # Output
 
-PRINTED_PIECE = 2**16  # characters written at once: stdout is unbuffered in the service image
+# stdout is unbuffered in the service image: each write is one system call, and one of 2 GiB or more is cut short
+# without an error (an answer of 3 GiB ended at byte 2,147,479,552 with exit 0, #6277).
+PRINTED_PIECE, WRITTEN_AT_ONCE = 2**16, 2**24  # characters
 
 
 def _jsonable(value):
@@ -56,7 +58,9 @@ def _print(stream, value) -> None:
     written: neither the rows nor the text of a long table are held."""
     encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
     if not _lists(value):
-        stream.write(encoder.encode(_jsonable(value)) + "\n")
+        text = encoder.encode(_jsonable(value)) + "\n"
+        for start in range(0, len(text), WRITTEN_AT_ONCE):
+            stream.write(text[start:start + WRITTEN_AT_ONCE])
         stream.flush()
         return
     pieces, size = list[str](), 0
