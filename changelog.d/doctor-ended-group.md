@@ -1,0 +1,1 @@
+- Fixed — skills: product-doctor's `doctor.py` no longer ends without recording a row when, on macOS, every process of the command it ran has already ended. Its perspectives also name what the 2026-12-23 performance audit found outside them: several long paths at once in one service, a reading kept from before, and the MCP service's processes and temporary directory.

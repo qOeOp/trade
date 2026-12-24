@@ -250,7 +250,8 @@ class Container(unittest.TestCase):
         for pair in (("--volumes-from", "c0ffee"), ("--network", "trade-backend"), ("--memory", "2g"),
                      ("--memory-swap", "2g"), ("--cpus", "1"), ("--user", "1000:1000"), ("--group-add", "988"),
                      ("--cap-drop", "ALL"), ("--cap-add", "DAC_READ_SEARCH"),
-                     ("--security-opt", "no-new-privileges:true"), ("--env", "HOME=/tmp")):
+                     ("--security-opt", "no-new-privileges:true"), ("--env", "HOME=/tmp"),
+                     ("--label", f"{container.ROOM}={container.UNRECORDED}")):  # counted at its limit while it runs
             self.assertIn(pair, pairs)
         self.assertNotIn(("--env", "TRADE_PAGE=https://x"), pairs)
         self.assertEqual(argv[argv.index("--entrypoint"):], [

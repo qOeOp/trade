@@ -18,8 +18,9 @@ from decimal import Decimal
 import gzip
 import io
 import json
+import os
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from engine.compare import TABLES
 from engine.native_csv import dict_reader
@@ -129,6 +130,32 @@ class ExposureRows:
             yield from dict_reader(io.TextIOWrapper(packed, encoding="utf-8", newline=""))
 
 
+class Listed(list):
+    """Rows a read lists without holding them: `rows` iterated anew each time this is (each row through `each`), so
+    a table of millions of rows is printed one row at a time (cli.common._print). Equal to the list of its rows."""
+
+    def __init__(self, rows: Iterable, each: Callable[[Any], Any] | None = None):
+        super().__init__()
+        self._rows, self._each = rows, each
+
+    def __iter__(self):
+        return iter(self._rows) if self._each is None else map(self._each, self._rows)
+
+    def __bool__(self) -> bool:
+        return next(iter(self), self) is not self
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __eq__(self, other) -> bool:
+        return list(iter(self)) == other
+
+    def __ne__(self, other) -> bool:
+        return not self == other
+
+    __hash__ = None  # type: ignore[assignment]
+
+
 class AccountRows:
     """The account report's rows, streamed from the file each time they are iterated and never held: a row lists the
     margin of every contract held, so the report of a run on hundreds of contracts is gigabytes. The columns the
@@ -138,6 +165,8 @@ class AccountRows:
 
     def __init__(self, source: Callable[[], BinaryIO]):
         self._source, self._length, self._columns = source, 0, dict[str, list]()
+        self._stamp: tuple | None = None
+        self._loaded = False
         with contextlib.closing(iter(self)) as rows:  # the file is closed here also when a row does not parse
             for row in rows:
                 if not self._length:
@@ -145,10 +174,31 @@ class AccountRows:
                 for name, column in self._columns.items():
                     column.append(row[name])
                 self._length += 1
+        self._loaded = True
 
     def __iter__(self) -> Generator[dict]:
-        with self._source() as file, io.TextIOWrapper(file, encoding="utf-8", newline="") as text:
-            yield from dict_reader(text)
+        """A read after the first gives the rows of the file the first one read, or refuses: a file that changed
+        since (its device, inode, size or modification time), or that no longer reads."""
+        changed = refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was read; "
+                                              f"its rows are listed from the file",
+                         missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))
+        try:
+            with self._source() as file, io.TextIOWrapper(file, encoding="utf-8", newline="") as text:
+                for at in ("before", "after"):
+                    try:
+                        found = os.fstat(file.fileno())
+                        stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+                    except OSError:  # held bytes: no file
+                        stamp = None
+                    self._stamp = self._stamp or stamp
+                    if stamp != self._stamp:
+                        raise changed
+                    if at == "before":
+                        yield from dict_reader(text)
+        except (OSError, ValueError, csv.Error, EOFError) as exc:
+            if not self._loaded:  # the first read's own error, which load_files names
+                raise
+            raise changed from exc
 
     def __len__(self) -> int:
         return self._length
@@ -198,49 +248,41 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # its rows are parsed and the rows, which are 2 for the position report, 7 for the other CSV files (with what the
 # cycles built from them keep) and 2 for the audit result while it is parsed. The order events hold their gzip and the
 # stream that reads it. The account report is read as a stream and keeps three columns: a KiB a row whatever the
-# row's length (a row lists the margin of every contract held, 0.1 to 7 KiB), so its rows are counted (_lines); a
-# read that lists its rows holds them too, four per byte with the text it prints. The exposure report holds its gzip
+# row's length (a row lists the margin of every contract held, 0.1 to 7 KiB), so its lines are counted (_lines). A
+# read that lists rows (Listed) gives them out one at a time and holds none. The exposure report holds its gzip
 # and half a KiB per bar of the trade window, since the exposure table and the equity path keep per bar, not per row;
 # with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681 and 3,427 MiB of
 # real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB and their runs' ingests at 0.90, 1.23, 1.41, 1.34,
-# 1.40 and 2.54 GiB; one of 791 MiB that lists its account rows at 2.11 GiB (#6248, #6270).
+# 1.40 and 2.54 GiB (#6248, #6270); table reads of the 178, 791, 1,681 and 3,427 MiB ones that list every fill,
+# account and order event row at 0.68, 1.06, 1.14 and 2.13 GiB (#6277).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
-ACCOUNT_MEMORY_PER_ROW, ACCOUNT_LISTED_PER_BYTE = 2**10, 4
-LINE_PIECES, LINE_PIECE = 64, 2**16  # of a long file, the pieces its lines are counted in
+ACCOUNT_MEMORY_PER_ROW = 2**10
 
 
 def _lines(path: Path) -> int:
-    """The lines of a regular file: counted when it is short, else estimated from the line ends of LINE_PIECES pieces
-    spread evenly over it. 0 for a file a read does not read (none, a link, no regular file)."""
+    """The lines of a regular file, counted over the whole of it. 0 for a file a read does not read (none, a link,
+    no regular file)."""
     try:
         if not path.is_file() or path.is_symlink():
             return 0
-        size = path.stat().st_size
         with paths.open_regular(path) as file:
-            if size <= LINE_PIECES * LINE_PIECE:
-                return file.read().count(b"\n")
-            ends = 0
-            for piece in range(LINE_PIECES):
-                file.seek(piece * (size - LINE_PIECE) // (LINE_PIECES - 1))
-                ends += file.read(LINE_PIECE).count(b"\n")
-            return ends * size // (LINE_PIECES * LINE_PIECE)
+            return sum(piece.count(b"\n") for piece in iter(lambda: file.read(2**20), b""))
     except OSError:
         return 0
 
 
-def room(directory: Path, label: str = "the report read", account: bool = False) -> contextlib.AbstractContextManager:
+def room(directory: Path, label: str = "the report read") -> contextlib.AbstractContextManager:
     """Room in this container's memory for one read of the reports of `directory` (a working directory or its
     reports/), held while the block runs (shared.pools.room): beside the service's other commands the read waits for
-    theirs instead of meeting the limit, saying so as `label`. `account`: the read lists the account report's rows.
-    A directory with no file to read holds none."""
+    theirs instead of meeting the limit, saying so as `label`. A directory with no file to read holds none."""
     root, base = report_root(directory)
     sizes = {path.name: path.stat().st_size for path in base.glob("*") if path.is_file()}
     if not sizes:
         return contextlib.nullcontext()
-    listed, rows = sizes.pop(REPORT_FILES["account"], 0), _lines(base / REPORT_FILES["account"])
+    sizes.pop(REPORT_FILES["account"], None)
     held = (READ_MEMORY + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items())
-            + ACCOUNT_MEMORY_PER_ROW * rows + ACCOUNT_LISTED_PER_BYTE * listed * account)
+            + ACCOUNT_MEMORY_PER_ROW * _lines(base / REPORT_FILES["account"]))
     with contextlib.suppress(OSError):
         held += AUDIT_MEMORY_PER_BYTE * (root / problems.AUDIT_RESULT).stat().st_size
     try:

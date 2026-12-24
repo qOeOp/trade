@@ -404,7 +404,7 @@ def _group_process(argv: Sequence[str], **kwargs: Any) -> Iterator[tuple[subproc
             try:
                 os.killpg(started.pid, signal.SIGKILL)
                 killed[0] = True
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # macOS refuses a group whose processes have all ended
                 pass
             started.wait()
 

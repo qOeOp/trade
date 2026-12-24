@@ -303,11 +303,11 @@ services whose image or definition changed. It checks that every service runs th
 Open Paper runs keep running through a version of the ledger's line (the owner, 2026-12-12, 「同线内升级不停运行」): their
 runner and egress containers are not compose services and never reach the ledger or docker-api, so the move recreates
 the services around them, as the release host's service moves do. It refuses (`BUSY`) while a replay or a
-`paper compare` runs, while new runs would start on another runtime image than the running Paper controller's, or while
-a Paper operation is in progress, with a runner running or not (a run starting, stopping, or about to be resumed or
-sealed; it first takes and releases Paper's lifecycle lock, so one admitted before has finished). It fails if a run
-container was restarted or replaced by `up -d`. A version of a later line ends the runs instead (a new data
-generation, below).
+`paper compare` runs, while an open run's own runtime image, on which it stays (new runs start on the release's),
+writes another runtime contract or checkpoint format than the release's Paper controller reads, or while a Paper
+operation is in progress, with a runner running or not (a run starting, stopping, or about to be resumed or sealed; it
+first takes and releases Paper's lifecycle lock, so one admitted before has finished). It fails if a run container was
+restarted or replaced by `up -d`. A version of a later line ends the runs instead (a new data generation, below).
 
 Last, it removes what nothing uses: replay stage containers exited over an hour ago, the services' own dangling
 anonymous volumes, and this repository's images that no container runs and that neither the definition, the env file

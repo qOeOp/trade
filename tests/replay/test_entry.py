@@ -388,7 +388,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_an_unrecorded_stage_killed_below_the_whole_limit_is_replayed_again_at_it(self):
         """#4929: a comparison's stage gets a sized limit; one killed at it is replayed once at the whole limit."""
-        limits, outputs = [], []
+        limits, outputs, rooms = [], [], set()
 
         def prepare(output, *_):
             output.mkdir(parents=True)
@@ -402,9 +402,9 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         with patch.object(entry, "_export", return_value=({}, None)), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry, "_reports_complete", return_value=False), \
-                patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
-                seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
-                          run=killed_once):
+                patch.object(entry.registration_seams, "current", unittest.mock.Mock()) as probe, \
+                seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or rooms.add(
+                    kwargs["room"]) or ["stand-in"], run=killed_once):
             with contextlib.suppress(Refusal):  # without the second try the refusal ends it after one limit
                 entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("sized"), "compare",
                                         memory=3 * 2**30)
@@ -412,6 +412,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 caught = refused(entry.replay_unrecorded, {}, None, b"", "S", "image", [],
                                  self.world.output("whole"), "compare")  # at the whole limit: refused, once
         self.assertEqual(limits, [3 * 2**30, None, None])
+        # #6271: it holds no reservation and waits for none; its stages and its probe say the room no place has, so
+        # every place counts their limits while they run
+        self.assertEqual(rooms, {container.UNRECORDED})
+        self.assertNotEqual(container.UNRECORDED, room.label(self.world.profile))
+        self.assertEqual([call.args[3:] for call in probe.inspect_runtime.call_args_list],
+                         [(None, (container.UNRECORDED, limit)) for limit in (3 * 2**30, *[container.STAGE_MEMORY_BYTES] * 2)])
         self.assertEqual(outputs[1], outputs[0] + "-full")
         self.assertEqual(caught.code, "STAGE_MEMORY_LIMIT")
 

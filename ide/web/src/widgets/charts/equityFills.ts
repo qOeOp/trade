@@ -3,19 +3,18 @@
 // rim along its far edge, so the line reads as the foot of a raised strip (vibe-trading's band); and
 // the open profit and loss, the stretch between the balance (equity less the open profit) and the line
 // wherever they part, in the profit colour where equity is above the balance and the loss colour where
-// below, over the band; on request, beneath them all, an equal-weight buy and hold of the run's contracts as a
-// fine line over an area that fades from it to nothing at the plot's foot, and a backtest's equal-weight basket
-// (the market's, as the report reads it) as a fine line alone. All of it inside the plot (equityZones.ts).
-import type { AutoscaleInfo, IPrimitivePaneView, Logical, LogicalRange } from "lightweight-charts";
+// below, over the band; on request, an equal-weight buy and hold of the run's contracts and a backtest's
+// equal-weight basket (the market's, as the report reads it) as faint lines (equityReferences.ts), over the
+// deepest drawdowns' hatching and the equity line's shadow and under the line itself. All of it inside the plot (equityZones.ts).
+import type { AutoscaleInfo, IPrimitivePaneView, ISeriesPrimitive, Logical, LogicalRange, Time } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 import type { Reading } from "../../model/equityReadings";
 import type { EquityPoint } from "./equityPlace";
 import { perColumn } from "./equityPlace";
+import { drawReference, monthly, NONE, type Reference, type ReferenceLook } from "./equityReferences";
 import { inPlot, toEdges, type Plot } from "./equityZones";
 
 export type FillsLook = { up: string; down: string; costs: string; rim: string };
-/** The buy and hold's line and its area's colour at the line (`#rrggbbaa`). */
-export type HoldLook = { line: string; area: string };
 type Range = AutoscaleInfo["priceRange"];
 const HOLD_BAND = 0.28;  // the most a coarser outer band for the buy and hold adds above or below equity's own span
 
@@ -23,21 +22,26 @@ export class EquityFills extends Primitive {
   private points: readonly EquityPoint[] = [];
   private balances: (number | null)[] = [];
   private befores: (number | null)[] = [];
-  private holds: (number | null)[] = [];
-  private baskets: (number | null)[] = [];
+  private holds = NONE;
+  private baskets = NONE;
   private look: FillsLook | null = null;
-  private hold: HoldLook | null = null;
-  private basket: string | null = null;
+  private fitted: NonNullable<Range> | null = null;  // equity's range the value axis last fitted (reach)
+  private hold: ReferenceLook | null = null;
+  private basket: ReferenceLook | null = null;
+
+  /** The reference lines, attached to the series apart: after what they are drawn over, before the equity line. */
+  readonly references: ISeriesPrimitive<Time> = { paneViews: () => [paneView("normal", (s) =>
+    inPlot(s.context, this.plot(), s.bitmapSize.width, s.verticalPixelRatio, () => this.reference(s)))] };
 
   /** `plot`: where they are drawn (equityZones.ts). */
   constructor(private readonly plot: () => Plot) { super(); }
 
   /** The points, their readings, the colours and, when they are drawn, the buy and hold's and the basket's line. */
-  set(points: readonly EquityPoint[], readings: ReadonlyMap<number, Reading>, look: FillsLook, hold: HoldLook | null, basket: string | null): void {
+  set(points: readonly EquityPoint[], readings: ReadonlyMap<number, Reading>, look: FillsLook, hold: ReferenceLook | null, basket: ReferenceLook | null): void {
     const at = (p: EquityPoint) => readings.get(p.minute ?? p.time);
     Object.assign(this, { points, look, hold, basket, balances: points.map((p) => at(p)?.balance ?? null), befores: points.map((p) => at(p)?.before ?? null),
-                          holds: hold === null ? [] : points.map((p) => at(p)?.hold ?? null),
-                          baskets: basket === null ? [] : points.map((p) => at(p)?.basket ?? null) });
+                          holds: hold === null ? NONE : monthly(points, points.map((p) => at(p)?.hold ?? null)),
+                          baskets: basket === null ? NONE : monthly(points, points.map((p) => at(p)?.basket ?? null)) });
     this.series?.applyOptions({});
     this.redraw?.();
   }
@@ -50,7 +54,7 @@ export class EquityFills extends Primitive {
     for (let i = Math.max(0, Math.floor(from)); i <= Math.min(this.points.length - 1, Math.ceil(to)); i++) {
       const b = this.befores[i];
       if (b != null) { hiEq = Math.max(hiEq, Math.min(b, range.maxValue + span)); loEq = Math.min(loEq, Math.max(b, range.minValue - span)); }
-      for (const h of [this.holds[i], this.baskets[i]]) if (h != null) { hiHold = Math.max(hiHold, h); loHold = Math.min(loHold, h); }
+      for (const h of [this.holds.values[i], this.baskets.values[i]]) if (h != null) { hiHold = Math.max(hiHold, h); loHold = Math.min(loHold, h); }
     }
     const eqSpan = Math.max(hiEq - loEq, 1), band = eqSpan * HOLD_BAND;
     const topRoom = hiHold > hiEq ? Math.min(hiHold - hiEq, band) : 0;
@@ -62,6 +66,7 @@ export class EquityFills extends Primitive {
    *  of equity's span each way for the coarser outer bands that hold its peaks and troughs. */
   reach(range: Range, view: LogicalRange | null): Range {
     if (!view || !range) return range;
+    this.fitted = range;
     const { loEq, hiEq, topRoom, botRoom } = this.bounds(range, view.from, view.to);
     return { minValue: loEq - botRoom, maxValue: hiEq + topRoom };
   }
@@ -69,7 +74,7 @@ export class EquityFills extends Primitive {
   paneViews(): readonly IPrimitivePaneView[] {
     return [paneView("bottom", (s) => {
       const { context: c, bitmapSize: { width }, verticalPixelRatio: vr } = s;
-      inPlot(c, this.plot(), width, vr, () => { this.holding(s); this.draw(s); });
+      inPlot(c, this.plot(), width, vr, () => this.draw(s));
     })];
   }
 
@@ -79,42 +84,28 @@ export class EquityFills extends Primitive {
     if (!chart || !series || !look || !range || points.length < 2) return null;
     const time = chart.timeScale(), Y = (v: number) => (series.priceToCoordinate(v) ?? Number.NaN) * vr;
     const X = (i: number) => (time.logicalToCoordinate(i as Logical) ?? Number.NaN) * hr;
-    return { look, X, Y, from: Math.max(0, Math.floor(range.from) - 1), to: Math.min(points.length - 1, Math.ceil(range.to) + 1) };
+    return { look, X, Y, view: range, from: Math.max(0, Math.floor(range.from) - 1), to: Math.min(points.length - 1, Math.ceil(range.to) + 1) };
   }
 
-  /** The buy and hold's area and the basket's line: 1:1 with the value axis across equity's own range (so
-   *  crossings and which is ahead stay true), and scaled into the coarser `HOLD_BAND` bands above `hiEq` and
+  /** The buy and hold and the basket: 1:1 with the value axis across equity's own range (so
+   *  at each reading which is ahead stays true; between a backtest's readings the line is straight, not the days'
+   *  own values, which the readout gives), and scaled into the coarser `HOLD_BAND` bands above `hiEq` and
    *  below `loEq` where they run further, so their peaks and troughs stay whole without flattening the equity line. */
-  private holding(s: Scope): void {
-    const at = this.placing(s), { context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr } = s;
-    if (!at || (!this.hold && !this.basket)) return;
-    const { X, Y, from, to } = at, plot = this.plot(), width = Math.max(1, Math.floor(hr));
-    let lo = Infinity, hi = -Infinity;
-    for (let i = from; i <= to; i++) { const p = this.points[i]; if (p && !p.down) { lo = Math.min(lo, p.value); hi = Math.max(hi, p.value); } }
-    const { loEq, hiEq, loHold, hiHold, topRoom, botRoom } = this.bounds({ minValue: lo, maxValue: hi }, from, to);
+  private reference(s: Scope): void {
+    const at = this.placing(s);
+    if (!at || !this.fitted || (!this.hold && !this.basket)) return;
+    const { X, Y, from, to, view } = at;
+    const { loEq, hiEq, loHold, hiHold, topRoom, botRoom } = this.bounds(this.fitted, view.from, view.to);
     const mapped = (v: number) => (v > hiEq && hiHold > hiEq ? hiEq + ((v - hiEq) / (hiHold - hiEq)) * topRoom
       : v < loEq && loHold < loEq ? loEq - ((loEq - v) / (loEq - loHold)) * botRoom : v);
-    const path = (values: readonly (number | null)[]) => {
-      const shown = perColumn(from, to, X, (i) => values[i]!, (i) => values[i] != null), ys = shown.map((i) => Y(mapped(values[i]!))), line = new Path2D();
-      shown.forEach((i, k) => line[k ? "lineTo" : "moveTo"](X(i), ys[k]!));
-      return { shown, ys, line };
+    const draw = ({ values, read }: Reference, look: ReferenceLook, rings: boolean) => {
+      const place = (i: number) => [X(i), Y(mapped(values[i]!))] as const;
+      // A backtest's from reading to reading and at the view's edges only, so a line stays straight where `mapped` turns.
+      const shown = perColumn(from, to, X, (i) => values[i]!, (i) => values[i] != null && (!this.points[i]!.day || read[i]! || i === from || i === to));
+      drawReference(s.context, s.horizontalPixelRatio, shown.map(place), shown.filter((i) => read[i]).map(place), look, rings);
     };
-    if (this.hold) {
-      const { shown, ys, line } = path(this.holds);
-      if (shown.length > 1) {
-        const top = Math.round(plot.top * vr), foot = Math.round(plot.bottom * vr), area = new Path2D(line);
-        area.lineTo(X(shown.at(-1)!), foot); area.lineTo(X(shown[0]!), foot); area.closePath();
-        const g = c.createLinearGradient(0, Math.max(top, ys.reduce((min, y) => (y < min ? y : min), foot - 1)), 0, foot);
-        g.addColorStop(0, this.hold.area); g.addColorStop(1, `${this.hold.area.slice(0, 7)}00`);
-        c.fillStyle = g; c.fill(area);
-        Object.assign(c, { strokeStyle: this.hold.line, lineWidth: width, lineJoin: "round" });
-        c.stroke(line);
-      }
-    }
-    if (this.basket) {
-      const { shown, line } = path(this.baskets);
-      if (shown.length > 1) { Object.assign(c, { strokeStyle: this.basket, lineWidth: width, lineJoin: "round" }); c.stroke(line); }
-    }
+    if (this.basket) draw(this.baskets, this.basket, true);
+    if (this.hold) draw(this.holds, this.hold, false);
   }
 
   /** Over the points in view: the costs' band and its rim, then the open profit's band, filled flat twice: clipped above the balance, then below it. The

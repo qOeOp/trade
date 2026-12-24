@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import time
 
@@ -175,7 +176,10 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
            name: str, memory: int | None) -> Path:
     """A new held container, detached, on the mounts of a replay from the start but /inputs (inputs/), /held (in/)
     and /reports (out/) of a new directory in `directory` (a path Docker Desktop never saw: it may still see one
-    removed there), which it returns."""
+    removed there), which it returns. It carries no room label, unlike a replay from the
+    start (runtime.container.UNRECORDED): it lives for days, between cuts holding only its state, so it counts at what it holds
+    and what a day's cut may add (runtime.container.GROWS), not at a limit that would take that room from research
+    replays for good (#6271)."""
     stop(directory)
     directory = directory / f"held-{secrets.token_hex(4)}"
     directory.mkdir()
@@ -190,7 +194,8 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
                    (directory / OUT, container.REPORTS, False)]
     command = seams.current.container_command(dict(identity), held_mounts, LAYOUT["runner_module"],
                                               [*argv, "--held", INSTRUCTIONS_MOUNT], name, memory=memory)
-    started = docker([command[1], "--detach", *command[2:]])
+    grows = container.CUT_BYTES * len(exported["symbols"])  # counted beside what it holds (replay.room, #6285)
+    started = docker([command[1], "--detach", "--label", f"{container.GROWS}={grows}", *command[2:]])
     if started.returncode != 0:
         raise refuse("HELD_REPLAY_FAILED", f"the held replay {name} did not start: {started.stderr[-1500:]}")
     return directory
@@ -264,7 +269,8 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
         exported = None
         try:
             _, exported = entry._export(market, at, runner_argv, True, None, membership_end, terms_day)
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None,
+                                                                    entry.unrecorded(memory))
             if HELD_SOURCE not in (inspection.get("source_files_sha256") or {}):
                 stop(directory)
                 _write_state(directory, {"from_start": wanted})
@@ -296,6 +302,9 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
                 if placed:  # after the state names its cut: an interrupt before it leaves no instruction behind
                     _instruct(base, cut, exported, _value(runner_argv, "--end"))
                 status = _wait(directory, base, cut, held_name, deadline, timeout)
+                if status.get("exit") == -signal.SIGKILL:  # the cut's forked child, not the container: as _wait reads a kill (#6282)
+                    raise refuse("STAGE_MEMORY_LIMIT", f"the held replay {held_name}'s cut {cut} was killed",
+                                 write_status="not_written")
                 if not {"rebuild", "ended"} & set(status):
                     reports = output / entry.REPORTS
                     shutil.rmtree(reports)

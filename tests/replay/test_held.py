@@ -64,15 +64,17 @@ class Replays(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.directory = self.root / "held"
         self.running, self.started, self.full, self.holds = set(), [], [], "engine/held.py"
-        self.rebuild, self.diverged = False, False
+        self.rebuild, self.diverged, self.said, self.exit, self.labels = False, False, [], 0, []
         patches = [mock.patch.object(held, "docker", side_effect=self.docker),
                    mock.patch.object(held.seams, "state", side_effect=lambda name: (
                        "running" if name in self.running else "", False)),
                    mock.patch.object(held, "same_days", side_effect=lambda old, new, end: self.differs),
                    held.registration_seams.use(
                        resolve_runtime=lambda ref: {"image_ref": ref},
-                       inspect_runtime=lambda *args: {"source_files_sha256": {self.holds: "0" * 64}}),
-                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None, room=None:
+                       inspect_runtime=lambda *args: self.said.append(args[4]) or {
+                           "source_files_sha256": {self.holds: "0" * 64}}),
+                   # #6271: the held container, which lives for days, is given no room label
+                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None:
                                   ["docker", "run", "--name", name, "image", *argv]),
                    mock.patch.object(held.entry, "_export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),
@@ -97,7 +99,8 @@ class Replays(unittest.TestCase):
         (root / "market").mkdir(parents=True)
         membership = root / "membership.json"
         membership.write_text("{}")
-        return None, {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"}}
+        return None, {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"},
+                      "symbols": ["AAAUSDT", "BBBUSDT"]}
 
     def prepared(self, output, *args):
         (output / "source").mkdir(parents=True)
@@ -109,6 +112,7 @@ class Replays(unittest.TestCase):
             name = argv[argv.index("--name") + 1]
             self.running.add(name)
             self.started.append(name)
+            self.labels.append(argv[argv.index("--label") + 1])
             self.answer(name, 1)
         elif argv[0] == "rm":
             self.running.discard(argv[-1])
@@ -119,7 +123,7 @@ class Replays(unittest.TestCase):
             self.directory.glob("held-*"), key=lambda path: path.stat().st_mtime_ns)
         out = base / held.OUT / f"cut-{cut}"
         out.mkdir(parents=True)
-        status = {"rebuild": "terms"} if self.rebuild and cut > 1 else {"cut": cut, "exit": 0}
+        status = {"rebuild": "terms"} if self.rebuild and cut > 1 else {"cut": cut, "exit": self.exit}
         (out / "status.json").write_text(json.dumps(status))
 
     def instructed(self, base, cut, exported, end):
@@ -147,6 +151,10 @@ class Replays(unittest.TestCase):
             self.day(end)
         state = held.read_state(self.directory)
         self.assertEqual((len(self.started), state["cut"], state["checked"]), (1, 5, 4))
+        self.assertEqual(set(self.said), {(held.container.UNRECORDED, held.container.STAGE_MEMORY_BYTES)},
+                         "#6271: each day's probe says the room no place has, at its stages' limit")
+        self.assertEqual(self.labels, [f"{held.container.GROWS}={2 * held.container.CUT_BYTES}"],
+                         "the held container says what a day's cut may add, for its two contracts")
         self.assertEqual([path.name for path in self.full], ["out-2-full", "out-4-full"])
         self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [state["base"], "held.json"])
 
@@ -186,6 +194,13 @@ class Replays(unittest.TestCase):
         self.assertEqual([path.name for path in self.full], ["out-2-start"], "replayed from the start this once")
         self.day(4)
         self.assertEqual((len(self.full), len(self.started)), (1, 2), "the next day is held again")
+        # #6282: the kernel may kill the cut's forked child instead; the container lives on and reports the child's exit
+        self.exit = -9
+        self.day(5)
+        self.exit = 0
+        self.assertEqual([path.name for path in self.full[1:]], ["out-4-start"], "replayed from the start as well")
+        self.day(6)
+        self.assertEqual((len(self.full), len(self.started)), (2, 3), "and the day after is held again")
 
     def test_an_interrupt_before_the_next_instruction_starts_the_held_replay_again(self):
         self.day(2)

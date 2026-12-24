@@ -368,11 +368,15 @@ def _release(root: Path, listed) -> None:
 def launch_argv(container: dict, prefix: str, command: list[str], memory: str = MEMORY) -> list[str]:
     """`docker run` of a comparison container running `python -m cli.main *command`: this control's image, user,
     groups, capabilities, security options, network and mounts (--volumes-from), with its own memory and CPU limits,
-    named `prefix`-<random>, removed when it exits."""
+    named `prefix`-<random>, removed when it exits, labelled as an unrecorded replay's stages are
+    (runtime.container.UNRECORDED)."""
+    from runtime.container import ROOM, UNRECORDED
     config, host = container["Config"], container["HostConfig"]
     argv = ["docker", "run", "--rm", "--init", "--name", f"{prefix}-{secrets.token_hex(6)}",
             "--volumes-from", container["Id"], "--network", host["NetworkMode"],
-            "--memory", memory, "--memory-swap", memory, "--cpus", CPUS]
+            "--memory", memory, "--memory-swap", memory, "--cpus", CPUS,
+            # counted at its limit by every research replay asking for room while it runs; it waits for none (#6285)
+            "--label", f"{ROOM}={UNRECORDED}"]
     if config.get("User"):
         argv += ["--user", config["User"]]
     for group in host.get("GroupAdd") or []:

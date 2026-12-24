@@ -210,7 +210,8 @@ COMMANDS = [
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
         "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
         "(whole buckets of minutes without a kline), unlike_minutes (public REST's klines stored where the archive's "
-        "differs from the minutes and REST's does too), source_rows), flow (kline_flow: rows, quote_outside (quote volumes "
+        "differs from the minutes and REST's does too), volume_short (klines holding over 1% less volume than their "
+        "minutes, stored as given), source_rows), flow (kline_flow: rows, quote_outside (quote volumes "
         "outside the kline's volume at its low and high, stored as given), refused {interval: why no source gives some of "
         "its klines with sound taker buys; the klines stand})), rows (all contracts), market_day, seconds; a line per "
         "contract on stderr"), MARKET, month("a month that has begun"),
@@ -332,7 +333,8 @@ day needs only the announcements published since."""),
          option("--end", required=True, help="input interval end, UTC ISO-8601 with Z, whole minutes"), LEDGER,
          option("--lifecycle-bundle", help="lifecycle-<market_day> bundle to add lifecycle episodes (needs --ledger)"),
          option("--klines", action="store_true",
-                help="add each contract's stored klines and the days they differ from its minutes (reads every stored "
+                help="add each contract's stored klines and the days they differ from its minutes, in price or volume; read it "
+                     "before a source uses the volume or taker buys of a longer kline (reads every stored "
                      "minute's prices of the window's months)"),
          epilog="""Facts only: it judges no contract, window or line.
 coverage[].funding: rows, first_ms, last_ms; spacing [{spacing_ms, from_ms, to_ms}], the runs of equal
@@ -357,7 +359,9 @@ max_price (null for inferred terms).
 coverage[].klines (with --klines): intervals {interval: {rows}}, the stored klines (market import-klines) that open
 and close in the interval; unlike_minutes [{day, intervals {interval: klines}}], the UTC days holding klines whose
 bucket holds every stored minute and whose open, high, low or close differs from those minutes: public REST's,
-stored where the archive's differed (Binance incident days), what a strategy's warm-up of that period receives."""),
+stored where the archive's differed (Binance incident days), what a strategy's warm-up of that period receives;
+volume_short [{day, intervals {interval: klines}, least}], the UTC days holding klines over 1% short of their minutes'
+volume, and the smallest share of it one holds: a volume read from them is too small, and a buy share too high."""),
     command(market_bars, "market", "bars", "one contract's stored bars and funding at a market day", (
         "nothing in any database; with --output, one new file under the temporary root",
         "market_day, symbol, price_type, timeframe, interval {start, end, ms}, next_start, bars {columns, count, rows}, "

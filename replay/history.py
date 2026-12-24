@@ -510,10 +510,11 @@ def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, cho
                 if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
                     ticket = waited = reservations.release(ticket)
                 while queue and not failed() and not paused:
-                    handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
+                    if ticket is None:
+                        handle, ticket = reservations.first(needs[queue[0]], memory or seams.current.memory)
+                    else:
+                        handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
                     if handle is None:
-                        if ticket is None:
-                            ticket = reservations.ticket()
                         if waited is None:
                             waited = time.monotonic()
                             _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "

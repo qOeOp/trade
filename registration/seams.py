@@ -51,7 +51,7 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, li
     Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
     a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
     export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
-    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254), `held`, which its
+    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254; an unrecorded replay's, the room no place has), `held`, which its
     container says so that another place on the engine counts that room while it probes (#6265)."""
     from registration import runner
     from runtime import image, inputs as runtime_inputs

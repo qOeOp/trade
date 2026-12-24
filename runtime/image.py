@@ -171,14 +171,15 @@ def inspect_runtime(identity: dict, runner_args: list[str],
     `mounts` are the read-only inputs the probe reads (the exported market, which it reads so an image that
     cannot read the export refuses before a trial, and the universe membership file, whose bytes enter the
     effective configuration); a writable mount is refused. `memory` is the probe's limit in bytes when it reads an
-    export (container.probe_memory); without one, a probe's own small limit. `held` is the reservation it runs in
-    (replay.entry.admitted), which its container says (container.command)."""
+    export (container.probe_memory); without one, a probe's own small limit. `held` is the room it runs in
+    (replay.entry.admitted, or replay.entry.unrecorded), which its container says (container.command)."""
     if any(not readonly for _, _, readonly in mounts):
         raise _probe_invalid("may not have a writable mount")
     actual = _image(identity["image_ref"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
-    value = _in_image(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
-                                        name=name, memory=memory, held=held), name, identity["image_ref"])
+    first, _, rest = _printed(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
+                                                name=name, memory=memory, held=held), name, identity["image_ref"]).partition("\n")
+    declared, value = _json(first), _json(rest)
     if not isinstance(value, dict) or not set(PROBE_FIELDS) <= set(value):
         raise _probe_invalid("omitted execution identities")
     hashes = value["source_files_sha256"]
@@ -195,8 +196,6 @@ def inspect_runtime(identity: dict, runner_args: list[str],
     if value["runtime_contract"] != identity["runtime_contract"]:
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
-    name = f"runtime-layout-{os.getpid()}-{time.time_ns()}"
-    declared = _in_image(container.declaration_command(identity, name=name, held=held), name, identity["image_ref"])
     if not _source_layout(declared):
         raise _probe_invalid("read no valid RUNTIME_SOURCE_PATHS declaration from the image")
     if set(hashes) != set(declared):
@@ -230,8 +229,20 @@ def declared(identity: dict, source: bytes, entry_class: str) -> tuple[dict[str,
 
 
 def _in_image(command: list[str], name: str, reference: str):
-    """The JSON one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts
-    as unavailable."""
+    """The JSON one isolated probe container prints (`_printed`)."""
+    return _json(_printed(command, name, reference))
+
+
+def _json(text: str):
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise _probe_invalid("did not return JSON") from exc
+
+
+def _printed(command: list[str], name: str, reference: str) -> str:
+    """What one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts as
+    unavailable."""
     try:
         observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT,
                                   env=container.docker_env())
@@ -246,10 +257,7 @@ def _in_image(command: list[str], name: str, reference: str):
     if observed.returncode:
         # 137 with nothing printed: killed, as the kernel does at the memory limit (the container is gone: --rm)
         raise _probe_invalid(f"failed (exit code {observed.returncode}): {observed.stderr.strip()[-2000:]}")
-    try:
-        return json.loads(observed.stdout)
-    except (ValueError, TypeError) as exc:
-        raise _probe_invalid("did not return JSON") from exc
+    return observed.stdout
 
 
 def _git(*argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:

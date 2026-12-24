@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ledger import db
+from ledger.native_reports import Listed
 from shared import clock, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -21,7 +22,14 @@ from shared.refusals import refuse
 
 # Output
 
+# stdout is unbuffered in the service image: each write is one system call, and one of 2 GiB or more is cut short
+# without an error (an answer of 3 GiB ended at byte 2,147,479,552 with exit 0, #6277).
+PRINTED_PIECE, WRITTEN_AT_ONCE = 2**16, 2**24  # characters
+
+
 def _jsonable(value):
+    if isinstance(value, Listed):
+        return Listed(value, _jsonable)
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -41,8 +49,28 @@ def _jsonable(value):
     return str(value)
 
 
+def _lists(value) -> bool:
+    return isinstance(value, Listed) or isinstance(value, Mapping) and any(_lists(item) for item in value.values())
+
+
 def _print(stream, value) -> None:
-    stream.write(json.dumps(_jsonable(value), ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n")
+    """`value` as indented JSON. With Listed rows it is written in pieces as it is encoded, each row read as it is
+    written: neither the rows nor the text of a long table are held."""
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
+    if not _lists(value):
+        text = encoder.encode(_jsonable(value)) + "\n"
+        for start in range(0, len(text), WRITTEN_AT_ONCE):
+            stream.write(text[start:start + WRITTEN_AT_ONCE])
+        stream.flush()
+        return
+    pieces, size = list[str](), 0
+    for piece in encoder.iterencode(_jsonable(value)):
+        pieces.append(piece)
+        size += len(piece)
+        if size >= PRINTED_PIECE:
+            stream.write("".join(pieces))
+            pieces, size = [], 0
+    stream.write("".join(pieces) + "\n")
     stream.flush()
 
 

@@ -505,8 +505,11 @@ class ReservationTests(unittest.TestCase):
                  "theirsover": {"memory_stats": {"usage": 5 * 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}},
                  "probe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
-                 "theirprobe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}}}
-        mine, elsewhere = "0" * 16, "1" * 16
+                 "theirprobe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
+                 "compared": {"memory_stats": {"usage": 2**27, "limit": 3 * 2**30, "stats": {}}},
+                 "kept": {"memory_stats": {"usage": 2**31, "limit": 3 * 2**30, "stats": {}}},
+                 "begun": {"memory_stats": {"usage": 2**20, "limit": 3 * 2**30, "stats": {}}}}
+        mine, elsewhere = "2" * 16, "1" * 16
         labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
                   "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {},
                   # #6179: replays that reserved 2 GiB of their 16 GiB limit, here and elsewhere
@@ -516,7 +519,12 @@ class ReservationTests(unittest.TestCase):
                   "theirsover": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)},
                   # #6265: identity probes limited to 1 GiB inside replays that reserved 4 GiB, here and elsewhere
                   "probe": {container.ROOM: mine, container.RESERVED: str(4 * 2**30)},
-                  "theirprobe": {container.ROOM: elsewhere, container.RESERVED: str(4 * 2**30)}}
+                  "theirprobe": {container.ROOM: elsewhere, container.RESERVED: str(4 * 2**30)},
+                  # #6271: a comparison's stage, which no place reserved, limited to 3 GiB and just started
+                  "compared": {container.ROOM: container.UNRECORDED},
+                  # a held replay's container, which says no room: what it holds and what a day's cut may add
+                  "kept": {container.GROWS: str(2**28)},
+                  "begun": {container.GROWS: str(2**28)}}  # one just started: half its limit
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
         class Engine(http.server.BaseHTTPRequestHandler):
@@ -548,12 +556,14 @@ class ReservationTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
             self.assertEqual(room.engine_memory(mine),
-                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30, (16 + 2 + 5 + 4) * 2**30),
+                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30 + 2**31 + 2**28 + 3 * 2**29, (16 + 2 + 5 + 4 + 3) * 2**30),
                              "without the inactive page cache, this place's stage, and containers that ended; a "
                              "replay's stage reserved elsewhere by its limit. #6179: a stage whose replay reserved "
                              "less than its limit counts here for the 1 GiB it holds over that, elsewhere for what "
                              "it reserved or holds, the more of the two. #6265: a probe elsewhere counts for its "
-                             "replay's whole reservation, one here for nothing beside it")
+                             "replay's whole reservation, one here for nothing beside it. #6271: an unrecorded "
+                             "replay's stage counts for its limit in every place, a held replay's "
+                             "container for what it holds and may add at once, never under half its limit")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
                 f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
             answers["/info"] = {}
@@ -1710,7 +1720,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.addCleanup(world.close)
         reservations, room_for = room.Reservations(world.profile), self.memory(1)
         running = reservations.take(STAGE_MEMORY_BYTES, room_for)
-        ticket = reservations.ticket()
+        _, ticket = reservations.first(STAGE_MEMORY_BYTES, room_for)
         self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for, ticket), "no room yet")
         reservations.release(running)
         self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for), "a later taker waits behind the ticket")
@@ -1723,6 +1733,50 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertIsNotNone(after, "an ended holder's ticket counts for nothing")
         reservations.release(after)
         self.assertFalse((reservations.folder / "wait-0").exists())
+        handle, none = reservations.first(STAGE_MEMORY_BYTES, room_for)
+        self.assertIsNone(none, "a replay with room queues behind nobody and holds nobody back")
+        reservations.release(handle)
+
+    def test_a_look_never_finds_a_file_its_holder_has_not_locked_yet(self):
+        """#6193: a ticket was opened, then flocked, beside every look. If this fails, a look between the two removes
+        the ticket or the reservation of a replay that holds it, or reads a reservation before its bytes are written,
+        and a replay loses its place or its room is given twice."""
+        reservations = room.Reservations(SimpleNamespace(service_root=tempdir(self.addCleanup)))
+        opened, go, looked, made = threading.Event(), threading.Event(), threading.Event(), []
+        real, steps = open, []
+
+        def paused(path, *args, **kwargs):  # stands between a new file's open and its flock
+            handle = real(path, *args, **kwargs)
+            if Path(path).name == "segments" and threading.current_thread() is maker:
+                steps.append(path)
+            if Path(path).name.startswith(("wait-", "segment-")) and args == ("w",):
+                opened.set()
+                go.wait(10)
+            return handle
+
+        def look(found):
+            found.append(reservations.held())
+            looked.set()
+        for make, held in ((lambda: reservations.first(7, lambda _: (0, 0, 1))[1], 0),
+                           (lambda: reservations.take(7, lambda _: (2**34, 0, 0), made[0]), 7)):
+            for event in (opened, go, looked):
+                event.clear()
+            found: list[int] = []
+            maker = threading.Thread(target=lambda make=make: made.append(make()))
+            looker = threading.Thread(target=look, args=(found,))
+            with patch.object(room, "open", paused, create=True):
+                maker.start()
+                self.assertTrue(opened.wait(10))
+                looker.start()
+                self.assertFalse(looked.wait(0.3), "a look waits for the file to be whole")
+                go.set()
+                maker.join(10)
+                looker.join(10)
+            self.assertEqual(found, [held])
+            self.assertEqual(len(steps), len(made), "a refused look and its ticket are one step: no later replay starts between")
+            self.assertTrue(Path(made[-1].name).exists(), "the look left the held file")
+        for handle in made:
+            reservations.release(handle)
 
     def test_sigterm_ends_a_replays_wait_for_room_and_leaves_no_ticket(self):
         """#5920 (change check): task_cancel sends SIGTERM to a replay still waiting for room; it ends as an interrupt
