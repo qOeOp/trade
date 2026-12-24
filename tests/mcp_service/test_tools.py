@@ -26,6 +26,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, REFUSES, build_parser
+from ledger import server as ledger_server
 from mcp_service import ledgers, market, temporary, server, tasks, tools, viewers
 from shared import pools
 
@@ -526,6 +527,12 @@ class CallTests(unittest.TestCase):
             answer, error = tools.call(registry()["market_state"], {}, Path(self.home.name))
         self.assertTrue(error)
         self.assertEqual(answer["code"], "TOOL_FAILED")
+
+    def test_only_a_timed_command_is_told_to_give_up_on_the_ledger_early(self) -> None:
+        script = f"import json, os; print(json.dumps(os.environ.get({ledger_server.PATIENCE!r})))"
+        for timeout, told in ((30, str(tools.LEDGER_PATIENCE)), (None, None)):
+            done = tools._run([sys.executable, "-c", script], None, timeout)
+            self.assertEqual(json.loads(done.stdout), told)
 
     def test_a_timeout_stops_the_command_and_what_it_started(self) -> None:
         marker = Path(self.home.name) / "child-alive"

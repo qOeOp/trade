@@ -24,6 +24,7 @@ import pymysql
 
 from engine import config as engine_config
 from ledger import db, evidence, execution, server, trials
+from mcp_service import tools
 from registration import precheck
 from shared import paths, profiles as profile_directory
 from shared.errors import Refusal
@@ -718,6 +719,13 @@ class UnansweredServiceTests(unittest.TestCase):
         refusal, elapsed = self.refused(lambda: db.connect(self.profile, "reader"))
         self.assert_hung(refusal, elapsed, str(path))
 
+    def test_a_service_that_turns_silent_is_refused_within_the_callers_patience(self):
+        self.service(port=self.listener().getsockname()[1])
+        with patch.object(server, "HANDSHAKE_TIMEOUT", 30), patch.dict(os.environ, {server.PATIENCE: "1.5"}):
+            refusal, elapsed = self.refused(lambda: server.patient_connection(server.service_config(self.root)))
+        self.assertIn("did not answer within 1.5 s", refusal.message)
+        self.assertLess(elapsed, 10)
+
     def test_a_connection_not_accepted_twice_then_accepted_connects(self):
         self.service(port=1)
         opened, failures = object(), [pymysql.err.OperationalError(2003, "refused")] * 2
@@ -754,6 +762,15 @@ class UnansweredServiceTests(unittest.TestCase):
         self.assertEqual(pauses, [5, 10, 20, 25])  # at 95 s a fifth pause would pass 90 s of patience
         self.assertIn("not running or does not accept connections (tried 5 times over 95 s)", refusal.message)
         self.assertIn("already waited the minute or two", refusal.next_actions[0])
+        pauses.clear()  # a caller that ends the command after 50 s has it refused before that (#6301)
+        with patch.object(server, "CONNECT_PAUSES", (5, 10, 20, 25, 30)), \
+                patch.object(server, "service_connection", attempt), patch.object(server.time, "sleep", sleep), \
+                patch.object(server.time, "monotonic", lambda: clock[0]), \
+                patch.dict(os.environ, {server.PATIENCE: str(tools.LEDGER_PATIENCE)}):
+            began = clock[0]
+            refusal, _ = self.refused(lambda: server.patient_connection(server.service_config(self.root)))
+        self.assertEqual((refusal.code, pauses), ("LEDGER_UNAVAILABLE", [5, 10]))
+        self.assertLess(clock[0] - began, tools.TIMEOUT_SECONDS - 5)
 
     def test_an_account_error_or_a_stopped_socket_service_is_refused_at_once(self):
         for config, error, code in (

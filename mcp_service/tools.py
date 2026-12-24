@@ -39,6 +39,7 @@ from typing import Any, Protocol
 import jsonschema
 
 from cli.common import RUNNER_EPILOG, RUNNER_REQUIRED, Command, _count
+from ledger import server as ledger_server
 from mcp_service import temporary
 from shared import pools
 from shared.errors import Refusal, WriteStatus
@@ -82,6 +83,8 @@ ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds t
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
 TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a LONG tool runs as a task, without a limit
+# A timed tool's command gives up on a ledger that does not answer in time to say so within TIMEOUT_SECONDS (#6301).
+LEDGER_PATIENCE = 35
 GRACE_SECONDS = 50  # a command sent SIGTERM is waited for this long (compose's stop_grace_period is 60 s)
 # Where a command's stdout and stderr files are made: the container's own file system, not the service's TMPDIR,
 # which compose mounts from the host. There, on Docker Desktop's file sharing (VirtioFS), an open file with no name
@@ -609,7 +612,8 @@ def _run(argv: list[str], temporary: Path | None, timeout: float | None, started
     # A command starts with one OpenBLAS thread, not one per CPU: they only count against this service's process limit,
     # 15 for each command that runs (#6151).
     environment = {**os.environ, "OPENBLAS_NUM_THREADS": "1",
-                   **({"TMPDIR": str(temporary)} if temporary is not None else {})}
+                   **({"TMPDIR": str(temporary)} if temporary is not None else {}),
+                   **({ledger_server.PATIENCE: str(LEDGER_PATIENCE)} if timeout is not None else {})}
     with tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stdout, tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
                                    env=environment)
