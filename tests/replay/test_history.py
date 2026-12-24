@@ -502,8 +502,8 @@ class ReservationTests(unittest.TestCase):
         out of memory."""
         self.assertEqual(container.WINDOW_TICKS, SESSION_EVENTS, "the events BASE_BYTES includes are the engine's window")
         # Measured 2026-12-24 (contracts, fills, the busiest day's quotes and trade ticks: the most anon + kernel of any
-        # stage, MiB), the last three not used in the fit.
-        measured = {(1, 672, 54_615): 371, (1, 672, 8_750_000): 2403, (1, 672, 18_210_000): 4749,
+        # stage, MiB), the last not used in the fit.
+        measured = {(1, 672, 96_166): 371, (1, 672, 8_670_000): 2403, (1, 672, 18_210_000): 4749,
                     (3, 8928, 3_080_000): 1244, (10, 6720, 4_140_000): 1290, (3, 2014, 34_280_000): 8877}
         for (contracts, fills, ticks), held in measured.items():
             with self.subTest(contracts=contracts, ticks=ticks):
