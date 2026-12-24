@@ -66,11 +66,13 @@ def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
               count=True)
 
 
-def room(origin: str, units: int, clock=None, sleep=None) -> None:
-    """Wait until `origin`'s weight budget has `units` free for account reads (all of it, for more), without counting
-    them: the reads of one account observation then wait before the first one, not between them."""
-    _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, 2 * WEIGHT_PER_MINUTE), 60.0,
-          2 * WEIGHT_PER_MINUTE, clock or time.monotonic, sleep or time.sleep, count=False)
+def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True) -> None:
+    """Wait until `origin`'s weight budget has `units` free (all of it, for more), without counting them. For account
+    reads: the reads of one account observation then wait before the first one, not between them. Else for the reads
+    that must all be answered in one minute (engine.warmup_read.start)."""
+    size = 2 * WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
+    _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, size), 60.0, size, clock or time.monotonic,
+          sleep or time.sleep, count=False)
 
 
 def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, count: bool) -> None:

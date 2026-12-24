@@ -15,7 +15,7 @@ from pathlib import Path
 
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import flow, history, klines, warmup, warmup_venue
+from engine import flow, history, klines, rest_pace, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
 from engine.history import HOUR_NS, SECOND_NS, requests, utc
 from engine.warmup_venue import POOL, RETRY_NS, SETTLE_NS, start_at
@@ -274,6 +274,14 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
     """preread for a Paper or Live runner's source (engine.load.LoadedStrategy) now, its summary on stdout."""
     print(preread_text(preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url, base=base)),
           flush=True)
+
+
+def start(instrument_ids, base: str | None = None) -> int:
+    """A Paper or Live start's T (engine.warmup_venue.start_at), chosen once the weight budget has room for the prime's
+    read of every contract. The reads before T can have spent it: 513 contracts' primes then waited until after T,
+    and two contracts subscribed too late for the first live minute (WARMUP_NOT_ADJACENT, 2026-12-24)."""
+    rest_pace.room(base or klines.REST_BASE, len(instrument_ids), account=False)
+    return start_at(time.time_ns())
 
 
 def preread_text(found: dict) -> str:
