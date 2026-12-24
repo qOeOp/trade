@@ -300,7 +300,7 @@ class Staging:
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
         self.files = 0
-        self.stopped = False  # whether a signal ended the command
+        self.stopped = False  # whether a signal ended the command, or the service did
         self.copying: Path | None = None  # what copy_out is copying, which a failed os.read or os.write does not name
 
     def place(self, path: str, workspace: Path, action: argparse.Action) -> str:
@@ -508,7 +508,7 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     try:
         return _call(tool, arguments, workspace, service, staging, started)
     finally:
-        if not (staging.stopped and any(staging.root.glob(f"**/{WORKDIR_MARKER}"))):
+        if not (staging.stopped and any((made / WORKDIR_MARKER).is_file() for made, _ in staging.outputs)):
             shutil.rmtree(staging.root, ignore_errors=True)
 
 
@@ -534,6 +534,7 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         return refusal.as_dict(), True
     except OSError as lost:
         return tool_failed(tool, "copying its inputs from the workspace", lost, workspace, "not_written"), True
+    staging.stopped = True  # unless it ends by itself: _run stops it when it raises
     try:
         # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
         # --output is still made in its private directory, which lies in that TMPDIR.

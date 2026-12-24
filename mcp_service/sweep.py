@@ -5,7 +5,7 @@ or task removes its own directories when it ends, but one the service was stoppe
 replay keeps its working directory for diagnosis (run_files reads it); and the market export cache keeps each window
 replays read. Nothing of an earlier run is in use once this one starts, before it serves a call, so at start:
 
-- a call's private directory (one that holds a replay's --output is kept as a replay's own directory is), a temporary
+- a call's private directory (one that holds a stopped replay's --output once its trial is sealed: seal), a temporary
   ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER), a command's scratch directory
   (SCRATCH) and an export's work directory (market/export.py WORK, beside a window or
   in the cache, left by an exporter killed mid-export) are removed;
@@ -122,11 +122,11 @@ def unsealed(root: Path) -> list[Path]:
 
 def seal(root: Path, replays: list[Path], ledger: str | None, run=subprocess.run) -> None:
     """Have the trials of `replays` (unsealed) sealed as interrupted, waiting for the ledger; then remove those kept
-    longer than KEPT_DAYS. Runs beside the calls served, so the caller lists `replays` before a task makes one."""
+    longer than KEPT_DAYS, and a call's at once, which nothing else reads. Runs beside the calls served, so the caller lists `replays` before a task makes one."""
     done = run([sys.executable, "-m", "replay.watchdog", "--left", ledger or "", *map(str, replays)],
                cwd=Path(__file__).resolve().parents[1], check=False)
     for kept in {root / replay.relative_to(root).parts[0] for replay in replays} if done.returncode == 0 else ():
-        if time.time() - kept.lstat().st_mtime > KEPT_DAYS * DAY:
+        if kept.name.startswith(CALLS) or time.time() - kept.lstat().st_mtime > KEPT_DAYS * DAY:
             shutil.rmtree(kept, ignore_errors=True)
 
 

@@ -70,7 +70,7 @@ class SweepTests(unittest.TestCase):
         replays = sweep.unsealed(self.root)
         self.assertEqual(replays, sorted((*new, *old)))
         asked = []
-        for code, left in ((1, replays), (0, sorted(new))):
+        for code, left in ((1, replays), (0, new[1:])):
             sweep.seal(self.root, replays, "one", lambda command, code=code, **_: asked.append(command)
                        or subprocess.CompletedProcess(command, code))
             self.assertEqual(sweep.unsealed(self.root), left)

@@ -285,6 +285,10 @@ class WorkspacePathTests(unittest.TestCase):
                 tools.call(registry()["replay_run"], {"candidate": "c", "registration": 1, "output": f"run{kept}{len(ending)}"},
                            self.workspace)
                 self.assertEqual(len(sweep.unsealed(Path(own))), kept)
+                with patch.object(tools, "_run", side_effect=OSError("disk")):  # it stops the command, then raises
+                    tools.call(registry()["replay_run"], {"candidate": "c", "registration": 1, "output": "lost"},
+                               self.workspace)
+                self.assertEqual(len(list(Path(own).glob("mcp-call-*"))), kept, "one without a trial goes")
 
     def test_a_failed_replay_keeps_its_output_in_the_workspace_and_a_failed_write_does_not(self) -> None:
         kept = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
