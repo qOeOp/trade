@@ -95,10 +95,12 @@ def _registration_fields() -> tuple[str, ...]:
 def registration_add(args):
     """Lock the registration body, test conditions, grid and execution identity."""
     from registration import register
+    from replay import entry
     profile = research_profile(args)
     plan = _json_file(args.body, "REGISTRATION_INVALID")
     registered = register.register(profile, plan, args.runtime, profiles.market(args.market), list(args.runner_argv),
-                                   [Path(item) for item in args.source or ()], args.line)
+                                   [Path(item) for item in args.source or ()], args.line,
+                                   lambda need: entry.admitted(profile, "the registration's identity probe", need))
     return {"registration_id": registered["registration_id"], "line": registered["line"],
             "grid_points": len(plan["grid"]), "execution": registered["execution"],
             "ledger_commit": registered["ledger_commit"], "replayed": registered["replayed"],

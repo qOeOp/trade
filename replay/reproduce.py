@@ -95,18 +95,18 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
         exported = registration_inputs.market_inputs(market, recorded.get("market_day"), window,
                                                      dict(recorded["selection"]), recorded.get("lifecycle_bundle"),
                                                      True, ledger, **flags)
-        inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported)
-        config, recorded_config = (trials.config_key(value) for value in (inspection.get("effective_config"), effective))
-        if config != recorded_config:
-            raise refuse("REPRODUCTION_CONFIG_DIFFERS", f"the effective configuration of trial {trial_id} differs",
-                         missing=("effective_config",))
-        if not same_image:
-            registration_seams.current.require_main_build(dict(identity), dict(inspection))
         # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
         fills = (expected.get("fills") or {}).get("rows")
         need = (entry.reserved(exported["symbols"], window, flags, fills) if type(fills) is int
                 else container.STAGE_MEMORY_BYTES)
         with entry.admitted(ledger, "the reproduction", need):
+            inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported)
+            config, recorded_config = (trials.config_key(value) for value in (inspection.get("effective_config"), effective))
+            if config != recorded_config:
+                raise refuse("REPRODUCTION_CONFIG_DIFFERS", f"the effective configuration of trial {trial_id} differs",
+                             missing=("effective_config",))
+            if not same_image:
+                registration_seams.current.require_main_build(dict(identity), dict(inspection))
             reproduction_id, argv, mounts = entry.stage_trial(ledger, output, "explore", revision, identity,
                                                               inspection, exported, runner_argv, window)
             native_exit, audit_exit = entry.execute(ledger, reproduction_id, identity, mounts, output, argv,

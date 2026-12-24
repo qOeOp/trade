@@ -1641,13 +1641,13 @@ class ConcurrentHistoryTests(unittest.TestCase):
             return inner(*args)
         trials = world.conn.rows("SELECT COUNT(*) FROM trial")
         with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
-              replay_seams.use(run=run, memory=self.memory(1))):
+              replay_seams.use(run=run, memory=self.memory(1)), world.probed() as probed):
             test = threading.Thread(target=lambda: done.append(entry.run(
                 world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)))
             test.start()
             self.assertTrue(waits.wait(30), "the research run waits for the other process's reservation")
-            self.assertEqual((held, world.conn.rows("SELECT COUNT(*) FROM trial")), ([], trials),
-                             "no stage started and no trial was written while it waited")
+            self.assertEqual((held, probed, world.conn.rows("SELECT COUNT(*) FROM trial")), ([], [], trials),
+                             "no stage or identity probe (#6254) started and no trial was written while it waited")
             holder.kill()
             holder.wait()
             test.join(120)
@@ -1656,7 +1656,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual({command["room"] for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
         # #6179: it reserves what its size takes, and its stages keep the whole limit and say what was reserved
-        (sized,) = set(held)
+        (sized,) = {*held, *probed}
         self.assertLess(sized, STAGE_MEMORY_BYTES // 4, "each stage ran holding the reservation of a replay of its size")
         self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
@@ -2217,11 +2217,14 @@ class ConcurrentHistoryTests(unittest.TestCase):
             record: list[int] = []
             recorded = SimpleNamespace(recorded_coverage=execution.recorded_coverage, recorded_inputs=lambda coverage: {
                 **execution.recorded_inputs(coverage), "include_quotes": quotes})
+            probes, probe = [], registration_seams.current.inspect_runtime
             with (replay_seams.use(run=self.at_once(record, overlap=not quotes)),
+                  registration_seams.use(inspect_runtime=lambda *args: probes.append(args[3]) or probe(*args)),
                   patch.object(history, "execution", recorded)):
                 done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
                                            memory=self.memory(1))
             limits = {spec["memory"] for spec in world.commands[-18:]}
+            self.assertEqual(set(probes), limits, "#6254: a segment's identity probe is limited to its reservation too")
             found[quotes] = (len(done["ran"]), max(record), limits)
         self.assertEqual(found[True], (6, 1, {STAGE_MEMORY_BYTES}), "a quote replay alone, at the whole limit")
         ran, most, limits = found[False]

@@ -7,7 +7,8 @@ coverage receipt, then write the trial, its binding and its start receipt in one
 after that commit does the runner start, followed by the independent auditor and the semantic
 fingerprint in the same image (each its own named container), and the execution capture is sealed
 whatever the outcome. A sealed replay starts once the replays running on the host leave room for it in the
-Docker engine's memory (`admitted`, replay.room; a bars replay reserves by its size, `reserved`), waiting for it before its trial is written. Explorations and prechecks take only a CI image of this repository, from any
+Docker engine's memory (`admitted`, replay.room; a bars replay reserves by its size, `reserved`), waiting for it before its
+probe, which reads the export inside that room (#6254), and before its trial is written. Explorations and prechecks take only a CI image of this repository, from any
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
 directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
 invalid whenever the runner's output cannot be read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
@@ -360,7 +361,7 @@ def research_fills(counted: tuple[int, int, int] | None, window: Mapping, contra
 
 @contextlib.contextmanager
 def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[None]:
-    """Holds room for one replay, `need` bytes (`reserved`; the whole stage limit,
+    """Holds room for one replay, its identity probe and its stages, `need` bytes (`reserved`; the whole stage limit,
     runtime.container.STAGE_MEMORY_BYTES, for one nothing sizes), among the replays every process on this host runs
     (replay.room): while those running leave none, it waits, saying
     so on stderr (a task's progress), in arrival order (replay.room.Reservations.ticket), and starts once they do, or
@@ -591,10 +592,10 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     exported = None
     try:
         runner, exported = _export(market, at, runner_argv, False, ledger)
-        inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
-        registration_seams.current.require_ci_build(dict(identity), dict(inspection))
         need = reserved(exported["symbols"], runner["window"], runner["tracks"])
         with admitted(ledger, "the exploration", need):
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            registration_seams.current.require_ci_build(dict(identity), dict(inspection))
             trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
                                                  runner_argv, runner["window"])
             found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "explore",
@@ -629,11 +630,11 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration can be exempt; a technical pass alone does not grant exemption."}
-        inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
-        registration_seams.current.require_ci_build(dict(identity), dict(inspection))
-        config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
         need = reserved(exported["symbols"], runner["window"], runner["tracks"])
         with admitted(ledger, "the precheck", need):
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            registration_seams.current.require_ci_build(dict(identity), dict(inspection))
+            config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
             trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
                                                  runner_argv, runner["window"])
             found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "precheck",
@@ -698,11 +699,6 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
     # A registration's or a history segment's image, which the registration pinned (the pair when it registered in the
     # image, register.register): a line keeps it across an upgrade that changes the pair.
     identity = registration_seams.current.resolve_runtime(runtime)
-    inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs)
-    found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
-    if comparable_config is not None and found_config != comparable_config:
-        raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the run this "
-                                                    "history segment replays", missing=("effective_config",))
     runner = registration_runner.runner_inputs(list(runner_argv))
     if output is not None:
         workdir = paths.temporary_path(output)
@@ -720,6 +716,13 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         # A history segment holds the room replay.history took for it at its own limit.
         need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"], fills)
         with contextlib.nullcontext() if need is None else admitted(ledger, "the research run", need):
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs,
+                                                                    *(() if memory is None else (memory,)))
+            found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
+            if comparable_config is not None and found_config != comparable_config:
+                raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the "
+                                                            "run this history segment replays",
+                             missing=("effective_config",))
             trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                                  runner_argv, runner["window"], binder)
             try:

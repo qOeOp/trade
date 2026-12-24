@@ -350,7 +350,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 original = execution.read_capture(self.world.conn, trial_id)
                 self.assertEqual([row["module"] for row in self.world.commands[first:]],
                                  ["runner", "audit", "fingerprint"], "sealing runs the engine only once")
-                with patch.object(entry, "admitted", wraps=entry.admitted) as admitted:
+                with patch.object(entry, "admitted", wraps=entry.admitted) as admitted, self.world.probed() as probed:
                     done = self.reproduce(trial_id, name + "-rebuilt")
                 rebuilt = execution.read_capture(self.world.conn, done["reproduction_trial_id"])
                 expected = original["input_coverage"]["effective_config"]
@@ -376,6 +376,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                     self.assertLess(first_run, container.STAGE_MEMORY_BYTES)
                 self.assertEqual(admitted.call_args.args[2], again or container.STAGE_MEMORY_BYTES,
                                  "what it holds among the host's replays")
+                self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: its identity probe ran holding it")
 
     def test_changed_environment_or_either_margin_rate_refuses_before_starting_a_trial(self):
         trial_id = self.checked("quotes", "0.05", "0.025")

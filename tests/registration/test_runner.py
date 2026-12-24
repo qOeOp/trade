@@ -132,6 +132,8 @@ class RunnerTests(unittest.TestCase):
                     mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
                 seams._inspect_runtime(identity, [*window, *extra], exported)
                 self.assertEqual(probe.call_args.args[3], limit)
+                seams._inspect_runtime(identity, [*window, *extra], exported, small)  # #6254: at most its stages' limit
+                self.assertEqual(probe.call_args.args[3], small)
         self.assertLess(small, container.STAGE_MEMORY_BYTES // 8)
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):

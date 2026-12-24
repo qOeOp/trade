@@ -3,6 +3,7 @@ point in the trial's own transaction, and the line-record gates before the next 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 from datetime import date, timedelta
 import threading
@@ -12,9 +13,11 @@ from unittest.mock import patch
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
 from registration import duties, precheck, register, seams
+from runtime import container
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, prechecked,
                                pinned, sha, source)
-from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture,
+from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, SYMBOLS, World,
+                                      capture,
                                        config, stored_body)
 from tests.helpers import refused
 
@@ -123,9 +126,19 @@ class RegisterTests(unittest.TestCase):
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []
         body = self.derived(conditions="the full pool, registered without a runtime")
-        with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY)):
-            registered = self.world.register(body)
+        @contextlib.contextmanager
+        def room(need):
+            held.append(need)
+            yield
+            held.append("released")
+        held, probe = [], seams.current.inspect_runtime
+        with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY),
+                       inspect_runtime=lambda *args: held.append("probe") or probe(*args)):
+            registered = self.world.register(body, room=room)
             self.assertFalse(registered["replayed"], "a new registration, validated on the image it resolved")
+            # #6254: its identity probe reads the export inside the room the command gives, of the probe's own limit
+            self.assertEqual(held, [seams.probe_memory(RUNNER_ARGV, {"symbols": SYMBOLS}), "probe", "released"])
+            self.assertLess(held[0], container.STAGE_MEMORY_BYTES)
             register.register(self.world.profile, body, "ghcr.io/qoeop/trade-runtime:given", self.world.market,
                               RUNNER_ARGV)
         self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")

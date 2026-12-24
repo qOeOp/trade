@@ -16,7 +16,9 @@ no more.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+import contextlib
+from contextlib import AbstractContextManager
 import copy
 import dataclasses
 import hashlib
@@ -594,10 +596,13 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
 
 
 def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, runner_argv: list[str],
-             source_files: list[Path] | None = None, line: str | None = None) -> dict:
+             source_files: list[Path] | None = None, line: str | None = None,
+             room: Callable[[int], AbstractContextManager] | None = None) -> dict:
     """Probe the runtime, export the inputs, compose the execution identity and lock the registration on the
     open line `line` (default: the only open line, ledger.open_line) in one write, which checks again that the
-    line is open; the same body and execution identity again is an idempotent replay."""
+    line is open; the same body and execution identity again is an idempotent replay. The probe, which reads the
+    export, runs inside `room(bytes)`: its memory limit held among the host's replays (the command gives
+    replay.entry.admitted, which waits for it, #6254)."""
     _check_shape(body)
     from runtime import pairing
     pairing.require_pair()
@@ -635,7 +640,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
         try:
-            inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)):
+                inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
         inputs = exported["identity"]
