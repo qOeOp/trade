@@ -22,14 +22,14 @@ running, cut short and at a limit.
   or product not producing (winners failing the holdout together) is a finding with its counts and queries.
 - **gates** [empty failed partial limit]: every admission, eligibility and refusal with a state never
   started, failed or cut short; one by a resource (memory, a slot) also over its limit with nothing running, over it
-  beside a running run, and exactly at it. A stated reason or repair is tested in that state, not trusted, and a good
+  beside a running run, exactly at it, and again once its use has changed (a reading kept from before). A stated reason or repair is tested in that state, not trusted, and a good
   case must pass.
 
 ## Failure
 
 - **soak** [loopback paper import upgrade ledger ide mcp overview]: deployed-shape strategies on several contracts for accelerated
   hours on the loopback venue (`tests/live_loopback/`), sandbox Paper runs, one per kind of input a source may follow and one
-  of a pool's size, the MCP service, the IDE's overview service (`ide/overview`), and a market import of its largest month: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
+  of a pool's size, the MCP service (its processes and temporary directory too), the IDE's overview service (`ide/overview`), and a market import of its largest month: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
   traced to the code that wrote it; a log that starts later leaves the gap unexamined. A finding names a line's
@@ -44,7 +44,8 @@ running, cut short and at a limit.
 ## Scale
 
 - **storage** [any]: backup restore and ledger rebuild on copies; growth per unit of use.
-- **cost** [replay import reports ledger paper ide live export crosscheck mcp]: each long path at three or more sizes (`doctor.py cost`).
+- **cost** [replay import reports ledger paper ide live export crosscheck mcp]: each long path at three or more sizes (`doctor.py cost`), and several at once in one
+  service's memory and CPUs, on the engine sizes the product supports.
 
 ## Outside
 

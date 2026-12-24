@@ -1,5 +1,6 @@
 """If this fails, an audit can again claim what its own commands did not show (.agents/skills/product-doctor)."""
 
+import contextlib
 from contextlib import redirect_stdout
 import fcntl
 import importlib.util
@@ -471,6 +472,16 @@ class DoctorTests(unittest.TestCase):
             for _ in range(50):
                 os.kill(int(pid.read_text()), 0)
                 time.sleep(0.1)
+        # #6193: a group whose processes have all ended, unreaped, is refused EPERM by macOS (the first case, as it is
+        # there; the second says so on Linux too), which ended the doctor with no row recorded
+        for refusal in (contextlib.nullcontext(), mock.patch.object(doctor.os, "killpg", side_effect=PermissionError)):
+            try:
+                with refusal, doctor._group_process(["true"]) as (ended, killed):
+                    os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # ended, and left for the group's own wait
+            except PermissionError:
+                self.fail("a group whose processes have all ended ended the doctor")
+            self.assertEqual(ended.returncode, 0)
+        self.assertFalse(killed[0])
         # SIGTERM or SIGINT arriving during Popen() still kills the child session rather than orphaning it
         real_popen = subprocess.Popen
         for sig, exc_type in ((signal.SIGTERM, SystemExit), (signal.SIGINT, KeyboardInterrupt)):
