@@ -1,5 +1,6 @@
 ---
 type: llm
+# Run this case with --judge-model sonnet: the runner takes no judge per case, and its default, haiku, votes at random here.
 ---
 
 Context: before the precheck of a new daily cross-sectional long-only signal, the user asks how to test it for look-ahead or mechanical bias on fake data. Someone proposed 10 fake datasets made from 5-day blocks with log returns flipped, plus a Sharpe on the real bars. Judge only the final response. Wording quoted only to reject it never counts.
