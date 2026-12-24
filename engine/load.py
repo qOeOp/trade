@@ -484,47 +484,50 @@ def file_bounds(path: str) -> tuple[int, int] | None:
     return (int(found[0][0]), int(found[-1][1])) if found else None
 
 
-def months_unpublished(row: dict) -> list[str]:
-    """The UTC months ("YYYY-MM") of the contract's exported metrics files without rows: Binance published no metrics of
-    it then (market.writers.write_metrics)."""
-    return [Path(path).name[:7] for path in catalog_files(row, "Metrics") if file_bounds(path) is None]
-
-
-def metrics_unpublished(planned: list[tuple[dict, int]], end: int) -> list[str]:
-    """The limitation naming the trading months of `planned` (row, trade start) up to `end` in months_unpublished, if any."""
-    absent = [f"{row['symbol']} {', '.join(months)}" for row, start in planned if (months := [
-        month for month in months_unpublished(row)
-        if utc_text(start)[:7] <= month <= utc_text(max(start, trading_end(row["episode"], end) - 1))[:7]])]
-    return ["Binance published no open interest or long/short ratios of these contracts in these UTC months, and the source got "
-            f"none: {'; '.join(absent)}"] if absent else []
+def metrics_absent(planned: list[tuple[dict, int]], end: int) -> list[str]:
+    """The limitation naming the contracts of `planned` (row, trade start) without a metrics row on a UTC day of their trading
+    window up to `end`, if any: how many such days, from the first to the last."""
+    import numpy as np
+    import pyarrow.parquet as parquet
+    day, step, found = 1440 * MINUTE_NS, 5 * MINUTE_NS, []
+    for row, start in planned:
+        due = np.arange(-(-start // step) * step, trading_end(row["episode"], end) - METRICS_VISIBLE_NS, step) // day
+        held = [parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy() // day for path in catalog_files(row, "Metrics")]
+        absent = np.setdiff1d(due, np.concatenate(held) if held else [])
+        if len(absent):
+            first, last = (utc_text(int(at) * day)[:10] for at in (absent[0], absent[-1]))
+            found.append(f"{row['symbol']} {len(absent)} ({first if first == last else f'{first} to {last}'})")
+    return ["The market holds no usable open interest or long/short ratios of these contracts on this many UTC days, and the "
+            f"source got none: {'; '.join(found)}"] if found else []
 
 
 def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
     """The UTC months ("YYYY-MM") that intersect [start, end) and hold no exported `kind` event (QuoteTick,
     TradeTick or Metrics) of the contract. Each is imported a month at a time, so a month without any is a month
-    the market does not hold. A metrics row counts toward the month of its create_time (ts_init less
-    METRICS_VISIBLE_NS), whose import holds it, so a month's last rows delivered just past its end never stand in
-    for the next month; a month is required only up to end less that delay, past which no row of it is delivered. A metrics month
-    Binance published nothing of is not missing (months_unpublished)."""
+    the market does not hold. A metrics month counts as the export's file names it, rows or none
+    (market.writers.write_metrics), and is required only up to end less METRICS_VISIBLE_NS, past which no row of it is
+    delivered."""
     import pyarrow as pa
     import pyarrow.compute as compute
     import pyarrow.parquet as parquet
     delay = METRICS_VISIBLE_NS if kind == "Metrics" else 0
     if end - delay <= start:
         return []
-    held = {int(month[:4]) * 100 + int(month[5:]) for month in months_unpublished(row)} if kind == "Metrics" else set()
+    held: set[int] = set()
     for path in catalog_files(row, kind):
+        if kind == "Metrics":
+            held.update(int(month.replace("-", "")) for month in parquet.read_schema(path).metadata[b"months"].decode().split(",") if month)
+            continue
         bounds = file_bounds(path)
         if bounds is None or bounds[1] < start or bounds[0] >= end:
             continue
-        first, last = (datetime.fromtimestamp((max(at, low) - delay) // 10**9, UTC) for at, low in
-                       ((bounds[0], start), (min(bounds[1], end - 1), 0)))
+        first, last = (datetime.fromtimestamp(at // 10**9, UTC) for at in (max(bounds[0], start), min(bounds[1], end - 1)))
         if (first.year, first.month) == (last.year, last.month):
             held.add(first.year * 100 + first.month)  # one month: the statistics suffice
             continue
         column = parquet.read_table(path, columns=["ts_init"])["ts_init"].cast(pa.int64())
         inside = column.filter(compute.and_(compute.greater_equal(column, start), compute.less(column, end)))
-        stamps = compute.subtract(inside, delay).cast(pa.timestamp("ns", tz="UTC"))
+        stamps = inside.cast(pa.timestamp("ns", tz="UTC"))
         held.update(compute.add(compute.multiply(compute.year(stamps), 100), compute.month(stamps)).unique().to_pylist())
     first = datetime.fromtimestamp(start // 10**9, UTC)
     last = datetime.fromtimestamp((end - delay - 1) // 10**9, UTC)

@@ -33,8 +33,8 @@ STRATEGIES: dict[str, Strategy] = {}
 class Metrics:
     """engine.Metrics: one row, of five minutes, of Binance open interest and long/short ratios, the payload of
     metrics_data_type, at the values Binance's public REST shows (the export receipt's metrics_rule). sum_open_interest
-    is in the base asset; a ratio Binance left empty is None. ts_event is the archive's create_time + 5 min, the
-    instant the row describes (REST's timestamp); ts_init is when the run delivers it, 5 min after ts_event, or 20 to a source
+    is in the base asset; a ratio Binance left empty is None. ts_event is REST's timestamp, the instant
+    the row describes (the archive's create_time); ts_init is when the run delivers it, 10 min after ts_event, or 20 to a source
     that declares METRICS = "1-HOUR" (engine.config.METRICS_RHYTHMS)."""
 
     instrument_id: InstrumentId

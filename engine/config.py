@@ -44,7 +44,6 @@ class MetricsRhythm(NamedTuple):
     period_ns: int
     offset_ns: int
     visible_ns: int
-    late_ns: int  # Paper and Live: how long after that a value REST has not given yet is still read
     contracts: int  # the most Paper and Live follow: 4 requests each (engine.metrics)
 
     def takes(self, ts_event: int) -> bool:
@@ -54,8 +53,8 @@ class MetricsRhythm(NamedTuple):
 
 # By what the source declares as METRICS. An hour's row is the one of minute 35, delivered at minute 55: a bar closing on
 # the hour finds it 25 minutes old, and Binance's limit leaves 700 contracts' requests the time from minute 39.
-METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 5 * MINUTE_NS, 4 * MINUTE_NS + MINUTE_NS // 2, 250),
-                   "1-HOUR": MetricsRhythm(60 * MINUTE_NS, 35 * MINUTE_NS, 20 * MINUTE_NS, 0, 700)}
+METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 10 * MINUTE_NS, 250),
+                   "1-HOUR": MetricsRhythm(60 * MINUTE_NS, 35 * MINUTE_NS, 20 * MINUTE_NS, 700)}
 # A one-minute hole in a contract's MARK data is valued at its latest MARK up to this age (uncalibrated example
 # value); an older MARK leaves the position unvalued (CAPITAL_VALUATION_GAP). It is also the auditor's tolerance
 # for bars that stop before the window's end (DATA_ENDS_WITHOUT_TERMINATION): a shorter trailing hole is a hole.
@@ -255,8 +254,8 @@ REFUSALS: dict[str, str] = {
                                      "other than Binance's LAST klines, 1-MINUTE or a period "
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
-    "METRICS_MISSING": "--metrics is given but an active contract's export holds no metrics in some UTC month of its "
-                       "trading window.",
+    "METRICS_MISSING": "--metrics is given but some UTC month of an active contract's trading window is not imported. Days "
+                       "without rows in an imported month are a limitation of the result.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
     "KLINE_FLOW_MISSING": "The market does not hold the trade count, quote volume and taker buys of a contract's period to "

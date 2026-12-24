@@ -231,16 +231,16 @@ COMMANDS = [
         "sum_open_interest and the three long/short ratios at each create_time in metrics: each contract's month file "
         "with the published days it lacks added, through the last closed UTC day; a refused contract leaves the earlier "
         "ones' files; no change to bars, quotes, trades or replay exports",
-        "month, per_symbol (each contract in symbol order: from, through (exclusive end day), readings (daily rows, "
-        "repeated_rows merged, empty ratios), unpublished (days without an archive), rows), rows (all contracts), "
+        "month, per_symbol (each contract: from, through (exclusive end day), readings (daily rows, "
+        "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
          month("a month with a closed UTC day not yet held (at least one day published)"),
          option("--symbols", nargs="+", help="contracts (default: the month's universe members, which the market "
                                              "must know)"), CACHE,
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
-                "Identical repeated rows are merged and counted; any other malformed row refuses, and so does an open "
-                "interest of more than 16 decimals or a value of more than 22 integer digits; a ratio is rounded half-up to "
-                "16 decimals. A refusal is the first refused contract's, "
+                "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
+                "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
+                "month, while others hold rows of it, gets a file without rows. A refusal is the first refused contract's, "
                 "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
@@ -264,7 +264,7 @@ COMMANDS = [
         "kinds {bars {scope}, metrics, trades {contract}, klines {interval, * for the whole kind}: state "
         "(caught_up, waiting, lagging: still missing 3 days after it closed, stopped, unknown), refusal, retry, rows; "
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
-        "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
+        "missing_from, missing_days, unpublished (days long closed with no usable archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled; kline_flow {*}: left (contract months to go on with), quote_outside, "
         "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused)}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "

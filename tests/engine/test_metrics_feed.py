@@ -80,17 +80,17 @@ class FeedTests(unittest.TestCase):
                     {name: value.quantize(metrics.EXACT) for name, value in SHOWN.items() if name in wanted})
         host.subscribe_data(metrics.metrics_data_type(IID))
         self.assertEqual(host.timer_names(), ["runner-metrics"])
-        host.at(NOON + 10 * MINUTE_NS - 1)  # the first row stamped after the start, 12:05, is due at 12:10
+        host.at(NOON + 15 * MINUTE_NS - 1)  # the first row stamped after the start, 12:05, is due at 12:15
         self.assertEqual(host.delivered, [])
-        host.at(NOON + 10 * MINUTE_NS)
+        host.at(NOON + 15 * MINUTE_NS)
         data, = host.delivered
         self.assertEqual((data.data_type.type_name, data.data_type.metadata), ("Metrics", {"instrument_id": IID}))
-        # The replay's row: decimal128(38, 16) values, ts_event REST's timestamp, ts_init 5 minutes later.
+        # The replay's row: decimal128(38, 16) values, ts_event REST's timestamp, ts_init 10 minutes later.
         self.assertEqual(data.data, strategy_runtime.Metrics(InstrumentId.from_str(IID), Decimal("97897.5650000000000000"),
                                                     Decimal("3.6904000000000000"), Decimal("1.8441000000000000"),
                                                     Decimal("3.0900000000000000"), NOON + 5 * MINUTE_NS,
-                                                    NOON + 10 * MINUTE_NS))
-        self.assertEqual(asked, [(NOON + 5 * MINUTE_NS, list(metrics.ENDPOINTS))])
+                                                    NOON + 15 * MINUTE_NS))
+        self.assertEqual(asked, [(NOON + n * MINUTE_NS, list(metrics.ENDPOINTS)) for n in (5, 10)])  # and the next row, 5 minutes on
         host.unsubscribe_data(metrics.metrics_data_type(IID))
         self.assertEqual(host.timer_names(), [])
 
@@ -159,10 +159,11 @@ class FeedTests(unittest.TestCase):
         other.strategy_id = "R1-ETHUSDT"
         other.subscribe_data(metrics.metrics_data_type("S0USDT-PERP.BINANCE"))
         self.assertIsNone(strategy_runtime.breaches())
-        for second in (0, 60):
+        for second in (0, AHEAD // 10**9):
             for source in (host, other):
                 source.at(metrics.next_row(NOON + MINUTE_NS, FIVE) + metrics.PUBLISHED_NS + second * 10**9)
-        self.assertEqual((len(sent), len(host.delivered), len(other.delivered)), (1000, 250, 1))
+        # The row, and as it is handed over the next one.
+        self.assertEqual((len(sent), len(host.delivered), len(other.delivered)), (2 * 1000, 250, 1))
         strategy_runtime.SERVED["Metrics"].add(IID)
         other.subscribe_data(metrics.metrics_data_type(IID))
         self.assertEqual(strategy_runtime.breaches(), ("METRICS_OVER_LIMIT", [
@@ -175,15 +176,15 @@ class FeedTests(unittest.TestCase):
     def test_a_row_skipped_after_its_reads_were_sent_does_not_blame_the_limit(self):
         """The limit held the first read back a tick; REST then answered without the row."""
         host = Host(NOON, lambda iid, ts, wanted: {})
-        host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:05
-        due = NOON + 5 * MINUTE_NS
+        host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:10
+        due = NOON + 10 * MINUTE_NS
         with patch("engine.rest_pace.time", SimpleNamespace(monotonic=lambda: host.now / 1e9)):
             host.now = due - AHEAD
             self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES))
             host.at(due - AHEAD)
             self.assertEqual(metrics.row_of(IID, NOON)["thread"], None)
             rest_pace.clear()
-            for second in range(1, FIVE.period_ns // 10**9 + 61):
+            for second in range(1, AHEAD // 10**9 + 1):
                 host.at(due - AHEAD + second * 10**9)
         warning, = host.warnings
         self.assertNotIn("1 000", warning)
@@ -196,7 +197,7 @@ class FeedTests(unittest.TestCase):
         host = Host(NOON + 30 * 10**9, lambda iid, ts, wanted: asked.append(ts) or
                     {name: SHOWN[name] for name in wanted})
         host.subscribe_data(metrics.metrics_data_type(IID))
-        due = NOON + 10 * MINUTE_NS  # the row stamped 12:05
+        due = NOON + 15 * MINUTE_NS  # the row stamped 12:05
         host.at(due - AHEAD - 1)
         self.assertEqual(asked, [])
         host.at(due - AHEAD)
@@ -208,31 +209,31 @@ class FeedTests(unittest.TestCase):
         row, = [data.data for data in host.delivered]
         self.assertEqual((row.ts_event, row.ts_init, row.sum_open_interest), (NOON + 5 * MINUTE_NS, due,
                                                                               SHOWN["sum_open_interest"]))
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked.count(NOON + 5 * MINUTE_NS), 1)
 
-    def test_a_row_not_yet_published_when_read_ahead_is_read_again_until_due_then_as_before(self):
+    def test_a_row_not_yet_published_when_read_ahead_is_read_again_until_due(self):
         published, asked = set(), []
 
         def reader(iid, ts, wanted):
             asked.append(list(wanted))
             return {name: SHOWN[name] for name in wanted if name in published}
         host = Host(NOON, reader)
-        host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:05
-        due = NOON + 5 * MINUTE_NS
+        host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:10
+        due = NOON + 10 * MINUTE_NS
         host.at(due - AHEAD)
         host.at(due - AHEAD + metrics.RETRY_NS)
         self.assertEqual((len(asked), host.delivered), (2, []))
         published.update(SHOWN)
         host.at(due - 1)
-        self.assertEqual((len(asked), host.delivered), (2, []), "the next read is at due")
-        host.at(due)
-        self.assertEqual(len(asked), 3)
+        self.assertEqual((len(asked), host.delivered), (3, []))
+        host.now = due
+        host._metrics_tick()
         self.assertEqual([data.data.ts_init for data in host.delivered], [due])
 
     def test_a_row_read_ahead_never_reaches_a_source_that_unsubscribed_before_it_was_due(self):
         host = Host(NOON, lambda iid, ts, wanted: {name: SHOWN[name] for name in wanted})
         host.subscribe_data(metrics.metrics_data_type(IID))
-        due = NOON + 5 * MINUTE_NS
+        due = NOON + 10 * MINUTE_NS
         host.at(due - AHEAD)  # read and kept
         host.unsubscribe_data(metrics.metrics_data_type(IID))
         host.at(due)
@@ -241,32 +242,65 @@ class FeedTests(unittest.TestCase):
         host.subscribe_data(metrics.metrics_data_type(IID))  # again: from the next row due after now
         self.assertEqual(host._metrics_followed[IID]["ts_event"], NOON + 5 * MINUTE_NS)
 
-    def test_a_late_row_is_read_again_for_what_is_missing_until_the_next_is_due(self):
+    def test_a_row_still_incomplete_when_due_is_handed_over_then_without_what_is_missing(self):
+        """Replay hands every row over at its due time: Paper and Live wait for a missing value until then and no longer."""
         published, asked = {"sum_open_interest", "sum_toptrader_long_short_ratio"}, []
 
         def reader(iid, ts, wanted):
             asked.append(list(wanted))
             return {name: SHOWN[name] for name in wanted if name in published}
         host = Host(NOON, reader)
-        host.subscribe_data(metrics.metrics_data_type(IID))  # 12:00 is the input start: its row is due 12:05
-        host.at(NOON + 5 * MINUTE_NS)
+        host.subscribe_data(metrics.metrics_data_type(IID))
+        due = NOON + 10 * MINUTE_NS
+        host.at(due - AHEAD)
         published.add("count_long_short_ratio")
-        host.at(NOON + 5 * MINUTE_NS + metrics.RETRY_NS - 1)
-        host.at(NOON + 5 * MINUTE_NS + metrics.RETRY_NS)
+        host.at(due - AHEAD + metrics.RETRY_NS - 1)
+        self.assertEqual(len(asked), 1)
+        host.at(due - AHEAD + metrics.RETRY_NS)
         self.assertEqual(asked[1], ["count_toptrader_long_short_ratio", "count_long_short_ratio"])
+        host.at(due - 1)
         self.assertEqual(host.delivered, [])
-        host.at(NOON + 10 * MINUTE_NS - metrics.RETRY_NS)  # the last read before the next row is due
-        row = host.delivered[0].data
+        host.now = due
+        host._metrics_tick()
+        row, = [data.data for data in host.delivered]
         self.assertEqual((row.count_toptrader_long_short_ratio, row.count_long_short_ratio, row.ts_event),
                          (None, SHOWN["count_long_short_ratio"], NOON))
 
-    def test_a_row_without_open_interest_by_the_next_due_time_is_skipped(self):
+    def test_a_read_still_running_when_a_row_is_due_does_not_delay_it(self):
+        host = Host(NOON, lambda iid, ts, wanted: {name: SHOWN[name] for name in wanted if name != "count_long_short_ratio"})
+        host.subscribe_data(metrics.metrics_data_type(IID))
+        due = NOON + 10 * MINUTE_NS
+        host.at(due - AHEAD)
+        metrics.row_of(IID, NOON)["thread"] = SimpleNamespace(done=lambda: False)  # its second read hangs
+        for host.now, handed in ((due - 1, 0), (due, 1)):
+            host._metrics_tick()
+            self.assertEqual(len(host.delivered), handed)
+        self.assertIsNone(host.delivered[0].data.count_long_short_ratio)
+
+    def test_a_failing_endpoint_loses_its_own_field_only(self):
+        def get(url, _proxy, failing):
+            if failing in url:
+                raise OSError("503")
+            return [{"timestamp": NOON // 10**6, "sumOpenInterest": "5", "longShortRatio": "1.5"}]
+        read = lambda failing, wanted=metrics.ENDPOINTS: metrics.read(  # noqa: E731
+            "BTCUSDT-PERP.BINANCE", NOON, list(wanted), None, lambda url, proxy: get(url, proxy, failing))
+        self.assertEqual(sorted(read("globalLongShort")), sorted(set(metrics.ENDPOINTS) - {"count_long_short_ratio"}))
+        self.assertEqual(read("globalLongShort", ["count_long_short_ratio"]), {})
+        with self.assertRaises(OSError):
+            read("openInterestHist")
+        asked = []
+        with self.assertRaises(TimeoutError):
+            metrics.read("BTCUSDT-PERP.BINANCE", NOON, list(metrics.ENDPOINTS), None,
+                         lambda url, _: (asked.append(url), (_ for _ in ()).throw(TimeoutError()))[0])
+        self.assertEqual(len(asked), 2)
+
+    def test_a_row_without_open_interest_when_due_is_skipped(self):
         host = Host(NOON, lambda iid, ts, wanted: {})
         host.subscribe_data(metrics.metrics_data_type(IID))
-        host.at(NOON + 5 * MINUTE_NS)
-        host.at(NOON + 10 * MINUTE_NS - metrics.RETRY_NS)
-        self.assertEqual(host.delivered, [])
-        self.assertEqual(len(host.warnings), 1)
+        host.at(NOON + 10 * MINUTE_NS - 1)
+        self.assertEqual(host.warnings, [])
+        host.at(NOON + 10 * MINUTE_NS)
+        self.assertEqual((host.delivered, len(host.warnings)), ([], 1))
         self.assertEqual(host._metrics_followed[IID]["ts_event"], NOON + 5 * MINUTE_NS)
 
     def test_no_row_reaches_the_source_once_it_unsubscribed_even_from_a_rows_on_data(self):
@@ -277,7 +311,7 @@ class FeedTests(unittest.TestCase):
                                      host.unsubscribe_data(metrics.metrics_data_type(other)))
         host.subscribe_data(metrics.metrics_data_type(IID))
         host.subscribe_data(metrics.metrics_data_type(other))
-        host.at(NOON + 5 * MINUTE_NS)  # both rows are read; the first delivered unsubscribes the other
+        host.at(NOON + 10 * MINUTE_NS)  # both rows are read; the first delivered unsubscribes the other
         self.assertEqual([str(data.data.instrument_id) for data in host.delivered], [IID])
 
     def test_a_replay_counts_no_contract_that_has_ended(self):

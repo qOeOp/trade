@@ -348,10 +348,10 @@ class MetricsJournalTests(unittest.TestCase):
         cut = DAY + 7 * MINUTE_NS
         clock = mock.Mock(**{"timer_names.return_value": [], "timestamp_ns.return_value": DAY + 20 * MINUTE_NS})
         cases = {  # (ready, handing, metrics_after): (changed, the first row's stamp)
-            "a first start": ((False, None, None), (False, DAY + 20 * MINUTE_NS)),
-            "a recovery's start": ((False, None, cut), (False, DAY + 5 * MINUTE_NS)),
-            "on a back-filled bar": ((False, ("bar",), None), (True, DAY + 20 * MINUTE_NS)),
-            "a ready run": ((True, None, None), (True, DAY + 20 * MINUTE_NS)),
+            "a first start": ((False, None, None), (False, DAY + 15 * MINUTE_NS)),
+            "a recovery's start": ((False, None, cut), (False, DAY)),
+            "on a back-filled bar": ((False, ("bar",), None), (True, DAY + 15 * MINUTE_NS)),
+            "a ready run": ((True, None, None), (True, DAY + 15 * MINUTE_NS)),
         }
         for name, ((ready, handing, after), expected) in cases.items():
             with self.subTest(name):

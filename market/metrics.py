@@ -1,15 +1,14 @@
 """Binance USD-M daily `metrics` archives: open interest and three long/short ratios, one row every five
 minutes, stored as the archive gives them (market.import_metrics).
 
-A row stamped `create_time` t describes t + 5 min (its open interest equals REST's at t + 5 min, measured
-2026-10-31; docs/plans/binance-open-interest-input.zh.md), so nothing in it is known before then; the
-exporter, not the import, applies the visibility rule. The archive's taker volume ratio (a trade aggregate)
+`create_time` is stored as the archive gives it: REST's timestamp of the row today, 5 minutes before it in the files of other
+times (#6272); the exporter, not the import, applies the visibility rule (market.writers). The archive's taker volume ratio (a trade aggregate)
 and open interest value (open interest times an exchange price snapshot) are not stored.
 
 Each contract's month is one data file, written under the import lock. An import adds the days of the month the
 file does not hold, through the last closed UTC day, and keeps the stored rows as they are: the archive carries no
-sequence to check across an interruption. A file without rows is a month Binance published no archive of for a member
-contract, though it did for others (`_import`): asked for and absent, where no file is a month not imported.
+sequence to check across an interruption. A file without rows is a month Binance has published nothing usable of for a member
+contract, though it has for others (`_import`): asked for and absent, where no file is a month not imported.
 """
 
 from __future__ import annotations
@@ -74,12 +73,15 @@ def exact(text: str, label: str) -> str:
 
 
 def rows(path: Path, symbol: str, day: str) -> tuple[list[tuple], dict]:
-    """One day's rows in time order, and its readings: rows kept, identical repeats merged, empty ratios."""
+    """One day's usable rows in time order, and its readings: rows kept, identical repeats merged, rows dropped, empty
+    ratios. Dropped: a row off the day's five-minute grid, without open interest (empty or 0, where REST gives no row), with a
+    number its column cannot hold, or whose create_time another row gives other values. SOURCE_SHAPE for a file that is
+    not the contract's metrics."""
     label = f"{symbol} {day}"
     low = clock.day_ms(date.fromisoformat(day))
     found: dict[int, tuple] = {}
-    repeated = 0
-    empty = dict.fromkeys(RATIOS, 0)
+    differing: set[int] = set()
+    read = repeated = 0
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
@@ -93,29 +95,54 @@ def rows(path: Path, symbol: str, day: str) -> tuple[list[tuple], dict]:
                     if len(row) != len(COLUMNS):
                         raise ValueError(f"expected {len(COLUMNS)} columns, found {len(row)}")
                     item = dict(zip(COLUMNS, row, strict=True))
-                    moment = int(datetime.strptime(item["create_time"], "%Y-%m-%d %H:%M:%S").replace(
-                        tzinfo=UTC).timestamp() * 1000)
                     if item["symbol"] != symbol:
                         raise ValueError(f"a row names {item['symbol']!r}")
-                    if moment % STEP or not low <= moment < low + sources.DAY:
-                        raise ValueError(f"create_time {item['create_time']} is off the five-minute grid of its day")
-                    if not item["sum_open_interest"]:
-                        raise ValueError(f"create_time {item['create_time']} has no open interest")
-                    value = (symbol, moment, exact(item["sum_open_interest"], label + " sum_open_interest"),
-                             *(ratio(item[name], f"{label} {name}") if item[name] else None for name in RATIOS))
-                    if moment in found:
-                        if found[moment] != value:
-                            raise refuse("SOURCE_SHAPE", f"{label}: two rows at {item['create_time']} differ",
-                                         missing=(label,))
-                        repeated += 1
+                    read += 1
+                    value = _row(item, symbol, low, label)
+                    if value is None:
                         continue
-                    found[moment] = value
-                    for name in RATIOS:
-                        empty[name] += not item[name]
+                    if found.setdefault(value[1], value) != value:
+                        differing.add(value[1])
+                    elif found[value[1]] is not value:
+                        repeated += 1
     except (ValueError, csv.Error, UnicodeError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
         raise refuse("SOURCE_SHAPE", f"{label}: rows do not parse as metrics ({exc})", missing=(label,)) from exc
-    readings = {"rows": len(found), "repeated_rows": repeated, "empty": empty}
-    return [found[moment] for moment in sorted(found)], readings
+    kept = [found[moment] for moment in sorted(found.keys() - differing)]
+    return kept, {"rows": len(kept), "repeated_rows": repeated, "dropped_rows": read - len(kept) - repeated,
+                  "empty": {name: sum(row[index] is None for row in kept) for index, name in enumerate(RATIOS, start=3)}}
+
+
+def _row(item: dict[str, str], symbol: str, low: int, label: str) -> tuple | None:
+    """An archive row as `rows` keeps it, or None."""
+    try:
+        moment = int(datetime.strptime(item["create_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC).timestamp() * 1000)
+        interest = exact(item["sum_open_interest"], label + " sum_open_interest")
+        ratios = [ratio(item[name], f"{label} {name}") if item[name] else None for name in RATIOS]
+    except (ValueError, Refusal):
+        return None
+    usable = moment % STEP == 0 and low <= moment < low + sources.DAY and Decimal(interest) > 0
+    return (symbol, moment, interest, *ratios) if usable else None
+
+
+def day_rows(cache: Path, symbol: str, day: date, log) -> tuple[list[tuple], dict] | None:
+    """`rows` of the day's archive; None when Binance has published nothing usable: no archive, one that is not its checksum's
+    or not metrics, or no usable row. The one meaning of "no data" (docs/plans/metrics-one-rule-20261224.zh.md): the cache
+    then keeps no file, so that a later round asks again."""
+    key = sources.metrics_key(symbol, day.isoformat())
+    try:
+        path = sources.published(cache, key)
+        if path is None:
+            return None
+        found = rows(path, symbol, day.isoformat())
+        if found[0]:
+            return found
+        log(f"{symbol} {day}: no usable metrics row")
+    except Refusal as exc:
+        if exc.code not in ("SOURCE_SHAPE", "CHECKSUM_MISMATCH"):
+            raise
+        log(f"{symbol} {day}: unusable metrics archive: {exc}")
+    sources.forget(cache, key)
+    return None
 
 
 def stored_days(market: files.Market, symbols: list[str] | None = None, first: date | None = None,
@@ -160,10 +187,14 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                              f"{month:%Y-%m} has no universe members in the market; import its bars first or name "
                              "--symbols", missing=(f"{month:%Y-%m}",))
         per_symbol: dict[str, dict] = {}
-        for symbol in scope:
+        queue = list(scope)
+        for at, symbol in enumerate(queue):  # grows by the contracts without a usable archive: last, once others hold the month
             try:
                 per_symbol[symbol] = _import(market, month, start, end, cache, symbol, log)
             except Refusal as exc:
+                if exc.code == "ARCHIVE_NOT_PUBLISHED" and at < len(scope):
+                    queue.append(symbol)
+                    continue
                 importers.reraise_naming(exc, symbol, list(per_symbol))
         return {"per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, bounds, run, "the market holds no bars yet")
@@ -177,31 +208,26 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
     if not days:
         raise refuse("MONTH_EXISTS",
                      f"the market already holds every closed day of {label} metrics of {symbol}", missing=(label,))
-    found = {day: path for day in days
-             if (path := sources.published(cache, sources.metrics_key(symbol, day.isoformat()))) is not None}
-    if not found:
-        if days == clock.month_days(month) and _never_published(market, month, symbol):
-            files.place(market, [files.write_file(market, "metrics", month, symbol, [])])
-            log(f"{symbol} {label}: Binance published no metrics archive")
-            return {"from": days[0].isoformat(), "through": clock.next_month(month).isoformat(), "readings": {},
-                    "unpublished": [day.isoformat() for day in days], "rows": 0}
-        raise refuse("ARCHIVE_NOT_PUBLISHED", f"{symbol}: no metrics archive of {days[0]}..{days[-1]} is published",
-                     missing=(symbol,))
+    found = {day: usable for day in days if (usable := day_rows(cache, symbol, day, log)) is not None}
     # A day missing within SETTLE_DAYS may still be published: the days after it wait, so a market day through them cannot
     # read a hole that fills in later. Older than that it is a hole the archive left.
     settled = datetime.now(UTC).date() - timedelta(days=sources.SETTLE_DAYS)
-    waiting = [day for day in days if day not in found and day < max(found) and day >= settled]
+    waiting = [day for day in days if day not in found and day < max(found, default=day) and day >= settled]
     if waiting:
-        found = {day: path for day, path in found.items() if day < waiting[0]}
-        if not found:
-            raise refuse("ARCHIVE_NOT_PUBLISHED",
-                         f"{symbol}: the metrics archive of {waiting[0]} is not published yet; the days after it wait",
-                         missing=(symbol,))
+        found = {day: usable for day, usable in found.items() if day < waiting[0]}
+    if not found:
+        if _nothing_usable(market, month, symbol, days[0]):
+            files.place(market, [files.write_file(market, "metrics", month, symbol, [])])
+            log(f"{symbol} {label}: Binance has published no usable metrics to import yet")
+            return {"from": days[0].isoformat(), "through": (days[-1] + timedelta(days=1)).isoformat(), "readings": {},
+                    "unpublished": [day.isoformat() for day in days], "rows": 0}
+        raise refuse("ARCHIVE_NOT_PUBLISHED",
+                     f"{symbol}: the metrics archive of {waiting[0]} is not published yet; the days after it wait" if waiting else
+                     f"{symbol}: no usable metrics archive of {days[0]}..{days[-1]} is published", missing=(symbol,))
     readings, new = {}, []
     for day in sorted(found):
-        kept, readings[day.isoformat()] = rows(found[day], symbol, day.isoformat())
-        if kept:
-            new.append(batch(kept))
+        kept, readings[day.isoformat()] = found[day]
+        new.append(batch(kept))
         log(f"{symbol} {day}: {len(kept)} metrics rows")
     stored = list(files.scan(market, None, "metrics", [symbol], clock.day_ms(month),
                              clock.day_ms(clock.next_month(month))))
@@ -214,13 +240,14 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
             "rows": sum(item.num_rows for item in new)}
 
 
-def _never_published(market: files.Market, month: date, symbol: str) -> bool:
-    """Whether a month none of whose archives is published is written as a file without rows: it ended more than SETTLE_DAYS
-    ago, the contract was a member then, no file is held yet, and another contract holds rows of it (before Binance's
-    first metrics archives nobody does, and the month stays not imported)."""
+def _nothing_usable(market: files.Market, month: date, symbol: str, first: date) -> bool:
+    """Whether a month without a usable archive is written as a file without rows, so that a replay runs through it: asked for
+    from its `first` day, the contract was a member, no file is held yet, and another contract holds rows of the month (else
+    the cause is no one contract's: the month stays not imported). Not only once settled: the market's newest day may
+    reach the month before. A file without rows moves that day no further (files.followed_metrics), and a day published
+    later goes in as into any file."""
     held = files.entries(market, "metrics", None, clock.day_ms(month), clock.day_ms(clock.next_month(month)))
-    return ((datetime.now(UTC).date() - clock.month_days(month)[-1]).days > sources.SETTLE_DAYS
-            and symbol in store._members(market, month) and symbol not in {entry.symbol for entry in held}
+    return (first == month and symbol in store._members(market, month) and symbol not in {entry.symbol for entry in held}
             and any(files.last_time(market, entry) is not None for entry in held))
 
 
@@ -239,7 +266,6 @@ ENDPOINTS = {"sum_open_interest": ("openInterestHist", "sumOpenInterest"),
              "sum_toptrader_long_short_ratio": ("topLongShortPositionRatio", "longShortRatio"),
              "count_long_short_ratio": ("globalLongShortAccountRatio", "longShortRatio")}
 PAGE = 500
-DESCRIBES_MS = 5 * sources.MINUTE  # REST stamps a row at the archive's create_time + 5 min (engine.metrics)
 
 
 def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) -> list[tuple]:
@@ -250,7 +276,7 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
     sources.check_symbol(symbol)
     found: dict[int, dict[str, str]] = {}
     for name, (endpoint, field) in ENDPOINTS.items():
-        cursor, last = start_ms + DESCRIBES_MS, end_ms + DESCRIBES_MS - 1
+        cursor, last = start_ms, end_ms - 1
         while cursor <= last:
             page = sources._rest(f"/futures/data/{endpoint}", {"symbol": symbol, "period": "5m", "startTime": cursor,
                                                                 "endTime": last, "limit": PAGE}, patient)
@@ -262,7 +288,7 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
                 if not isinstance(item, dict) or not str(item.get("timestamp", "")).isdigit():
                     raise refuse("SOURCE_SHAPE", f"{endpoint} for {symbol}: {item!r} has no timestamp",
                                  missing=(symbol,))
-                created = int(item["timestamp"]) - DESCRIBES_MS
+                created = int(item["timestamp"])
                 if start_ms <= created < end_ms and item.get(field) not in (None, ""):
                     found.setdefault(created, {})[name] = str(item[field])
             following = int(page[-1]["timestamp"]) + 1
@@ -275,6 +301,27 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
             for created, values in sorted(found.items()) if "sum_open_interest" in values]
 
 
+def fetched(cache: Path, symbol: str, days: list[date], today: date, unpublished: set[tuple[str, date]], newest: date | None,
+            log) -> tuple[bool, bool, date | None]:
+    """Download the archives of `days` into the cache outside the import lock, so that retries and back-off never hold it;
+    import_month then reads them from the cache. (whether an import may have something to store, whether a day may still come,
+    `newest` with these days).
+    A day closed longer ago than SETTLE_DAYS with nothing usable is `unpublished`, not asked for again until the process
+    restarts, once anyone holds a day as late (`newest`): until then the fault may be the source's or this code's, and the
+    day stays missing."""
+    usable = [day for day in days if day_rows(cache, symbol, day, log) is not None]
+    newest = max([*usable, *([newest] if newest else [])], default=None)
+    gone = [day for day in days if day not in usable]
+    unpublished.update((symbol, day) for day in _passed(gone, today, newest))
+    empty = days[0].day == 1 and newest is not None and newest >= days[0]  # the month may need its file (_nothing_usable)
+    return bool(usable) or empty, any((today - day).days <= sources.SETTLE_DAYS for day in gone), newest
+
+
+def _passed(gone: list[date], today: date, newest: date | None) -> list[date]:
+    """The days of `gone` (nothing usable) no longer waited for."""
+    return [day for day in gone if (today - day).days > sources.SETTLE_DAYS and newest is not None and day <= newest]
+
+
 # The metrics pool's history (market.follow)
 
 SECONDS = 3600  # the longest one round starts a group of contracts for: a round is stuck after follow.STALE
@@ -282,16 +329,16 @@ GROUP = 50  # contracts a download and an import take together
 WORKERS = 16  # archives downloaded side by side (measured 2026-12-24: about 246 a second, 11 KB each)
 
 
-def _download(cache: Path, wanted: dict[str, list[date]]) -> dict[tuple[str, date], Path | Exception | None]:
-    """The archive of each contract's days, in the cache before any import takes the lock: its path, None when Binance has
-    not published it, or its failure. Nothing more is asked once the source cannot be reached."""
+def _download(cache: Path, wanted: dict[str, list[date]], log) -> dict[tuple[str, date], bool | Exception]:
+    """The archive of each contract's days, in the cache before any import takes the lock: whether it is usable (day_rows), or its
+    failure. Nothing more is asked once the source cannot be reached."""
     down: list[Exception] = []
 
-    def fetch(item: tuple[str, date]) -> Path | Exception | None:
+    def fetch(item: tuple[str, date]) -> bool | Exception:
         if down:
             return down[0]
         try:
-            return sources.published(cache, sources.metrics_key(item[0], item[1].isoformat()))
+            return day_rows(cache, *item, log) is not None
         except Exception as exc:
             if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
                 down.append(exc)
@@ -308,9 +355,10 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
     for SECONDS. `failed(failure)`: "retry" (a later round asks the contract again), "contract" (`skipped` in that month until
     the service restarts) or else the backfill ends. It leaves the rest to a later round (`entry`'s left, contract
     months) too once the round is `superseded` or the source cannot be reached. An `unpublished` day is not asked for again."""
-    until, newest = time.monotonic() + SECONDS, max(members, default=None)
+    until, latest = time.monotonic() + SECONDS, max(members, default=None)
     entry["left"] = 0
     stored = stored_days(files.open_market(profile, "reader"))
+    newest = max((day for months in stored.values() for days in months.values() for day in days), default=None)
 
     def refused(symbol: str, exc: Exception) -> bool:
         """Leave or skip one contract's month; False when the backfill ends."""
@@ -321,7 +369,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             log(f"{symbol} {month:%Y-%m}: no metrics: {exc}")
         return action in ("retry", "contract")
 
-    for month in sorted((at for at in members if first < clock.next_month(at) and at != newest), reverse=True):
+    for month in sorted((at for at in members if first < clock.next_month(at) and at != latest), reverse=True):
         whole, due = clock.month_days(month), {}
         others = any(months.get(month) for months in stored.values())
         for symbol in sorted(members[month]):
@@ -334,7 +382,8 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             if time.monotonic() >= until or superseded():
                 entry["left"] += len(wanted)
                 continue
-            found, ready = _download(cache, wanted), {}
+            found, ready = _download(cache, wanted, log), {}
+            newest = max([day for (_, day), usable in found.items() if usable is True] + ([newest] if newest else []), default=None)
             for symbol, days in wanted.items():
                 if exc := next((item for day in days if isinstance(item := found[symbol, day], Exception)), None):
                     if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
@@ -342,10 +391,10 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
                     if not refused(symbol, exc):
                         return
                     continue
-                gone = [day for day in days if found[symbol, day] is None]
-                settled = [day for day in gone if (today - day).days > sources.SETTLE_DAYS]
-                unpublished.update((symbol, day) for day in settled)
-                entry["left"] += len(gone) > len(settled)
+                gone = [day for day in days if not found[symbol, day]]
+                passed = _passed(gone, today, newest)
+                unpublished.update((symbol, day) for day in passed)
+                entry["left"] += len(gone) > len(passed)
                 if len(gone) < len(days):
                     ready[symbol] = {day for day in days if day not in gone}
             others = others or bool(ready)
@@ -354,8 +403,8 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             for symbol in wanted:  # a contract no longer followed is in no listing the cache's eviction reads
                 for day in wanted[symbol]:
                     sources.forget(cache, sources.metrics_key(symbol, day.isoformat()))
-        # Once others hold the month: contracts without one archive of it, whichever round or step (follow._round_metrics)
-        # asked for the last of its days, are stored so (_never_published).
+        # Once others hold the month: contracts without one usable archive of it, whichever round or step (follow._round_metrics)
+        # asked for the last of its days, are stored so (_nothing_usable).
         for symbol in members[month] if others and first <= month else ():
             if (month in stored.get(symbol, {}) or month in skipped.get(("metrics_history", symbol), ())
                     or any((symbol, day) not in unpublished for day in whole)):

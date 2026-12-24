@@ -27,7 +27,7 @@ def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int,
     rows = export.metrics_rows(opened, market_day, symbol, low // MILLISECOND_NS, None, end // MILLISECOND_NS)
     found = []
     for row in rows:
-        stamp = (row[0] + writers.METRICS_DESCRIBES_MS) * MILLISECOND_NS
+        stamp = row[0] * MILLISECOND_NS
         if not rhythm.takes(stamp) or stamp + rhythm.visible_ns >= end:
             continue
         stored = dict(zip(schema.METRICS_VALUES, row[1:], strict=True))

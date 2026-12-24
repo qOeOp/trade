@@ -10,6 +10,7 @@
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
 - [全池持仓量与多空比：历史补全、每小时读取（2026-12-24，所有者已批准）](metrics-pool-20261224.zh.md)
+- [持仓量与多空比：一条固定规则，坏数据不停机（2026-12-24，所有者已批准）](metrics-one-rule-20261224.zh.md)
 - [持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取](binance-metrics-rest-parity.zh.md)
 - [Binance 持仓量与多空比：市场库导入与回放输入](binance-open-interest-input.zh.md)
 - [研究线改用紧缩夏普判定，不再设收益目标和回撤（2026-12-20，所有者已批准）](sharpe-closing-rule-20261220.zh.md)

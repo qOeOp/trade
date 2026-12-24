@@ -550,7 +550,7 @@ class WriterTests(unittest.TestCase):
         assert_refused(self, "SERIES_UNSORTED", writers.write_funding, self.root, str(iid),
                        [(T0, Decimal("0.0001")), (T0, Decimal("0.0001"))])
         assert_refused(self, "SERIES_UNSORTED", writers.write_metrics, self.root, str(iid),
-                       [(T0, Decimal("1"), None, None, None)] * 2)
+                       [(T0, Decimal("1"), None, None, None)] * 2, [])
         assert_refused(self, "FUNDING_RATE_SHAPE", writers.write_funding, self.root, str(iid), [(T0, "x")])
         assert_refused(self, "FUNDING_RATE_SHAPE", writers.write_funding, self.root, str(iid), [(T0, Decimal("NaN"))])
         self.assertEqual(writers.write_funding(self.root, str(iid), []), 0)

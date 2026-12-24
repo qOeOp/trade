@@ -220,34 +220,34 @@ streams no trades (its orders match bars, as in the bar environment), so a trade
 run with the same code.
 
 Open interest and long/short ratios (`market import-metrics`) are signal input in either environment. The
-entry's `--metrics` exports every stored row the window shows by the rule `binance-metrics-visible-v2`
-(the receipt's `metrics_rule`): a row stamped `create_time` gets `ts_event = create_time + 5 min`, the
-instant it describes (public REST's row of that timestamp), and `ts_init = create_time + 10 min`, past
-REST's publication. Its values are the ones REST shows, which Paper and Live read: open interest as
+entry's `--metrics` exports every stored row the window shows by the rule `binance-metrics-visible-v3`
+(the receipt's `metrics_rule`): a row stamped `create_time` gets `ts_event = create_time`, public REST's
+timestamp of it, and `ts_init = create_time + 10 min`, past REST's publication also in the files Binance labelled 5 minutes
+early (#6272). Its values are the ones REST shows, which Paper and Live read: open interest as
 stored, the position ratio half-up to 4 decimals, each account ratio the quotient of its long share
-`r / (1 + r)` and short share `1 / (1 + r)`, each half-up to 4 decimals first, the quotient too
+`r / (1 + r)` and short share `1 / (1 + r)`, each half-up to 4 decimals first (at half a unit within the
+archive's 8 decimals: up), the quotient too
 (`docs/plans/binance-metrics-rest-parity.zh.md`). A position ratio the archive holds exactly at the midpoint
 of the 4th decimal (about 1 row in 100) is rounded either way by REST, and nothing in the archive tells which:
 `live compare` accepts the midpoint's half-down rounding there too, and no other difference. Both stamps are whole minutes, so in the bar environment an order the row prompts fills at the close
 of the bar that ends there, never at a price older than the decision. The receipt counts the rows
 (`counts.metrics`, present only then). The runner streams them as `CustomData(metrics_data_type(<id>),
 Metrics(...))` (`engine.strategy.Metrics`; subscribing and reading as for trades, above). Unlike `--trade-ticks`, `--metrics` is also passed to the runner, which then
-refuses `METRICS_MISSING` for a month of an active contract's trading window without exported metrics, but lists as a
-limitation a month Binance published none of (exported as a file without rows); an
+refuses `METRICS_MISSING` for a month of an active contract's trading window that the market has not imported (the exported
+file's metadata names those it has), and lists as a limitation how many UTC days of it have no row; an
 image older than the option refuses it as `UNKNOWN_OPTION` at the probe. It stays out of the effective
 configuration: the exported metrics files already carry it into the input identity. A subscription to metrics
 the run does not stream is `METRICS_NOT_SERVED`. Paper and Live serve the metrics of every contract of the run
 (`engine.metrics.Feed`): from 4 min after each row's `ts_event` they read REST's row of its `ts_event` (no
 credential), keep it, and hand it to `on_data` with the replay's stamps and values on the Feed's first one-second tick
-at or after `ts_init`, never before; what is not yet published is read again every 30 s, at `ts_init` and after it
-until 30 s before the next row is due, then a missing ratio is `None` and a row without open interest is skipped. A run reads within
+at or after `ts_init`, never before; what is not yet published is read again every 30 s until then, when a
+missing ratio is `None` and a row without open interest is skipped. A run reads within
 Binance's 1 000 `futures/data` requests in 5 minutes per IP (`engine.rest_pace.reserve`), each contract's row once for all
 its sources and a first time before any is read again: the rows of 250 contracts every five minutes. A source that declares
 the class constant `METRICS = "1-HOUR"` (`engine.config.METRICS_RHYTHMS`; `"5-MINUTE"` without one, `METRICS_INVALID` for any other) gets one
-row an hour in all three modes: the row of `ts_event` minute 35, at minute 55 (`ts_init = ts_event + 20 min`), incomplete or skipped if
-Binance has not given it by then; Paper and Live follow 700 contracts so. A subscription past the limit, counted over all
+row an hour in all three modes: the row of `ts_event` minute 35, at minute 55 (`ts_init = ts_event + 20 min`); Paper and Live follow 700 contracts so. A subscription past the limit, counted over all
 the run's sources, is refused (`METRICS_OVER_LIMIT`); a replay streams it and says so in its limitations. The limit is one process's: two such runs on one IP exceed Binance's. A
-Paper recovery reads the rows it owes in bulk (`engine.metrics.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T. After an unsubscribe
+Paper recovery reads the rows it owes in bulk (`engine.metrics.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T; a row Binance does not answer then is skipped, as above. After an unsubscribe
 no row reaches `on_data`, not even one read already. Each run records what its source was handed, whether or not
 it defines `on_data`: Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl` as it hands the row over, before
 holding the callback (`metrics`: `instrument_id`, `ts_event` and the four values, a missing ratio null), with each

@@ -14,8 +14,9 @@ month of the trading window (`market_coverage`, `metrics`). The source subscribe
 `subscribe_data(DataType("Metrics", metadata={"instrument_id": str(instrument_id)}))` and reads
 `data.data` in `on_data`: `sum_open_interest` (base asset) and the three ratios as `Decimal`, a ratio
 the archive left empty as `None`, at the 4 decimals Binance's REST shows. Each row describes `ts_event`
-and arrives at `ts_init`, 10 minutes after the archive's `create_time`, on a whole minute; it is signal
-input only. Paper and Live read the same rows from REST, of at most 250 contracts. A source that follows
+and arrives at `ts_init`, 10 minutes later, on a whole minute; it is signal
+input only. Rows can be missing, one or whole days (the replay's limitations count such days): compute a change from the rows'
+`ts_event`, not from their count. Paper and Live read the same rows from REST, of at most 250 contracts. A source that follows
 more declares the class constant `METRICS = "1-HOUR"`: one row an hour,
 `ts_event` at minute 35 and `ts_init` at minute 55, of up to 700 contracts, so a bar closing on the hour finds
 it 25 minutes old. Subscribe in `on_start`. Past those limits Paper and Live refuse the source

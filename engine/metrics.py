@@ -1,18 +1,17 @@
 """Paper and Live: open interest and long/short ratios read from Binance's public REST, as the engine.strategy.Metrics
-row a replay streams from its export (market.export, the rule binance-metrics-visible-v2) at the same stamps
+row a replay streams from its export (market.export, the rule binance-metrics-visible-v3) at the same stamps
 (docs/plans/binance-metrics-rest-parity.zh.md). Outside the replay image: a replay never imports it.
 
-A row describes ts_event, REST's timestamp (the archive's create_time + 5 min), and reaches the strategy at ts_init,
-5 minutes later; a source that declares METRICS = "1-HOUR" gets the row of minute 35 alone, 20 minutes later
+A row describes ts_event, REST's timestamp (the archive's create_time), and reaches the strategy at ts_init,
+10 minutes later; a source that declares METRICS = "1-HOUR" gets the row of minute 35 alone, 20 minutes later
 (engine.config.METRICS_RHYTHMS, docs/plans/metrics-pool-20261224.zh.md). The export gives the values REST shows, so REST's row of a timestamp is the replay's: open interest
 equal, the ratios equal but where the archive's 6 or 8 decimals sit at a tie of REST's 4 (probe 2026-11-15, four
 contracts over 27 days: 141 of 31,104 position ratios off by 0.0001, 2 of each account ratio).
 
 No credential: ``futures/data/*`` is public. REST publishes a row 23 to 183 s after its timestamp (probes 2026-10-31
-and 2026-11-14), within the 5 minutes the rule allows; Paper and Live read it from PUBLISHED_NS after ts_event and
+and 2026-11-14), within the 10 minutes the rule allows; Paper and Live read it from PUBLISHED_NS after ts_event and
 again every RETRY_NS for what is still missing, keep what they read, and hand the row over on the first tick at or
-after ts_init, never before. A row still incomplete at ts_init is handed over once a read completes it, or `late_ns` later
-(every five minutes: half a minute before the next row is due; every hour: at once); a row whose open interest is still missing then is skipped, and a
+after ts_init, never before. A row still incomplete then is not waited for: one without open interest is skipped, and a
 ratio still missing is None, as the archive leaves an empty one.
 
 REST allows an IP 1 000 requests in 5 minutes and a row costs 4, so a process reads each row once for all its sources
@@ -53,17 +52,26 @@ ENDPOINTS = {"sum_open_interest": ("openInterestHist", "sumOpenInterest"),
 
 
 def read(instrument_id, ts_event: int, wanted, proxy_url: str | None, get=klines.get_json) -> dict:
-    """The fields of `wanted` (ENDPOINTS keys) that REST holds for its row stamped ts_event, as exact decimals."""
+    """The fields of `wanted` (ENDPOINTS keys) that REST holds for its row stamped ts_event, as exact decimals. An
+    endpoint's failure loses its own field only, a second ends the read (each may take the request's whole timeout); it is
+    raised where the row's open interest is still wanted."""
     symbol = str(instrument_id).split("-PERP.")[0]
     stamp = ts_event // klines.NS_PER_MS
-    found = {}
+    found, failure = {}, None
     for name in wanted:
         endpoint, field = ENDPOINTS[name]
         query = {"symbol": symbol, "period": "5m", "startTime": stamp, "endTime": stamp, "limit": 1}
-        rows = get(f"{klines.REST_BASE}/futures/data/{endpoint}?{urllib.parse.urlencode(query)}", proxy_url)
-        row = next((row for row in rows if int(row["timestamp"]) == stamp), None)
-        if row is not None and row.get(field) not in (None, ""):
-            found[name] = Decimal(str(row[field])).quantize(EXACT)
+        try:
+            rows = get(f"{klines.REST_BASE}/futures/data/{endpoint}?{urllib.parse.urlencode(query)}", proxy_url)
+            row = next((row for row in rows if int(row["timestamp"]) == stamp), None)
+            if row is not None and row.get(field) not in (None, ""):
+                found[name] = Decimal(str(row[field])).quantize(EXACT)
+        except Exception as exc:
+            if failure:
+                break
+            failure = exc
+    if failure and "sum_open_interest" in wanted and "sum_open_interest" not in found:
+        raise failure
     return found
 
 
@@ -178,16 +186,16 @@ class Feed:
 
     def _metrics_step(self, state: dict, now: int) -> bool:
         """Advance one followed contract; True when it moved on to its next row. A row is read from PUBLISHED_NS after its
-        timestamp and handed over on the first tick at or after due."""
+        timestamp and handed over on the first tick at or after due, as read by then: a read still running is not waited for."""
         key = instrument_id, ts_event = state["instrument_id"], state["ts_event"]
         if now < ts_event + PUBLISHED_NS:
             return False
         due, row = ts_event + self._metrics_rhythm.visible_ns, row_of(instrument_id, ts_event)
         thread = row["thread"]
-        if thread is not None and not thread.done():
+        if thread is not None and not thread.done() and now < due:
             return False
         complete = len(row["found"]) == len(ENDPOINTS)
-        if now >= due and (complete or (thread is not None or row["error"]) and now >= due + self._metrics_rhythm.late_ns):
+        if now >= due and (complete or thread is not None or row["error"]):
             self._metrics_hand(state)
             return True
         if not complete and now >= row["retry_ns"]:

@@ -475,8 +475,7 @@ def write_native_reports(output: Path, replay, strategies: dict, instruments: li
                "follow its quotes, so their order within it is approximate"]
               if any("trade" in row["counts"] for row in instruments) else []),
             *(["Metrics are signal input only: one row of Binance open interest and long/short ratios per five "
-               "minutes, delivered as custom data 10 minutes after the archive's create_time and describing the "
-               "instant 5 minutes after it (to a source declaring METRICS = \"1-HOUR\" one an hour, of minute 35, at "
+               "minutes, delivered as custom data 10 minutes after the archive's create_time (to a source declaring METRICS = \"1-HOUR\" one an hour, of minute 35, at "
                "minute 55); a ratio the archive left empty is None"]
               if any("metrics" in row["counts"] for row in instruments) else []),
             *([f"Positions on a contract without a MARK at a bar were valued at its latest MARK, at most "

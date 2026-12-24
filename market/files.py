@@ -287,8 +287,10 @@ def _traded_after(market: Market, days: dict[str, date]) -> set[str]:
 
 
 def _metrics_day(market: Market) -> date | None:
-    """The last complete day of the followed metrics: the earliest of their contracts' last days."""
-    return min(followed_metrics(market).values(), default=None)
+    """The last complete day of the followed metrics: the earliest of their contracts' last days, but of one more than
+    SETTLE_DAYS behind the newest, whose archives have not come: it holds the market back no longer."""
+    days = followed_metrics(market).values()
+    return min((day for day in days if day >= max(days) - timedelta(days=SETTLE_DAYS)), default=None)
 
 
 def latest_day(market: Market) -> date | None:

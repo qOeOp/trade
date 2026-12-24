@@ -68,6 +68,7 @@ from engine.order_rules import unclosed
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 
+LOST_ROWS = 3  # metrics rows a back-fill could not read, twice each, before it asks for no other: Binance is out of reach
 # An order the venue has not yet answered: a checkpoint could restore neither its command nor its answer.
 IN_FLIGHT = {"INITIALIZED", "SUBMITTED", "PENDING_UPDATE", "PENDING_CANCEL"}
 # The triggers LAST klines show: a MARK trigger fires on the bars' LAST prices in the Sandbox, which takes no mark price
@@ -463,6 +464,7 @@ class Session:
             self.preread(owed, self.saved["cut_ns"], next(iter(owed.values())))
         # A row is due at a bucket's end, after that bucket's kline (stamped 1 ms before it), as a replay streams them.
         # An order on it is checked against the receiver's back-fill minutes, which end at T.
+        lost = 0
         for index, (iid, strategy) in enumerate(strategy_runtime.STRATEGIES.items()):
             source = cast(Any, strategy)
             minutes = source._warming_state()["expected"].get(("minutes", "1-MINUTE")) or []
@@ -472,17 +474,21 @@ class Session:
                 for ts_event in range(state["ts_event"], self.warm_at - rhythm.visible_ns + 1, rhythm.period_ns):
                     known = metrics.row_of(other, ts_event)  # read before T (metrics.preread), or for another source
                     wanted = [] if known["final"] else [name for name in metrics.ENDPOINTS if name not in known["found"]]
-                    try:
-                        if wanted:
-                            # As the Feed reads (#4226). A pause lets the back-fill end, so that it leaves a checkpoint,
-                            # unless it had to wait for the limit: the runner is killed first, without a summary.
-                            if not rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True, stopped=self.stopped):
-                                return "the run was stopped while its back-fill waited for Binance's request limit"
+                    failed = False
+                    for _ in range(2 if wanted and lost < LOST_ROWS else 0):
+                        # As the Feed reads (#4226). A pause lets the back-fill end, so that it leaves a checkpoint,
+                        # unless it had to wait for the limit: the runner is killed first, without a summary.
+                        if not rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True, stopped=self.stopped):
+                            return "the run was stopped while its back-fill waited for Binance's request limit"
+                        try:
                             known["found"].update(source._metrics_read(other, ts_event, wanted))
-                            known["final"] = True
-                    except Exception as exc:  # the network or an answer REST changed
-                        return (f"the {other} metrics row stamped {history.utc(ts_event)} could not be read "
-                                f"({type(exc).__name__}: {exc})")
+                            failed = False
+                        except Exception as exc:  # the network or an answer REST changed: then a row REST lacks, as in the Feed
+                            known["error"], failed = f" ({type(exc).__name__}: {exc})", True
+                        if not (wanted := [name for name in wanted if name not in known["found"]]):
+                            break  # else once more: one endpoint's failure is not raised (engine.metrics.read)
+                    lost += failed
+                    known["final"] = True
                     row, due = known["found"], ts_event + rhythm.visible_ns
                     order = contracts.index(other) if other in contracts else len(contracts)
                     handed.append((due, order, 0, index, functools.partial(self.hand_row, source, state, ts_event, row), (
