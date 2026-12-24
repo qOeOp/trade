@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
-from engine import rest_pace
+from engine import rest_pace, warmup_read
 
 FAPI = "https://fapi.binance.com"
 
@@ -15,11 +16,12 @@ class PaceTests(unittest.TestCase):
         self.now = [0.0]
         self.slept: list[float] = []
 
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now[0] += seconds
+
     def take(self, url: str) -> None:
-        def sleep(seconds):
-            self.slept.append(seconds)
-            self.now[0] += seconds
-        rest_pace.take(url, clock=lambda: self.now[0], sleep=sleep)
+        rest_pace.take(url, clock=lambda: self.now[0], sleep=self.sleep)
 
     def test_reads_wait_for_the_minute_window_and_weigh_as_binance_counts_them(self):
         self.assertEqual([rest_pace.kline_weight(limit) for limit in (1, 99, 100, 499, 500, 1000, 1001, 1500)],
@@ -34,6 +36,24 @@ class PaceTests(unittest.TestCase):
         self.take("https://demo-fapi.binance.com/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=499")
         self.take(f"{FAPI}/futures/data/openInterestHist?symbol=AAAUSDT&period=5m&limit=1")
         self.assertEqual(self.slept, [30.0])
+
+    def test_a_starts_t_waits_until_its_contracts_one_minute_reads_fit(self):
+        """513 contracts' pre-read spent the minute, so their primes were read after T (WARMUP_NOT_ADJACENT)."""
+        contracts = [f"C{index}USDT" for index in range(513)]
+        with mock.patch.object(rest_pace.time, "monotonic", lambda: self.now[0]), \
+                mock.patch.object(rest_pace.time, "sleep", self.sleep), \
+                mock.patch.object(warmup_read.time, "time_ns", lambda: int(self.now[0] * 10**9)):
+            self.assertEqual(warmup_read.start(contracts), 60 * 10**9)
+            for _ in range(2 * len(contracts)):
+                self.take(f"{FAPI}/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=61")
+            self.assertEqual(self.slept, [])
+            self.assertEqual(warmup_read.start(contracts), 120 * 10**9)
+            self.assertEqual(sum(self.slept), 60.0)
+            for _ in contracts:
+                self.take(f"{FAPI}/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=3")
+            self.assertEqual(sum(self.slept), 60.0)
+            warmup_read.start(contracts, stopped=lambda: True)  # the budget is spent; a stopped run waits no longer
+            self.assertEqual(sum(self.slept), 60.0)
 
     def test_funding_reads_share_their_own_five_minute_budget(self):
         for index in range(rest_pace.FUNDING_PER_5_MINUTES):

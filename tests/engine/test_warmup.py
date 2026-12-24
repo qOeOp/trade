@@ -643,28 +643,32 @@ class FetchTests(unittest.TestCase):
         day = 1_767_225_600_000 * NS
         self.addCleanup(history.clear)
         # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes, the
-        # requests prime bounds)
-        for declared, at, before, reads, asks, primed in (
-                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 1),
+        # requests prime bounds, a recovery's cut: its minutes since are pre-read too)
+        for declared, at, before, reads, asks, primed, cut_ns in (
+                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 1, None),
                 # the cut 10:34 holds 5-minute bars to the one that opened 10:25; T reads the one that opened 10:30
-                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0),
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0, None),
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 45, 2, [day + 35 * 60_000 * NS], 1, day + 11 * 60_000 * NS),
+                # a bucket still open at T back-fills nothing, so its minutes are not read
+                ((("1-HOUR", 1),), day + 126 * 60_000 * NS, 45, 1, [], 0, day + 121 * 60_000 * NS),
                 # #4222: a one-minute history alone bounds prime's read by its first bar's close, not its open
-                ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1)):
-            found = []
+                ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1, None)):
+            found, since = [], {"5-MINUTE": day + 10 * 60_000 * NS} if primed and cut_ns else None
             for pre, prime in ((False, False), (True, False), (True, True)):
                 history.clear()
                 get, asked = binance()
                 if pre:
-                    summary = warmup_read.preread([IID], declared, 0, at - before * history.SECOND_NS, None, get)
+                    summary = warmup_read.preread([IID], declared, 0, at - before * history.SECOND_NS, None, get,
+                                                  cut_ns=cut_ns)
                     self.assertEqual((summary["reads"], summary["failed"]), (reads, 0))
                     asked.clear()
                 with tempfile.TemporaryDirectory() as root:
                     if prime:  # the minutes up to T - 1 min, written and held before T; T writes only the rest
-                        ranges = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, prime=True)
+                        ranges = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, since=since, prime=True)
                         cut = at - history.MINUTE_NS - 1_000_000
                         self.assertEqual([last for _, last in ranges], [cut] * len(ranges))
                         self.assertEqual(len(ranges), primed)
-                    answers, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get)
+                    answers, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, since=since)
                     period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
                     bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
                 found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))

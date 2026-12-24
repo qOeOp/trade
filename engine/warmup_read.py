@@ -15,7 +15,7 @@ from pathlib import Path
 
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import flow, history, klines, warmup, warmup_venue
+from engine import flow, history, klines, rest_pace, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
 from engine.history import HOUR_NS, SECOND_NS, requests, utc
 from engine.warmup_venue import POOL, RETRY_NS, SETTLE_NS, start_at
@@ -239,14 +239,17 @@ def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog
 
 
 def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str | None,
-            get=klines.get_json, base: str | None = None) -> dict:
+            get=klines.get_json, base: str | None = None, cut_ns: int | None = None) -> dict:
     """The warm-up's first part (docs/plans/paced-two-phase-warmup-20261203.zh.md), before its T is chosen: for a T
     as start_at would give it now, every contract's kline rows that had closed SETTLE_NS before now (Binance no longer
     revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
     engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
-    is newer. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
+    is newer. A Paper recovery's rows since its checkpoint's `cut_ns` are among them (requests' `since`), of the
+    buckets that end by the T expected or in the two minutes the reads and `start` may add. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
     at, cut, began = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS, time.monotonic()
     origin = base or klines.REST_BASE
+    since = {period: start for period, _ in declared if cut_ns and period != "1-MINUTE"
+             and (start := warmup.bucket_start(cut_ns, period)) + warmup.period_ns(period) <= at + 2 * MINUTE_NS}
 
     def read(instrument_id, period, first_open, last_open):
         rows = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
@@ -254,7 +257,7 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
 
     jobs = []
     for instrument_id in instrument_ids:
-        for period, (first, last) in spans(requests(at, declared)).items():
+        for period, (first, last) in spans(requests(at, declared, since)).items():
             first_open = warmup.bucket_start(first, period)
             # the last open whose bar closed by the cut, on the period's own boundaries
             last_open = min(klines.last_open(period, last), warmup.bucket_start(cut, period) - warmup.period_ns(period))
@@ -270,10 +273,20 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
 
 
-def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | None = None) -> None:
+def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | None = None,
+                   cut_ns: int | None = None) -> None:
     """preread for a Paper or Live runner's source (engine.load.LoadedStrategy) now, its summary on stdout."""
-    print(preread_text(preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url, base=base)),
-          flush=True)
+    print(preread_text(preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url, base=base,
+                               cut_ns=cut_ns)), flush=True)
+
+
+def start(instrument_ids, base: str | None = None, stopped=lambda: False) -> int:
+    """A Paper or Live start's T (engine.warmup_venue.start_at), chosen once the weight budget has room for the prime's
+    read of every contract. The reads before T can have spent it: 513 contracts' primes then waited until after T,
+    and two contracts subscribed too late for the first live minute (WARMUP_NOT_ADJACENT, 2026-12-24). Once
+    `stopped` it waits no longer."""
+    rest_pace.room(base or klines.REST_BASE, len(instrument_ids), account=False, stopped=stopped)
+    return start_at(time.time_ns())
 
 
 def preread_text(found: dict) -> str:
