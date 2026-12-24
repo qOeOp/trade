@@ -119,7 +119,7 @@ class ProbeTests(unittest.TestCase):
             found = subprocess.run([sys.executable, "-c", container.DECLARED_WARMUP, str(path), "Warmed",
                                     hashlib.sha256(path.read_bytes()).hexdigest()], capture_output=True, text=True,
                                    check=True)
-        self.assertEqual((json.loads(found.stdout), found.stderr), ({"15-MINUTE": 4, "1-HOUR": 0, "FUNDING": 2}, "loaded\n"))
+        self.assertEqual((json.loads(found.stdout), found.stderr), ({"15-MINUTE": 4, "1-HOUR": 0, "FUNDING": 2, "METRICS": "5-MINUTE"}, "loaded\n"))
 
     def test_a_disagreeing_probe_is_refused(self):
         for probe, code in ((self.probe(source_files_sha256={}), "RUNTIME_PROBE_INVALID"),

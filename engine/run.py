@@ -58,6 +58,7 @@ from engine.config import (
     EXECUTION_BAR_MINUTES,
     EXECUTION_BINDING_FIELDS,
     MARK_CARRY_MAX_MINUTES,
+    METRICS_RHYTHMS,
     MINUTE_NS,
     RUNTIME_CONTRACT,
     Refusal,
@@ -89,7 +90,7 @@ from engine.load import (
     with_margins,
 )
 from engine import flow, held as held_replay, history, recovery, warmup
-from engine.strategy import Metrics, metrics_data_type
+from engine.strategy import metrics_events, metrics_held
 
 
 def execution_metadata(config) -> dict:
@@ -424,22 +425,8 @@ def trade_data_type(instrument_id) -> DataType:
     return DataType("TradeTick", metadata={"instrument_id": str(instrument_id)})
 
 
-METRICS_BATCH = 288  # rows read at a time: one day of a contract
-
-
-def _metrics_events(row: dict):
-    """The exported metrics of one contract in ts_init order, lazily, file by file."""
-    import pyarrow.parquet as parquet
-    data_type, instrument_id = metrics_data_type(row["instrument_id"]), row["instrument_id"]
-    files = [(bounds, path) for path in catalog_files(row, "Metrics") if (bounds := file_bounds(path)) is not None]
-    for _, path in sorted(files):
-        for batch in parquet.ParquetFile(path).iter_batches(batch_size=METRICS_BATCH):
-            for item in batch.to_pylist():
-                yield CustomData(data_type, Metrics(instrument_id, **item))
-
-
 def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, periods: tuple[str, ...] = (),
-                  levels: list | None = None, held: bool = False):
+                  levels: list | None = None, held: bool = False, metrics: str = "5-MINUTE"):
     """Every input event of the replay in BacktestNode's order, streamed (see above); `start` and `end`
     bound the exported events' ts_init. A contract's bars of one ts_init come one-minute first, then Binance's klines of
     the declared `periods`, the shorter first, each followed by its trades and taker buys (engine.flow) where the receipt counts them
@@ -447,7 +434,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
-    likewise (the entry's --metrics), as metrics_data_type. With `levels`, each one-minute bar that renews no level
+    likewise (the entry's --metrics), as metrics_data_type, those of the source's rhythm (`metrics`). With `levels`, each one-minute bar that renews no level
     in the book comes after its MINUTE_LEVEL (engine.fill.minute_levels): `levels[0]` grows by the levels given and
     `levels[1]` carries each contract's last level across calls. Funding, status, close and metrics events are all the
     export's (a recovered instance's funding history precedes `start`), or with `held` only those in [start, end)."""
@@ -484,7 +471,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
         sources.extend((order, kind_of, path, first, last, None, carried, rate) for order, kind_of, path, first, last, rate in
                        flow.sources(row, {kind_of: at + 1 for kind_of, at in bars.items() if at % SLOTS}, file_bounds))
         if "metrics" in row["counts"]:
-            small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
+            small.append(_keyed(metrics_events(row, METRICS_RHYTHMS[metrics], end), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
         small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
                      for kind in ("FundingRateUpdate", "InstrumentStatus", "InstrumentClose"))
     sources.sort(key=lambda source: (source[0], source[3]))  # a stream's files in time order
@@ -728,6 +715,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
                                             for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"),
                                                                 (flow.KIND, "kline_flow"))})
+    strategy_runtime.METRICS_ENDS.update({str(row["instrument_id"]): trading_end(row["episode"], window.end_ns) for row in rows})
     flow.ROWS.clear()
     flow.ROWS.update({str(row["instrument_id"]): row for row in rows})
     if any(period != "1-MINUTE" for period, _ in strategy.warmup):
@@ -740,17 +728,23 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
     levels: list[Any] = [0, {}]  # the levels given, each contract's last (engine.fill.minute_levels); none with quotes
-    events = market_events(rows, window.start_ns, window.end_ns, quotes, periods, None if quotes else levels)
+    events = market_events(rows, window.start_ns, window.end_ns, quotes, periods, None if quotes else levels,
+                           metrics=strategy.metrics)
     if held is not None:
         held.begin(rows, window, limitations, held_replay.holding(rows, inputs), (observer.exposures(), account_report))
         events = held.feed(events, lambda instruction: held.advance(*following(instruction), lambda found, at:
-                           market_events(found, at[0], at[1], quotes, periods, None if quotes else levels, held=True)))
+                           market_events(found, at[0], at[1], quotes, periods, None if quotes else levels, held=True,
+                                         metrics=strategy.metrics)))
     if cuts is not None:
         events = cuts.mark(events, settled, trade_start_by_strategy.values())
     del stamps, settled, inputs  # read only to plan and construct: not held through the stream (#4792)
     stream(engine, events, account["chunk_size"], account_report)
     if held is not None:  # the child, ending the run at its cut
         rows, window, limitations = held.rows, held.window, held.limitations
+    rhythm = METRICS_RHYTHMS[strategy.metrics]
+    if strategy_runtime.METRICS_PEAK[0] > rhythm.contracts:
+        limitations = [*limitations, f"The source followed the open interest and long/short ratios of {strategy_runtime.METRICS_PEAK[0]} "
+                                     f"contracts; Paper and Live refuse it past {rhythm.contracts} (METRICS_OVER_LIMIT)"]
     found = strategy_runtime.breaches()
     if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
@@ -761,9 +755,11 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         raise Refusal(code, "; ".join(subscriptions[:5]) + (
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)
     result = engine.get_result()
-    skipped = ("kline_flow",) if quotes else ("quote", "kline_flow")  # the export's, of periods not declared too
+    hourly = strategy.metrics != "5-MINUTE"  # some of the rows the receipts count
+    skipped = {"kline_flow", *(() if quotes else ("quote",)), *(("metrics",) if hourly else ())}  # the export's, not streamed
     expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped)
-                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
+                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns) + (
+                                  metrics_held(rows, rhythm, window.end_ns) if hourly else 0)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
                                              f"and its declared klines hold {expected_iterations}")

@@ -21,7 +21,7 @@ import sys
 import tomllib
 import uuid
 from pathlib import Path
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 
 # replay-contract@v8 (docs/plans/r1-runtime-contract-20261110.zh.md): the runner allocates and configures the
@@ -36,6 +36,26 @@ RUNTIME_CONTRACT = "replay-contract@v8"
 EXECUTIONS = ("bars", "quotes")
 EXECUTION_BAR_MINUTES = 1  # design constant: one-minute bars, matched as such
 MINUTE_NS = 60_000_000_000
+
+
+class MetricsRhythm(NamedTuple):
+    """Which rows of open interest and long/short ratios (engine.strategy.Metrics) a run delivers, in all three modes: each
+    whose ts_event is `offset_ns` past a whole `period_ns`, `visible_ns` after it."""
+    period_ns: int
+    offset_ns: int
+    visible_ns: int
+    late_ns: int  # Paper and Live: how long after that a value REST has not given yet is still read
+    contracts: int  # the most Paper and Live follow: 4 requests each (engine.metrics)
+
+    def takes(self, ts_event: int) -> bool:
+        """Whether a stored row, one every five minutes, is one of this rhythm's."""
+        return self.period_ns == 5 * MINUTE_NS or ts_event % self.period_ns == self.offset_ns
+
+
+# By what the source declares as METRICS. An hour's row is the one of minute 35, delivered at minute 55: a bar closing on
+# the hour finds it 25 minutes old, and Binance's limit leaves 700 contracts' requests the time from minute 39.
+METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 5 * MINUTE_NS, 4 * MINUTE_NS + MINUTE_NS // 2, 250),
+                   "1-HOUR": MetricsRhythm(60 * MINUTE_NS, 35 * MINUTE_NS, 20 * MINUTE_NS, 0, 700)}
 # A one-minute hole in a contract's MARK data is valued at its latest MARK up to this age (uncalibrated example
 # value); an older MARK leaves the position unvalued (CAPITAL_VALUATION_GAP). It is also the auditor's tolerance
 # for bars that stop before the window's end (DATA_ENDS_WITHOUT_TERMINATION): a shorter trailing hole is a hole.
@@ -266,6 +286,9 @@ REFUSALS: dict[str, str] = {
     "HOOK_MISSING": "replay_diagnostics or replay_integrity_findings is not callable.",
     "WARMUP_INVALID": "WARMUP is not a dict from Binance kline periods (1, 3, 5, 15, 30 minutes; 1, 2, 4, 6, 8, 12 "
                       "hours; 1 day) to whole numbers of bars, and FUNDING to a whole number of settlements.",
+    "METRICS_INVALID": "METRICS is not one of the rhythms of open interest and long/short ratios (5-MINUTE, 1-HOUR).",
+    "METRICS_OVER_LIMIT": "Paper or Live: the source follows the open interest and ratios of more contracts than Binance's "
+                          "1 000 requests in 5 minutes serve in its rhythm (250 every five minutes, 700 every hour).",
     "STOP_LOSS_REQUIRED": "The source declares USES_STOP_LOSS other than True; every source protects its positions "
                           "with a stop.",
     "ON_STOP_DEFINED": "A source class defines on_stop; the runner ends every run itself.",

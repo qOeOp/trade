@@ -11,14 +11,15 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine.config import instrument_id, symbol_of, utc_text
+from engine.config import METRICS_RHYTHMS, MetricsRhythm, instrument_id, symbol_of, utc_text
 from crosscheck.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
 from shared import clock, paths
 from shared.refusals import refuse
 
 
-def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int) -> list[list]:
-    """The metrics rows a replay streams of `symbol` from ts_event `low` that reach it before `end`
+def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int,
+                    rhythm: MetricsRhythm = METRICS_RHYTHMS["5-MINUTE"]) -> list[list]:
+    """The metrics rows of `rhythm` a replay streams of `symbol` from ts_event `low` that reach it before `end`
     (market.export.metrics_rows, the ratios as shown_ratio gives them): [[ts_event, *METRICS_VALUES, ties], ...], the
     values as text or None; `ties` holds {field: text} for a position ratio stored exactly at the midpoint of the 4th
     decimal, rounded half-down, the other value REST may show (compare_metrics)."""
@@ -26,6 +27,9 @@ def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int) ->
     rows = export.metrics_rows(opened, market_day, symbol, low // MILLISECOND_NS, None, end // MILLISECOND_NS)
     found = []
     for row in rows:
+        stamp = (row[0] + writers.METRICS_DESCRIBES_MS) * MILLISECOND_NS
+        if not rhythm.takes(stamp) or stamp + rhythm.visible_ns >= end:
+            continue
         stored = dict(zip(schema.METRICS_VALUES, row[1:], strict=True))
         ties: dict[str, str | None] = {}
         for name in METRICS_VALUES[1:]:
@@ -33,7 +37,7 @@ def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int) ->
                 down = stored[name].quantize(writers.RATIO_PLACES, ROUND_HALF_DOWN)
                 if down != writers.shown_ratio(name, stored[name]):  # half-up and half-down part only at the midpoint
                     ties[name] = text(down)
-        found.append([(row[0] + writers.METRICS_DESCRIBES_MS) * MILLISECOND_NS, text(stored[METRICS_VALUES[0]]),
+        found.append([stamp, text(stored[METRICS_VALUES[0]]),
                       *(text(writers.shown_ratio(name, stored[name])) for name in METRICS_VALUES[1:]), ties])
     return found
 
@@ -275,7 +279,11 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
         if row.get("kind") != "metrics_unsubscribed":
             firsts[symbol_of(row["instrument_id"])] = min(row["ts_event"],
                                                           firsts.get(symbol_of(row["instrument_id"]), end))
-    archived_metrics = {symbol: archive_metrics(opened, market_day, symbol, first, end)
+    rhythm = METRICS_RHYTHMS["5-MINUTE"]
+    if firsts:  # the source's METRICS, read on its image as its replay reads it
+        from registration import seams as s
+        rhythm = METRICS_RHYTHMS[s.current.declared_metrics(s.current.resolve_runtime(image_ref), source, entry_class)]
+    archived_metrics = {symbol: archive_metrics(opened, market_day, symbol, first, end, rhythm)
                         for symbol, first in firsts.items()}
     if not existing:  # a preliminary comparison made its directory for its market (crosscheck.preliminary)
         output = paths.temporary_path(output)
@@ -288,7 +296,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                        terms_day, held=held)
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
-                                     archived_metrics=archived_metrics, archived_marks=marks,
+                                     archived_metrics=archived_metrics, metrics_visible_ns=rhythm.visible_ns, archived_marks=marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 

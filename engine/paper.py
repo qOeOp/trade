@@ -107,11 +107,11 @@ from engine.order_rules import MARKET_CAP, set_caps
 from engine.fill import fill_model
 from engine.paper_account import PaperAccount
 from engine.paper_redis import NativeCache
-from engine.paper_session import Session, declares_recovery
+from engine.paper_session import Session, declares_recovery, metered, settlement_due
 from engine.signals import Signals
 from engine.cadence import Cadence
 from engine.realtime import node_base
-from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
+from engine.config import (ACCOUNT_CONTRACT, METRICS_RHYTHMS, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
                            read_universe, utc_text)
 from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
 from engine import membership as membership_months
@@ -338,6 +338,16 @@ def _run(args) -> bool:
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_venue.start_at(time.time_ns())
+    rhythm = METRICS_RHYTHMS[loaded.metrics]
+    preread = functools.partial(metrics.preread, proxy_url=args.proxy_url, stopped=paper_journal.STOP.is_set)
+    # A recovery's metrics rows due by T, read before T is picked, as that can take minutes; not where those would cross a
+    # settlement, which holds the run (Session.missed_settlement): the back-fill reads them then.
+    if (saved and saved.get("sources") and declares_recovery(loaded.strategy_class)
+            and metrics.next_row(saved["cut_ns"] - rhythm.visible_ns + 1, rhythm) + rhythm.visible_ns <= warm_at):
+        followed = metered(args.output)
+        if not settlement_due(saved, warm_at + 2 * metrics.preread_ns(len(followed))):
+            preread(followed, saved["cut_ns"], rhythm, passes=2 if rhythm.period_ns > metrics.STEP_NS else 1)
+            warm_at = warmup_venue.start_at(time.time_ns())
     start_ns = saved["input_start_ns"] if saved else warm_at
     warm_at = max(warm_at, start_ns)
     paper_journal.JOURNAL = written = paper_journal.Journal(
@@ -346,7 +356,7 @@ def _run(args) -> bool:
     try:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
                                                   release=release_before)
-        session.account = PaperAccount(args.output, backend)
+        session.account, session.preread = PaperAccount(args.output, backend), preread
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:

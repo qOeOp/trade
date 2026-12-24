@@ -15,7 +15,12 @@ month of the trading window (`market_coverage`, `metrics`). The source subscribe
 `data.data` in `on_data`: `sum_open_interest` (base asset) and the three ratios as `Decimal`, a ratio
 the archive left empty as `None`, at the 4 decimals Binance's REST shows. Each row describes `ts_event`
 and arrives at `ts_init`, 10 minutes after the archive's `create_time`, on a whole minute; it is signal
-input only. Paper and Live read the same rows from REST. A subscription the run does not serve (no
+input only. Paper and Live read the same rows from REST, of at most 250 contracts. A source that follows
+more declares the class constant `METRICS = "1-HOUR"`: one row an hour,
+`ts_event` at minute 35 and `ts_init` at minute 55, of up to 700 contracts, so a bar closing on the hour finds
+it 25 minutes old. Subscribe in `on_start`. Past those limits Paper and Live refuse the source
+(`METRICS_OVER_LIMIT`) and a replay lists it in its limitations; two such runs on one machine exceed
+Binance's limit together. A subscription the run does not serve (no
 flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios read in
 `replay_diagnostics`.
 

@@ -205,7 +205,12 @@ def inspect_runtime(identity: dict, runner_args: list[str],
 
 
 def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
-    """The WARMUP `source` declares ({period: bars, "FUNDING": settlements}), read by the image `identity` names with
+    """The WARMUP of `declared`."""
+    return declared(identity, source, entry_class)[0]
+
+
+def declared(identity: dict, source: bytes, entry_class: str) -> tuple[dict[str, int], str]:
+    """The WARMUP `source` declares ({period: bars, "FUNDING": settlements}) and its METRICS (engine.config.METRICS_RHYTHMS), read by the image `identity` names with
     its own loader, as a replay on it reads it (container.DECLARED_WARMUP): a period declared with no history included,
     which a run's warm-up record does not hold."""
     identity = validate_identity(identity)
@@ -215,10 +220,11 @@ def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str
         value = _in_image(container.declared_warmup_command(identity, Path(directory), entry_class,
                                                             hashlib.sha256(source).hexdigest(), name=name),
                           name, identity["image_ref"])
-    if not isinstance(value, dict) or not all(isinstance(key, str) and type(count) is int and count >= 0
+    metrics = value.pop("METRICS", "5-MINUTE") if isinstance(value, dict) else None
+    if not isinstance(metrics, str) or not all(isinstance(key, str) and type(count) is int and count >= 0
                                               for key, count in value.items()):
         raise _probe_invalid("returned no WARMUP")
-    return value
+    return value, metrics
 
 
 def _in_image(command: list[str], name: str, reference: str):

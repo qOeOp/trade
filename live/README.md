@@ -419,7 +419,7 @@ Each Live run keeps what a replay of its source needs for comparison in `evidenc
   `FUNDING` for the funding settlements), Binance's time for each closed kline, one row per close (`kline_events`:
   `ts_event` and a `[symbol, ms after the close]` pair per contract), and its side connection's state
   (`kline_socket`), each metrics row it received (`metrics`: `ts_event` and the four values, a missing ratio null; it
-  reached the source at `ts_event + 5 min`), and each unsubscribe from a contract's metrics it followed
+  reached the source at `ts_event + 5 min`, or `+ 20 min` where it declares `METRICS = "1-HOUR"`), and each unsubscribe from a contract's metrics it followed
   (`metrics_unsubscribed`: `instrument_id`). What arrives after a stop request reaches neither the source nor the
   file. Quotes, trades, MARKs and funding rates are not kept: `live compare` settles funding at Binance's published
   rates, and compares the metrics rows with the archive's as a replay streams them, expecting none from an

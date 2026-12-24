@@ -301,13 +301,14 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
 DECLARED_WARMUP = ("import contextlib, json, pathlib, sys; from engine.load import load_strategy\n"
                    "with contextlib.redirect_stdout(sys.stderr):\n"
                    "    loaded = load_strategy(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3])\n"
-                   "print(json.dumps(dict(loaded.warmup) | ({'FUNDING': loaded.funding} if loaded.funding else {})))")
+                   "print(json.dumps(dict(loaded.warmup) | ({'FUNDING': loaded.funding} if loaded.funding else {})"
+                   " | {'METRICS': getattr(loaded, 'metrics', '5-MINUTE')}))")
 SOURCE_MOUNT = "/strategy"
 
 
 def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, source_sha256: str, *,
                             name: str) -> list[str]:
-    """The docker run argument list printing the WARMUP of `source_dir`/strategy.py (DECLARED_WARMUP), isolated
+    """The docker run argument list printing the WARMUP and METRICS of `source_dir`/strategy.py (DECLARED_WARMUP), isolated
     as the probe is, its directory mounted read-only, removed on exit."""
     identity = validate_identity(identity)
     if any(not isinstance(value, str) for value in (entry_class, source_sha256)):

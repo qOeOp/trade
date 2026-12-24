@@ -54,6 +54,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 import functools
 import json
+from pathlib import Path
 from typing import Any, cast
 import time
 
@@ -235,6 +236,29 @@ def declares_recovery(strategy_class: type) -> bool:
     return getattr(strategy_class, "PAPER_RECOVERY", None) == 1 and {"on_save", "on_load"} <= hooks
 
 
+def settlement_due(saved: dict | None, due: int) -> bool:
+    """Whether a funding settlement the checkpoint's source or recorder was following is due by `due`."""
+    if not saved or not saved.get("sources"):
+        return False
+    following = list((saved.get("recorder") or {}).get("funding", {}).values())
+    following.extend(cadence["next_funding_ns"] for value in saved["sources"].values() for cadence in value["cadence"].values())
+    return any(value is not None and due >= value for value in following)
+
+
+def metered(output: Path) -> list[str]:
+    """The contracts whose metrics the run's journal shows followed: a row received and no unsubscribe after it."""
+    found: dict[str, None] = {}
+    with (output / "events.jsonl").open("rb") as stream:
+        for raw in stream:
+            if b'"metrics' in raw:  # parse only the lines that can be one
+                value = json.loads(raw)
+                if value["kind"] == "metrics":
+                    found[value["instrument_id"]] = None
+                elif value["kind"] == "metrics_unsubscribed":
+                    found.pop(value["instrument_id"], None)
+    return list(found)
+
+
 class Session:
     def __init__(self, backend, journal, loaded, saved: dict | None, started_ns: int, input_start_ns: int,
                  warm_at: int, release=None):
@@ -253,6 +277,7 @@ class Session:
         self.holding = False
         self.ready = False
         self.recorder: Any = None
+        self.preread: Any = None  # engine.metrics.preread with the run's proxy and stop, which engine.paper sets
         self.account: Any = None  # engine.paper_account.PaperAccount, which engine.paper sets
         self.cache: Any = None
         self.starts: list = []
@@ -322,13 +347,7 @@ class Session:
         """Whether a funding settlement the checkpoint's source or recorder was following is due by now, or by `at` if
         later. A waiting checkpoint has started no settlement cadence, and a held recovery has no source to miss it
         (the seal settles it for the journal's positions)."""
-        if self.held or not self.saved or not self.saved.get("sources"):
-            return False
-        due = max(at, time.time_ns())
-        following = list((self.saved.get("recorder") or {}).get("funding", {}).values())
-        following.extend(cadence["next_funding_ns"] for value in self.saved["sources"].values()
-                         for cadence in value["cadence"].values())
-        return any(value is not None and due >= value for value in following)
+        return not self.held and settlement_due(self.saved, max(at, time.time_ns()))
 
     @contextmanager
     def callback(self):
@@ -434,6 +453,13 @@ class Session:
                                 for deliver in (functools.partial(strategy.on_bar, bar),
                                                 *([functools.partial(cast(Any, strategy).on_data, follows[bar.ts_event])]
                                                   if follows else []))]
+        # What preread did not read before T (engine.paper: a contract without a row in the journal yet, a settlement near),
+        # in bulk too: each row alone would hold the node four requests a row.
+        owed = {state["instrument_id"]: source._metrics_rhythm for source in cast(Any, strategy_runtime.STRATEGIES).values()
+                for state in source._metrics_owed(self.warm_at)
+                if not metrics.row_of(state["instrument_id"], state["ts_event"])["final"]}
+        if owed and self.preread is not None:
+            self.preread(owed, self.saved["cut_ns"], next(iter(owed.values())))
         # A row is due at a bucket's end, after that bucket's kline (stamped 1 ms before it), as a replay streams them.
         # An order on it is checked against the receiver's back-fill minutes, which end at T.
         for index, (iid, strategy) in enumerate(strategy_runtime.STRATEGIES.items()):
@@ -441,14 +467,19 @@ class Session:
             minutes = source._warming_state()["expected"].get(("minutes", "1-MINUTE")) or []
             for state in source._metrics_owed(self.warm_at):
                 other = state["instrument_id"]
-                for ts_event in range(state["ts_event"], self.warm_at - metrics.VISIBLE_NS + 1, metrics.PERIOD_NS):
-                    rest_pace.reserve(klines.REST_BASE, len(metrics.ENDPOINTS), wait=True)  # as the Feed reads (#4226)
+                rhythm = source._metrics_rhythm
+                for ts_event in range(state["ts_event"], self.warm_at - rhythm.visible_ns + 1, rhythm.period_ns):
+                    known = metrics.row_of(other, ts_event)  # read before T (metrics.preread), or for another source
+                    wanted = [] if known["final"] else [name for name in metrics.ENDPOINTS if name not in known["found"]]
                     try:
-                        row = source._metrics_read(other, ts_event, list(metrics.ENDPOINTS))
+                        if wanted:
+                            rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True)  # as the Feed reads (#4226)
+                            known["found"].update(source._metrics_read(other, ts_event, wanted))
+                            known["final"] = True
                     except Exception as exc:  # the network or an answer REST changed
                         return (f"the {other} metrics row stamped {history.utc(ts_event)} could not be read "
                                 f"({type(exc).__name__}: {exc})")
-                    due = ts_event + metrics.VISIBLE_NS
+                    row, due = known["found"], ts_event + rhythm.visible_ns
                     order = contracts.index(other) if other in contracts else len(contracts)
                     handed.append((due, order, 0, index, functools.partial(self.hand_row, source, state, ts_event, row), (
                         f"back-filled {other} metrics row due at {history.utc(due)}", due, minutes, iid)))
@@ -474,7 +505,7 @@ class Session:
         """A back-filled metrics row, through the Feed's own hand-over (engine.metrics.Feed), unless the source
         unfollowed its contract on an earlier back-filled bar or row."""
         if source._metrics_followed.get(state["instrument_id"]) is state and state["ts_event"] == ts_event:
-            state["found"] = dict(found)
+            metrics.row_of(state["instrument_id"], ts_event)["found"] = dict(found)
             source._metrics_hand(state)
 
     @staticmethod
@@ -555,7 +586,7 @@ class Session:
         for iid, strategy in strategy_runtime.STRATEGIES.items():
             for state in cast(Any, strategy)._metrics_owed(now):
                 return (f"the {state['instrument_id']} metrics row due at "
-                        f"{history.utc(state['ts_event'] + metrics.VISIBLE_NS)} has not reached the {iid} source")
+                        f"{history.utc(state['ts_event'] + cast(Any, strategy)._metrics_rhythm.visible_ns)} has not reached the {iid} source")
         for iid in strategy_runtime.STRATEGIES:
             for period in self.periods:
                 end = warmup.bucket_start(now, period)

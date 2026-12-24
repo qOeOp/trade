@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from engine import kline_events
-from engine.config import utc_text
+from engine.config import METRICS_RHYTHMS, utc_text
 from crosscheck import comparison, equity, rerun
 
 
@@ -78,14 +78,14 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
 
 def metered(at: int, position_ratio: str = "1.8441", wall_ns: int | None = None) -> dict:
     """A metrics row Live's source received, reaching it at `at` (ts_event 5 minutes earlier)."""
-    return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - comparison.METRICS_VISIBLE_NS,
+    return {"kind": "metrics", "instrument_id": BTC, "ts_event": at - 5 * MINUTE,
             "wall_ns": at + 10**9 if wall_ns is None else wall_ns, "sum_open_interest": "97897.5650000000000000",
             "count_toptrader_long_short_ratio": "3.6904000000000000", "sum_toptrader_long_short_ratio": position_ratio,
             "count_long_short_ratio": None}
 
 
 def stored_metrics(*arrivals: int) -> list[list]:
-    return [[at - comparison.METRICS_VISIBLE_NS, "97897.565", "3.6904", "1.8441", None, {}] for at in arrivals]
+    return [[at - 5 * MINUTE, "97897.565", "3.6904", "1.8441", None, {}] for at in arrivals]
 
 
 def bracket(prefix: str, at: int, filled_at: int, position: str, *, qty: str = "1", px: str = "100.0",
@@ -822,6 +822,20 @@ class Metrics(unittest.TestCase):
                                   {"sum_toptrader_long_short_ratio": "1.79"}]])
         self.assertEqual(schema.METRICS_VALUES, comparison.METRICS_VALUES)
 
+    def test_an_hourly_sources_rows_are_minute_35s_expected_20_minutes_later(self):
+        from market import export
+        hour = START - START % (60 * MINUTE)
+        rows = [((hour + n * 5 * MINUTE) // 10**6, Decimal(n), None, None, None) for n in range(24)]
+        end = hour + 2 * 60 * MINUTE - 5 * MINUTE  # 01:35's row is due at 01:55, the end
+        with mock.patch.object(export, "metrics_rows", return_value=rows):
+            archive = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", hour, end, METRICS_RHYTHMS["1-HOUR"])}
+            later = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", hour, end + 1, METRICS_RHYTHMS["1-HOUR"])}
+        self.assertEqual([row[:2] for row in archive["BTCUSDT"]], [[hour + 35 * MINUTE, "6"]])
+        received = [{"kind": "metrics", "instrument_id": BTC, "ts_event": hour + 35 * MINUTE, "wall_ns": hour + 55 * MINUTE + 10**9,
+                     "sum_open_interest": "6"}]
+        found = comparison.compare_metrics(received, later, end + 1, 20 * MINUTE)["BTCUSDT"]
+        self.assertEqual((found["late"], found["missing"], found["live_only"], found["differing"]), ([], [end], [], {}))
+
     def test_only_a_position_ratio_stored_at_a_midpoint_may_show_its_other_rounding(self):
         """REST rounds a position ratio the archive holds at the midpoint of the 4th decimal either way (650 such
         rows of 64,000 on 2026-10-17..11-14, 350 up and 300 down); no other difference is accepted."""
@@ -833,7 +847,7 @@ class Metrics(unittest.TestCase):
             archive = {"BTCUSDT": rerun.archive_metrics(object(), "d", "BTCUSDT", START, START + MINUTE * 20)}
         # An account ratio at a midpoint gives no alternative: its shown value is a quotient of rounded shares.
         self.assertEqual([row[-1] for row in archive["BTCUSDT"]], [{"sum_toptrader_long_short_ratio": "1.79"}, {}])
-        at = [row[0] + comparison.METRICS_VISIBLE_NS for row in archive["BTCUSDT"]]
+        at = [row[0] + 5 * MINUTE for row in archive["BTCUSDT"]]
 
         def differing(first: str, second: str) -> dict:
             received = [{**metered(at[0], first), "count_toptrader_long_short_ratio": archive["BTCUSDT"][0][2],
