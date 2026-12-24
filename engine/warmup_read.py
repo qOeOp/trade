@@ -244,11 +244,12 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
     as start_at would give it now, every contract's kline rows that had closed SETTLE_NS before now (Binance no longer
     revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
     engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
-    is newer. A Paper recovery's rows since its checkpoint's `cut_ns` are among them (requests' `since`), whether or not
-    a bucket has ended by then. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
+    is newer. A Paper recovery's rows since its checkpoint's `cut_ns` are among them (requests' `since`), of the
+    buckets that end by the T expected or in the two minutes the reads and `start` may add. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
     at, cut, began = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS, time.monotonic()
     origin = base or klines.REST_BASE
-    since = {period: warmup.bucket_start(cut_ns, period) for period, _ in declared if cut_ns and period != "1-MINUTE"}
+    since = {period: start for period, _ in declared if cut_ns and period != "1-MINUTE"
+             and (start := warmup.bucket_start(cut_ns, period)) + warmup.period_ns(period) <= at + 2 * MINUTE_NS}
 
     def read(instrument_id, period, first_open, last_open):
         rows = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)

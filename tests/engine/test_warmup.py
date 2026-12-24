@@ -649,9 +649,11 @@ class FetchTests(unittest.TestCase):
                 # the cut 10:34 holds 5-minute bars to the one that opened 10:25; T reads the one that opened 10:30
                 ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0, None),
                 ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 45, 2, [day + 35 * 60_000 * NS], 1, day + 11 * 60_000 * NS),
+                # a bucket still open at T back-fills nothing, so its minutes are not read
+                ((("1-HOUR", 1),), day + 126 * 60_000 * NS, 45, 1, [], 0, day + 121 * 60_000 * NS),
                 # #4222: a one-minute history alone bounds prime's read by its first bar's close, not its open
                 ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1, None)):
-            found, since = [], {"5-MINUTE": day + 10 * 60_000 * NS} if cut_ns else None
+            found, since = [], {"5-MINUTE": day + 10 * 60_000 * NS} if primed and cut_ns else None
             for pre, prime in ((False, False), (True, False), (True, True)):
                 history.clear()
                 get, asked = binance()

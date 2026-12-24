@@ -335,7 +335,8 @@ def _run(args) -> bool:
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
-                               cut_ns=saved["cut_ns"] if saved and saved.get("sources") else None)
+                               cut_ns=saved["cut_ns"] if saved and saved.get("sources")
+                               and not settlement_due(saved, time.time_ns()) else None)
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)
