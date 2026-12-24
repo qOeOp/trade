@@ -1,1 +1,0 @@
-- Changed — Research tools: an export reads each stored bar file once. The read that gives every contract's whole-history facts now also keeps each contract's bars of the window, so a pool's export no longer reads a file's row groups again for each contract in them. The exported files are byte for byte the same.

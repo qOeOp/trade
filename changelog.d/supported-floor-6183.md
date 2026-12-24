@@ -1,1 +1,0 @@
-- Changed — Documentation: the install pages state the smallest supported machine, a computer with 32 GiB of memory, and the Docker engine it assumes (about 16 GiB, Docker Desktop's default half). Before, `deploy/README.md` said no minimum machine had been tested (#6183).
