@@ -4,20 +4,17 @@ handles every case's defect is clean on all of them, on the calm market passed_s
 case's trigger the handling source closes the position and has nothing denied or rejected."""
 
 import csv
-import importlib.util
 import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
+from tests.helpers import load_script
 from tests.research_round.scenario_sources import handling, reproducer
 
-RUNNER = Path(__file__).resolve().parents[2] / ".agents/skills/research-round/assets/scenarios.py"
 SMALL = {"symbols": ["AAAUSDT", "BBBUSDT", "CCCUSDT"], "days": 2, "history_days": 1, "timeout": 300}
-spec = importlib.util.spec_from_file_location("scenarios", RUNNER)
-scenarios = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(scenarios)
+scenarios = load_script(".agents/skills/research-round/assets/scenarios.py")
 
 
 def scan(root: Path, name: str, text: str, ids) -> tuple[dict, Path]:

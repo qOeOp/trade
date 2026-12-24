@@ -6,13 +6,13 @@ executes.
 """
 
 import ast
-import importlib.util
 from pathlib import Path
 import re
 import shlex
 import unittest
 
 from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS
+from tests.helpers import load_script
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,14 +69,7 @@ def local_copies(path: Path) -> set[str]:
     return sources
 
 
-def script(name: str):
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / f".github/scripts/{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-REPLAY_CHANGED, CI_PATHS = script("replay-changed"), script("ci-paths")
+REPLAY_CHANGED, CI_PATHS = (load_script(f".github/scripts/{name}.py") for name in ("replay-changed", "ci-paths"))
 
 
 class ReplayClosureTests(unittest.TestCase):

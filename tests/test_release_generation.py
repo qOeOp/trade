@@ -1,16 +1,14 @@
 """release-generation.py: a version that changes the ledger schema generation or the universe rule must raise the minor (0.x) or major
 version; any other version passes."""
 
-import importlib.util
 from pathlib import Path
 import unittest
 from unittest import mock
 
+from tests.helpers import load_script
+
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("release_generation", ROOT / ".github/scripts/release-generation.py")
-assert spec and spec.loader
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
+guard = load_script(".github/scripts/release-generation.py")
 
 SAME = {"SCHEMA_VERSION": 2, "PAPER_SCHEMA_VERSION": 1, "RULE": "usdt-perp-listed30d-v1"}
 RESEARCH = {**SAME, "SCHEMA_VERSION": 3}

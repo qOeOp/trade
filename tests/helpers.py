@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
 import json
 import os
 import shutil
@@ -11,11 +12,24 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from shared.errors import Refusal
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_script(path: str) -> ModuleType:
+    """The Python file at `path` of the repository, which no import reaches (its name or directory is no module's)."""
+    spec = importlib.util.spec_from_file_location(Path(path).stem.replace("-", "_"), ROOT / path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def refused(call: Callable[..., Any], *args: Any,
             error: type[BaseException] | tuple[type[BaseException], ...] = Refusal, **kwargs: Any) -> Any:
@@ -96,6 +110,31 @@ def http_service(cleanup: Callable[..., Any], answer: Callable[[str, str, bytes,
 
     return serving(cleanup, ThreadingHTTPServer(("127.0.0.1", 0), Handler) if path is None
                    else socketserver.ThreadingUnixStreamServer(str(path), Handler))
+
+
+class RepositoryCase(unittest.TestCase):
+    """Tests over a throwaway Git repository, `self.repo`, without a commit."""
+
+    def setUp(self) -> None:
+        self.repo = tempdir(self.addCleanup).resolve()
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.com", *args], cwd=self.repo,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files: Mapping[str, str | None], message: str = "change") -> str:
+        """Write `files` (None removes one) and commit all of the tree; the commit."""
+        for name, text in files.items():
+            path = self.repo / name
+            if text is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
 
 
 def bind_mounted(cleanup: Callable[..., Any], *folders: Path, volumes: tuple[Path, ...] = ()) -> Any:

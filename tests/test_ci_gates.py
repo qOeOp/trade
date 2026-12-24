@@ -1,9 +1,9 @@
 """Exercise the actual path selector and gate commands at their failure boundaries."""
 
+import contextlib
 import datetime
 import hashlib
 import http.client
-import importlib.util
 import itertools
 import json
 import os
@@ -17,6 +17,7 @@ import textwrap
 import unittest
 import unittest.mock
 
+from tests.helpers import RepositoryCase, load_script, tempdir
 
 ROOT = Path(__file__).resolve().parents[1]
 SELECTOR = ROOT / ".github/scripts/ci-paths.py"
@@ -33,25 +34,14 @@ PUSH_FILTERED = ("docs-pages", "ide-web", "ide-image", "runtime-image", "release
 TESTED = "**\n!docs/**\n!.agents/evals/**"
 
 
-class CiPathsTests(unittest.TestCase):
+class CiPathsTests(RepositoryCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.repo = Path(self.temp.name)
-        self.git("init", "-q")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "--allow-empty", "-qm", "base")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True)
+        super().setUp()
+        self.git("commit", "--allow-empty", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD")
 
     def commit_files(self, *names):
-        for name in names:
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("changed\n", encoding="utf-8")
-        self.git("add", ".")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "change")
+        return self.commit(dict.fromkeys(names, "changed\n"))
 
     def select(self, paths, *, base=None, event="pull_request", workflow=""):
         output = self.repo / ".git/ci-output"
@@ -81,9 +71,8 @@ class CiPathsTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.commit_files(name)
                 self.assertEqual(self.select("engine/**/*.py\nengine/**/Dockerfile*"), (0, "changed=true\n"))
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
-        self.git("rm", "engine/run.py")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "delete")
+        self.base = self.git("rev-parse", "HEAD")
+        self.commit({"engine/run.py": None})
         self.assertEqual(self.select("engine/**/*.py"), (0, "changed=true\n"))
 
     def test_paths_after_the_first_300_files_are_not_lost(self):
@@ -95,16 +84,13 @@ class CiPathsTests(unittest.TestCase):
         self.assertEqual(self.select(TESTED), (0, "changed=false\n"))
         for name in ("new/file.txt", ".agents/skills/skill/SKILL.md", "docs.py", ".github/workflows/quality.yml"):
             with self.subTest(name=name):
-                self.base = self.git("rev-parse", "HEAD").stdout.strip()
+                self.base = self.git("rev-parse", "HEAD")
                 self.commit_files(name)
                 self.assertEqual(self.select(TESTED), (0, "changed=true\n"))
 
     def test_code_moved_into_a_left_out_tree_runs_the_tests(self):
-        self.commit_files("engine/run.py")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
-        (self.repo / "docs").mkdir()
-        self.git("mv", "engine/run.py", "docs/run.py")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "move")
+        self.base = self.commit_files("engine/run.py")
+        self.commit({"engine/run.py": None, "docs/run.py": "changed\n"})
         self.assertEqual(self.select(TESTED), (0, "changed=true\n"))
 
     def test_bad_base_and_empty_patterns_fail_without_output(self):
@@ -124,7 +110,7 @@ class CiPathsTests(unittest.TestCase):
         self.commit_files("web/README.md")
         reference = "owner/repo/.github/workflows/web.yml@refs/pull/1/merge"
         self.assertEqual(self.select("", workflow=reference), (0, "changed=false\n"))
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.base = self.git("rev-parse", "HEAD")
         self.commit_files("web/page.ts")
         self.assertEqual(self.select("", workflow=reference), (0, "changed=true\n"))
         workflow.write_text("name: web\non:\n  push:\n    branches: [main]\n")
@@ -145,15 +131,11 @@ class CiPathsTests(unittest.TestCase):
                    "live/__init__.py": "", "live/compare.py": "def f():\n    from .state import x\n",
                    "live/state.py": "from shared.clock import now\n", "shared/__init__.py": "", "shared/clock.py": "",
                    "unused/__init__.py": "", "unused/other.py": ""}
-        for name, text in sources.items():
-            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / name).write_text(text)
-        self.git("add", ".")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "sources")
+        self.commit(sources)
         reference = "owner/repo/.github/workflows/web.yml@refs/pull/1/merge"
         for changed, expected in (("shared/clock.py", "true"), ("live/__init__.py", "true"),
                                   ("unused/other.py", "false"), ("unused/__init__.py", "false")):
-            self.base = self.git("rev-parse", "HEAD").stdout.strip()
+            self.base = self.git("rev-parse", "HEAD")
             self.commit_files(changed)
             with self.subTest(changed=changed):
                 self.assertEqual(self.select("", workflow=reference), (0, f"changed={expected}\n"))
@@ -163,9 +145,7 @@ class CiPathsTests(unittest.TestCase):
         self.assertEqual(output, "")
 
     def test_an_inline_comment_is_not_part_of_a_push_path(self):
-        spec = importlib.util.spec_from_file_location("ci_paths", SELECTOR)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script(".github/scripts/ci-paths.py")
         source = ("on:\n  push:\n    paths:\n      - web/**  # the page\n      - '!web/README.md'  # not it\n"
                   "      - \"a b/**\"\n      - docs/**\t# a tab\n")
         self.assertEqual(module.push_paths(source), ["web/**", "!web/README.md", "a b/**", "docs/**"])
@@ -175,33 +155,27 @@ class CiPathsTests(unittest.TestCase):
             self.assertEqual(self.select("", base="", event=event), (0, "changed=true\n"))
 
 
-class ConflictMarkerTests(unittest.TestCase):
+class ConflictMarkerTests(RepositoryCase):
     def test_markers_are_found_and_a_lone_divider_outside_a_block_is_not(self):
-        spec = importlib.util.spec_from_file_location("conflict_markers", ROOT / ".github/scripts/conflict-markers.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script(".github/scripts/conflict-markers.py")
         text = "a\n=======\n<<<<<<< HEAD\nb\n||||||| parent of 1\nc\n=======\nd\n>>>>>>> 2\n=======\n"
         self.assertEqual(module.markers(text), [3, 5, 7, 9])
         self.assertEqual(module.markers("<<<<<<<< not one\n=======\n"), [])
 
     def test_the_gate_fails_only_on_a_tracked_file_with_a_marker(self):
-        with tempfile.TemporaryDirectory() as temp:
-            repo = Path(temp)
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "clean.txt").write_text("a\n=======\n", encoding="utf-8")
-            (repo / "untracked.txt").write_text("<<<<<<< HEAD\n", encoding="utf-8")
-            subprocess.run(["git", "add", "clean.txt"], cwd=repo, check=True)
+        self.commit({"clean.txt": "a\n=======\n"})
+        (self.repo / "untracked.txt").write_text("<<<<<<< HEAD\n", encoding="utf-8")
 
-            def gate():
-                return subprocess.run([sys.executable, str(ROOT / ".github/scripts/conflict-markers.py")], cwd=repo,
-                                      capture_output=True, text=True)
+        def gate():
+            return subprocess.run([sys.executable, str(ROOT / ".github/scripts/conflict-markers.py")], cwd=self.repo,
+                                  capture_output=True, text=True)
 
-            done = gate()
-            self.assertEqual((done.returncode, done.stdout), (0, ""))
-            (repo / "clean.txt").write_text("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> 2\n", encoding="utf-8")
-            done = gate()
-            self.assertEqual(done.returncode, 1)
-            self.assertEqual(re.findall(r"file=clean.txt,line=(\d+)", done.stdout), ["1", "3", "5"])
+        done = gate()
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        (self.repo / "clean.txt").write_text("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> 2\n", encoding="utf-8")
+        done = gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(re.findall(r"file=clean.txt,line=(\d+)", done.stdout), ["1", "3", "5"])
 
 
 class DocsPagesCurrentTests(unittest.TestCase):
@@ -257,9 +231,7 @@ class WorkflowWiringTests(unittest.TestCase):
                               + (f"          always: {always}\n" if always else ""), gate)
 
     def test_the_parts_hold_every_module_once_and_spread_the_slowest(self):
-        spec = importlib.util.spec_from_file_location("run_tests", ROOT / ".github/scripts/run-tests.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script(".github/scripts/run-tests.py")
         names = [f"m{index}" for index in range(7)]
         for n in (1, 2, 3):
             parts = [module.part(names, k, n) for k in range(1, n + 1)]
@@ -267,9 +239,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(module.part(names, 1, 2), ["m0", "m3", "m4"], "the slowest pair's slower module goes to part 1 only once")
 
     def test_each_test_quality_leaves_to_a_workflow_runs_there_when_its_imports_change(self):
-        spec = importlib.util.spec_from_file_location("ci_paths", SELECTOR)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script(".github/scripts/ci-paths.py")
         skipped = module.skipped_elsewhere((ROOT / ".github/scripts/run-tests.py").read_text())
         for name, where in skipped.items():
             with self.subTest(module=name):
@@ -462,35 +432,26 @@ class CiGateTests(unittest.TestCase):
                 self.assertEqual(self.passes(command, needs), expected)
 
 
-class ReplaySelectorTests(unittest.TestCase):
+class ReplayScriptCase(RepositoryCase):
+    """The replay image scripts read the repository they run in."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(contextlib.chdir(self.repo))
+
+    def change(self, name):
+        return self.commit({name: f"{name} {len(list(self.repo.rglob('*')))}\n"})
+
+
+class ReplaySelectorTests(ReplayScriptCase):
     """.github/scripts/replay-changed.py: a push compares with the revision the current replay image was built from."""
 
     def setUp(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("replay_changed", ROOT / ".github/scripts/replay-changed.py")
-        self.selector = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.selector)
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.repo = Path(self.temp.name)
-        self.git("init", "-q")
-        self.base = self.commit("README.md")
-        self.built = self.commit("engine/run.py")
-        self.other = self.commit("engine/paper.py")
-        cwd = os.getcwd()
-        os.chdir(self.repo)
-        self.addCleanup(os.chdir, cwd)
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    def commit(self, name):
-        path = self.repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{name} {len(list(self.repo.rglob('*')))}\n")
-        self.git("add", ".")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
-        return self.git("rev-parse", "HEAD")
+        super().setUp()
+        self.selector = load_script(".github/scripts/replay-changed.py")
+        self.base = self.change("README.md")
+        self.built = self.change("engine/run.py")
+        self.other = self.change("engine/paper.py")
 
     def select(self, event, base="", built=None):
         self.selector.built_from = lambda image: built
@@ -498,25 +459,21 @@ class ReplaySelectorTests(unittest.TestCase):
 
     def test_a_push_builds_only_when_a_replay_input_differs_from_the_image_build(self):
         self.assertFalse(self.select("push", built=self.built))  # only engine/paper.py changed since that build
-        self.commit("engine/run.py")
+        self.change("engine/run.py")
         self.assertTrue(self.select("push", built=self.built))
         self.assertTrue(self.select("push", built=None))  # no readable image: build
         self.assertTrue(self.select("push", built="f" * 40))  # a revision this history lacks: build
 
     def test_a_release_or_dev_pin_selects_no_build_and_a_dependency_pin_does(self):
         def write(version, pinned="1.0", dev="1.0"):
-            (self.repo / "pyproject.toml").write_text(
-                f'[project]\nname = "trade-research"\nversion = "{version}"\ndependencies = ["a"]\n\n'
-                f'[dependency-groups]\ndev = ["d=={dev}"]\n')
-            (self.repo / "uv.lock").write_text(
-                f'version = 1\n\n[[package]]\nname = "a"\nversion = "{pinned}"\n\n'
-                f'[[package]]\nname = "d"\nversion = "{dev}"\n\n'
-                f'[[package]]\nname = "trade-research"\nversion = "{version}"\n'
-                'source = { editable = "." }\ndependencies = [{ name = "a" }]\n\n'
-                '[package.dev-dependencies]\ndev = [{ name = "d" }]\n')
-            self.git("add", ".")
-            self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", version)
-            return self.git("rev-parse", "HEAD")
+            return self.commit({
+                "pyproject.toml": f'[project]\nname = "trade-research"\nversion = "{version}"\ndependencies = ["a"]\n\n'
+                                  f'[dependency-groups]\ndev = ["d=={dev}"]\n',
+                "uv.lock": f'version = 1\n\n[[package]]\nname = "a"\nversion = "{pinned}"\n\n'
+                           f'[[package]]\nname = "d"\nversion = "{dev}"\n\n'
+                           f'[[package]]\nname = "trade-research"\nversion = "{version}"\n'
+                           'source = { editable = "." }\ndependencies = [{ name = "a" }]\n\n'
+                           '[package.dev-dependencies]\ndev = [{ name = "d" }]\n'})
         built = write("0.2.0")
         self.selector.built_from = lambda image: built
         def select():
@@ -530,13 +487,10 @@ class ReplaySelectorTests(unittest.TestCase):
 
     def test_a_change_only_to_the_build_backend_selects_no_build(self):
         def write(modules, dependencies='["a"]'):
-            (self.repo / "pyproject.toml").write_text(
+            return self.commit({"pyproject.toml": (
                 f'[project]\nname = "trade-research"\nversion = "0.2.0"\ndependencies = {dependencies}\n\n'
                 f'[build-system]\nrequires = ["uv_build>=0.12.1,<0.14"]\nbuild-backend = "uv_build"\n\n'
-                f'[tool.uv.build-backend]\nmodule-name = {modules}\n')
-            self.git("add", ".")
-            self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", modules)
-            return self.git("rev-parse", "HEAD")
+                f'[tool.uv.build-backend]\nmodule-name = {modules}\n')})
         built = write('["cli", "engine"]')
         self.selector.built_from = lambda image: built
         def select():
@@ -554,47 +508,22 @@ class ReplaySelectorTests(unittest.TestCase):
             self.select("pull_request")
 
 
-class ReplayPairTests(unittest.TestCase):
+class ReplayPairTests(ReplayScriptCase):
     """.github/scripts/replay-pair.py: the replay runtime a main commit's service image pairs with, decided before the
     image is built, with fakes for gh (the runtime-image runs) and the registry (`main-built`, `main`, `sha-REV`)."""
 
     IMAGE = "ghcr.io/o/trade-runtime"
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location("replay_pair", ROOT / ".github/scripts/replay-pair.py")
-        self.pair = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.pair)
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.repo = Path(self.temp.name) / "repo"
-        self.bin = Path(self.temp.name) / "bin"
-        self.bin.mkdir()
-        self.repo.mkdir()
-        self.git("init", "-q")
-        dockerfile = self.repo / "engine/runtime/replay.Dockerfile"
-        dockerfile.parent.mkdir(parents=True)
-        dockerfile.write_text("FROM scratch\nCOPY engine/run.py ./\n")
-        self.built = self.commit("engine/run.py")
-        cwd = os.getcwd()
-        os.chdir(self.repo)
-        self.addCleanup(os.chdir, cwd)
-        path = os.environ["PATH"]
-        os.environ["PATH"] = f"{self.bin}:{path}"
-        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        super().setUp()
+        self.pair = load_script(".github/scripts/replay-pair.py")
+        self.bin = tempdir(self.addCleanup)
+        self.built = self.commit({"engine/runtime/replay.Dockerfile": "FROM scratch\nCOPY engine/run.py ./\n",
+                                  "engine/run.py": "built\n"})
+        self.enterContext(unittest.mock.patch.dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}"))
         self.sleeps = []
         self.now = 0.0
         self.reads = []
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    def commit(self, name):
-        path = self.repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{name} {len(list(self.repo.rglob('*')))}\n")
-        self.git("add", ".")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
-        return self.git("rev-parse", "HEAD")
 
     def test_an_index_is_read_through_the_deploy_registry_and_a_wrong_digest_or_kind_is_refused(self):
         """#5722: the CI scripts read GHCR with deploy/registry.py's client, not their own."""
@@ -685,8 +614,8 @@ class ReplayPairTests(unittest.TestCase):
 
     def test_it_waits_for_its_own_replay_build_then_pairs_with_the_main_it_published(self):
         before = self.built
-        self.commit("README.md")
-        head = self.commit("engine/run.py")  # pushed with the commit before it: HEAD^ changed no replay input
+        self.change("README.md")
+        head = self.change("engine/run.py")  # pushed with the commit before it: HEAD^ changed no replay input
         self.runs([], [(head, "in_progress")], [(head, "completed")])
         self.registry([before, head], {f"sha-{head}": (self.digest("new"), head, "C"), "main": (self.digest("new"), head, "C")})
         self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('new')}")
@@ -697,7 +626,7 @@ class ReplayPairTests(unittest.TestCase):
 
     def test_an_ancestors_running_build_is_waited_for_and_a_later_commits_is_not(self):
         later = "f" * 40  # a commit this history lacks
-        self.commit("README.md")  # HEAD changes no replay input: no build of its own
+        self.change("README.md")  # HEAD changes no replay input: no build of its own
         self.runs([(self.built, "queued"), (later, "in_progress")], [(self.built, "completed"), (later, "in_progress")])
         self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
                                    "main": (self.digest("a"), self.built, "C")})
@@ -744,7 +673,7 @@ class ReplayPairTests(unittest.TestCase):
         self.assertEqual(self.sleeps[-4:], [3, 3, 3, 3], "main is read again before pairing with none")
 
     def test_a_main_built_with_other_replay_inputs_pairs_with_none(self):
-        head = self.commit("engine/run.py")  # its build failed: main-built still names the earlier one
+        head = self.change("engine/run.py")  # its build failed: main-built still names the earlier one
         self.runs([(head, "completed")])
         self.registry(self.built, {})
         self.assertIsNone(self.decide())
@@ -770,7 +699,7 @@ class ReplayPairTests(unittest.TestCase):
     def test_main_writes_the_pair_or_an_empty_one_to_the_step_output(self):
         self.runs([(self.built, "completed")])
         self.registry(None, {})
-        output = Path(self.temp.name) / "output"
+        output = self.bin / "output"
         with unittest.mock.patch.object(self.pair.time, "sleep"), unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "GITHUB_REPOSITORY": "o/r",
                                                    "GITHUB_OUTPUT": str(output)}):
             self.pair.main()
