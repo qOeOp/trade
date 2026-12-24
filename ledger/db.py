@@ -32,6 +32,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import sys
 import time
 from typing import Concatenate, Literal
 
@@ -67,6 +68,9 @@ COMMIT_HASH = re.compile(r"[0-9a-v]{32}\Z")
 IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*\Z")
 OP_ID_LIMIT = 160
 WRITE_ATTEMPTS = 5  # transactions a write that reruns its checks tries before CONCURRENT_WRITE reaches its caller
+BACK_PATIENCE = 3600  # seconds write_once_back asks a ledger service that does not answer again
+BACK_PAUSE = 5
+LOST = server.UNANSWERED | {0, 1053}  # and a closed connection's InterfaceError, and "server shutdown in progress"
 RETRY_PAUSE = 0.5  # seconds before the next attempt, times the number of attempts made
 # trial.image_ref is <repository>@sha256:<digest>; its digest is read, not stored.
 IMAGE_DIGEST = "SUBSTRING_INDEX(image_ref, '@', -1) AS image_digest"
@@ -477,6 +481,32 @@ def connect(profile: LedgerProfile, role: Literal["writer", "reader"]) -> Ledger
         conn.close()
         raise
     return conn
+
+
+def is_lost(refusal: Refusal) -> bool:
+    """Whether the ledger service did not answer or lost the connection: what was asked may work later."""
+    cause = refusal.__cause__
+    return isinstance(cause, pymysql.MySQLError) and bool(cause.args) and cause.args[0] in LOST
+
+
+def write_once_back[T](profile: LedgerProfile, write: Callable[[LedgerConnection], T], patience: float | None = None,
+                       pause: Callable[[float], None] = time.sleep) -> T:
+    """What `write` returns on a writer connection of its own, for a replay's writes, which cannot be made again
+    cheaply. While the ledger service does not answer, or loses the connection (is_lost), it is asked again for
+    `patience` seconds (BACK_PATIENCE), so its restart costs no result (#6302). `write` must be idempotent: one whose
+    connection was lost as it committed may have landed, and runs again. `pause` sleeps between two tries, and may raise the caller's stop."""
+    end = time.monotonic() + (BACK_PATIENCE if patience is None else patience)
+    while True:
+        try:
+            with connect(profile, "writer") as conn:
+                return write(conn)
+        except Refusal as exc:
+            if (not is_lost(exc) or time.monotonic() >= end
+                    or not server.may_run(server.service_config(profile.service_root) or {})):
+                raise
+            print("the ledger service does not answer; this replay waits for it to write its record", file=sys.stderr,
+                  flush=True)
+        pause(BACK_PAUSE)
 
 
 def _schema_version(conn: LedgerConnection) -> int | None:
