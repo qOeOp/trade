@@ -23,15 +23,13 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
+from shared.exec_ssh import MATERIAL_BODY
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
 from live import wallet_replay
 
 
-MAX_BODY = 64 * 1024
-# An execution-only control's preparation carries the run's material (live.dossier), its source of up to 8 MiB
-# (ledger.strategies.MAX_SOURCE_BYTES) included.
-MATERIAL_BODY = 16 * 1024 * 1024
+MAX_BODY = 64 * 1024  # but an execution-only control's preparation, which carries the run's material (MATERIAL_BODY)
 # What an execution-only control's socket refuses: the host's owner types the API keys there (deploy/remote/live-key;
 # the owner, 2026-12-20: 「在远程主机上输入」), never over the execution interface.
 ON_HOST = frozenset({"credential_save", "credential_remove"})

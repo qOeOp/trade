@@ -7,7 +7,6 @@ copying a page nonce. This module neither reads venue credentials nor retries a 
 
 from __future__ import annotations
 
-from shared.exec_ssh import MAX_ANSWER
 import http.client
 import ipaddress
 import json
@@ -17,12 +16,17 @@ import socket
 from typing import Any
 from urllib.parse import urlsplit
 
+from shared.exec_ssh import MAX_ANSWER
 from shared.http import UnixConnection, body_length
 
 
 PREFIX = "/api/live"
 MAX_BODY = 64 * 1024
-MAX_RESPONSE = MAX_ANSWER
+
+
+def failure(code: str, message: str) -> dict:
+    """A refusal as Live's answers carry one (live.control.error)."""
+    return {"ok": False, "error": {"code": code, "message": message}}
 
 
 def matches(path: str) -> bool:
@@ -102,12 +106,12 @@ def admit(handler: Any, token: str, token_header: str) -> bytes | None:
     return body
 
 
-def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: bytes | None, host: str,
-          limit: int = MAX_RESPONSE) -> tuple[int, dict]:
+def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: bytes | None,
+          limit: int = MAX_ANSWER) -> tuple[int, dict]:
     """One request to `upstream` and its answer, a JSON object of at most `limit` bytes; Unconfirmed otherwise.
     Never retried; the connection is closed."""
     try:
-        upstream.request(method, path, body=body, headers={"Host": host, "Content-Type": "application/json"})
+        upstream.request(method, path, body=body, headers={"Content-Type": "application/json"})
         response = upstream.getresponse()
         data = response.read(limit + 1)
         if len(data) > limit:
@@ -123,29 +127,27 @@ def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: by
 
 
 def forward(handler: Any, path: Path | None, router: str | None, token: str, token_header: str) -> None:
-    def refuse(status: int, code: str, message: str, *, renew: bool = False) -> None:
-        handler.refuse(status, {"ok": False, "error": {"code": code, "message": message}}, renew)
-
     if path is None or router is None:
-        refuse(503, "LIVE_NOT_CONFIGURED", "This IDE has no Live. Live runs from the release host's IDE.")
+        handler.refuse(503, failure("LIVE_NOT_CONFIGURED", "This IDE has no Live. Live runs from the release host's IDE."))
         return
     # Check before even issuing a nonce renewal. Host, Fetch and forwarded address headers
     # are intentionally irrelevant to this service-to-service boundary.
     if not router_peer(handler.client_address[0], router):
-        refuse(403, "LIVE_ACCESS", "Live requests must pass through the configured login proxy.")
+        handler.refuse(403, failure("LIVE_ACCESS", "Live requests must pass through the configured login proxy."))
         return
     try:
         body = admit(handler, token, token_header)
     except Refused as refused:
-        refuse(refused.status, *refused.words(LIVE), renew=refused.renew)
+        handler.refuse(refused.status, failure(*refused.words(LIVE)), refused.renew)
         return
     try:
-        status, value = relay(UnixConnection(path, 900), handler.command, handler.path, body, "live-control")
+        status, value = relay(UnixConnection(path, 900), handler.command, handler.path, body)
         if type(value.get("ok")) is not bool:
             raise Unconfirmed
     except Unconfirmed:
         # The request may already have been accepted. No exception text, request body,
         # response text or UDS path reaches the browser; it must query its request ID.
-        refuse(502, "LIVE_RESPONSE_UNKNOWN", "Live did not return a confirmed response. Check the original request.")
+        handler.refuse(502, failure("LIVE_RESPONSE_UNKNOWN",
+                                    "Live did not return a confirmed response. Check the original request."))
         return
     handler.json(status, value)
