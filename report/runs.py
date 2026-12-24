@@ -201,8 +201,9 @@ remain authoritative; regenerated diagnostics never replace the original executi
             return output
         directory = _verify_cache(profile, directory, {"run": {"trial_id": trial_id, "fingerprints": fingerprint},
                                                        "trial": trial, "capture": captured}, reproduction)
-        output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
-                      directory=str(directory), reproduction_trial_id=reproduction)
+        with native_reports.room(directory, "the table read"):
+            output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
+                          directory=str(directory), reproduction_trial_id=reproduction)
         return output
 
 
@@ -330,18 +331,19 @@ def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, 
              "reproduction": None}
     if directory is not None or reproduction is not None:
         directory = _verify_cache(profile, directory, facts, reproduction)
-        reports = load_directory(directory)
-        cycles = metrics.cycles(reports.positions, reports.fills)
-        native = metrics.cycle_rows(reports, cycles)
-        stored = facts["cycles"]
-        if len(native) != len(stored):
-            raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
-        for original, recovered in zip(stored, native, strict=True):
-            for name, expected in recovered.items():
-                if original.get(name) is not None and original[name] != expected:
-                    raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
-        found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
-                     positions=_typed_cycles(native))
+        with native_reports.room(directory, "the table read"):
+            reports = load_directory(directory)
+            cycles = metrics.cycles(reports.positions, reports.fills)
+            native = metrics.cycle_rows(reports, cycles)
+            stored = facts["cycles"]
+            if len(native) != len(stored):
+                raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
+            for original, recovered in zip(stored, native, strict=True):
+                for name, expected in recovered.items():
+                    if original.get(name) is not None and original[name] != expected:
+                        raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
+            found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
+                         positions=_typed_cycles(native))
     found["null_reasons"] = _native_null_reasons(found, trial_id, account, exposures, directory is not None)
     found["limitations"] = dedupe(limitations)
     return found
@@ -455,16 +457,18 @@ def verify_reproduction(conn: db.LedgerConnection, directory: Path, facts: Mappi
 def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False,
                 reports: native_reports.Reports | None = None, cycles: list | None = None) -> dict:
     """The native tables of a verified directory; `reports` and `cycles` are its load_directory and metrics.cycles
-    when the caller has read them already."""
+    when the caller has read them already. The fill, account, exposure and order event rows are Listed: given one
+    at a time from the directory's files, which a reader keeps unchanged until it has printed them."""
     reports = load_directory(directory) if reports is None else reports
     found = metrics.cycles(reports.positions, reports.fills) if cycles is None else cycles
     position_of = {event_id: row.get("position_id") for row, cycle in zip(reports.positions, found, strict=True)
                    for event_id in cycle["event_ids"]}
+    listed = native_reports.Listed  # read again as it is printed, never held (#6277)
     detail = {"orders": reports.orders,
-              "fills": [{**fill, "cycle_position_id": position_of.get(fill.get("event_id"))} for fill in reports.fills],
-              "account": list(reports.account) if account else None,
-              "exposures": list(reports.exposures or ()) if exposures else None,
-              "order_events": None if reports.order_events is None else list(reports.order_events)}
+              "fills": listed(reports.fills, lambda fill: {**fill, "cycle_position_id": position_of.get(fill.get("event_id"))}),
+              "account": listed(reports.account) if account else None,
+              "exposures": listed(reports.exposures or ()) if exposures else None,
+              "order_events": None if reports.order_events is None else listed(reports.order_events)}
     if positions:
         detail["positions"] = reports.positions
     return detail
@@ -510,13 +514,12 @@ def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
 
 
 def _holding_room(report):
-    """`report(directory, account=False)` holding room in its container's memory for one read of the directory's
-    reports, more when it lists the account rows (native_reports.room). A directory with no file to read is refused
-    at once."""
+    """`report(directory, ...)` holding room in its container's memory for one read of the directory's reports
+    (native_reports.room). A directory with no file to read is refused at once."""
     @functools.wraps(report)
-    def held(directory: Path, account: bool = False):
-        with native_reports.room(directory, account=account):
-            return report(directory, account) if account else report(directory)
+    def held(directory: Path, *args, **named):
+        with native_reports.room(directory):
+            return report(directory, *args, **named)
     return held
 
 
@@ -560,6 +563,6 @@ def directory_report(directory: Path, account: bool = False) -> dict:
                       slices=slices_of(derived, duties.measure_catalogue()), drawdown=sealed["drawdown"],
                       capital=sealed["capital"], cost_basis=cost_basis(facts))
     if account:
-        output["account"] = list(reports.account)
+        output["account"] = native_reports.Listed(reports.account)
     output["limitations"] = dedupe(metrics.runner_limitations(reports.summary), sealed["limitations"], [UNVERIFIED])
     return availability.mask(output, value)

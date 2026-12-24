@@ -421,15 +421,13 @@ class ReportReadMemoryTests(unittest.TestCase):
                 (Path(tmp) / "audit").mkdir()
                 (Path(tmp) / "audit" / "audit.json").write_bytes(b"x" * 70)
                 native_reports.room(reports, "the run's ingest")
-                native_reports.room(reports, account=True)  # its rows listed
-                with mock.patch.object(native_reports, "LINE_PIECES", 5), mock.patch.object(native_reports, "LINE_PIECE", 21):
-                    native_reports.room(reports)  # a long account report: its rows estimated from five pieces of it
-        parts = 2**28 + 8 * 200 + 2 * 30 + 2**10 * 50  # the account report by its rows, whatever their length
+                (reports / "account.csv").write_bytes(b"\n" * 2**20 + b"x" * 2**23 + b"\n")
+                native_reports.room(reports)  # every line counted: a sample of pieces held 706 MiB for 790 used
+        parts = 2**28 + 8 * 200 + 2 * 30  # the account report by its rows, whatever their length
         rest = 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440
-        self.assertEqual(held, [(parts + 6 * 5000, 1, "the report read"),
-                                (parts + rest, 1, "the run's ingest"),
-                                (parts + 4 * 1050 + rest, 1, "the report read"),
-                                (parts + rest, 1, "the report read")])
+        self.assertEqual(held, [(parts + 2**10 * 50 + 6 * 5000, 1, "the report read"),
+                                (parts + 2**10 * 50 + rest, 1, "the run's ingest"),
+                                (parts + 2**10 * (2**20 + 1) + rest, 1, "the report read")])
 
     def test_a_read_streams_the_account_report_and_the_order_events_and_keeps_only_what_a_report_reads(self):
         """#6270: a year on 116 contracts wrote an account report of 2.7 GiB (a row lists every contract's margin);

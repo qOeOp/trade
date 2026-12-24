@@ -4,8 +4,10 @@ semantic fingerprint and an invalid one. Never the active ledger."""
 
 from __future__ import annotations
 
+import contextlib
 from datetime import date, timedelta
 from decimal import Decimal
+import io
 import json
 import os
 from pathlib import Path
@@ -13,7 +15,8 @@ import shutil
 import unittest
 from unittest import mock
 
-from ledger import db, metrics, strategies
+from cli import common
+from ledger import db, metrics, native_reports, strategies
 from shared import pools
 from shared.refusals import refuse
 from shared.errors import Refusal
@@ -265,8 +268,21 @@ class ReportTests(unittest.TestCase):
         trial_id, directory = self.control["trial_id"], self.world.output("control-kept")
         self.assertEqual(self.control["path"], str(directory.resolve()))
         stored = runs.tables(trial_id, self.profile)
-        detail = runs.tables(trial_id, self.profile, directory=directory, account=True)
+        held = []
+        with mock.patch.object(pools, "room", lambda *asked: held.append(asked) or contextlib.nullcontext()):
+            detail = runs.tables(trial_id, self.profile, directory=directory, account=True, exposures=True)
+        self.assertEqual([label for _, _, label in held], ["the table read"],
+                         "#6277: the read of a year on 116 contracts held no room and met the service's 4 GiB")
         self.assertEqual((len(detail["orders"]), len(detail["fills"]), len(detail["account"])), (2, 2, 3))
+        listed = {name: detail[name] for name in ("fills", "account", "exposures", "order_events")}
+        self.assertEqual([type(rows) for rows in listed.values()], [native_reports.Listed] * 4,
+                         "rows are given as they are printed, never held: its exposure rows alone were 6.6 million")
+        common._print(printed := io.StringIO(), listed)
+        self.assertEqual(printed.getvalue(), json.dumps({name: list(rows) for name, rows in listed.items()},
+                                                        ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+        self.assertEqual({name: len(rows) for name, rows in json.loads(printed.getvalue()).items()},
+                         {name: len(rows) for name, rows in listed.items()} | {"fills": 2, "account": 3})
+        detail = runs.tables(trial_id, self.profile, directory=directory, account=True)
         self.assertIsNone(detail["reproduction"])
         self.assertEqual(detail["positions"], stored["positions"])
         self.assertEqual(detail["null_reasons"], {"exposures": "NOT_REQUESTED: pass --exposures"})

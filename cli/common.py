@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ledger import db
+from ledger.native_reports import Listed
 from shared import clock, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -22,6 +23,8 @@ from shared.refusals import refuse
 # Output
 
 def _jsonable(value):
+    if isinstance(value, Listed):
+        return Listed(value, _jsonable)
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -42,7 +45,10 @@ def _jsonable(value):
 
 
 def _print(stream, value) -> None:
-    stream.write(json.dumps(_jsonable(value), ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n")
+    """`value` as indented JSON, written as it is encoded: the text of a long table is never held, and Listed rows are
+    read as they are written."""
+    json.dump(_jsonable(value), stream, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
+    stream.write("\n")
     stream.flush()
 
 
