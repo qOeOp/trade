@@ -4,7 +4,7 @@
 // and the start it is measured against, flat, in the profit colour where equity is ahead and the loss
 // colour where behind; the drawdown and day bands (equityBands), behind the line as vibe-trading's. Above it the equity line itself (the series draws none):
 // a knockout stroke in the island's colour parting it from the fills and casting a deep, soft shadow
-// downward, then the line on it, a whole number of device pixels wide, as vibe-trading's. Everything is drawn in device pixels, edges
+// downward, then, over the reference lines, the line on it, a whole number of device pixels wide, as vibe-trading's. Everything is drawn in device pixels, edges
 // snapped, and from the visible points only, thinned to each pixel column's first, lowest, highest and
 // last. Over the line, each stretch a chain of runs was offline or no run ran (downLook.ts), opaque the
 // pane's height, so nothing drawn from the series runs across it and the line simply stops either side of
@@ -16,7 +16,7 @@ import type { Restart } from "../../model/paper";
 import { downsOf, downTags, drawDown, tagged, widened, type Down } from "./downLook";
 import { xAt, type EquityPoint } from "./equityPlace";
 import { inPlot, toEdges, type Plot } from "./equityZones";
-import type { IPrimitivePaneView, LogicalRange } from "lightweight-charts";
+import type { IPrimitivePaneView, ISeriesPrimitive, LogicalRange, Time } from "lightweight-charts";
 import { paneView, Primitive } from "./primitive";
 
 /** Whether equity has not moved from its first point: then it has no gap to the start worth filling (the line
@@ -81,10 +81,15 @@ export class EquityLayers extends Primitive {
     this.redraw?.();
   }
 
+  private view = (zOrder: "bottom" | "normal" | "top", paint: (f: Frame) => void): IPrimitivePaneView =>
+    paneView(zOrder, (scope) => { const f = this.chart && this.look ? frameOf(scope, this.chart, this.points) : null; if (f) paint(f); });
+  private readonly shadows = [this.view("normal", (f) => this.stroke(f, true))];
+  /** The line's knockout and shadow, attached to the series apart, so that the reference lines (equityFills.ts) are
+   *  drawn over them and under the line. */
+  readonly shadow: ISeriesPrimitive<Time> = { paneViews: () => this.shadows };
+
   paneViews(): readonly IPrimitivePaneView[] {
-    const view = (zOrder: "bottom" | "normal" | "top", paint: (f: Frame) => void): IPrimitivePaneView =>
-      paneView(zOrder, (scope) => { const f = this.chart && this.look ? frameOf(scope, this.chart, this.points) : null; if (f) paint(f); });
-    return [view("bottom", (f) => this.under(f)), view("normal", (f) => { this.line(f); this.offline(f); })];
+    return [this.view("bottom", (f) => this.under(f)), this.view("normal", (f) => { this.stroke(f, false); this.offline(f); })];
   }
 
   /** Each offline stretch's tag on the time axis, at its middle. */
@@ -164,17 +169,15 @@ export class EquityLayers extends Primitive {
     }
   }
 
-  private line(f: Frame): void { inPlot(f.c, this.plot(), f.w, f.vr, () => this.stroke(f)); }
-
-  private stroke({ c, hr, vr, keep, xs }: Frame): void {
+  /** The equity line, or its knockout and the shadow that casts (`shadow`). */
+  private stroke({ c, hr, vr, w, keep, xs }: Frame, shadow: boolean): void {
     const look = this.look!, path = new Path2D();
     for (const run of this.runs(keep)) run.forEach((i, k) => path[k ? "lineTo" : "moveTo"](xs.get(i)!, this.y(this.points[i]!.value, vr)));
-    c.save();
-    Object.assign(c, { lineJoin: "round", lineCap: "round", strokeStyle: look.knockout, lineWidth: look.knockoutWidth * hr });
-    Object.assign(c, { shadowColor: look.haze, shadowBlur: BLUR * hr, shadowOffsetX: 1 * hr, shadowOffsetY: DROP * vr });
-    c.stroke(path);
-    Object.assign(c, { shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, strokeStyle: look.line, lineWidth: Math.max(1, Math.round(1.75 * hr)) });
-    c.stroke(path);
-    c.restore();
+    inPlot(c, this.plot(), w, vr, () => {
+      Object.assign(c, { lineJoin: "round", lineCap: "round" });
+      if (shadow) Object.assign(c, { strokeStyle: look.knockout, lineWidth: look.knockoutWidth * hr, shadowColor: look.haze, shadowBlur: BLUR * hr, shadowOffsetX: 1 * hr, shadowOffsetY: DROP * vr });
+      else Object.assign(c, { strokeStyle: look.line, lineWidth: Math.max(1, Math.round(1.75 * hr)) });
+      c.stroke(path);
+    });
   }
 }
