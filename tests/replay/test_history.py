@@ -740,8 +740,9 @@ class HistoryRunTests(unittest.TestCase):
             shown, whole = (research_commands.research_history(SimpleNamespace(
                 market=None, at=None, line=line, holdout=holdout))["lines"][0] for holdout in (False, True))
         self.assertEqual(whole, read)
-        self.assertEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
-                         "another line of the quarter holds the rest out")
+        self.assertCountEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
+                              "another line of the quarter holds the rest out; the two replay side by side, "
+                              "so either may be recorded first")
         self.assertEqual(shown["rows"][0]["summary"], {"veto": row["summary"]["veto"], "holdout": None,
                                                        "passes": None, "judged_on": None, "missing": None})
         self.assertEqual((shown["discount"], shown["withheld"]), (None, ["holdout"]))
