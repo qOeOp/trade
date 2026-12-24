@@ -809,7 +809,7 @@ class SealedReplayTests(unittest.TestCase):
         (workdir / "fills-target.csv").rename(fills)
         self.assertEqual(refused(lambda: self.ingest(trial_id, self.world.tmp)).code, "EXECUTION_IDENTITY",
                          "only the directory marked at the trial's start")
-        # The account report is read as a stream, never whole (#6272): each read of it is hashed again.
+        # The account report is read as a stream, never whole (#6270): each read of it is hashed again.
         account, whole = workdir / "reports" / "account.csv", []
         read, digest, saved = trials.paths.read_regular, trials.paths.digest_regular, account.read_bytes()
         account.write_bytes(saved + saved.splitlines(keepends=True)[-1])

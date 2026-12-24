@@ -419,14 +419,16 @@ class ReportReadMemoryTests(unittest.TestCase):
                 native_reports.room(reports, "the run's ingest")
                 with mock.patch.object(native_reports, "ACCOUNT_WHOLE", 400):  # a long account report: wide rows
                     native_reports.room(reports)
+                native_reports.room(reports, account=True)  # its rows listed
         parts = 2**28 + 8 * 200 + 2 * 30
         rest = 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440
         self.assertEqual(held, [(parts + 1000 + 6 * 5000, 1, "the report read"),
                                 (parts + 1000 + rest, 1, "the run's ingest"),
-                                (parts + 400 + 600 // 8 + rest, 1, "the report read")])
+                                (parts + 400 + 600 // 8 + rest, 1, "the report read"),
+                                (parts + 3 * 1000 + rest, 1, "the report read")])
 
     def test_a_read_streams_the_account_report_and_the_order_events_and_keeps_only_what_a_report_reads(self):
-        """#6272: a year on 116 contracts wrote an account report of 2.7 GiB (a row lists every contract's margin);
+        """#6270: a year on 116 contracts wrote an account report of 2.7 GiB (a row lists every contract's margin);
         held whole and as rows, its read met the MCP service's 4 GiB alone."""
         def sealed(reports):
             return (report(reports), metrics.daily_rows(reports),

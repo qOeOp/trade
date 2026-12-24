@@ -206,20 +206,22 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # at 2.42 GiB with every file's bytes kept (#6248).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
-ACCOUNT_WHOLE, ACCOUNT_SHARE_BEYOND = 2**28, 8
+ACCOUNT_WHOLE, ACCOUNT_SHARE_BEYOND, ACCOUNT_LISTED_PER_BYTE = 2**28, 8, 3
 
 
-def room(directory: Path, label: str = "the report read") -> contextlib.AbstractContextManager:
+def room(directory: Path, label: str = "the report read", account: bool = False) -> contextlib.AbstractContextManager:
     """Room in this container's memory for one read of the reports of `directory` (a working directory or its
     reports/), held while the block runs (shared.pools.room): beside the service's other commands the read waits for
-    theirs instead of meeting the limit, saying so as `label`. A directory with no file to read holds none."""
+    theirs instead of meeting the limit, saying so as `label`. `account`: the read lists the account report's rows.
+    A directory with no file to read holds none."""
     root, base = report_root(directory)
     sizes = {path.name: path.stat().st_size for path in base.glob("*") if path.is_file()}
     if not sizes:
         return contextlib.nullcontext()
-    account = sizes.pop(REPORT_FILES["account"], 0)
-    held = (READ_MEMORY + min(account, ACCOUNT_WHOLE) + max(0, account - ACCOUNT_WHOLE) // ACCOUNT_SHARE_BEYOND
-            + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items()))
+    rows = sizes.pop(REPORT_FILES["account"], 0)
+    held = (READ_MEMORY + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items())
+            + (ACCOUNT_LISTED_PER_BYTE * rows if account
+               else min(rows, ACCOUNT_WHOLE) + max(0, rows - ACCOUNT_WHOLE) // ACCOUNT_SHARE_BEYOND))
     with contextlib.suppress(OSError):
         held += AUDIT_MEMORY_PER_BYTE * (root / problems.AUDIT_RESULT).stat().st_size
     try:

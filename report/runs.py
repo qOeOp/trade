@@ -510,12 +510,13 @@ def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
 
 
 def _holding_room(report):
-    """`report(directory, ...)` holding room in its container's memory for one read of the directory's reports
-    (native_reports.room). A directory with no file to read is refused at once."""
+    """`report(directory, account=False)` holding room in its container's memory for one read of the directory's
+    reports, more when it lists the account rows (native_reports.room). A directory with no file to read is refused
+    at once."""
     @functools.wraps(report)
-    def held(directory: Path, *args, **kwargs):
-        with native_reports.room(directory):
-            return report(directory, *args, **kwargs)
+    def held(directory: Path, account: bool = False):
+        with native_reports.room(directory, account=account):
+            return report(directory, account) if account else report(directory)
     return held
 
 
