@@ -235,7 +235,8 @@ suspension, after a delisting) repeats the last value: it is dropped, and nothin
 is dropped alone; an archive that is not its checksum's counts as absent.
 
 A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS` while its bars show trades, so that a market day never reads a hole
-that fills in later; then it is a hole. A member's month nobody has anything of, while others hold rows of it, is a file without rows; no
+that fills in later; then it is a hole. Of several missing days in a row the wait counts from the first: a later one that comes
+within its own `SETTLE_DAYS` still fills in. A member's month nobody has anything of, while others hold rows of it, is a file without rows; no
 file means not imported. The measurements and the decision are in [the plan](../docs/plans/premium-index-20261224.zh.md).
 
 ## Quotes

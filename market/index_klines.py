@@ -143,9 +143,11 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     `entry`'s left counts the contract months a later round goes on with, all of them once the round is `superseded` or the
     source cannot be reached.
 
-    A run of days no source gives keeps the days after it out for SETTLE_DAYS from its first, so that no market day through them reads a hole that
-    fills in later (a later month's too, which is to come after its own), unless the contract's stored bars show it had stopped trading. After that, once others
-    hold rows of the month, it is `absent`: not asked for again until the service restarts."""
+    A run of days no source gives keeps the days after it, a later month's too, out for SETTLE_DAYS from its first, so that no
+    market day through them reads a hole that fills in later, unless the contract's stored bars show it had stopped trading.
+    Then they are stored, and a day of the run still younger than that fills in if it comes: the one late day a named market
+    day can gain. A day older than that is `absent` once others hold rows of the month: not asked for again until the service
+    restarts."""
     until = time.monotonic() + SECONDS
     entry.setdefault("left", 0)
     reader = files.open_market(profile, "reader")
