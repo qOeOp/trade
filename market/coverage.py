@@ -331,7 +331,7 @@ def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: 
     for part in found["months"]:
         month = date.fromisoformat(f"{part['month']}-01")
         held = {day for day in metrics.held_days(market, symbol, month) if day < limit}
-        days = [month + timedelta(days=count) for count in range((clock.next_month(month) - month).days)]
+        days = clock.month_days(month)
         part["missing_rows"] = len(held) * (sources.DAY // metrics.STEP) - part["rows"]
         part["missing_days"] = [day.isoformat() for day in days if day not in held and day < limit]
         gaps += [[max(low, start_ms), min(low + sources.DAY, end_ms)] for day in part["missing_days"]

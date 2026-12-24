@@ -17,6 +17,7 @@ market day (`market.read_funding`, `market bars`), and the receipt is sealed wit
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 import errno
 import hashlib
@@ -79,12 +80,18 @@ def metrics_rows(market: files.Market, market_day: str, symbol: str, low_ms: int
     (create_time + 5 min) at or after low_ms and its visibility (create_time + 10 min) before the end, so a
     strategy is never handed a row stamped before its input starts. Each as (create_time, sum_open_interest,
     three ratios or None), in time order. A month without a metrics file exports none; the runner refuses the
-    months (METRICS_MISSING)."""
+    months (METRICS_MISSING), but not those of metrics_unpublished."""
     stop = end_ms if high_ms is None else min(end_ms, high_ms)
     return [row for batch in files.read_table(market, market_day, "metrics", [symbol], low_ms - writers.METRICS_DESCRIBES_MS,
                                                  stop - writers.METRICS_VISIBLE_MS)
             for row in zip(*(batch.column(name).to_pylist() for name in ("create_time", *schema.METRICS_VALUES)),
                            strict=True)]
+
+
+def metrics_unpublished(market: files.Market, symbol: str, low_ms: int, high_ms: int) -> list[date]:
+    """The months meeting [low_ms, high_ms) whose metrics file holds no row: Binance published none (market.metrics)."""
+    return [clock.ms_day(entry.start_ms) for entry in files.entries(market, "metrics", [symbol], low_ms, high_ms)
+            if files.last_time(market, entry) is None]
 
 
 # market.export_episode
@@ -171,7 +178,8 @@ def _export_episode(job: dict, path: Path) -> dict:
                                                        end), precision, terms["max_quantity"], size_increment) if job["include_quotes"] else 0
         trades = writers.write_trades(catalog, iid, trade_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
                               size_increment) if job.get("include_trades") else None
-        metrics = writers.write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end)) \
+        metrics = writers.write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end),
+                                        metrics_unpublished(market, symbol, first_ms, end if piece_end is None else min(piece_end, end))) \
             if job.get("include_metrics") else None
         counts = {"last": writers.write_bars(catalog, f"{iid}-1-MINUTE-LAST-EXTERNAL", last, MINUTE, precision, size_increment),
                   "mark": writers.write_marks(catalog, iid, mark, MINUTE, mark_precision),

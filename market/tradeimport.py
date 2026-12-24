@@ -97,3 +97,19 @@ def trade_month(job: dict) -> dict:
     if kept:
         result["filled"] = {day: fill.readings for day, fill in sorted(kept.items())}
     return {"written": written, "first": first, "result": result}
+
+
+def sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
+    """A cached month read through outside the import lock as the import reads it (filled_month, a break
+    filled from the raw trades archive when it can be): False at a broken aggTrade sequence no fill mends or any
+    other refusal of an archive's content, so a hole whose gap is still there never takes the lock to write the days
+    before the gap and roll them back."""
+    def drain(rows) -> None:
+        for _ in rows:
+            pass
+    try:
+        filled_month(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)), earlier,
+                               drain)
+    except Refusal:
+        return False
+    return True

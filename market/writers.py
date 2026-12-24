@@ -4,6 +4,8 @@ precision a contract's stored prices need (`price_grid`, `price_precision`)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from urllib.parse import quote
@@ -348,12 +350,11 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
         return (long / short).quantize(RATIO_PLACES, ROUND_HALF_UP)
 
 
-def write_metrics(root: Path, instrument_id: str, rows: list[tuple]) -> int:
+def write_metrics(root: Path, instrument_id: str, rows: list[tuple], unpublished: Sequence[date] = ()) -> int:
     """market.write_metrics: one file of the rows under data/metrics/<instrument>/ (named by its first and last
     ts_init), ts_event and ts_init in nanoseconds by the visibility rule and the values as REST shows them (shown_ratio;
-    a ratio the archive left empty stays null); the runner streams each row as custom data."""
-    if not rows:
-        return 0
+    a ratio the archive left empty stays null); the runner streams each row as custom data. Each `unpublished` month, which
+    Binance published none of, is a file without rows named by the month's first and last ts_init."""
     stamps = np.array([row[0] for row in rows], dtype=np.int64)
     if len(stamps) > 1 and not np.all(np.diff(stamps) > 0):
         raise refuse("SERIES_UNSORTED", f"{instrument_id}: metrics times are not strictly increasing",
@@ -366,7 +367,13 @@ def write_metrics(root: Path, instrument_id: str, rows: list[tuple]) -> int:
     table = pa.table(columns).replace_schema_metadata({"type_name": "Metrics", "instrument_id": instrument_id,
                                                        "rule": METRICS_RULE})
     directory = Path(root) / "data" / "metrics" / instrument_id
-    directory.mkdir(parents=True, exist_ok=True)
-    first, last = int(columns["ts_init"][0].as_py()), int(columns["ts_init"][-1].as_py())
-    pq.write_table(table, directory / lifecycle.file_name(first, last), compression="snappy", row_group_size=METRICS_GROUP)
+    if rows or unpublished:
+        directory.mkdir(parents=True, exist_ok=True)
+    for month in unpublished:
+        name = lifecycle.file_name(*((at + METRICS_VISIBLE_MS) * 1_000_000 for at in
+                                     (clock.day_ms(month), clock.day_ms(clock.next_month(month)) - 5 * MINUTE)))
+        pq.write_table(table.slice(0, 0), directory / name, compression="snappy")
+    if rows:
+        name = lifecycle.file_name(int(columns["ts_init"][0].as_py()), int(columns["ts_init"][-1].as_py()))
+        pq.write_table(table, directory / name, compression="snappy", row_group_size=METRICS_GROUP)
     return len(rows)

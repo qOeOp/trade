@@ -17,6 +17,8 @@ from cli import main
 from market import coverage, files, metrics, sources
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, zipped
+from shared import clock
+from shared.refusals import refuse
 from tests.helpers import refused
 
 
@@ -61,6 +63,13 @@ class ParseTests(unittest.TestCase):
             with self.subTest(text=text):
                 caught = refused(metrics.exact, text, "oi")
             self.assertEqual(caught.code, "SCALE_LOSS")
+        # Only a ratio is rounded, and only its decimals: 17 in some archives until mid-2023.
+        self.assertEqual([metrics.ratio(text, "ratio") for text in ("0.49776046738072055", "0.4977604673807", "9" * 21 + ".99999999999999994")],
+                         ["0.4977604673807206", "0.4977604673807", "9" * 21 + ".9999999999999999"])
+        for text in ("1" + "0" * 22, "1E+1000000000", "1E-1000000000"):
+            self.assertEqual(refused(metrics.ratio, text, "ratio").code, "SCALE_LOSS")
+        for text in ("-1", "NaN", "Infinity", "oops"):
+            self.assertEqual(refused(metrics.ratio, text, "ratio").code, "SOURCE_SHAPE")
         for text in ("-1", "NaN", "Infinity", "oops"):
             with self.subTest(text=text):
                 caught = refused(metrics.exact, text, "oi")
@@ -194,6 +203,91 @@ class ImportTests(unittest.TestCase):
         self.assertNotIn("metrics", plain["receipts"]["BTCUSDT"]["pieces"][0]["counts"])
         self.assertNotIn("metrics_rule", plain["receipts"]["BTCUSDT"])
         self.assertFalse(list(Path(plain["root"]).rglob("metrics")))
+
+    def pool(self) -> tuple[dict, Exchange]:
+        """January's members BTCUSDT, ETHUSDT and SOLUSDT, February's BTCUSDT; Binance published January's metrics of BTCUSDT
+        but the 10th, none of ETHUSDT and a broken archive of SOLUSDT."""
+        profile = self.market()
+        seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, symbol) for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT")]
+             + [(date(2025, 2, 1), "BTCUSDT")])
+        exchange = Exchange(START)
+        for day in clock.month_days(JAN):
+            if day != date(2025, 1, 10):
+                put(exchange, day, day_text(day))
+        put(exchange, JAN, day_text(JAN, "SOLUSDT") + line(START + 60_000, symbol="SOLUSDT"), "SOLUSDT")
+        return profile, exchange
+
+    def backfill(self, profile, exchange, unpublished, skipped, first=JAN, superseded=lambda: False) -> dict:
+        entry = {"rows": 0}
+        members = {JAN: ["BTCUSDT", "ETHUSDT", "SOLUSDT"], date(2025, 2, 1): ["BTCUSDT"]}
+        failed = lambda exc: "retry" if exc.code == "SOURCE_UNREACHABLE" else "contract"  # noqa: E731
+        with serving(exchange):
+            metrics.backfill(profile, members, first, date(2025, 2, 20), self.cache, unpublished, skipped, lambda _: None, entry, failed,
+                             superseded)
+        return entry
+
+    def test_the_pools_history_fills_and_records_a_month_binance_never_published(self):
+        profile, exchange = self.pool()
+        unpublished, skipped = set(), {}
+        # SOLUSDT's refusal ends its group's import, whose result has the rows: BTCUSDT's are in, uncounted.
+        self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 0, "left": 0})
+        stored = metrics.stored_days(files.open_market(profile, "reader"))
+        self.assertEqual(stored, {"BTCUSDT": {JAN: set(clock.month_days(JAN)) - {date(2025, 1, 10)}}, "ETHUSDT": {JAN: set()}})
+        self.assertEqual(skipped, {("metrics_history", "SOLUSDT"): [JAN]})  # not imported: a replay still refuses it
+        self.assertEqual([path for path in self.cache.rglob("*.zip*")], [])
+        with patch.object(sources, "published", side_effect=AssertionError("asked again")):
+            self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 0, "left": 0})
+        # After a restart the holes are asked for once more: what Binance published since goes in, over the file without rows.
+        self.assertEqual(self.backfill(profile, exchange, set(), {}), {"rows": 0, "left": 0})
+        put(exchange, date(2025, 1, 5), day_text(date(2025, 1, 5), "ETHUSDT"), "ETHUSDT")
+        self.assertEqual(self.backfill(profile, exchange, set(), skipped), {"rows": 288, "left": 0})
+        self.assertEqual(metrics.held_days(files.open_market(profile, "reader"), "ETHUSDT"), {date(2025, 1, 5)})
+
+    def test_an_absent_month_stays_not_imported_unless_binance_published_others_of_it(self):
+        profile, _ = self.pool()
+        unpublished = set()
+        self.assertEqual(self.backfill(profile, Exchange(START), unpublished, {}), {"rows": 0, "left": 0})
+        self.assertEqual(files.entries(files.open_market(profile, "reader"), "metrics"), [])
+        # Nor does a manual import record one for a contract that was no member, or from a day within the month.
+        profile, exchange = self.pool()
+        self.backfill(profile, exchange, set(), {})
+        with serving(exchange):
+            for symbol, first in (("XRPUSDT", None), ("SOLUSDT", date(2025, 1, 2))):
+                self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, [symbol], log=lambda _: None, first=first).code,
+                                 "ARCHIVE_NOT_PUBLISHED")
+
+    def test_the_history_leaves_the_rest_when_time_range_or_source_ends(self):
+        profile, exchange = self.pool()
+        self.assertEqual(self.backfill(profile, exchange, set(), {}, superseded=lambda: True), {"rows": 0, "left": 3})
+        with patch.object(metrics, "SECONDS", -1):
+            self.assertEqual(self.backfill(profile, exchange, set(), {}), {"rows": 0, "left": 3})
+        unpublished, skipped = set(), {}
+        down = refuse("SOURCE_UNREACHABLE", "down")
+        with patch.object(sources, "published", side_effect=down) as asked, patch.object(metrics, "WORKERS", 1):
+            self.assertEqual(self.backfill(profile, exchange, unpublished, skipped), {"rows": 0, "left": 3})
+        self.assertEqual((asked.call_count, unpublished, skipped), (1, set(), {}))
+        self.assertEqual(self.backfill(profile, exchange, set(), {}, first=date(2025, 1, 30)), {"rows": 576, "left": 0})
+        self.assertEqual(self.backfill(profile, exchange, set(), {}, first=date(2025, 2, 1)), {"rows": 0, "left": 0})
+
+    def test_a_month_without_archives_is_exported_as_such_and_an_unimported_one_is_not(self):
+        from engine import load, run
+        from market import export
+        profile, exchange = self.pool()
+        low, high = START * 10**6, (START + sources.DAY) * 10**6
+        found = lambda: export.export_catalogs(profile, None, ["BTCUSDT"], low, high, root=self.cache / "exports", workers=1,  # noqa: E731
+                                               include_metrics=True)
+        row = lambda receipt: {"catalog_path": str(Path(receipt["root"]) / "BTCUSDT"),  # noqa: E731
+                               "instrument_id": run.InstrumentId.from_str(receipt["receipts"]["BTCUSDT"]["pieces"][0]["instrument_id"])}
+        before = row(found())
+        self.assertEqual((load.months_missing(before, "Metrics", low, high), load.months_unpublished(before)), (["2025-01"], []))
+        market = files.open_market(profile, "import")
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "metrics", JAN, "BTCUSDT", [])])
+        after = row(found())  # not the cached export
+        self.assertEqual((load.months_missing(after, "Metrics", low, high), load.months_unpublished(after)), ([], ["2025-01"]))
+        self.assertEqual(files.latest_day(files.open_market(profile, "reader")), files.last_day(files.open_market(profile, "reader"), "bar"))
+        facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, START + sources.DAY)
+        self.assertEqual((facts["months"][0]["rows"], len(facts["months"][0]["missing_days"])), (0, 31))
 
     def test_an_exported_ratio_is_the_value_binance_rest_shows(self):
         """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at +5 min: an

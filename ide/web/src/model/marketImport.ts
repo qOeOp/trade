@@ -22,10 +22,11 @@ export type Reply = { read_at: string; stale: boolean; status: Status };
 type Tone = "fail" | "misses" | null;
 export type Row = { kind: string; contract: string; entry: Entry };
 
-const KINDS = ["bars", "klines", "metrics", "trades", "kline_flow"];
+const KINDS = ["bars", "klines", "metrics", "trades", "kline_flow", "metrics_history"];
 // The order a waiting or lagging entry is named in: a month of trades before a day; what klines lack
-// besides (kline_flow) is filled last and holds nothing back.
-const NAMED = ["trades", "metrics", "klines", "bars", "kline_flow"];
+// besides and the pool's older metrics (FILLED) come last and hold nothing back.
+const FILLED = ["kline_flow", "metrics_history"];
+const NAMED = ["trades", "metrics", "klines", "bars", ...FILLED];
 
 export function rows(status?: Status | null): Row[] {
   const kinds = status?.kinds ?? {};
@@ -71,7 +72,7 @@ export function summary(reply: Reply): { text: string; tone: Tone; running: bool
   if (has("lagging")) return { text: `Market: lagging ${first(all, "lagging")}`, tone: "misses", running };
   if (has("waiting")) {
     const next = first(all, "waiting");
-    return { text: next === "kline_flow" ? "Market: filling kline_flow" : `Market: waiting ${next} (archive not out)`, tone: null, running };
+    return { text: FILLED.includes(next) ? `Market: filling ${next}` : `Market: waiting ${next} (archive not out)`, tone: null, running };
   }
   if (status.waiting_for === "scope") return { text: "Market: waiting for a range", tone: null, running };
   return { text: all.length ? "Market: caught up" : running ? "Market: first round" : "Market: no contracts", tone: null, running };

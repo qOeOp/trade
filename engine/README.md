@@ -232,7 +232,8 @@ of the 4th decimal (about 1 row in 100) is rounded either way by REST, and nothi
 of the bar that ends there, never at a price older than the decision. The receipt counts the rows
 (`counts.metrics`, present only then). The runner streams them as `CustomData(metrics_data_type(<id>),
 Metrics(...))` (`engine.strategy.Metrics`; subscribing and reading as for trades, above). Unlike `--trade-ticks`, `--metrics` is also passed to the runner, which then
-refuses `METRICS_MISSING` for a month of an active contract's trading window without exported metrics; an
+refuses `METRICS_MISSING` for a month of an active contract's trading window without exported metrics, but lists as a
+limitation a month Binance published none of (exported as a file without rows); an
 image older than the option refuses it as `UNKNOWN_OPTION` at the probe. It stays out of the effective
 configuration: the exported metrics files already carry it into the input identity. A subscription to metrics
 the run does not stream is `METRICS_NOT_SERVED`. Paper and Live serve the metrics of every contract of the run

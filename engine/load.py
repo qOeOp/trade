@@ -480,19 +480,35 @@ def file_bounds(path: str) -> tuple[int, int] | None:
     return (int(found[0][0]), int(found[-1][1])) if found else None
 
 
+def months_unpublished(row: dict) -> list[str]:
+    """The UTC months ("YYYY-MM") of the contract's exported metrics files without rows: Binance published no metrics of
+    it then (market.writers.write_metrics)."""
+    return [Path(path).name[:7] for path in catalog_files(row, "Metrics") if file_bounds(path) is None]
+
+
+def metrics_unpublished(planned: list[tuple[dict, int]], end: int) -> list[str]:
+    """The limitation naming the trading months of `planned` (row, trade start) up to `end` in months_unpublished, if any."""
+    absent = [f"{row['symbol']} {', '.join(months)}" for row, start in planned if (months := [
+        month for month in months_unpublished(row)
+        if utc_text(start)[:7] <= month <= utc_text(max(start, trading_end(row["episode"], end) - 1))[:7]])]
+    return ["Binance published no open interest or long/short ratios of these contracts in these UTC months, and the source got "
+            f"none: {'; '.join(absent)}"] if absent else []
+
+
 def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
     """The UTC months ("YYYY-MM") that intersect [start, end) and hold no exported `kind` event (QuoteTick,
     TradeTick or Metrics) of the contract. Each is imported a month at a time, so a month without any is a month
     the market does not hold. A metrics row counts toward the month of its create_time (ts_init less
     METRICS_VISIBLE_NS), whose import holds it, so a month's last rows delivered just past its end never stand in
-    for the next month; a month is required only up to end less that delay, past which no row of it is delivered."""
+    for the next month; a month is required only up to end less that delay, past which no row of it is delivered. A metrics month
+    Binance published nothing of is not missing (months_unpublished)."""
     import pyarrow as pa
     import pyarrow.compute as compute
     import pyarrow.parquet as parquet
     delay = METRICS_VISIBLE_NS if kind == "Metrics" else 0
     if end - delay <= start:
         return []
-    held = set()
+    held = {int(month[:4]) * 100 + int(month[5:]) for month in months_unpublished(row)} if kind == "Metrics" else set()
     for path in catalog_files(row, kind):
         bounds = file_bounds(path)
         if bounds is None or bounds[1] < start or bounds[0] >= end:

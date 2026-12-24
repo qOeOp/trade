@@ -20,19 +20,18 @@ class Scope:
     """The deployment's range. `bar_symbols` None is every eligible contract."""
     symbols: list[str]  # the contracts of metrics from metrics_from and aggTrades
     bars_from: date
-    metrics_from: date
+    metrics_from: date | None  # None: no contract named, and of the pool only the newest month on
     trades_from: date
     bar_symbols: list[str] | None = None
-    metrics_pool: bool = False  # also the metrics of the newest month's universe members, from that month on
-
+    metrics_pool: bool = False  # also the metrics of the universe's members: the newest month's, and every month's from metrics_from
 
 
 def scope_of(bars_from: date, symbols: list[str], metrics_from: date | None, trades_from: date | None,
              bar_symbols: list[str] | None = None, metrics_pool: bool = False) -> Scope:
     """The range `market follow` keeps, as its options give it: USAGE_ERROR when --symbols lacks a first date,
     EMPTY_SYMBOLS for a malformed contract list."""
-    if not symbols:  # nothing reads the two first dates
-        metrics_from = trades_from = bars_from
+    if not symbols:  # nothing reads the first month of trades, and only the pool the first day of metrics
+        metrics_from, trades_from = metrics_from if metrics_pool else None, bars_from
     elif metrics_from is None or trades_from is None:
         raise refuse("USAGE_ERROR", "--symbols needs --metrics-from and --trades-from",
                      missing=("--metrics-from", "--trades-from"))
@@ -46,7 +45,7 @@ def scope_of(bars_from: date, symbols: list[str], metrics_from: date | None, tra
 def scope_record(scope: Scope) -> dict:
     """A scope as a --scope-file holds it, and as each round's status names it (`scope`)."""
     return {"bars_from": scope.bars_from.isoformat()[:7], "bar_symbols": scope.bar_symbols, "symbols": scope.symbols,
-            "metrics_from": scope.metrics_from.isoformat() if scope.symbols else None,
+            "metrics_from": scope.metrics_from.isoformat() if scope.metrics_from else None,
             "trades_from": scope.trades_from.isoformat()[:7] if scope.symbols else None,
             "metrics_pool": scope.metrics_pool}
 
