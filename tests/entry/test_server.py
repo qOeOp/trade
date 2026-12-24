@@ -589,6 +589,8 @@ class EntryTests(unittest.TestCase):
                     built = entry.Entry("0.9.0", join=down, setup=setup)
                     error, answer = self.call(built, tool)
                     self.assertEqual((error, answer["code"]), (True, code))
+                    if name == "hung":
+                        self.assertIn(f"Call `{tool}` again", answer["next_actions"][0])
 
     def test_services_that_cannot_say_whether_a_task_runs_are_not_moved(self):
         started: list = []
@@ -1176,7 +1178,7 @@ class ListingTests(unittest.TestCase):
         from mcp_service import server as served, skills, tasks
         self.assertEqual((entry.HOLD, entry.ENTRY_EXTENSION, entry.SKILLS),
                          (tasks.HOLD, served.ENTRY_EXTENSION, skills.EXTENSION))
-        self.assertIn("task_status", tasks.TOOLS, "_busy asks it: unknown, idle services read as busy")
+        self.assertIn("task_status", tasks.TOOLS, "_idle asks it: unknown, idle services read as busy")
 
     def test_the_services_ask_for_an_entry_that_makes_every_call_they_count_on(self):
         since = {"name": "0.9.0", '"task_status"': "0.9.0", "HOLD": "0.9.1"}  # each call_tool and its first entry

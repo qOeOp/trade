@@ -21,8 +21,8 @@ not be its own.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import http.client
 import json
@@ -203,10 +203,17 @@ async def _read(client: mcp.Client) -> Listing:
             return Listing(info.version if info else "", tuple(tools), declared.get("minEntryVersion"))
 
 
-async def _listing(entry: Entry) -> Listing:
-    """One read of the services; Refused when they cannot be reached."""
+@asynccontextmanager
+async def _connected(entry: Entry) -> AsyncIterator[mcp.Client]:
+    """A client of the services, their network joined first; Refused when it cannot be."""
     await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
     async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+        yield client
+
+
+async def _listing(entry: Entry) -> Listing:
+    """One read of the services; Refused when they cannot be reached."""
+    async with _connected(entry) as client:
         return await _read(client)
 
 
@@ -326,40 +333,32 @@ def _list_refusal(error: Exception, again: str) -> dict:
 async def _status(entry: Entry) -> dict:
     """Each part on its own bound, side by side, so one that hangs neither hides nor delays the other's answer. The
     newest releases are of the services' line: by the version they gave last, else this entry's."""
-    part = CALL_SECONDS * 0.9  # within the call's own bound, which stays the backstop
+    bound = CALL_SECONDS * 0.9  # within the call's own bound, which stays the backstop
     last = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
-    found: dict[str, Any] = {"release_refusal": None}
+    found: dict[str, Any] = {}
 
-    async def services() -> None:
-        try:
-            with anyio.fail_after(part):
-                found["services"], found["services_refusal"] = await _services_version(entry)
-        except TimeoutError:
-            found["services"], found["services_refusal"] = None, refusal(
-                "SERVICES_NOT_READY", f"the services did not answer within {part:g} s", SET_UP)
+    async def part(name: str, late: Any, read: Callable[[], Awaitable[Any]]) -> None:
+        """`read`'s answer, or `late` where it gives none in time."""
+        found[name] = late
+        with suppress(TimeoutError), anyio.fail_after(bound):
+            found[name] = await read()
 
-    async def releases() -> None:
+    async def listed() -> dict | None:
         try:
-            with anyio.fail_after(part):
-                await anyio.to_thread.run_sync(entry.released, abandon_on_cancel=True)
+            await anyio.to_thread.run_sync(entry.released, abandon_on_cancel=True)
         except Exception as error:  # noqa: BLE001 - said by the answer; not read again in this call
-            found["release_refusal"] = _list_refusal(error, "call `status` again")
-
-    async def port() -> None:  # the IDE's, for a link to its page: the default unless read in time
-        found["port"] = docker_api.IDE_PORT
-        with suppress(TimeoutError), anyio.fail_after(part):
-            found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
-
-    async def outcomes() -> None:  # the services' own moves: none unless read in time
-        found["outcomes"] = {}
-        with suppress(TimeoutError), anyio.fail_after(part):
-            found["outcomes"] = await _outcomes(entry)
+            return _list_refusal(error, "call `status` again")
+        return None
 
     async with anyio.create_task_group() as group:
-        group.start_soon(services)
-        group.start_soon(releases)
-        group.start_soon(port)
-        group.start_soon(outcomes)
+        group.start_soon(part, "services", (None, refusal(
+            "SERVICES_NOT_READY", f"the services did not answer within {bound:g} s", SET_UP)),
+            lambda: _services_version(entry))
+        group.start_soon(part, "release_refusal", _list_refusal(TimeoutError(), "call `status` again"), listed)
+        group.start_soon(part, "port", docker_api.IDE_PORT,  # the IDE's, for a link to its page
+                         lambda: anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True))
+        group.start_soon(part, "outcomes", {}, lambda: _outcomes(entry))
+    found["services"], found["services_refusal"] = found["services"]
     unknown = _version_refusal(found["services"]) if found["services"] is not None else None
     in_line = any_line = None
     if found["release_refusal"] is None:  # by the version the services gave in this very call (#6017)
@@ -465,26 +464,17 @@ def _agreed(entry: Entry, release: Release, services: str) -> bool:
         release.text, line_name(release.version), line_name(parse(services)))
 
 
-async def _busy(entry: Entry) -> bool:
-    """Whether a task of the services is queued or running (mcp_service/tasks.py task_status); True unless they say."""
-    try:
-        with anyio.fail_after(CALL_SECONDS):
-            await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
-            async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
-                result = await client.call_tool("task_status", {})
-        tasks = (result.structured_content or {})["tasks"]  # a KeyError, as any other, is services that cannot say
-        return result.is_error or any(task["state"] != "finished" for task in tasks)
-    except Exception:  # noqa: BLE001 - services that cannot say are not moved
-        return True
-
-
-async def _hold(entry: Entry) -> None:
-    """Hold the services' long work for their upgrade (mcp_service/tasks.py HOLD): a running `line history` starts no
-    other segment, so its task ends and the services become idle (#5898). Best effort: the next watch holds again."""
+async def _idle(entry: Entry) -> bool:
+    """Whether no task of the services is queued or running (mcp_service/tasks.py task_status); False unless they say.
+    Else their long work is held for their upgrade (HOLD there): a running `line history` starts no other segment, so
+    its task ends and the services become idle (#5898). Best effort: the next watch holds again."""
     with suppress(Exception), anyio.fail_after(CALL_SECONDS):
-        await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
-        async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+        async with _connected(entry) as client:
+            tasks = ((await client.call_tool("task_status", {})).structured_content or {}).get("tasks")
+            if tasks is not None and all(task.get("state") == "finished" for task in tasks):
+                return True
             await client.call_tool(HOLD, {})
+    return False
 
 
 async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
@@ -506,8 +496,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
             break
     else:
         return
-    if await _busy(entry):
-        await _hold(entry)
+    if not await _idle(entry):
         return
     entry._tried.add(found.text)
     if setup and setup.kind == "upgrade" and "version" in setup.state:  # this start replaces what says it
@@ -558,8 +547,7 @@ async def _relay(entry: Entry, method: str, params: dict) -> dict[str, Any]:
     """One request forwarded to the services and their answer, their errors as they gave them."""
     try:
         with anyio.fail_after(CALL_SECONDS):
-            await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
-            async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+            async with _connected(entry) as client:
                 # A plain dict result: the extension's shapes are the services' (typed results are pydantic models).
                 return await client.session.send_request(  # type: ignore[type-var]
                     Forward(method=method, params=params), ANSWER)
@@ -620,6 +608,7 @@ INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to th
                 "message, next_actions; the services' also expected) says what to do. The research skills are the "
                 "services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
+ACTION = {tool: action for action, tool in TOOL.items()}
 
 
 async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bool]:
@@ -729,30 +718,20 @@ def build(entry: Entry) -> Server:
             DEADLINE.reset(token)
 
     async def answer(params: types.CallToolRequestParams) -> types.CallToolResult:
-        if params.name in (PREPARE.name, CHECK.name):
-            action = "prepare" if params.name == PREPARE.name else "check"
-            try:
-                with anyio.fail_after(CALL_SECONDS):
-                    return _answer(*await _prepare(entry, params.arguments or {}, action))
-            except TimeoutError:
-                return _answer(refusal("SERVICES_FAILED", f"{params.name} did not answer within {CALL_SECONDS} s",
-                                       f"Call `{params.name}` again; Docker or the network may be slow."), True)
-        if params.name == STATUS.name:
-            try:
-                with anyio.fail_after(CALL_SECONDS):
-                    return _answer(await _status(entry), False)
-            except TimeoutError:
-                return _answer(refusal("SERVICES_FAILED", f"status did not finish within {CALL_SECONDS} s",
-                                       "Call `status` again; Docker or the network may be slow."), True)
+        name, arguments = params.name, dict(params.arguments or {})
         try:
             with anyio.fail_after(CALL_SECONDS):
-                return await _forward(entry, params.name, dict(params.arguments or {}))
+                if name in ACTION:
+                    return _answer(*await _prepare(entry, arguments, ACTION[name]))
+                if name == STATUS.name:
+                    return _answer(await _status(entry), False)
+                return await _forward(entry, name, arguments)
         except Refused as refused:
             return _answer(refused.answer, refused.answer["code"] != "UPGRADING")  # upgrading is not an error
         except TimeoutError:
-            return _answer(refusal("SERVICES_FAILED", f"{params.name} did not answer within {CALL_SECONDS} s",
-                                   "Call `status`; read the result with the matching read tool before repeating a "
-                                   "write."), True)
+            step = (f"Call `{name}` again; Docker or the network may be slow." if name in {tool.name for tool in OWN} else
+                    "Call `status`; read the result with the matching read tool before repeating a write.")
+            return _answer(refusal("SERVICES_FAILED", f"{name} did not answer within {CALL_SECONDS} s", step), True)
 
     server = Server("trade-research", version=entry.version, instructions=INSTRUCTIONS,
                     on_list_tools=list_tools, on_call_tool=call_tool, on_subscriptions_listen=ListenHandler(bus))
