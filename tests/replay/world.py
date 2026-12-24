@@ -240,9 +240,11 @@ class ReplayWorld(World):
     def probed(self):
         """The bytes this world's replays held in the room (replay.room) at each identity probe run inside."""
         held, inner = [], registration_seams.current.inspect_runtime
+        self.said: list = []  # the reservation each probe's container is to say (#6265)
 
         def probe(*args):
             held.append(room.Reservations(self.profile).held())
+            self.said.append(args[4])
             return inner(*args)
         with registration_seams.use(inspect_runtime=probe):
             yield held

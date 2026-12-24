@@ -204,7 +204,7 @@ RESERVED = "trade.replay.reserved"
 def _named(name: object, room: str | None = None, reserved: int | None = None) -> list[str]:
     """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
     the OWNER label and, for a replay that holds a reservation, the ROOM label `room` and, when it reserved less
-    than its limit, the RESERVED label of `reserved` bytes."""
+    than its limit or is a probe, the RESERVED label of `reserved` bytes."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
     if room is not None and not re.fullmatch(r"[0-9a-f]{16}", room):
@@ -256,11 +256,13 @@ def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> li
             create(keeper(volume), ",readonly"), ["docker", "rm", "--force", name]]
 
 
-def _probe(name: str, memory: int | None = None) -> list[str]:
+def _probe(name: str, memory: int | None = None, held: tuple[str, int] | None = None) -> list[str]:
     """A probe container's run options: named, removed on exit, no network, limited to `memory` bytes (default
-    PROBE_MEMORY_BYTES) with no swap."""
+    PROBE_MEMORY_BYTES) with no swap; one that runs inside a replay's reservation says so as its stages do, `held`
+    its place's ROOM label and the bytes reserved (RESERVED, whatever its own limit: the reservation is what is
+    held while it runs, #6265)."""
     size = memory_size(PROBE_MEMORY_BYTES if memory is None else memory)
-    return [*_named(name), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
+    return [*_named(name, *(held or ())), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
 
 
 def probe_memory(contracts: int, contract_months: int, metrics: bool, ticks: bool) -> int:
@@ -273,12 +275,13 @@ def probe_memory(contracts: int, contract_months: int, metrics: bool, ticks: boo
 
 
 def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], module: str, argv: list[str], *,
-            name: str, memory: int | None = None) -> list[str]:
+            name: str, memory: int | None = None, held: tuple[str, int] | None = None) -> list[str]:
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
     /reports (the probe writes nothing), limited to `memory` bytes (default PROBE_MEMORY_BYTES, for a probe that
-    mounts no export; `probe_memory` for one that does), removed on exit."""
+    mounts no export; `probe_memory` for one that does), removed on exit, labelled with the reservation `held` it
+    runs in (`_probe`)."""
     identity = validate_identity(identity)
-    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory))
+    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, _probe(name, memory, held))
 
 
 # Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported

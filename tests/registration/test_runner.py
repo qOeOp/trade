@@ -133,7 +133,9 @@ class RunnerTests(unittest.TestCase):
                 seams._inspect_runtime(identity, [*window, *extra], exported)
                 self.assertEqual(probe.call_args.args[3], limit)
                 seams._inspect_runtime(identity, [*window, *extra], exported, small)  # #6254: at most its stages' limit
-                self.assertEqual(probe.call_args.args[3], small)
+                self.assertEqual(probe.call_args.args[3:], (small, None))
+                seams._inspect_runtime(identity, [*window, *extra], exported, None, ("0" * 16, limit))
+                self.assertEqual(probe.call_args.args[3:], (limit, ("0" * 16, limit)), "#6265: with the room it runs in")
         self.assertLess(small, container.STAGE_MEMORY_BYTES // 8)
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):

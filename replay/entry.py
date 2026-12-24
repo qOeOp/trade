@@ -360,13 +360,14 @@ def research_fills(counted: tuple[int, int, int] | None, window: Mapping, contra
 
 
 @contextlib.contextmanager
-def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[None]:
+def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[tuple[str, int]]:
     """Holds room for one replay, its identity probe and its stages, `need` bytes (`reserved`; the whole stage limit,
     runtime.container.STAGE_MEMORY_BYTES, for one nothing sizes), among the replays every process on this host runs
     (replay.room): while those running leave none, it waits, saying
     so on stderr (a task's progress), in arrival order (replay.room.Reservations.ticket), and starts once they do, or
     once none runs. SIGTERM ends the wait as SIGINT
-    does; nothing has been written then."""
+    does; nothing has been written then. Gives the place's label and `need`, which the probe's container says
+    (registration.seams.inspect_runtime)."""
     reservations = room.Reservations(ledger)
     with seams.stopping():
         handle = reservations.take(need, seams.current.memory)
@@ -382,7 +383,7 @@ def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_M
             print(f"{label} starts after waiting {round(time.monotonic() - began)} s for room", file=sys.stderr,
                   flush=True)
     try:
-        yield
+        yield reservations.label, need
     finally:
         reservations.release(handle)
 
@@ -593,8 +594,8 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     try:
         runner, exported = _export(market, at, runner_argv, False, ledger)
         need = reserved(exported["symbols"], runner["window"], runner["tracks"])
-        with admitted(ledger, "the exploration", need):
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+        with admitted(ledger, "the exploration", need) as held:
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
             trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
                                                  runner_argv, runner["window"])
@@ -631,8 +632,8 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration can be exempt; a technical pass alone does not grant exemption."}
         need = reserved(exported["symbols"], runner["window"], runner["tracks"])
-        with admitted(ledger, "the precheck", need):
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+        with admitted(ledger, "the precheck", need) as held:
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
             config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
             trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
@@ -715,9 +716,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             purpose, binder = "history", lines.HistoryBinder(history)
         # A history segment holds the room replay.history took for it at its own limit.
         need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"], fills)
-        with contextlib.nullcontext() if need is None else admitted(ledger, "the research run", need):
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs,
-                                                                    *(() if memory is None else (memory,)))
+        segment = (room.label(ledger), container.STAGE_MEMORY_BYTES if memory is None else memory)
+        with contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held:
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
             found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
             if comparable_config is not None and found_config != comparable_config:
                 raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the "

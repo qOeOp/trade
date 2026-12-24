@@ -23,7 +23,7 @@ from shared import pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
-from replay import entry, seams, watchdog
+from replay import entry, room, seams, watchdog
 from report import measures, runs
 from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
@@ -185,6 +185,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertLess(reserved, container.STAGE_MEMORY_BYTES, "#6179: reserved by its size, not the whole limit")
         self.assertEqual(admitted.call_args.args[2], reserved, "and that is what it holds among the host's replays")
         self.assertEqual(probed, [reserved], "#6254: its identity probe, which reads the export, ran holding it too")
+        self.assertEqual(self.world.said, [(room.label(self.world.profile), reserved)],
+                         "#6265: and its container says that reservation, so another place on the engine counts it")
         self.assertTrue((Path(explored["path"]) / "reports" / "fills.csv").is_file())
         self.assertEqual(explored["metrics"]["activity"]["real_fills"]["count"], 2)
         capture = execution.read_capture(self.world.conn, explored["trial_id"])
@@ -488,6 +490,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertLess(self.world.commands[-1]["reserved"], container.STAGE_MEMORY_BYTES, "#6179: by its size")
         self.assertEqual(admitted.call_args.args[2], self.world.commands[-1]["reserved"], "which it holds in the room")
         self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: and its identity probe ran inside that")
+        self.assertEqual(self.world.said, [(room.label(self.world.profile), probed[0])], "#6265: which it says")
         capture = execution.read_capture(self.world.conn, checked["trial_id"])
         self.assertNotIn("reports/fills.csv", capture["files"])
         self.assertEqual(capture["statuses"]["reports/fills.csv"], "hashed")

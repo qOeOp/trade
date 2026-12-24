@@ -44,7 +44,7 @@ class ProbeTests(unittest.TestCase):
                  "effective_config_sha256": hashlib.sha256(b'{"fixture":true}').hexdigest()}
         return {**value, **changes}
 
-    def inspect(self, probe=None, mounts=(), declared=SOURCE_PATHS):
+    def inspect(self, probe=None, mounts=(), declared=SOURCE_PATHS, held=None):
         """`declared`: the RUNTIME_SOURCE_PATHS the image's own engine.config holds."""
         actual = {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
                   "Id": "sha256:" + "e" * 64}
@@ -52,7 +52,7 @@ class ProbeTests(unittest.TestCase):
                    subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), ""),
                    subprocess.CompletedProcess([], 0, json.dumps(declared), "")]
         with patch("runtime.image.subprocess.run", side_effect=outputs) as calls:
-            result = image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"], list(mounts))
+            result = image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"], list(mounts), None, held)
         return result, calls
 
     def test_the_probe_runs_the_runner_describing_itself_in_the_isolated_image(self):
@@ -64,6 +64,13 @@ class ProbeTests(unittest.TestCase):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("--network") + 1], "none")
         self.assertNotIn("--mount", command)
+        self.assertFalse({container.ROOM, container.RESERVED} & {label.split("=")[0] for label in command})
+        # #6265: a probe inside a replay's reservation says its place and that reservation, as the stages do, so
+        # another place on the engine counts the room while it probes
+        _, held = self.inspect(held=("0" * 16, 4 * 2**30))
+        said = held.call_args_list[1].args[0]
+        self.assertEqual([said[at + 1] for at, flag in enumerate(said) if flag == "--label"][1:],
+                         [f"{container.ROOM}={'0' * 16}", f"{container.RESERVED}={4 * 2**30}"])
         declaration = calls.call_args_list[2].args[0]
         self.assertEqual(declaration[-2:], ["-c", container.DECLARED_SOURCE_PATHS])
         for flag in ("--read-only", "no-new-privileges", "never", "--rm"):

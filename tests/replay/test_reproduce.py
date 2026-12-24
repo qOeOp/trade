@@ -15,7 +15,7 @@ from shared.refusals import refuse
 from shared.errors import Refusal
 from registration import comparability, inputs as registration_inputs, register, runner as registration_runner
 from registration import seams as registration_seams
-from replay import entry, reproduce
+from replay import entry, reproduce, room
 from report import runs, status
 from runtime import container
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
@@ -377,6 +377,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 self.assertEqual(admitted.call_args.args[2], again or container.STAGE_MEMORY_BYTES,
                                  "what it holds among the host's replays")
                 self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: its identity probe ran holding it")
+                self.assertEqual(self.world.said, [(room.label(self.world.profile), probed[0])], "#6265: and says it")
 
     def test_changed_environment_or_either_margin_rate_refuses_before_starting_a_trial(self):
         trial_id = self.checked("quotes", "0.05", "0.025")

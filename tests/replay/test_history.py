@@ -503,7 +503,9 @@ class ReservationTests(unittest.TestCase):
                  "within": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "theirsized": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "theirsover": {"memory_stats": {"usage": 5 * 2**30, "limit": 16 * 2**30, "stats": {}}},
-                 "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}}}
+                 "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}},
+                 "probe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
+                 "theirprobe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}}}
         mine, elsewhere = "0" * 16, "1" * 16
         labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
                   "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {},
@@ -511,7 +513,10 @@ class ReservationTests(unittest.TestCase):
                   "sized": {container.ROOM: mine, container.RESERVED: str(2 * 2**30)},
                   "within": {container.ROOM: mine, container.RESERVED: str(2 * 2**30)},
                   "theirsized": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)},
-                  "theirsover": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)}}
+                  "theirsover": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)},
+                  # #6265: identity probes limited to 1 GiB inside replays that reserved 4 GiB, here and elsewhere
+                  "probe": {container.ROOM: mine, container.RESERVED: str(4 * 2**30)},
+                  "theirprobe": {container.ROOM: elsewhere, container.RESERVED: str(4 * 2**30)}}
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
         class Engine(http.server.BaseHTTPRequestHandler):
@@ -543,11 +548,12 @@ class ReservationTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
             self.assertEqual(room.engine_memory(mine),
-                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30, (16 + 2 + 5) * 2**30),
+                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30, (16 + 2 + 5 + 4) * 2**30),
                              "without the inactive page cache, this place's stage, and containers that ended; a "
                              "replay's stage reserved elsewhere by its limit. #6179: a stage whose replay reserved "
                              "less than its limit counts here for the 1 GiB it holds over that, elsewhere for what "
-                             "it reserved or holds, the more of the two")
+                             "it reserved or holds, the more of the two. #6265: a probe elsewhere counts for its "
+                             "replay's whole reservation, one here for nothing beside it")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
                 f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
             answers["/info"] = {}
@@ -2217,14 +2223,16 @@ class ConcurrentHistoryTests(unittest.TestCase):
             record: list[int] = []
             recorded = SimpleNamespace(recorded_coverage=execution.recorded_coverage, recorded_inputs=lambda coverage: {
                 **execution.recorded_inputs(coverage), "include_quotes": quotes})
-            probes, probe = [], registration_seams.current.inspect_runtime
+            probes, probe, said = [], registration_seams.current.inspect_runtime, set()
             with (replay_seams.use(run=self.at_once(record, overlap=not quotes)),
-                  registration_seams.use(inspect_runtime=lambda *args: probes.append(args[3]) or probe(*args)),
+                  registration_seams.use(inspect_runtime=lambda *args: probes.append(args[3]) or said.add(args[4]) or probe(*args)),
                   patch.object(history, "execution", recorded)):
                 done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
                                            memory=self.memory(1))
             limits = {spec["memory"] for spec in world.commands[-18:]}
             self.assertEqual(set(probes), limits, "#6254: a segment's identity probe is limited to its reservation too")
+            self.assertEqual(said, {(room.label(world.profile), limit) for limit in limits},
+                             "#6265: and says the segment's reservation as its stages do")
             found[quotes] = (len(done["ran"]), max(record), limits)
         self.assertEqual(found[True], (6, 1, {STAGE_MEMORY_BYTES}), "a quote replay alone, at the whole limit")
         ran, most, limits = found[False]
