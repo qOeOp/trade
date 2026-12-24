@@ -18,6 +18,7 @@ from decimal import Decimal
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -161,6 +162,7 @@ class AccountRows:
 
     def __init__(self, source: Callable[[], BinaryIO]):
         self._source, self._length, self._columns = source, 0, dict[str, list]()
+        self._stamp: tuple | None = None
         with contextlib.closing(iter(self)) as rows:  # the file is closed here also when a row does not parse
             for row in rows:
                 if not self._length:
@@ -171,7 +173,19 @@ class AccountRows:
 
     def __iter__(self) -> Generator[dict]:
         with self._source() as file, io.TextIOWrapper(file, encoding="utf-8", newline="") as text:
-            yield from dict_reader(text)
+            for at in ("before", "after"):  # a later read gives the rows of the file the first one read, or refuses
+                try:
+                    found = os.fstat(file.fileno())
+                    stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+                except OSError:  # held bytes: no file
+                    stamp = None
+                self._stamp = self._stamp or stamp
+                if stamp != self._stamp:
+                    raise refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was "
+                                                      f"read; its rows are listed from the file",
+                                 missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))
+                if at == "before":
+                    yield from dict_reader(text)
 
     def __len__(self) -> int:
         return self._length
@@ -226,8 +240,8 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # and half a KiB per bar of the trade window, since the exposure table and the equity path keep per bar, not per row;
 # with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681 and 3,427 MiB of
 # real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB and their runs' ingests at 0.90, 1.23, 1.41, 1.34,
-# 1.40 and 2.54 GiB (#6248, #6270); table reads of the 178, 791, 1,681 and 3,427 MiB ones that list every row at
-# TABLE_READINGS (#6277).
+# 1.40 and 2.54 GiB (#6248, #6270); table reads of the 178, 791, 1,681 and 3,427 MiB ones that list every fill,
+# account and order event row at 0.68, 1.06, 1.14 and 2.13 GiB (#6277).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
 ACCOUNT_MEMORY_PER_ROW = 2**10

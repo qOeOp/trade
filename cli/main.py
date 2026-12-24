@@ -108,6 +108,9 @@ def main(argv: list[str] | None = None) -> int:
         _print(sys.stdout, result)
     except BrokenPipeError:  # the reader stopped early (`| head`): the command itself ran
         _quiet_stdout()
+    except Refusal as exc:  # rows listed from a file that changed since the command read it: the answer stops there
+        _print(sys.stderr, exc.as_dict())
+        return 1
     return code
 
 

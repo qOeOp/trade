@@ -18,6 +18,7 @@ from unittest import mock
 
 from ledger import metrics, native_reports
 from shared import clock
+from shared.errors import Refusal
 from tests.helpers import refused
 from tests.ledger.dolt import DAY, JAN
 
@@ -472,6 +473,10 @@ class ReportReadMemoryTests(unittest.TestCase):
             self.assertEqual(loaded.audit, {"passed": True, "native_economics": rows.audit["native_economics"]})
             self.assertIs(loaded.orders[0]["instrument_id"], loaded.orders[1]["instrument_id"], "one string a value")
             self.assertEqual(sealed(loaded), sealed(rows))
+            (reports / "account.csv").write_text(text(account[:2]), newline="")  # after the read, before its print
+            with self.assertRaises(Refusal) as changed:
+                list(native_reports.Listed(loaded.account))
+            self.assertEqual(changed.exception.code, "REPORT_UNREADABLE", "#6277: never rows the report did not read")
 
     def test_exposure_rows_out_of_label_order_aggregate_as_rows_in_order(self):
         rows = [{"ts_event_ns": label, "position_id": "A", "notional_value": Decimal(notional),

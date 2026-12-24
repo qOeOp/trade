@@ -47,11 +47,20 @@ def _jsonable(value):
     return str(value)
 
 
+def _lists(value) -> bool:
+    return isinstance(value, Listed) or isinstance(value, Mapping) and any(_lists(item) for item in value.values())
+
+
 def _print(stream, value) -> None:
-    """`value` as indented JSON, written in pieces as it is encoded: the text of a long table is never held, and
-    Listed rows are read as they are written."""
+    """`value` as indented JSON. With Listed rows it is written in pieces as it is encoded, each row read as it is
+    written: neither the rows nor the text of a long table are held."""
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
+    if not _lists(value):
+        stream.write(encoder.encode(_jsonable(value)) + "\n")
+        stream.flush()
+        return
     pieces, size = list[str](), 0
-    for piece in json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False).iterencode(_jsonable(value)):
+    for piece in encoder.iterencode(_jsonable(value)):
         pieces.append(piece)
         size += len(piece)
         if size >= PRINTED_PIECE:
