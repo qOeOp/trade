@@ -18,7 +18,8 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 # What one worker holds at its peak: it streams a day's batches into one row group, so a larger month holds no more.
-# Measured in a container (peak resident size, #6183): 0.44 GiB for 20.5 million rows (BTCUSDT 2020-03).
+# Measured in a container (peak resident size, #6183): 0.44 GiB for 20.5 million rows (BTCUSDT 2020-03), 0.48 GiB
+# for 53.5 million (ETHUSDT 2024-03).
 WORKER_MEMORY = 2**29
 
 
