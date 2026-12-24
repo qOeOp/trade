@@ -30,6 +30,7 @@ from cli import research_commands
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
+from engine.run import SESSION_EVENTS
 from replay import entry, history, room, seams as replay_seams
 from report import closing_rule, graph, history as report_history, measures, runs, single, status, testing
 from runtime import container
@@ -493,7 +494,34 @@ class ReservationTests(unittest.TestCase):
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
         # The identity probe of an export with metrics (memory.peak, MiB) is not replayed again when it is killed.
         for contracts, peak in ((3, 951), (600, 3077)):
-            self.assertGreater(container.probe_memory(contracts, False) / mib, 1.3 * peak)
+            self.assertGreater(container.probe_memory(contracts) / mib, 1.3 * peak)
+
+    def test_a_quote_or_trade_tick_replay_reserves_by_its_exports_busiest_day(self):
+        """#6193: such a replay reserved the whole 16 GiB, unmeasured, so on the 16 GiB engine of a 32 GiB computer it
+        ran alone. If this fails, it does again, or one with a busy day is admitted as a small one and the engine runs
+        out of memory."""
+        self.assertEqual(container.WINDOW_TICKS, SESSION_EVENTS, "the events BASE_BYTES includes are the engine's window")
+        # Measured 2026-12-24 (contracts, fills, the busiest day's quotes and trade ticks: the most anon + kernel of any
+        # stage, MiB), the last not used in the fit.
+        measured = {(1, 672, 96_166): 371, (1, 672, 8_670_000): 2403, (1, 672, 18_210_000): 4749,
+                    (3, 8928, 3_080_000): 1244, (10, 6720, 4_140_000): 1290, (3, 2014, 34_280_000): 8877}
+        for (contracts, fills, ticks), held in measured.items():
+            with self.subTest(contracts=contracts, ticks=ticks):
+                self.assertGreaterEqual(container.stage_peak(contracts, fills, 0, ticks) / 2**20, held)
+                self.assertGreaterEqual(room.reservation(contracts, fills, 0, ticks) / 2**20, 1.8 * held)
+        # #6254: an identity probe holds its first day whole: 3.23 GiB, killed at 2
+        self.assertGreater(container.probe_memory(3, 12_000_000) / 2**30, 1.8 * 3.23)
+        week = {"start": clock.moment_ns(clock.utc("2026-10-05T00:00:00Z")),
+                "end": clock.moment_ns(clock.utc("2026-10-12T00:00:00Z"))}
+        bars, inputs = {"include_quotes": False, "include_trades": False}, {"symbols": ["BTCUSDT"], "root": "/x"}
+        for track in bars:
+            for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES),
+                                (0, STAGE_MEMORY_BYTES)):  # none found: nothing sizes it
+                with self.subTest(track=track, ticks=ticks), \
+                        patch.object(entry.registration_runner, "busiest_day", return_value=ticks) as counted:
+                    self.assertEqual(entry.reserved(inputs, week, {**bars, track: True}), need)
+                    counted.assert_called_once_with(inputs)
+        self.assertLess(3 * room.reservation(1, 20_000, 0, 3_000_000), 13.5 * 2**30, "three at once on that computer")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
         """#6189, #6186, #6188: read from the engine's API in one-shot form, each look anew. If this fails, an
@@ -629,27 +657,25 @@ class ReservationTests(unittest.TestCase):
     def test_a_replay_reserves_by_its_size_and_keeps_its_stages_limit(self):
         """#6179 (owner decision 2026-12-24): every replay that is no history segment reserved the whole 16 GiB
         stage limit whatever it held. If this fails, a seven-day precheck of 50 contracts that holds under half a
-        GiB keeps every other replay on a 16 GiB engine waiting again, or a quote replay, which nothing measured,
-        is admitted as a small one."""
+        GiB keeps every other replay on a 16 GiB engine waiting again."""
         gib, bars = 2**30, {"include_quotes": False, "include_trades": False, "include_metrics": False}
         week = {"start": clock.moment_ns(clock.utc("2026-10-25T00:00:00Z")),
                 "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
         symbols = [f"C{n}USDT" for n in range(50)]
-        need = entry.reserved(symbols, week, bars)
+        inputs = {"symbols": symbols}
+        need = entry.reserved(inputs, week, bars)
         self.assertEqual(need, room.reservation(50, 20_000),
                          "as a history segment of its contracts in the month its window touches, 20,000 fills assumed")
-        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 1260),
+        self.assertEqual(entry.reserved(inputs, week, bars, 1260), room.reservation(50, 1260),
                          "a reproduction: the fills its run sealed")
-        self.assertEqual(entry.reserved(symbols, week, {**bars, "include_metrics": True}),
+        self.assertEqual(entry.reserved(inputs, week, {**bars, "include_metrics": True}),
                          need, "metrics take no room worth reserving")
         year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
-        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 200 * 600),
+        self.assertEqual(entry.reserved(inputs, year, bars), room.reservation(50, 200 * 600),
                          "a longer first replay: 200 fills a contract month, more than any measured (184)")
         # (change check) a probe of 116 contracts over a year made 201,725 fills and held 9.15 GiB: three such first
         # replays must not be admitted at once on a 16 GiB engine
-        self.assertEqual(entry.reserved(symbols + [f"D{n}USDT" for n in range(66)], year, bars), STAGE_MEMORY_BYTES)
-        for track in ("include_quotes", "include_trades"):
-            self.assertEqual(entry.reserved(symbols, week, {**bars, track: True}), STAGE_MEMORY_BYTES, track)
+        self.assertEqual(entry.reserved({"symbols": symbols + [f"D{n}USDT" for n in range(66)]}, year, bars), STAGE_MEMORY_BYTES)
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
         reservations = room.Reservations(SimpleNamespace(service_root=folder))
@@ -1705,12 +1731,13 @@ class ConcurrentHistoryTests(unittest.TestCase):
                   patch.object(entry, "admitted", wraps=entry.admitted) as admitted, replay_seams.use(memory=self.memory(1))):
                 done = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
             self.assertEqual(done["status"], "passed")
-            symbols, window, tracks, given = reserved.call_args.args
+            exported, window, tracks, given = reserved.call_args.args
+            symbols = exported["symbols"]
             # the precheck traded one contract for two days, the run trades the pool's two for January
             self.assertEqual(given, math.ceil(entry.PRECHECK_FILLS * fills * 31 / 2 * len(symbols) / 1) if fills else None, ref)
             self.assertEqual(len(symbols), 2)
             needs.append(admitted.call_args.args[2])
-            self.assertEqual(needs[-1], entry.reserved(symbols, window, tracks, given))
+            self.assertEqual(needs[-1], entry.reserved(exported, window, tracks, given))
         self.assertLess(needs[0], needs[1], "fewer fills than a first replay is assumed to make")
         self.assertEqual(needs[1], needs[2])
         day, week = 86_400 * 10**9, {"trade_start": 0, "end": 7 * 86_400 * 10**9}

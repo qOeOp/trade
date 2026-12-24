@@ -8,7 +8,34 @@ import unittest
 from ledger import trials
 from runtime.identity import IDENTITY_FIELDS
 from registration import runner, seams
-from tests.helpers import refused
+from tests.helpers import refused, tempdir
+
+
+class BusiestDayTests(unittest.TestCase):
+    def test_every_contracts_quotes_and_trades_of_one_utc_day_count_as_the_exporter_writes_them(self):
+        """#6193: a quote or trade-tick replay is reserved by its export's busiest day. If this fails (Nautilus moves
+        its Catalog directories, a file across midnight counts whole or not at all), it is reserved too little and the
+        engine's memory can run out, or so much that nothing runs beside it."""
+        from nautilus_trader.model import InstrumentId
+        from nautilus_trader.persistence import ParquetDataCatalog
+        from market import writers
+        root, day, scale = tempdir(self.addCleanup, prefix="busiest-", dir="/tmp"), 86_400_000, 10**8
+
+        def write(folder: str, symbol: str, quotes: list[int], trades: list[int]) -> None:
+            (root / folder).mkdir(parents=True)
+            catalog, iid = ParquetDataCatalog(str(root / folder)), InstrumentId.from_str(f"{symbol}-PERP.BINANCE")
+            writers.write_quotes(catalog, iid, [[(ts, scale, 2 * scale) for ts in quotes]], 2, "10", 0)
+            writers.write_trades(catalog, iid, [[(ts, at, scale, scale, 0) for at, ts in enumerate(trades)]], 2, 0)
+
+        first = 20_000 * day
+        # 2 quotes in the first day and 3 in the next, in one file; 1 trade then 4 (a contract's own pieces lie deeper)
+        write("AAAUSDT/p0", "AAAUSDT", [first, first + day - 1, first + day, first + day + 1, first + 2 * day - 1],
+              [first + 5, *(first + day + at for at in range(4))])
+        write("BBBUSDT", "BBBUSDT", [first + 1, first + 2], [first + day + 7])  # each file inside one day
+        write("CCCUSDT", "CCCUSDT", [first + day + at for at in range(50)], [])  # in a shared root, not of this replay
+        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT", "BBBUSDT"]}), 3 + 4 + 1)
+        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT"]}), 3 + 4)
+        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["DDDUSDT"]}), 0)
 
 
 class RunnerTests(unittest.TestCase):
@@ -124,7 +151,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(probe.call_args.args[2],
                                  [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
         # #6203: the probe is limited to what an export of its size takes, not to the stage limit nothing reserved; a
-        # quote or trade-tick export, which no measurement covers, keeps the stage limit
+        # quote or trade-tick export's grows with its busiest day (#6193), the stage limit when it holds none
         small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0)
         for extra, limit in (([], small), (["--metrics"], small),
                              (["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"],
@@ -138,6 +165,10 @@ class RunnerTests(unittest.TestCase):
                 seams._inspect_runtime(identity, [*window, *extra], exported, None, ("0" * 16, limit))
                 self.assertEqual(probe.call_args.args[3:], (limit, ("0" * 16, limit)), "#6265: with the room it runs in")
         self.assertLess(small, container.STAGE_MEMORY_BYTES // 8)
+        with mock.patch.object(runner, "busiest_day", return_value=5_000_000):
+            self.assertEqual(seams.probe_memory([*window, "--trade-ticks", "--execution", "quotes", "--initial-margin", "0.05",
+                                                 "--maintenance-margin", "0.025"], exported),
+                             2 * container.stage_peak(2, 0, 0, 5_000_000), "never more than its replay reserves")
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
         from unittest import mock

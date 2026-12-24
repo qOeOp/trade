@@ -42,7 +42,7 @@ PIDS_LIMIT = 256  # example value, not calibrated
 CLIENT_FAILED = 125  # `docker run`'s own exit code when Docker, not the container, failed it
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
-# A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments and 2026-12-24 with
+# A replay's peak stage memory, measured 2026-12-23 on the research lines' history segments and 2026-12-24 with
 # metrics and several kline periods (docs/plans/history-width-20261205.zh.md, both dates): the most any of its stages
 # holds that a limit cannot reclaim (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a
 # limit, not killed), about BASE_BYTES plus CONTRACT_BYTES per contract it loads, PERIOD_BYTES more for each of them and
@@ -58,6 +58,12 @@ BASE_BYTES = 1_050 * 2**20
 CONTRACT_BYTES = 5_972 * 2**10
 PERIOD_BYTES = 2_458 * 2**10
 FILL_BYTES = 40 * 2**10
+# Quotes and trade ticks (--execution quotes, --trade-ticks): the native stage holds a UTC day of them whole, every
+# contract's together (engine.run.market_events), so past the WINDOW_TICKS that BASE_BYTES includes, each one of the
+# busiest day's adds TICK_BYTES, whatever the window's length. Measured 2026-12-24
+# (docs/plans/replay-reservation-by-size-20261224.zh.md).
+WINDOW_TICKS = 2_000_000
+TICK_BYTES = 256
 # A runtime probe's memory limit (#6203). One that reads no market (the image's declared layout, its engine sources, a
 # source's declared warm-up, an identity probe without an export) gets PROBE_MEMORY_BYTES: measured 2026-12-24 on the
 # research and the execution image, such a probe's memory.peak is 11 to 58 MiB (the most: the identity probe; a source
@@ -69,9 +75,9 @@ FILL_BYTES = 40 * 2**10
 # 0.47 GiB for three contracts' quotes over a month. The market measured holds metrics, quotes and trades of three
 # contracts only, so many contracts' are unmeasured: 518 over a month with those three's metrics and every kline flow
 # held 0.61 GiB. A quote or trade-tick probe holds its first day's events whole (engine.run SESSION_WINDOW_NS): those
-# three's, 0.80 GiB on a day of about 1.7 million and 3.23 GiB on one of about 12 (passed at 4 GiB, killed at 2), so it
-# keeps the stage limit. Before a sealed replay or a registration's command, a probe that reads an export runs inside the
-# room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
+# three's, 0.80 GiB on a day of about 1.7 million and 3.23 GiB on one of about 12 (passed at 4 GiB, killed at 2), so its
+# limit grows with the busiest day's (probe_memory). Before a sealed replay or a registration's command,
+# a probe that reads an export runs inside the room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
 # unrecorded replays (replay.entry.replay_unrecorded: Paper's and Live's comparisons) reserve nothing and are counted
 # by their label (UNRECORDED); replay.held's container, which lives for days, by what it holds and may add (GROWS).
 PROBE_MEMORY_BYTES = 256 * 2**20
@@ -281,12 +287,13 @@ def _probe(name: str, memory: int | None = None, held: tuple[str, int] | None = 
     return [*_named(name, *(held or ())), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
 
 
-def probe_memory(contracts: int, ticks: bool) -> int:
-    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts: PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
-    (stage_peak), at most the stage limit; the stage limit for one with quotes or trade ticks (`ticks`)."""
-    if ticks:
-        return STAGE_MEMORY_BYTES
-    return min(STAGE_MEMORY_BYTES, PROBE_MEMORY_BYTES + stage_peak(contracts, 0))
+def probe_memory(contracts: int, ticks: int = 0) -> int:
+    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts with
+    `ticks` quotes and trade ticks in its busiest day: PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
+    (stage_peak), with ticks twice that peak (it holds its first day's whole, and a killed probe is not run again), at
+    most the stage limit."""
+    peak = stage_peak(contracts, 0, 0, ticks)
+    return min(STAGE_MEMORY_BYTES, 2 * peak if ticks else PROBE_MEMORY_BYTES + peak)
 
 
 # Prints, as a line of JSON, the source paths the image's own engine.config declares (no --describe field says them;
@@ -347,10 +354,12 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
             "-c", EXECUTION_SOURCES]
 
 
-def stage_peak(contracts: int, fills: int, periods: int = 0) -> int:
-    """The bytes a bars replay's stages hold at most over `contracts` contracts with `fills` fills and a source declaring
-    `periods` kline periods over a minute, as measured (BASE_BYTES ... FILL_BYTES)."""
-    return BASE_BYTES + (CONTRACT_BYTES + PERIOD_BYTES * periods) * contracts + FILL_BYTES * fills
+def stage_peak(contracts: int, fills: int, periods: int = 0, ticks: int = 0) -> int:
+    """The bytes a replay's stages hold at most over `contracts` contracts with `fills` fills, a source declaring
+    `periods` kline periods over a minute and `ticks` quotes and trade ticks in the busiest day, as measured
+    (BASE_BYTES ... TICK_BYTES)."""
+    return BASE_BYTES + (CONTRACT_BYTES + PERIOD_BYTES * periods) * contracts + FILL_BYTES * fills \
+        + TICK_BYTES * max(0, ticks - WINDOW_TICKS)
 
 
 def compare_child_mib(days: int) -> int:

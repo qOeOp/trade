@@ -40,7 +40,12 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     from registration import runner
     from runtime import container
     tracks = runner.runner_inputs(list(runner_argv))["tracks"]
-    return container.probe_memory(len(inputs["symbols"]), tracks["include_quotes"] or tracks["include_trades"])
+    ticks = 0
+    if tracks["include_quotes"] or tracks["include_trades"]:
+        ticks = runner.busiest_day(inputs)
+        if not ticks:
+            return container.STAGE_MEMORY_BYTES
+    return container.probe_memory(len(inputs["symbols"]), ticks)
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,

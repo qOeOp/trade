@@ -99,7 +99,7 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                                                      True, ledger, **flags)
         # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
         fills = (expected.get("fills") or {}).get("rows")
-        need = (entry.reserved(exported["symbols"], window, flags, fills) if type(fills) is int
+        need = (entry.reserved(exported, window, flags, fills) if type(fills) is int
                 else container.STAGE_MEMORY_BYTES)
         with entry.admitted(ledger, "the reproduction", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported, None, held)
