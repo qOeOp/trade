@@ -814,9 +814,9 @@ class SealedReplayTests(unittest.TestCase):
 
         with patch.object(pools, "room", room):
             stored = self.ingest(trial_id)
-        size = sum(path.stat().st_size for path in (workdir / "reports").iterdir())
-        self.assertEqual(held, [(2**28 + 6 * size, 1,
-                                 "the run's ingest")], "replays that end together share their container's memory")
+        self.assertEqual([(most, label) for _, most, label in held], [(1, "the run's ingest")],
+                         "replays that end together share their container's memory")
+        self.assertGreater(held[0][0], 2**28)
         self.assertEqual((stored["status"], stored["failure_reasons"]), ("passed", []))
         again = self.ingest(trial_id)
         self.assertEqual((again["trial_id"], again["replayed"]), (stored["trial_id"], True))

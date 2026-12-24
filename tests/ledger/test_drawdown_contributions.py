@@ -14,8 +14,8 @@ class DrawdownContributionTests(unittest.TestCase):
         positions = [{"position_id": "A", "instrument_id": "A"}, {"position_id": "B", "instrument_id": "B"}]
         cycles = [{"closed": False}, {"closed": False}]
         drawn = {"peak_ns": peak, "trough_ns": 200, "max_drawdown": .15, "years": None}
-        return metrics._drawdown_section(drawn, [{"label": 100, "equity": Decimal(100)},
-                                                 {"label": 200, "equity": Decimal(70)}],
+        return metrics._drawdown_section(drawn, [metrics.Bar(100, 0, Decimal(100), Decimal(0)),
+                                                 metrics.Bar(200, 0, Decimal(70), Decimal(0))],
                                          cycles, positions, exposures, Decimal(100))
 
     def test_closed_and_reopened_cycles_keep_only_interval_changes(self):
@@ -33,7 +33,7 @@ class DrawdownContributionTests(unittest.TestCase):
         cycles = [{"closed": False}, {"closed": False}, {"closed": True, "ts_last": 50 * unit, "realized": Decimal(50)},
                   {"closed": True, "ts_last": 150 * unit, "realized": Decimal(5)}]
         found = metrics._drawdown_section({"peak_ns": 100 * unit, "trough_ns": 200 * unit, "max_drawdown": .3, "years": None},
-                   [{"label": 100 * unit, "equity": Decimal(100)}, {"label": 200 * unit, "equity": Decimal(70)}],
+                   [metrics.Bar(100 * unit, 0, Decimal(100), Decimal(0)), metrics.Bar(200 * unit, 0, Decimal(70), Decimal(0))],
                    cycles, positions, exposures, Decimal(100))
         self.assertAlmostEqual(found["top_instrument_share_in_drawdown"]["value"], 2 / 3)
 
