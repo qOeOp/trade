@@ -22,7 +22,7 @@ export const ChartSkeleton = ({ kind, note }: { kind: "equity" | "candles"; note
   const equity = kind === "equity";
   return (
     <div role="status" aria-label={note ?? "Loading chart"} className="relative flex h-full min-h-0 flex-col gap-3 pb-1">
-      <div className={`flex min-h-5 items-center gap-3 text-small ${equity ? "" : "absolute inset-x-0 top-0.5"}`}>
+      <div className={`flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-small ${equity ? "@max-md/page:order-last" : "absolute inset-x-0 top-0.5"}`}>
         <Skeleton className="w-16" /><Skeleton className="w-32" /><Skeleton className="w-16" /><Skeleton className="w-20" /><Skeleton className="w-20" />
         {note && <span className="ml-auto truncate text-fg-faint">{note}</span>}
       </div>

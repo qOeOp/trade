@@ -22,7 +22,7 @@ function Empty({ children, busy = null, stages = null }: { children: ReactNode; 
   const said = typeof children === "string" ? children : null;
   const body = busy ? <ChartSkeleton kind={busy} note={said} /> : <div className="grid h-full place-items-center">{said === null ? children : <p className="text-dense text-fg-faint">{said}</p>}</div>;
   if (!stages) return busy ? <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island px-3 py-2">{body}</section> : body;
-  return <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island">
+  return <section aria-label="Chart" className="@container/page flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island">
     <div className="flex min-h-(--header-h) shrink-0 items-center px-3 py-1"><span className="-ml-2">{stages}</span>{busy && <span aria-hidden="true" className="ml-6 flex items-center gap-4"><Skeleton className="w-12" /><Skeleton className="w-10" /></span>}</div>
     <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">{body}</div>
   </section>;
@@ -57,8 +57,8 @@ export function RunsPage() {
   const offline = service === "offline", run = offline ? null : listed;
   const stages = version === null ? null : <RunStages backtest={trial !== null} paper={listed !== null} />;
   if (offline && stage !== "backtest") return <Empty stages={stages}><Offline /></Empty>;
-  // The chart to come, as useRunData picks it: a backtest opens on Equity, a paper run on a contract.
-  const coming = tab === "equity" || (stage === "backtest" && tab === null) ? "equity" : "candles";
+  // The chart to come, as state/runData.ts picks it: a backtest shows Equity until it is read, a paper run opens on a contract.
+  const coming = stage === "backtest" || tab === "equity" ? "equity" : "candles";
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
