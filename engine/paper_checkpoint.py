@@ -17,7 +17,10 @@ import uuid
 from engine.config import Refusal, atomic, sync_directory
 
 
-FORMAT = "paper-native-checkpoint-v2"  # v2: the account report is bound (#5271)
+# v2: the account report is bound (#5271). An upgrade within a line goes around an open run whose image has this format
+# (deploy/update.py kept_running), so it stands for all a runner writes that the Paper controller reads: change it too
+# when the controller would misread an older run's journal, summary or reports.
+FORMAT = "paper-native-checkpoint-v2"
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 # The run's account report as it is written (engine.paper_account): a cut binds its bytes, as it binds the journal's,
 # and a recovery cuts it back to them (account events after a cut are not in its checkpoint).

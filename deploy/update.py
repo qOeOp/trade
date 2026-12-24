@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -20,8 +21,8 @@ from . import generation
 from .durable import write_file
 from .images import env_line, write_env
 from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, barrier_run, lifecycle_barrier, mismatch,
-                         open_runs, profiles, quiet, read_only, runner_names, runtime_default, schema_check)
-from .release_host import LEDGER, answered
+                         open_runs, profiles, quiet, read_only, runner_names, schema_check)
+from .release_host import LEDGER, UNPRIVILEGED, answered, limits
 
 
 PROJECT = "trade-ide"
@@ -37,6 +38,10 @@ UNSEALED = ("import json\nfrom ledger import db, paper\nfrom paper import runs\n
             "with db.connect(profile, 'reader') as conn:\n found = [{'id': run['paper_id'], "
             "'candidate': run['config'].get('candidate')} for run in paper.paper_runs(conn) if run['seal'] is None]\n"
             "print(json.dumps({'runs': found, 'prefix': 'trade-paper-' + runs.ledger_key(profile) + '-'}))")
+# Run in an open run's runtime image and in the release's: what a runner writes that a Paper controller reads, nothing
+# when it names none. No exit code says that: the docker CLI's own failures share them.
+FORMATS = ("try:\n    from engine.config import RUNTIME_CONTRACT\n    from engine.paper_checkpoint import FORMAT\n"
+           "    print(RUNTIME_CONTRACT, FORMAT)\nexcept ImportError:\n    pass")
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
 # Run in the ledger's container: what its first start's port answers (ledger/first_run.py; compose.yaml --setup).
 FIRST_START = ("import http.client, json\nc = http.client.HTTPConnection('ledger', 8770, timeout=10)\n"
@@ -172,18 +177,27 @@ def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> 
     return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
 
 
-def kept_running(docker: Docker, runtime: str) -> str | None:
-    """Why Paper's open runs cannot keep running through this update, or None. The owner, 2026-12-12 (#5290), 「同线内升
-    级不停运行」: within this ledger's line (a cutover ends them instead), while new runs start on the runtime
-    image `runtime` the running controller starts them on, and while no Paper operation is in progress (`in_progress`,
-    which the release host's service moves ask too)."""
-    command = docker("inspect", "--format", "{{json .Config.Cmd}}", PAPER, check=False)
-    if not command:
-        return "there is no Paper controller to say which runtime image its runs start on"
-    running = runtime_default(json.loads(command))
-    if running != runtime:
-        return f"new runs would start on runtime image {runtime}, not {running}"
-    return in_progress(docker)
+def kept_running(docker: Docker) -> str | None:
+    """Why Paper's open runs cannot keep running through this move within the ledger's line (a cutover ends them
+    instead), or None. The owner, 2026-12-12 (#5290), 「同线内升级不停运行」, and 2026-12-24 (#6274): a run stays on the
+    runtime image it started on, resumed in its own containers, so new runs may start on another. The release's Paper
+    controller must read what it writes: each run's image, asked in a container of its own, names the runtime contract
+    and format (paper_checkpoint.FORMAT) this code names, the release's. RuntimeError when Docker could not be asked. A
+    Paper operation in progress is asked apart (`in_progress`)."""
+    images = {docker("inspect", "--format", "{{.Config.Image}}", name, check=False).strip()
+              for name in runner_names(docker)} - {""}  # "": one that ended meanwhile
+    read = images and subprocess.run([sys.executable, "-c", FORMATS], cwd=Path(__file__).resolve().parents[1],
+                                     capture_output=True, text=True, check=True).stdout.split()
+    for image in sorted(images):
+        asked = docker.result("run", "--rm", "--network", "none", "--read-only", *limits("256m", "0.5"), *UNPRIVILEGED,
+                              "--entrypoint", "python", image, "-c", FORMATS)
+        if asked.returncode:
+            raise RuntimeError(f"an open run's image could not be asked what it writes: {asked.stderr.strip()[-300:]}")
+        written = asked.stdout.split()
+        if not written or written != read:
+            return (f"their runtime image {image} writes {' and '.join(written) or 'no format it names'}, and the "
+                    f"release's Paper controller reads {' and '.join(read)}")
+    return None
 
 
 @contextmanager
@@ -225,7 +239,8 @@ def in_progress(docker: Docker, ends: bool = False) -> str | None:
     if listed.get("status") != 200 or listed.get("runs") is not True:
         return f"the Paper controller did not list its runs ({answered(listed)})"
     if not quiet(listed["starting"], [state for state in listed["states"] if not (ends and state == "ended")]):
-        return "a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed)"
+        return ("a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed; one "
+                "that stays so did not resume, and is the user's to stop on the Paper page)")
     return None
 
 

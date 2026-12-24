@@ -260,8 +260,20 @@ def _unmoved(ended: dict, release: str) -> dict | None:
                            "refuse until they run the newest release of their line",
         "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
         "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
-        "Paper run starting or stopping); a refusal that repeats waits for a later release of the line, or for the user "
-        "(BUSY that says open Paper runs cannot keep running: they end, or the user stops them on the Paper page).")
+        "Paper run starting or stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that "
+        "says Paper runs cannot keep running does not pass by itself while a run has no end: ask the user to stop them "
+        "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.")
+
+
+def _behind(ended: dict, release: str, services: str) -> dict:
+    """What registration, replays and the history test answer while the services' `services` is older than `release`,
+    their line's newest; `status` says the same."""
+    return _unmoved(ended, release) or refusal(
+        "UPGRADE_REQUIRED", f"release {release} is newer than the services' {services}: registration, replays and the "
+                            "history test run on the newest release of its line",
+        "The services move to it once none of their tasks runs (`task_status` lists them); call the tool again then. If "
+        "it goes on, call `status`: a move that open Paper runs hold is UPGRADE_REFUSED there, and only the user can "
+        "stop them.")
 
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
@@ -270,10 +282,7 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
     if newest is None:  # the list was not read, or names no release of the services' line
         return refused
     if newest.version > parse(services):
-        return _unmoved(await _outcome(entry), newest.text) or refusal(
-            "UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research runs on the "
-                                "newest release of its line",
-            "The services move to it once none of their tasks runs; call the tool again then.")
+        return _behind(await _outcome(entry), newest.text, services)
     return None
 
 
@@ -373,18 +382,20 @@ async def _status(entry: Entry) -> dict:
                 "Ask the user to update the atelier plugin in their Agent (Claude Code: `/plugin update "
                 "atelier@atelier`; Antigravity: `agy plugin install plugins/atelier` from an updated clone of "
                 "qOeOp/atelier), then start a new session.")
-    refused = _unmoved(found["outcome"], answer["newest_in_line"]) if answer["services"] and unknown is None and \
-        answer["newest_in_line"] and parse(answer["newest_in_line"]) > parse(answer["services"]) else None
+    refused = None
+    if answer["services"] and unknown is None and answer["newest_in_line"] and \
+            parse(answer["newest_in_line"]) > parse(answer["services"]):
+        refused = _behind(found["outcome"], answer["newest_in_line"], answer["services"])
     confirm = None
     if found["release_refusal"]:
-        answer["release_refusal"] = found["release_refusal"]
+        answer["research"], answer["release_refusal"] = "waiting", found["release_refusal"]  # as _release_refusal
     elif answer["newest_release"] and answer["newest_in_line"] and \
             line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
         confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it",
             "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
-            "and seals their open Paper runs); the services then move once no replay runs. Research goes on on this line meanwhile: "
+            "and seals their open Paper runs); the services then move once no replay runs. Until then this line stays as it is: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past
@@ -563,8 +574,8 @@ STATUS = types.Tool(name="status", description=(
     "This plugin's version, the local services' version, the newest release of their version line and of any line "
     "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE), and whether "
     "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
-    "newest release of their line by themselves once none of their tasks runs; `upgrade_refusal` UPGRADE_REFUSED: "
-    "that move was refused, tell the user. `plugin_refusal` PLUGIN_UPDATE: the "
+    "newest release of their line by themselves once none of their tasks runs; until then `upgrade_refusal` says "
+    "UPGRADE_REQUIRED, or UPGRADE_REFUSED: that move was refused, tell the user. `plugin_refusal` PLUGIN_UPDATE: the "
     "services speak to a newer plugin; research still runs. `ide`, once the services run: the address of the IDE, "
     "the user's pages (Paper, Research, History, Live, confirmations); give it to the user, never open it yourself."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
@@ -681,7 +692,8 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
 
     entry._starting, entry._start_error = (threading.Thread(target=start, daemon=True), action), None
     entry._starting[0].start()
-    return {"state": "starting", "action": action, "version": release.text, "task": task}, False
+    return {"state": "starting", "action": action, "version": release.text, "task": task, "next_actions": [
+        f"Call `{TOOL[action]}` again for its outcome: `task_status` knows only the services' tasks."]}, False
 
 
 def build(entry: Entry) -> Server:

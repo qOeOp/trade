@@ -255,7 +255,7 @@ class EntryTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertFalse(error)
         self.assertEqual((status["services"], status["research"], status["release_refusal"]["code"]),
-                         ("0.9.0", "ready", "RELEASE_LIST_UNREADABLE"))
+                         ("0.9.0", "waiting", "RELEASE_LIST_UNREADABLE"))
         self.assertNotIn("services_refusal", status)
 
     def test_status_says_when_the_list_names_nothing_of_this_line(self):
@@ -306,7 +306,8 @@ class EntryTests(unittest.TestCase):
         built = self.entry("0.10.1", released=lambda: [R("0.10.2"), R("0.9.0")])
         self.call(built, "status")  # the first reads the services' version
         newer = self.call(built, "status")[1]
-        self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "ready"))
+        self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "waiting"))
+        self.assertEqual(newer["upgrade_refusal"], self.call(built, "registration_add")[1], "one answer for both")
 
     def test_the_services_move_to_their_lines_newest_release_once_no_task_runs(self):
         tasks: list = [{"task_id": "t-1", "state": "running"}]
@@ -317,7 +318,8 @@ class EntryTests(unittest.TestCase):
         anyio.run(entry.watch_once, built)
         self.assertEqual(started, [], "nothing read the release list yet: the watch reads none itself")
         status = self.call(built, "status")[1]
-        self.assertEqual((status["newest_in_line"], status["upgrade_refusal"]["code"]), ("0.9.1", "CONFIRM_IN_IDE"))
+        self.assertEqual((status["newest_in_line"], status["upgrade_refusal"]["code"]), ("0.9.1", "UPGRADE_REQUIRED"))
+        self.assertIn("?confirm=cutover&version=0.10.0", status["upgrade_refusal"]["next_actions"][-1])
         anyio.run(entry.watch_once, built)
         self.assertEqual(started, [], "a running task is waited for")
         tasks[0]["state"] = "finished"
@@ -371,12 +373,15 @@ class EntryTests(unittest.TestCase):
         ended[0] = {**ended[0], "state": "failed", "code": "SETUP_FAILED"}  # a failure is said too
         self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
         ended[0] = {**ended[0], "state": "done"}
-        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REQUIRED")
+        waiting = self.call(built, "registration_add")[1]
+        self.assertEqual(waiting["code"], "UPGRADE_REQUIRED")
+        for answer in (waiting, status["upgrade_refusal"]):  # an open Paper run with no end holds a move for good
+            self.assertRegex(answer["next_actions"][0], "Paper runs .*(only the user can|ask the user to) stop them")
         ended[0] = {**ended[0], "state": "refused"}
         listed[0] = [R("0.9.0"), R("0.9.1"), R("0.9.2")]  # a later release of the line: not the one refused
         now[0] += entry.RELEASE_SECONDS + 1
         status = self.call(built, "status")[1]
-        self.assertEqual((status["research"], status.get("upgrade_refusal")), ("ready", None))
+        self.assertEqual((status["research"], status["upgrade_refusal"]["code"]), ("waiting", "UPGRADE_REQUIRED"))
         anyio.run(entry.watch_once, built)
         self.assertEqual(started, ["0.9.1", "0.9.2"])
         # The refusal says who tries again (#6010): a `status` ten minutes on, never the watch by itself.
@@ -409,7 +414,7 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((status["services"], status["newest_in_line"]), ("0.9.0", "0.9.1"))
         # Another session's start of the move runs: this session's failed start no longer speaks.
         built.outcome = lambda: {"state": "running"}
-        self.assertNotIn("upgrade_refusal", self.call(built, "status")[1])
+        self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "UPGRADE_REQUIRED")
         # A later line is out too: its page stays given beside the refusal.
         built.outcome, built._unstarted = lambda: None, None
         built.listed = lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")]
@@ -473,6 +478,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(self.call(built, "prepare", wrong)[1]["code"], "USAGE_ERROR", wrong)
         answer = self.call(built, "prepare", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
         self.assertEqual((answer["state"], answer["version"]), ("starting", "0.10.0"), "the newest, never withdrawn")
+        self.assertIn("Call `prepare` again", answer["next_actions"][0])
         built._starting[0].join(5)
         (release, task, home, kept, action), = started
         self.assertEqual((release.text, task, home, kept, action),
