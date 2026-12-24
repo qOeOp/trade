@@ -371,7 +371,10 @@ class EntryTests(unittest.TestCase):
         ended[0] = {**ended[0], "state": "failed", "code": "SETUP_FAILED"}  # a failure is said too
         self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
         ended[0] = {**ended[0], "state": "done"}
-        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REQUIRED")
+        waiting = self.call(built, "registration_add")[1]
+        self.assertEqual(waiting["code"], "UPGRADE_REQUIRED")
+        for answer in (waiting, status["upgrade_refusal"]):  # an open Paper run with no end holds a move for good
+            self.assertRegex(answer["next_actions"][0], "Paper runs .*(only the user can|ask the user to) stop them")
         ended[0] = {**ended[0], "state": "refused"}
         listed[0] = [R("0.9.0"), R("0.9.1"), R("0.9.2")]  # a later release of the line: not the one refused
         now[0] += entry.RELEASE_SECONDS + 1

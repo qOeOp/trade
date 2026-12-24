@@ -279,26 +279,22 @@ def idle(docker: Docker, runtime: str | None, data: Path | None = None, ends: bo
         except RuntimeError as error:  # a lock held past its wait
             raise Refused("BUSY", f"not idle ({error}); prepare again once they end") from error
     open_runs = runners(docker)
-    busy = paper_busy(docker) + replays(docker)
-    if ends:
-        busy = [work for work in busy if work not in open_runs]
-    keeps = bool(busy) and busy == open_runs and runtime is not None
-    why = None
-    if keeps or not busy:
-        try:
-            why = kept_running(docker, str(runtime)) if keeps else in_progress(docker, ends)
-        except RuntimeError as error:  # a controller that names no runtime image
-            why = str(error)
-    if keeps:
-        if why is not None:
-            raise Refused("BUSY", f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; "
-                                  "prepare again once they end, or stop them on the Paper page first (a run with no "
-                                  "end runs until stopped)")
-        return True
-    busy += [why] if why is not None else []
-    if busy:
-        raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
-    return False
+    waits = [work for work in paper_busy(docker) if work not in open_runs] + replays(docker)
+    held = None  # why open runs cannot go on: unlike the rest, one without an end never clears by itself
+    try:
+        if open_runs and not ends:
+            held = "it leaves the ledger's line" if runtime is None else kept_running(docker, runtime)
+    except RuntimeError as error:  # a controller that names no runtime image
+        held = str(error)
+    if (operation := in_progress(docker, ends)) is not None:
+        waits.append(operation)
+    refused = [f"not idle ({', '.join(waits)}); prepare again once they end"] if waits else []
+    if held is not None:
+        refused.append(f"Paper runs cannot keep running through this update ({', '.join(open_runs)}): {held}; ask the "
+                       "user to stop them on the Paper page (a run with no end runs until stopped), then prepare again")
+    if refused:
+        raise Refused("BUSY", ". Also, ".join(refused))
+    return bool(open_runs) and not ends
 
 
 def volumes(docker: Docker) -> set[str]:

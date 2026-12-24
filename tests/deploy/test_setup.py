@@ -567,6 +567,8 @@ class SetupTests(unittest.TestCase):
             "a run stopping": {"runners": [RUNNER], "listing": {**quiet, "states": ["running", "stopping"]}},
             "a controller that does not list": {"runners": [RUNNER], "listing": {"status": 502}},
             "a run and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"]},
+            "a run on another runtime image and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"],
+                                                             "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64},
             "a run and a comparison": {"runners": [RUNNER], "comparing": True},
             "an ended run being sealed": {"listing": {**quiet, "states": ["ended"]}},
         }
@@ -574,6 +576,11 @@ class SetupTests(unittest.TestCase):
             with self.subTest(name), patch.multiple(self.docker, **change), patch.object(setup, "Cutover"):
                 _, state = self.prepare(release("0.8.6", NEWER), task=f"t-{number}")
                 self.assertEqual(state["code"], "BUSY", state)
+                # An open run is named only when it holds the move, and then as the user's to stop: one without an
+                # end never ends by itself, and what does is waited for.
+                message, held = state["message"], "runtime" in change
+                self.assertEqual((RUNNER in message, "ask the user to stop them" in message), (held, held), message)
+                self.assertEqual("prepare again once they end" in message, name != "a run on another runtime image")
         # One that began while the ledger was read, or by the time the lifecycle lock was free.
         with self.subTest("a replay meanwhile"), patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "replays", ["replay-x"]) or (

@@ -260,8 +260,9 @@ def _unmoved(ended: dict, release: str) -> dict | None:
                            "refuse until they run the newest release of their line",
         "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
         "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
-        "Paper run starting or stopping); a refusal that repeats waits for a later release of the line, or for the user "
-        "(BUSY that says open Paper runs cannot keep running: they end, or the user stops them on the Paper page).")
+        "Paper run starting or stopping). BUSY that says Paper runs cannot keep running does not pass by itself while a "
+        "run has no end: ask the user to stop them on the Paper page. Any other refusal that repeats waits for a later "
+        "release of the line, or for the user.")
 
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
@@ -273,7 +274,8 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
         return _unmoved(await _outcome(entry), newest.text) or refusal(
             "UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research runs on the "
                                 "newest release of its line",
-            "The services move to it once none of their tasks runs; call the tool again then.")
+            "The services move to it once none of their tasks runs; call the tool again then. If it goes on, call "
+            "`status`: a move that open Paper runs hold is UPGRADE_REFUSED there, and only the user can stop them.")
     return None
 
 

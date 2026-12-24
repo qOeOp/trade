@@ -174,16 +174,16 @@ def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> 
 
 def kept_running(docker: Docker, runtime: str) -> str | None:
     """Why Paper's open runs cannot keep running through this update, or None. The owner, 2026-12-12 (#5290), 「同线内升
-    级不停运行」: within this ledger's line (a cutover ends them instead), while new runs start on the runtime
-    image `runtime` the running controller starts them on, and while no Paper operation is in progress (`in_progress`,
-    which the release host's service moves ask too)."""
+    级不停运行」: within this ledger's line (a cutover ends them instead) and while new runs start on the runtime
+    image `runtime` the running controller starts them on. A Paper operation in progress is asked apart
+    (`in_progress`): it ends by itself."""
     command = docker("inspect", "--format", "{{json .Config.Cmd}}", PAPER, check=False)
     if not command:
         return "there is no Paper controller to say which runtime image its runs start on"
     running = runtime_default(json.loads(command))
     if running != runtime:
         return f"new runs would start on runtime image {runtime}, not {running}"
-    return in_progress(docker)
+    return None
 
 
 @contextmanager
