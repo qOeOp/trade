@@ -144,19 +144,20 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     source cannot be reached.
 
     A day no source gives keeps the days after it out for SETTLE_DAYS, so that no market day through them reads a hole that
-    fills in later. After that, once others hold rows of the month, it is `absent`: not asked for again until the service
-    restarts."""
+    fills in later, unless the contract's stored bars show it had stopped trading. After that, once others
+    hold rows of the month, it is `absent`: not asked for again until the service restarts."""
     until = time.monotonic() + SECONDS
     entry.setdefault("left", 0)
-    stored = metrics.stored_days(files.open_market(profile, "reader"), None, min(members, default=None), None, table)
+    reader = files.open_market(profile, "reader")
+    bars = files.last_day(reader, "bar")
+    stored = metrics.stored_days(reader, None, min(members, default=None), None, table)
     ended = False
+    down: list[Exception] = []  # the source cannot be reached: nothing more is asked of it
     nothing: dict[str, set[date]] = {}  # of the month at hand: each contract asked for, and the days given up
 
     def refused(symbol: str, exc: Exception) -> None:
-        nonlocal ended, until
+        nonlocal ended
         nothing.pop(symbol, None)
-        if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
-            until = 0.0
         if (action := failed(exc)) == "retry":
             entry["left"] += 1
         elif action == "contract":
@@ -174,28 +175,36 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
             nothing = {}
             for at in range(0, len(due), GROUP):
                 group = dict(list(due.items())[at:at + GROUP])
-                if time.monotonic() >= until or superseded():
+                if down or time.monotonic() >= until or superseded():
                     entry["left"] += len(group)
                     continue
 
                 def fetch(item: tuple[str, list[date]], month: date = month) -> tuple[Rows, set[date]] | Exception:
+                    if down:
+                        return down[0]
                     try:
                         return gather(table, cache, item[0], month, item[1], today, log)
                     except Exception as exc:
+                        if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
+                            down.append(exc)
                         return exc
                 results = dict(zip(group, pool.map(fetch, group.items()), strict=True))
+                recent = {symbol: min(days) - timedelta(days=1) for symbol, result in results.items() if not isinstance(result, Exception) and (
+                    days := [day for day in result[1] if (today - day).days <= sources.SETTLE_DAYS])}
+                traded = files.traded_after(reader, recent)
                 ready = {}
                 for symbol, result in results.items():
                     if isinstance(result, Exception):
                         refused(symbol, result)
                         continue
-                    (opens, closes), gone = result
-                    if waiting := [day for day in gone if (today - day).days <= sources.SETTLE_DAYS]:
+                    opens, closes = result[0]
+                    waits = symbol in recent and (symbol in traded or bars is None or bars <= recent[symbol])
+                    if waits:
                         entry["left"] += 1
-                        early = opens < clock.day_ms(min(waiting))
+                        early = opens < clock.day_ms(recent[symbol]) + sources.DAY
                         opens, closes = opens[early], closes[early]
                     held = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens // sources.DAY)}
-                    nothing[symbol] = {day for day in group[symbol] if day not in held and not (waiting and day >= min(waiting))}
+                    nothing[symbol] = {day for day in group[symbol] if day not in held and not (waits and day > recent[symbol])}
                     if len(opens):
                         ready[symbol] = (opens, closes)
                 others = others or bool(ready)

@@ -151,6 +151,38 @@ class KeepTests(unittest.TestCase):
         entry = self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 2))
         self.assertEqual((self.held("BTCUSDT"), entry["left"], self.asked), (days_of(JAN, date(2025, 1, 20)), 0, []))
 
+    def test_a_contract_whose_rows_end_with_its_trading_is_waited_for_no_longer_than_its_bars_show_trades(self):
+        end, today = date(2025, 1, 10), date(2025, 1, 12)
+
+        def traded(volume):  # one bar a day through the 11th, `volume` after the last traded day
+            at = days_of(JAN, today)
+            one = [1] * len(at)
+            return {"ts_open": [day_ms(day) for day in at], "open": one, "high": one, "low": one, "close": one,
+                    "volume": [1 if day < end else volume for day in at]}
+        self.days("ETHUSDT", days_of(JAN, today))
+        self.days("BTCUSDT", days_of(JAN, end))
+        for volume, left in ((1, 1), (0, 0)):
+            with self.subTest(volume=volume):
+                profile, self.memory = self.profile, follow.Memory()
+                self.profile = directory(self.addCleanup)
+                self.addCleanup(setattr, self, "profile", profile)
+                seed(self.profile, month="2025-01", through="2025-01-12", terms=[], members=[(JAN, "BTCUSDT"), (JAN, "ETHUSDT")],
+                     bars={("BTCUSDT", "LAST"): traded(volume), ("ETHUSDT", "LAST"): traded(1)})
+                self.assertEqual(self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, today)["left"], left)
+                self.assertEqual(self.held("BTCUSDT"), days_of(JAN, end))
+                self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 1, 9 if volume else 11))
+
+    def test_an_unreachable_source_is_asked_by_no_more_contracts_than_there_are_workers(self):
+        asked, symbols = [], [f"C{n:02d}USDT" for n in range(60)]
+
+        def gather(table, cache, symbol, *rest):
+            asked.append(symbol)
+            raise Refusal("SOURCE_UNREACHABLE", "down", ())
+        with patch.object(index_klines, "gather", side_effect=gather):
+            entry = self.keep({JAN: symbols}, date(2025, 2, 20))
+        self.assertLessEqual(len(asked), index_klines.WORKERS)
+        self.assertEqual((entry["left"], self.held("C00USDT")), (60, None))
+
     def test_a_month_no_source_has_of_a_contract_is_a_file_without_rows_once_others_hold_it(self):
         self.assertEqual(self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))["left"], 2)
         self.assertEqual((self.held("BTCUSDT"), self.memory.absent), (None, set()), "nobody has it: not imported, asked again")
@@ -167,7 +199,7 @@ class KeepTests(unittest.TestCase):
 
     def test_a_contracts_failure_costs_that_contract_and_no_file_says_its_month_is_empty(self):
         self.days("ETHUSDT", days_of(JAN, FEB))
-        for code, left, skipped in (("SOURCE_UNREACHABLE", 1, {}), ("SOURCE_SHAPE", 0, {(TABLE, "BTCUSDT"): [JAN]})):
+        for code, left, skipped in (("MARKET_UNREACHABLE", 1, {}), ("SOURCE_SHAPE", 0, {(TABLE, "BTCUSDT"): [JAN]})):
             with self.subTest(code=code):
                 self.rest = {("BTCUSDT", day_ms(day)): Refusal(code, code, ()) for day in days_of(JAN, FEB)}
                 entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))

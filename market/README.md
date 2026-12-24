@@ -52,10 +52,10 @@ derived files and importing them again, never mixing two rules in a table.
 A **market day**, written YYYY-MM-DD, names the market data through that day. At market day D a table reads its
 rows before the end of D, the universe its months through that of D + 1 (a month's members depend only on the days before it, so a month's eve covers its first day), and the terms observed before the end of D + 1 (a day's
 data is imported the next day and its terms observed then). With no market day named, the latest is the earliest of the last
-complete days of the bars, the followed metrics and the followed premium index. A month's last day
+complete days of the bars, the followed metrics and the premium index. A month's last day
 waits for the next month's members, so that market day's membership never changes. A market day after that is `MARKET_DAY_UNRESOLVED`. A contract counts as followed when it holds a metrics file in the table's newest month or the one before it, whatever
 imported it, and has a LAST bar with volume after its last metrics day once the bars are more than `sources.SETTLE_DAYS` past it (a delisted contract's metrics end with its trades, while Binance goes on giving its minutes without volume); `market follow` keeps each such contract current, so a manual `market import-metrics` of another contract
-holds the latest day back only until the follower's next round. The premium index is followed by the same rule. A late metrics day or late-imported aggTrades month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
+holds the latest day back only until the follower's next round. The premium index holds it back for the days a member of their month still trading lacks, for at most `SETTLE_DAYS`. A late metrics day or late-imported aggTrades month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
 shows it: the same inputs give the same rows, and any difference is visible rather than silently kept apart. That fingerprint
 covers what a replay reads (`registration.export_fingerprint`): the data files' bytes, a receipt's assumed fees and
 episodes and the membership in the window, not the market day, the terms' observation time or a receipt's wording; the
@@ -234,7 +234,7 @@ values are the archives' (17,465 rows compared). A row Binance took no sample fo
 suspension, after a delisting) repeats the last value: it is dropped, and nothing is filled in. A row with a number that is none
 is dropped alone; an archive that is not its checksum's counts as absent.
 
-A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS`, so that a market day never reads a hole
+A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS` while its bars show trades, so that a market day never reads a hole
 that fills in later; then it is a hole. A member's month nobody has anything of, while others hold rows of it, is a file without rows; no
 file means not imported. The measurements and the decision are in [the plan](../docs/plans/premium-index-20261224.zh.md).
 

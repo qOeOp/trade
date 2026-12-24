@@ -936,7 +936,7 @@ class RoundTests(unittest.TestCase):
             status = self.round(profile, follow.Memory(), at(FEB), ("BTCUSDT",))
         self.assertEqual((status["contracts"]["ETHUSDT"]["state"], status["contracts"]["ETHUSDT"]["rows"]),
                          ("caught_up", 288))  # Jan 31 only: nothing before its first day is asked for
-        self.assertEqual(files.followed(files.open_market(profile, "reader"), "metrics"),
+        self.assertEqual(files.followed_metrics(files.open_market(profile, "reader")),
                          {"BTCUSDT": date(2025, 1, 31), "ETHUSDT": date(2025, 1, 31)})
 
     def test_the_metrics_pool_keeps_the_newest_months_members_from_that_month(self):
@@ -1027,7 +1027,7 @@ class RoundTests(unittest.TestCase):
         jan, feb = date(2025, 1, 31), [date(2025, 2, n) for n in range(1, 8)]
         days = {symbol: [jan, *feb] for symbol in ("BTCUSDT", "ETHUSDT")}
         broken = {("ETHUSDT", day) for day in days["ETHUSDT"]}
-        newest = lambda: files.followed_day(files.open_market(profile, "reader"), "metrics")  # noqa: E731
+        newest = lambda: files._metrics_day(files.open_market(profile, "reader"))  # noqa: E731
         for today, state, head, months in ((date(2025, 2, 3), "waiting", date(2025, 1, 30), [JAN]), (date(2025, 2, 6), "waiting", date(2025, 2, 5), [JAN, FEB])):
             until = {symbol: [day for day in listed if day < today] for symbol, listed in days.items()}
             with serving(self.exchange(until, broken)):
@@ -1056,7 +1056,7 @@ class RoundTests(unittest.TestCase):
                         clocked.now.return_value = now
                         follow.run_round(profile, pool, self.cache, memory, now, lambda _: None)
                     market = files.open_market(profile, "reader")
-                    self.assertIn(files.followed_day(market, "metrics").replace(day=1), metrics.stored_days(market)["ETHUSDT"], day)
+                    self.assertIn(files._metrics_day(market).replace(day=1), metrics.stored_days(market)["ETHUSDT"], day)
 
     def test_archives_nobody_can_use_stay_missing_and_are_reported(self):
         """A changed format is no contract's hole: the market stops at its last sound day and says so."""
@@ -1066,7 +1066,7 @@ class RoundTests(unittest.TestCase):
             with serving(self.exchange(days, {(symbol, day) for symbol in days for day in days[symbol]})):
                 status = self.round(profile, memory, now)
             self.assertEqual({(entry["state"], entry["missing_from"]) for entry in status["contracts"].values()}, {("lagging", "2025-01-31")})
-        self.assertEqual((memory.unpublished, files.followed_day(files.open_market(profile, "reader"), "metrics")), (set(), date(2025, 1, 30)))
+        self.assertEqual((memory.unpublished, files._metrics_day(files.open_market(profile, "reader"))), (set(), date(2025, 1, 30)))
         with serving(self.exchange(days)):  # after the fix, without a restart
             status = self.round(profile, memory, at(date(2025, 2, 9), 3))
         self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"caught_up"})
@@ -1077,7 +1077,7 @@ class RoundTests(unittest.TestCase):
             for hour in (1, 2):
                 status = self.round(profile, memory, at(date(2025, 2, 6), hour), ("BTCUSDT",))
         btc = status["contracts"]["BTCUSDT"]
-        self.assertEqual((btc["state"], btc["unpublished"], files.followed_day(files.open_market(profile, "reader"), "metrics")),
+        self.assertEqual((btc["state"], btc["unpublished"], files._metrics_day(files.open_market(profile, "reader"))),
                          ("caught_up", ["2025-01-31"], date(2025, 2, 5)))
 
     @staticmethod

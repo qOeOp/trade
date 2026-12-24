@@ -245,7 +245,7 @@ def _nothing_usable(market: files.Market, month: date, symbol: str, first: date)
     """Whether a month without a usable archive is written as a file without rows, so that a replay runs through it: asked for
     from its `first` day, the contract was a member, no file is held yet, and another contract holds rows of the month (else
     the cause is no one contract's: the month stays not imported). Not only once settled: the market's newest day may
-    reach the month before. A file without rows moves that day no further (files.followed), and a day published
+    reach the month before. A file without rows moves that day no further (files.followed_metrics), and a day published
     later goes in as into any file."""
     held = files.entries(market, "metrics", None, clock.day_ms(month), clock.day_ms(clock.next_month(month)))
     return (first == month and symbol in store._members(market, month) and symbol not in {entry.symbol for entry in held}

@@ -176,6 +176,7 @@ class Commits(Directory):
                     ("metrics", JAN_1, "ETHUSDT", [metrics("ETHUSDT", [JAN + 8 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 1, 8))
         self.assertEqual(files.resolve_day(market, date(2025, 1, 8).isoformat()), date(2025, 1, 8).isoformat())
+        self.write([("universe_month", JAN_1, None, [members(JAN_1, ["BTCUSDT", "ETHUSDT"])])])
         for symbol, day, newest in (("BTCUSDT", 6, 7), ("ETHUSDT", 9, 7), ("BTCUSDT", 9, 8)):  # the premium index too: the earliest of all
             self.write([("premium_index", JAN_1, symbol, [premiums(symbol, [JAN + day * DAY])])])
             self.assertEqual(files.latest_day(market), date(2025, 1, newest))
@@ -212,9 +213,38 @@ class Commits(Directory):
         self.assertEqual({tuple(call.args[2]) for call in read.call_args_list}, {("DELUSDT",)})
         self.write([("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 4 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 2, 8))
-        self.assertEqual(files.followed(market, "metrics")["ETHUSDT"], date(2025, 2, 5))  # still asked for
+        self.assertEqual(files.followed_metrics(market)["ETHUSDT"], date(2025, 2, 5))  # still asked for
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 9 * DAY, 1)])])])
-        self.assertIn("DELUSDT", files.followed(market, "metrics"))  # its trading resumed
+        self.assertIn("DELUSDT", files.followed_metrics(market))  # its trading resumed
+
+    def test_only_a_member_still_trading_holds_the_newest_day_back_for_its_premium_index_and_never_past_settle_days(self):
+        def traded(symbol, *days):
+            return [(symbol, "LAST", FEB + day * DAY, 1) for day in days]
+        quiet = [("DELUSDT", "LAST", FEB + 9 * DAY, 0)]  # delisted: Binance goes on giving its minutes
+        self.write([("universe_month", JAN_1, None, [members(JAN_1, ["BTCUSDT", "OUTUSDT"])]),
+                    ("universe_month", FEB_1, None, [members(FEB_1, ["BTCUSDT", "DELUSDT", "ETHUSDT"])]),
+                    ("bar", FEB_1, None, [bars([*traded("BTCUSDT", 9), *traded("DELUSDT", 7), *quiet, *traded("ETHUSDT", 9)])]),
+                    *(("premium_index", FEB_1, symbol, [premiums(symbol, [FEB + day * DAY])])
+                      for symbol, day in (("BTCUSDT", 9), ("DELUSDT", 7), ("ETHUSDT", 9)))])
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(files.latest_day(market), date(2025, 2, 10))
+        self.write([("premium_index", FEB_1, "ETHUSDT", [premiums("ETHUSDT", [FEB + 7 * DAY])])])
+        self.assertEqual(files.latest_day(market), date(2025, 2, 8))
+        self.write([("bar", FEB_1, None, [bars([*traded("BTCUSDT", 19), *traded("ETHUSDT", 19)])])])  # the source stopped
+        self.assertEqual(files.latest_day(market), date(2025, 2, 17))
+
+    def test_a_contract_no_longer_a_member_holds_nothing_back_for_its_premium_index(self):
+        self.write([("universe_month", JAN_1, None, [members(JAN_1, ["BTCUSDT", "OUTUSDT"])]),
+                    ("universe_month", FEB_1, None, [members(FEB_1, ["BTCUSDT", "ETHUSDT"])]),
+                    ("bar", FEB_1, None, [bars([(symbol, "LAST", FEB + DAY, 1) for symbol in ("BTCUSDT", "ETHUSDT", "OUTUSDT")])]),
+                    ("premium_index", JAN_1, "OUTUSDT", [premiums("OUTUSDT", [FEB - DAY])]),
+                    ("premium_index", JAN_1, "BTCUSDT", [premiums("BTCUSDT", [FEB - DAY])]),
+                    ("premium_index", FEB_1, "BTCUSDT", [premiums("BTCUSDT", [FEB + DAY])]),
+                    ("premium_index", FEB_1, "ETHUSDT", [premiums("ETHUSDT", [FEB + DAY])])])
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(files.latest_day(market), date(2025, 2, 2))
+        self.write([("universe_month", FEB_1, None, [members(FEB_1, ["BTCUSDT", "ETHUSDT", "OUTUSDT"])])])
+        self.assertEqual(files.latest_day(market), date(2025, 1, 31))  # a member: its first day of the month is late
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)

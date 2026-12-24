@@ -465,7 +465,7 @@ def _stop(kind: str, symbol: str, exc: BaseException, memory: Memory) -> bool:
 def _listings(profile: dict, scope: Scope) -> dict:
     """What the market directory holds: bars {month: first day not held}, members {month: symbols}, metrics {symbol:
     days} of the scope's contracts and (the latest months') of the others a round keeps (metrics_from {symbol: first day due}): each
-    contract whose metrics the newest day waits for (files.followed) from the day after its last and, with the
+    contract whose metrics the newest day waits for (files.followed_metrics) from the day after its last and, with the
     metrics pool, each other member of the newest month from that month's first day (earlier months: _round_metrics_history);
     trades {symbol: months}; klines (klines.held_months)."""
     symbols = scope.symbols
@@ -476,7 +476,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     newest = max(members, default=None)
     pool = {symbol: newest for symbol in members[newest]} if scope.metrics_pool and newest is not None else {}
     others = {**pool, **{symbol: last + timedelta(days=1)
-                         for symbol, last in files.followed(market, "metrics").items()}}
+                         for symbol, last in files.followed_metrics(market).items()}}
     others = {symbol: first for symbol, first in sorted(others.items()) if symbol not in symbols}
     # The others' latest months only: the pool's history is thousands of files, and each import of a round lists again.
     held = {**(metrics.stored_days(market, list(others), min(others.values()).replace(day=1) - timedelta(days=1)) if others else {}),
@@ -646,11 +646,10 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
-    """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index,
-    then each contract's aggTrades (a
-    refusal of one never keeps another from importing), the holes once a month, what kline_flow lacks, the metrics pool's
-    history, the premium index's, and the status. `running`: (the status
-    file, follow()'s running status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
+    """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index, then
+    each contract's aggTrades (a refusal of one never keeps another from importing), the holes once a month, what kline_flow
+    lacks, the metrics pool's history, the premium index's, and the status. `running`: (the status file, follow()'s running
+    status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
