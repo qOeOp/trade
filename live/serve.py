@@ -214,7 +214,7 @@ def handler(config_file: Path, config: configuration.Configuration, held: Backgr
                 else:
                     self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding)})
             except Exception as exc:
-                code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+                code = control.code_of(exc)
                 self.answer(control.read_status(code), control.error(code))
 
         def do_POST(self):
@@ -243,7 +243,7 @@ def handler(config_file: Path, config: configuration.Configuration, held: Backgr
                     self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding, start=True)})
                 except Exception as exc:
                     self.answer(400 if not isinstance(exc, LiveRefusal) or exc.code == "LIVE_CONFIG" else 409,
-                                control.error(exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"))
+                                control.error(control.code_of(exc)))
                 return
             status, result = command(config_file, action, target, body, binding=binding)
             self.answer(status, result)

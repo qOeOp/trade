@@ -15,7 +15,7 @@ from unittest.mock import patch
 from deploy.live_configuration import EXECUTION
 from live import control, dossier, passphrase, runs, serve, state
 from live import host as host_runtime
-from tests.live.authority_fixture import inject_cli, install
+from tests.live.authority_fixture import inject_cli, install, stage
 from tests.live.test_web_control import RUNTIME_CONTRACT, UnixClient
 
 SOURCE = "class Example: pass\n"
@@ -304,12 +304,12 @@ class SameMaterialTests(unittest.TestCase):
                 root.mkdir(parents=True, mode=0o700)
                 universe = state.encode(found["universe"])
                 if name == "full":
-                    path = runs.stage(root, "same", object(), "a" * 32, "example@1", ["BTCUSDT"], universe, root / "c",
-                                      runtime, market_root=root, **settings)
+                    path = stage(root, "same", object(), "a" * 32, "example@1", ["BTCUSDT"], universe, root / "c",
+                                 runtime, market_root=root, **settings)
                 else:
                     checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", runtime, datetime.now(UTC))
-                    path = runs.staged(root, "same", state.encode(checked["universe"]), ["BTCUSDT"], root / "c",
-                                       runtime, lambda *_: checked, **settings)
+                    path = runs.stage(root, "same", state.encode(checked["universe"]), ["BTCUSDT"], root / "c",
+                                      runtime, lambda _: checked, **settings)
                 staged[name] = path / "inputs"
         self.assertEqual(built, [found])  # what the workstation sends an execution-only control
         for file in ("strategy.py", "universe.json"):
