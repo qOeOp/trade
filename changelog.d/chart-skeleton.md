@@ -1,0 +1,1 @@
+- Changed — IDE: while a run's chart is read, the page shows the outline of the chart to come (the equity line between its bands, or candles and volume, with both axes and the Equity and Coins tabs) instead of a row of rising bars.

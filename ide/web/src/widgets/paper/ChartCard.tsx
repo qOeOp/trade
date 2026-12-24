@@ -11,12 +11,12 @@ import { barsNote, useBacktestBars, useBuyAndHold } from "../../state/backtestBa
 import type { Stretch } from "../../model/stretches";
 import { leadOf } from "../charts/backtestCandles";
 import { eventsOf } from "../charts/candleEvents";
-import { ChartSkeleton } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
 import { tradesTab, type Stream } from "../../state/paperStream";
 import { useAtom } from "../../state/atom";
 import { useComparison } from "../../state/compare";
 import { CandleChart } from "../charts/CandleChart";
+import { ChartSkeleton } from "../charts/ChartSkeleton";
 import { ChartSwitches } from "../charts/ChartSwitches";
 import { EquityChart } from "../charts/EquityChart";
 import { Observation } from "./Observation";
@@ -106,7 +106,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
       {!testing && run && s && <Observation run={run} s={s} part={equity && !reading ? "sentences" : undefined} />}
       <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">
         {/* Until the shown run is read; its chain's earlier runs join it once they are (state/runData.ts). */}
-        {reading ? <ChartSkeleton note={reading} />
+        {reading ? <ChartSkeleton kind={equity ? "equity" : "candles"} note={reading} />
           : equity ? (
           <EquityChart key={remembers} line={line} remembers={remembers} replay={replay} closes={closes} held={holding} warmup={warmup} basketNote={testing ? drawn?.basketNote ?? null : null} holdNote={holdNote}
                        aside={(note || (!testing && run && s)) && <>{note && <span title={note}>{note}</span>}{!testing && run && s && <Observation run={run} s={s} part="facts" />}</>} />
