@@ -177,5 +177,12 @@ metrics 的上限照旧按合约月算。bars 探针全池实测不到 1 GiB（#
 | 596 合约 12 个月 metrics | 16 GiB | 16 GiB | 1 → 1 | 4 → 4 | 每个 16 GiB → 0 |
 | 3 合约 quote + trade-tick | 16 GiB | 16 GiB | 1 → 1 | 4 → 4 | 每个 16 GiB → 0 |
 
-没有覆盖：Paper 每日比对的探针（`replay_unrecorded`、`replay.held`），它在 Paper 主机上按 Paper 自己的准入运行，
-不在 `replay.room` 里。回放输出不变：只改了探针启动的先后和它的 `--memory`，阶段命令没动。
+没有覆盖：
+
+- 不封存的回放的探针（`replay.entry.replay_unrecorded`、`replay.held`：Paper 的恢复检查和每日比对、`paper compare` / `live compare`、
+  Live 的钱包回放），它们不在 `replay.room` 里取预约；不经命令直接调用 `register` 而不给 `room` 的也一样。
+- 探针容器不带房间标签：同一引擎上另一处（MCP 服务与 checkout）在探针运行期间只按它的实际占用看到它，看不到它所在的预约，
+  与“导出时、两阶段之间看不到”是同一个已写明的缺口，只是多了探针这一段；本处会把探针的占用和预约各算一次，只会让等待的回放晚放行。
+- 登记等房间时，账本写连接（自动提交，无事务无锁）和它的导出一直留着；几小时空闲后连接是否还在没有试过。
+
+回放输出不变：只改了探针启动的先后和它的 `--memory`，阶段命令没动。

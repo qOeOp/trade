@@ -66,8 +66,9 @@ METRICS_MONTH_BYTES = 5_248 * 2**10
 # contracts only, so many contracts' are unmeasured: 518 over a month with those three's metrics and every kline flow
 # held 0.61 GiB. A quote or trade-tick probe holds its first day's events whole (engine.run SESSION_WINDOW_NS): those
 # three's, 0.80 GiB on a day of about 1.7 million and 3.23 GiB on one of about 12 (passed at 4 GiB, killed at 2), so it
-# keeps the stage limit. A probe that reads an export runs inside the room its replay or registration holds
-# (replay.entry.admitted, registration.register, #6254), which is never less than this limit.
+# keeps the stage limit. Before a sealed replay or a registration's command, a probe that reads an export runs inside the
+# room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
+# unrecorded replays (replay.entry.replay_unrecorded, replay.held: Paper's and Live's comparisons) reserve nothing.
 PROBE_MEMORY_BYTES = 256 * 2**20
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8

@@ -182,6 +182,21 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertNotIn("registration", self.refused("candidate", "list", "--line", "l")["message"])
 
 
+    def test_a_registrations_probe_waits_for_room_among_the_hosts_replays(self):
+        """#6254: `registration add` gives the registration replay.entry.admitted as the room its identity probe, which
+        reads the export, runs in. If this fails, that probe starts beside a full room at a limit nothing reserved."""
+        with mock.patch.object(research_commands, "research_profile", lambda a: "p"), \
+                mock.patch.object(research_commands, "_json_file", lambda path, code: {"grid": []}), \
+                mock.patch.object(research_commands.profiles, "market", lambda name: {}), \
+                mock.patch.object(register, "register") as registered, mock.patch.object(entry, "admitted") as admitted, \
+                contextlib.redirect_stdout(io.StringIO()):
+            registered.return_value = dict.fromkeys(("registration_id", "line", "execution", "ledger_commit", "replayed",
+                                                     "closing_warmup"))
+            self.assertEqual(main.main(["registration", "add", "--body", "b.json", "--", "--start", "x"]), 0)
+            registered.call_args.args[-1](123)
+        admitted.assert_called_once_with("p", "the registration's identity probe", 123)
+
+
 class ResearchReaderTests(unittest.TestCase):
     """The research readers print what their report gives, for the line and market named (#5620)."""
 
@@ -208,22 +223,6 @@ class ResearchReaderTests(unittest.TestCase):
                                lambda profile, registration, trial, at: {"comparison": [registration, trial, at]}):
             self.assertEqual(self.printed("research", "comparison", "--registration", "3", "--trial-id", "4"),
                              {"comparison": [3, 4, None]})
-
-
-class RegistrationRoomTests(unittest.TestCase):
-    def test_a_registrations_probe_waits_for_room_among_the_hosts_replays(self):
-        """#6254: `registration add` gives the registration replay.entry.admitted as the room its identity probe, which
-        reads the export, runs in. If this fails, that probe starts beside a full room at a limit nothing reserved."""
-        with mock.patch.object(research_commands, "research_profile", lambda a: "p"), \
-                mock.patch.object(research_commands, "_json_file", lambda path, code: {"grid": []}), \
-                mock.patch.object(research_commands.profiles, "market", lambda name: {}), \
-                mock.patch.object(register, "register") as registered, mock.patch.object(entry, "admitted") as admitted, \
-                contextlib.redirect_stdout(io.StringIO()):
-            registered.return_value = dict.fromkeys(("registration_id", "line", "execution", "ledger_commit", "replayed",
-                                                     "closing_warmup"))
-            self.assertEqual(main.main(["registration", "add", "--body", "b.json", "--", "--start", "x"]), 0)
-            registered.call_args.args[-1](123)
-        admitted.assert_called_once_with("p", "the registration's identity probe", 123)
 
 
 class MonthImportTests(unittest.TestCase):

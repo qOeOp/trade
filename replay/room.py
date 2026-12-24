@@ -10,8 +10,8 @@ the host, so places cannot share a directory. The engine is what all of them see
 their place's `label`, and a look counts the limits of running containers labelled elsewhere as held there (#6188,
 docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less than its containers' limit
 (replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
-looked at, here too, at what it holds once that is more (#6179). A replay elsewhere that has no container running yet (exporting, or
-between two stages) is not seen for that long, and the order of waiting replays is each place's own.
+looked at, here too, at what it holds once that is more (#6179). A replay elsewhere that has no labelled container running (exporting, probing: a probe
+carries no label and counts at what it holds, or between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
 from __future__ import annotations
