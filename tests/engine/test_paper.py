@@ -29,7 +29,7 @@ from engine.cadence import Cadence
 from engine.config import METRICS_RHYTHMS, MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from crosscheck import run_journal
-from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_start
+from tests.engine.helpers import READ_WAIT_S, open_interest, order_indexes, new_paper_session, paper_start
 from tests.helpers import refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
@@ -284,20 +284,21 @@ class MetricsJournalTests(unittest.TestCase):
                     self.assertEqual(seen, [DAY])
 
     def test_the_feeds_hand_over_reaches_the_journal_through_the_paper_class(self):
-        """The class paper_class builds: engine.metrics.Feed's own step hands the row to the journalling on_data."""
-        from engine import metrics
+        """The class paper_class builds: engine.feed.Feed's own step hands the row to the journalling on_data."""
+        from engine import feed, metrics
+        kind = open_interest()
 
         class Ignores:
             pass
         cls = type("PaperMetered", (paper_source._PaperConfigured, Ignores), {**paper_source.paper_callbacks(Ignores), "clock": None})
         source = object.__new__(cls)
-        source._metrics_setup(None)
+        source._runner_feed({"Metrics": kind})
         found = {name: Decimal("1.5").quantize(metrics.EXACT) for name in metrics.ENDPOINTS}
-        state = {"instrument_id": str(IID), "ts_event": DAY}
-        metrics.row_of(str(IID), DAY)["found"] = found
-        self.addCleanup(metrics.ROWS.clear)
+        state = {"kind": kind, "instrument_id": str(IID), "ts_event": DAY}
+        feed.row_of(kind, str(IID), DAY)["found"] = found
+        self.addCleanup(feed.ROWS.clear)
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
-            self.assertTrue(source._metrics_step(state, DAY + VISIBLE_NS))
+            self.assertTrue(source._runner_step(state, DAY + VISIBLE_NS))
         self.assertEqual(journal.write.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
                                                             **{name: "1.5000000000000000" for name in metrics.ENDPOINTS})])
 
@@ -306,7 +307,8 @@ class MetricsJournalTests(unittest.TestCase):
         with it: a bar's held on_bar still waits for its fills (2026-11-15 Paper trial: a BNB on_bar saw its entry
         ACCEPTED with 0 filled, then release_late), and the row, due after the bar, waits for a dispatch after the bar's
         on_bar ran, so it sees the fills that on_bar's orders caused, as in a replay (#5123)."""
-        from engine import metrics
+        from engine import feed, metrics
+        kind = open_interest()
         seen: list = []
 
         class Source:
@@ -319,18 +321,18 @@ class MetricsJournalTests(unittest.TestCase):
         source = object.__new__(cls)
         source._paper_held, source._paper_released_ns = [], 0
         source._paper_cadence = {str(IID): mock.Mock(**{"mark.return_value": False})}
-        source._metrics_setup(None)
+        source._runner_feed({"Metrics": kind})
         paper.strategy_runtime.STRATEGIES["BTC"] = source
         due = DAY + VISIBLE_NS
         self.now[0] = due
         source.on_bar(HoldTests.bar(due))  # held for the fills the Sandbox matched on it
         found = {name: Decimal("1.5").quantize(metrics.EXACT) for name in metrics.ENDPOINTS}
-        state = {"instrument_id": str(IID), "ts_event": DAY}
-        metrics.row_of(str(IID), DAY)["found"] = found
-        self.addCleanup(metrics.ROWS.clear)
+        state = {"kind": kind, "instrument_id": str(IID), "ts_event": DAY}
+        feed.row_of(kind, str(IID), DAY)["found"] = found
+        self.addCleanup(feed.ROWS.clear)
         filled = type("OrderFilled", (), {"strategy_id": "R1-BTCUSDT", "client_order_id": "O-1", "ts_event": due})()
         with mock.patch.object(paper_journal, "JOURNAL") as journal, mock.patch.object(paper_source, "_event_fields", return_value={}):
-            self.assertTrue(source._metrics_step(state, due))  # the Feed's tick
+            self.assertTrue(source._runner_step(state, due))  # the Feed's tick
             self.assertEqual(seen, [], "the bar's on_bar waits for its fills, the row with it")
             source.on_order_event(filled)  # the execution channel, after the timer
             source.on_mark_price(mark(due + 1))  # the next data dispatch
@@ -344,10 +346,11 @@ class MetricsJournalTests(unittest.TestCase):
     def test_metrics_followed_in_on_start_are_fixed_and_a_recovery_follows_from_its_cut(self):
         """#3783: following metrics in on_start no longer defers every checkpoint; following or unfollowing once the run
         is ready (or on a back-filled bar) is a change a recovery's on_start would not repeat."""
-        from engine import metrics
+        from engine import feed
+        kind = open_interest()
         cut = DAY + 7 * MINUTE_NS
         clock = mock.Mock(**{"timer_names.return_value": [], "timestamp_ns.return_value": DAY + 20 * MINUTE_NS})
-        cases = {  # (ready, handing, metrics_after): (changed, the first row's stamp)
+        cases = {  # (ready, handing, feed_after): (changed, the first row's stamp)
             "a first start": ((False, None, None), (False, DAY + 15 * MINUTE_NS)),
             "a recovery's start": ((False, None, cut), (False, DAY)),
             "on a back-filled bar": ((False, ("bar",), None), (True, DAY + 15 * MINUTE_NS)),
@@ -356,32 +359,32 @@ class MetricsJournalTests(unittest.TestCase):
         for name, ((ready, handing, after), expected) in cases.items():
             with self.subTest(name):
                 source = object.__new__(paper_source._PaperConfigured)
-                source._metrics_setup(None)
+                source._runner_feed({"Metrics": kind})
                 source._paper_subscription_changes = False
-                session = SimpleNamespace(ready=ready, handing=handing, metrics_after=lambda after=after: after)
-                with mock.patch.object(paper_source._PaperConfigured, "_metrics_clock", return_value=clock), \
+                session = SimpleNamespace(ready=ready, handing=handing, feed_after=lambda after=after: after)
+                with mock.patch.object(paper_source._PaperConfigured, "_runner_clock", return_value=clock), \
                         mock.patch.object(paper_journal, "SESSION", session):
-                    source._metrics_follow(str(IID))
-                self.assertEqual((source._paper_subscription_changes, source._metrics_followed[str(IID)]["ts_event"]),
+                    source._runner_follow(kind, str(IID))
+                self.assertEqual((source._paper_subscription_changes, source._runner_followed["metrics", str(IID)]["ts_event"]),
                                  expected)
         source._paper_subscription_changes = False
-        clock.timer_names.return_value = [metrics.TIMER]
-        with mock.patch.object(paper_source._PaperConfigured, "_metrics_clock", return_value=clock), \
+        clock.timer_names.return_value = [feed.TIMER]
+        with mock.patch.object(paper_source._PaperConfigured, "_runner_clock", return_value=clock), \
                 mock.patch.object(paper_journal, "JOURNAL"):
-            source._metrics_unfollow(str(IID))
+            source._runner_unfollow(open_interest(), str(IID))
         self.assertTrue(source._paper_subscription_changes, "a recovery's on_start would follow it again")
 
     def test_an_unsubscribe_of_metrics_the_source_followed_is_journalled(self):
         source = object.__new__(paper_source._PaperConfigured)
-        source._metrics_followed = {str(IID): {}}
-        clock = mock.Mock(**{"timer_names.return_value": ["runner-metrics"]})
-        with mock.patch.object(paper_source._PaperConfigured, "_metrics_clock", return_value=clock), \
+        source._runner_followed = {("metrics", str(IID)): {}}
+        clock = mock.Mock(**{"timer_names.return_value": ["runner-feed"]})
+        with mock.patch.object(paper_source._PaperConfigured, "_runner_clock", return_value=clock), \
                 mock.patch.object(paper_journal, "JOURNAL") as journal:
-            source._metrics_unfollow(str(IID))
-            source._metrics_unfollow(str(IID))  # no longer followed: nothing to record
+            source._runner_unfollow(open_interest(), str(IID))
+            source._runner_unfollow(open_interest(), str(IID))  # no longer followed: nothing to record
         self.assertEqual(journal.write.call_args_list, [mock.call("metrics_unsubscribed", instrument_id=str(IID))])
-        self.assertEqual(source._metrics_followed, {})
-        clock.cancel_timer.assert_called_with("runner-metrics")
+        self.assertEqual(source._runner_followed, {})
+        clock.cancel_timer.assert_called_with("runner-feed")
 
 
 class TradeSubscriptionTests(unittest.TestCase):
@@ -1302,11 +1305,11 @@ class PlanTests(unittest.TestCase):
     def test_instances_keep_membership_from_the_input_start_and_a_non_member_is_refused(self):
         membership = {"BTCUSDT": [[DAY - DAY_NS, DAY + 2 * DAY_NS]], "ETHUSDT": [[DAY - 3 * DAY_NS, DAY - DAY_NS]]}
         with mock.patch("engine.load.episode_membership", side_effect=lambda intervals, _: intervals):
-            reads = {"fetch": mock.Mock(), "read_metrics": mock.Mock(), "entry_terms": mock.Mock()}
+            reads = {"fetch": mock.Mock(), "feeds": mock.Mock(), "entry_terms": mock.Mock()}
             planned = paper.plan(["BTCUSDT"], membership, DAY, DAY, **reads)
             self.assertEqual(list(planned[0].universe_membership), [(DAY, DAY + 2 * DAY_NS)])
             self.assertEqual((planned[0].instrument_id, planned[0].input_start_ns), ("BTCUSDT-PERP.BINANCE", DAY))
-            self.assertEqual((planned[0].fetch, planned[0].read_metrics, planned[0].entry_terms), tuple(reads.values()))
+            self.assertEqual((planned[0].fetch, planned[0].feeds, planned[0].entry_terms), tuple(reads.values()))
             raised = refused(paper.plan, ["ETHUSDT"], membership, DAY, DAY, **reads, error=Refusal)
         self.assertEqual(raised.code, "PAPER_NOT_IN_UNIVERSE")
 

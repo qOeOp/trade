@@ -17,7 +17,7 @@ from collections.abc import Callable
 from nautilus_trader.model import BarType, InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, delisting, flow, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import boundary, delisting, feed, flow, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.order_rules import OrderRules, denied_exiting, violation
 from engine.paper_session import Session
 from engine.cadence import Cadence
@@ -52,16 +52,15 @@ def _paper_clock(self):
     return PaperClock(Strategy.clock.__get__(self, type(self)), self)
 
 
-class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
+class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
                        strategy_runtime.Subscriptions):
     """Construct the source's entry class from the paper runner's inputs (the same source arguments as Replay).
     Paper trading streams no trades, so any trade subscription stops the run (TRADES_NOT_SERVED): its orders
-    would match the bars, as a replay's in the bar environment. Metrics come from REST (engine.metrics.Feed)."""
+    would match the bars, as a replay's in the bar environment. Metrics and index klines come from REST (engine.feed)."""
 
     _source_constructor_args: tuple[tuple, dict]
     _runner_warmup: tuple[tuple[str, int], ...]
     _runner_funding: int
-    _runner_metrics: str
     _runner_reads_funding: bool
 
     def __new__(cls, inputs: PaperInputs):
@@ -87,7 +86,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
                             follows=vars(type(self))["_runner_reads_funding"],
                             reads=inputs.instrument_id in paper_journal.SESSION.working,
                             since=paper_journal.SESSION.since)
-        self._metrics_setup(inputs.read_metrics, vars(type(self))["_runner_metrics"])
+        self._runner_feed(inputs.feeds)
         super().__init__(*args, **kwargs)
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = inputs.input_start_ns
@@ -150,17 +149,17 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
             self._paper_subscription_changes = True
         return super().unsubscribe_data(data_type, *args, **kwargs)
 
-    def _metrics_follow(self, instrument_id: str, after_ns: int | None = None) -> None:  # fixed as subscribe_bars'
+    def _runner_follow(self, kind: feed.Kind, instrument_id: str, after_ns: int | None = None) -> None:  # fixed as subscribe_bars'
         session = paper_journal.SESSION
         self._paper_subscription_changes |= session.ready or session.handing is not None
-        super()._metrics_follow(instrument_id, session.metrics_after() if after_ns is None else after_ns)
+        super()._runner_follow(kind, instrument_id, session.feed_after() if after_ns is None else after_ns)
 
-    def _metrics_unfollow(self, instrument_id: str) -> None:
+    def _runner_unfollow(self, kind: feed.Kind, instrument_id: str) -> None:
         """Journalled: `paper compare` expects no row after it (crosscheck.comparison.compare_metrics), as Live does."""
-        if instrument_id in self._metrics_followed:
+        if (kind.name, instrument_id) in self._runner_followed:
             self._paper_subscription_changes = True  # a recovery's on_start would follow it again
-            paper_journal.MARKET.metrics_unsubscribed(instrument_id)
-        super()._metrics_unfollow(instrument_id)
+            paper_journal.MARKET.unsubscribed(kind.name, instrument_id)
+        super()._runner_unfollow(kind, instrument_id)
 
     def unsubscribe_bars(self, bar_type, *args, **kwargs):
         self._paper_subscription_changes = True
@@ -185,10 +184,10 @@ class PaperInputs:
     strategy_id: str
     universe_membership: Membership
     warm_at: int  # T of this process's warm-up: the input start, or for a recovery the first minute it can be
-    # The warm-up's fetch (fetch_at: engine.warmup_read.fetch into this run's Catalog), the read of the metrics
-    # (engine.metrics.read) and, for each entry, the terms Binance's differ in from the market's (TERMS_CHANGED).
+    # The warm-up's fetch (fetch_at: engine.warmup_read.fetch into this run's Catalog), what it reads for
+    # its sources' subscriptions (engine.index_read.kinds) and, for each entry, the terms Binance's differ in from the market's (TERMS_CHANGED).
     fetch: Callable
-    read_metrics: Callable
+    feeds: dict[str, feed.Kind]
     entry_terms: Callable
 
 
@@ -261,7 +260,7 @@ def release_before(value) -> None:
 
 def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
     """Queue a data callback until the next data dispatch (release_before); `dispatched` is the data that came. Data
-    that no dispatch brought (`release` False: a metrics row the Feed hands over from its timer, which rc7's live
+    that no dispatch brought (`release` False: a row the Feed hands over from its timer, which rc7's live
     runner takes before the execution events queued with it) releases nothing: it only joins the queue."""
     if release:
         release_before(dispatched)
@@ -273,7 +272,7 @@ def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
 def _boundary_hand(self, calls, trigger) -> None:
     """The calls engine.boundary releases, in its order: each held as data, the first until the next dispatch and each
     later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay; so
-    does the first when a call is held already (a metrics row the Feed hands over on its timer, with no dispatch
+    does the first when a call is held already (a row the Feed hands over on its timer, with no dispatch
     releasing the bar before it). A timer with nothing held runs at once, as a timer does."""
     clock, chained = Strategy.clock.__get__(self, type(self)), bool(self._paper_held)
     for call, held in calls:
@@ -347,14 +346,13 @@ def paper_callbacks(strategy_class: type) -> dict:
     on_mark_price, on_funding_rate = at_cadence("on_mark_price"), at_cadence("on_funding_rate")
 
     def on_data(self, data):
-        """A metrics row the Feed hands the source (engine.metrics) is journalled as it comes, whether or not the
+        """A row the Feed hands the source (engine.feed) is journalled as it comes, whether or not the
         source handles it, before it is held: `paper compare` checks it against the archive's as `live compare`
         does (crosscheck.comparison.compare_metrics). The Feed hands it over on a timer, not a data dispatch, so it
         releases no held callback: one released there could run before the fills its own bar caused."""
         row = getattr(data, "data", None)
-        handed = isinstance(row, strategy_runtime.Metrics)
-        if handed:
-            paper_journal.MARKET.metrics(row)
+        handed = strategy_runtime.fed(data)
+        paper_journal.MARKET.fed(data)
         if flow.is_flow(data):
             release_before(row)
             boundary.flow_row(self, data, source["on_data"] or (lambda self, data: None))
@@ -366,7 +364,7 @@ def paper_callbacks(strategy_class: type) -> dict:
     def _status_handed(self, status):
         """A PRE_CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
         status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
-        releases no held callback, as a metrics row (on_data above)."""
+        releases no held callback, as a fed row (on_data above)."""
         paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status),
                               source="delisting")
         if found.get("on_instrument_status"):
@@ -397,7 +395,7 @@ def paper_callbacks(strategy_class: type) -> dict:
 @functools.cache
 def paper_class(loaded: LoadedStrategy) -> type:
     return type(f"PaperExternal_{loaded.content_hash}_{loaded.entry_class}", (_PaperConfigured, loaded.strategy_class),
-                {"__module__": __name__, "_runner_warmup": loaded.warmup, "_runner_metrics": loaded.metrics,
+                {"__module__": __name__, "_runner_warmup": loaded.warmup,
                  "_runner_funding": loaded.funding,
                  **paper_callbacks(loaded.strategy_class)})
 

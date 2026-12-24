@@ -29,7 +29,7 @@ close up to T and not marketable at its contract's close of that minute (`submit
 touched one is. A cut waits while a declared period's bucket has ended and its kline has not reached the source
 (`due`), so the checkpoint's cut time separates the klines a source has had from those a recovery back-fills.
 
-A source's metrics subscription (engine.metrics.Feed) made in its on_start is a fixed one, as its bars are: a recovery's
+A source's subscription to a feed's rows (engine.feed.Feed) made in its on_start is a fixed one, as its bars are: a recovery's
 on_start follows the contract again from the checkpoint's cut, and the back-fill reads the rows due after the cut and
 by T from REST on the node thread and hands them over with the klines, by time (a row due at a bucket's end after
 that bucket's kline, stamped 1 ms before the end, as a replay streams them). An order the source submits on one is
@@ -61,14 +61,14 @@ import time
 from nautilus_trader.model import Price, Venue
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, history, klines, metrics, paper_checkpoint as checkpoint, paper_terms, rest_pace, warmup
+from engine import boundary, feed, history, index_klines, klines, paper_checkpoint as checkpoint, paper_terms, warmup
 from engine import warmup_venue
 from engine import strategy as strategy_runtime
 from engine.order_rules import unclosed
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 
-LOST_ROWS = 3  # metrics rows a back-fill could not read, twice each, before it asks for no other: Binance is out of reach
+LOST_ROWS = 3  # fed rows a back-fill could not read, twice each, before it asks for no other: Binance is out of reach
 # An order the venue has not yet answered: a checkpoint could restore neither its command nor its answer.
 IN_FLIGHT = {"INITIALIZED", "SUBMITTED", "PENDING_UPDATE", "PENDING_CANCEL"}
 # The triggers LAST klines show: a MARK trigger fires on the bars' LAST prices in the Sandbox, which takes no mark price
@@ -246,18 +246,19 @@ def settlement_due(saved: dict | None, due: int) -> bool:
     return any(value is not None and due >= value for value in following)
 
 
-def metered(output: Path) -> list[str]:
-    """The contracts whose metrics the run's journal shows followed: a row received and no unsubscribe after it."""
-    found: dict[str, None] = {}
+def followed(output: Path) -> dict[str, list[str]]:
+    """{kind of engine.feed: the contracts} the run's journal shows followed: a row received and no unsubscribe after it."""
+    found: dict[str, dict[str, None]] = {name: {} for name in ("metrics", *index_klines.SERIES)}
+    marks = [f'"{name}'.encode() for name in found]
     with (output / "events.jsonl").open("rb") as stream:
         for raw in stream:
-            if b'"metrics' in raw:  # parse only the lines that can be one
+            if any(mark in raw for mark in marks):  # parse only the lines that can be one
                 value = json.loads(raw)
-                if value["kind"] == "metrics":
-                    found[value["instrument_id"]] = None
-                elif value["kind"] == "metrics_unsubscribed":
-                    found.pop(value["instrument_id"], None)
-    return list(found)
+                if value["kind"] in found:
+                    found[value["kind"]][value["instrument_id"]] = None
+                elif (name := value["kind"].removesuffix("_unsubscribed")) in found:
+                    found[name].pop(value["instrument_id"], None)
+    return {name: list(contracts) for name, contracts in found.items()}
 
 
 class Session:
@@ -279,7 +280,7 @@ class Session:
         self.ready = False
         self.recorder: Any = None
         self.stopped: Any = None  # whether the run was asked to stop (engine.paper_journal.STOP), which engine.paper sets
-        self.preread: Any = None  # engine.metrics.preread with the run's proxy and stop, which engine.paper sets
+        self.preread: Any = None  # engine.feed.preread with the run's stop, which engine.paper sets
         self.account: Any = None  # engine.paper_account.PaperAccount, which engine.paper sets
         self.cache: Any = None
         self.starts: list = []
@@ -402,8 +403,8 @@ class Session:
                 return
             self.ready = True
 
-    def metrics_after(self) -> int | None:
-        """Where a metrics subscription made now starts (engine.metrics.Feed): in a recovery's on_start, after the
+    def feed_after(self) -> int | None:
+        """Where a subscription to a feed's rows made now starts (engine.feed.Feed): in a recovery's on_start, after the
         checkpoint's cut, whose later rows the back-fill hands over; otherwise None, after now."""
         if self.saved and self.saved.get("sources") and not self.held and not self.ready and self.handing is None:
             return self.saved["cut_ns"]
@@ -411,7 +412,7 @@ class Session:
 
     def backfill(self) -> str | None:
         """Hand each source, in time order, Binance's klines of the buckets closed since its checkpoint's cut (`since`,
-        read by its warm-up: engine.history.requests) and the metrics rows due after the cut and by T of each contract
+        read by its warm-up: engine.history.requests) and the fed rows due after the cut and by T of each contract
         it follows, through the held data callbacks live data takes (engine.paper_source._hold), each released before
         the next and before any live data. Without every kline and row, nothing is handed. On a handed item, a subscription or follow would start at T (none in rc7 starts in the past) and an
         unsubscribed type's bars would still come: any change but an unfollow (hand_row) refuses the recovery."""
@@ -457,31 +458,33 @@ class Session:
                                                   if follows else []))]
         # What preread did not read before T (engine.paper: a contract without a row in the journal yet, a settlement near),
         # in bulk too: each row alone would hold the node four requests a row.
-        owed = {state["instrument_id"]: source._metrics_rhythm for source in cast(Any, strategy_runtime.STRATEGIES).values()
-                for state in source._metrics_owed(self.warm_at)
-                if not metrics.row_of(state["instrument_id"], state["ts_event"])["final"]}
-        if owed and self.preread is not None:
-            self.preread(owed, self.saved["cut_ns"], next(iter(owed.values())))
+        owed: dict[feed.Kind, dict[str, None]] = {}
+        for source in cast(Any, strategy_runtime.STRATEGIES).values():
+            for state in source._runner_owed(self.warm_at):
+                if not feed.row_of(state["kind"], state["instrument_id"], state["ts_event"])["final"]:
+                    owed.setdefault(state["kind"], {})[state["instrument_id"]] = None
+        for asked, missing in owed.items() if self.preread is not None else ():
+            self.preread(asked, missing, self.saved["cut_ns"])
         # A row is due at a bucket's end, after that bucket's kline (stamped 1 ms before it), as a replay streams them.
         # An order on it is checked against the receiver's back-fill minutes, which end at T.
         lost = 0
         for index, (iid, strategy) in enumerate(strategy_runtime.STRATEGIES.items()):
             source = cast(Any, strategy)
             minutes = source._warming_state()["expected"].get(("minutes", "1-MINUTE")) or []
-            for state in source._metrics_owed(self.warm_at):
-                other = state["instrument_id"]
-                rhythm = source._metrics_rhythm
+            for state in source._runner_owed(self.warm_at):
+                other, kind = state["instrument_id"], state["kind"]
+                rhythm, rank = kind.rhythm, list(source._runner_kinds).index(kind.type_name)
                 for ts_event in range(state["ts_event"], self.warm_at - rhythm.visible_ns + 1, rhythm.period_ns):
-                    known = metrics.row_of(other, ts_event)  # read before T (metrics.preread), or for another source
-                    wanted = [] if known["final"] else [name for name in metrics.ENDPOINTS if name not in known["found"]]
+                    known = feed.row_of(kind, other, ts_event)  # read before T (feed.preread), or for another source
+                    wanted = [] if known["final"] else [name for name in kind.fields if name not in known["found"]]
                     failed = False
                     for _ in range(2 if wanted and lost < LOST_ROWS else 0):
                         # As the Feed reads (#4226). A pause lets the back-fill end, so that it leaves a checkpoint,
                         # unless it had to wait for the limit: the runner is killed first, without a summary.
-                        if not rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True, stopped=self.stopped):
+                        if not kind.reserve(wanted, wait=True, stopped=self.stopped):
                             return "the run was stopped while its back-fill waited for Binance's request limit"
                         try:
-                            known["found"].update(source._metrics_read(other, ts_event, wanted))
+                            known["found"].update(kind.read(other, ts_event, wanted))
                             failed = False
                         except Exception as exc:  # the network or an answer REST changed: then a row REST lacks, as in the Feed
                             known["error"], failed = f" ({type(exc).__name__}: {exc})", True
@@ -491,9 +494,9 @@ class Session:
                     known["final"] = True
                     row, due = known["found"], ts_event + rhythm.visible_ns
                     order = contracts.index(other) if other in contracts else len(contracts)
-                    handed.append((due, order, 0, index, functools.partial(self.hand_row, source, state, ts_event, row), (
-                        f"back-filled {other} metrics row due at {history.utc(due)}", due, minutes, iid)))
-        fixed = [(source, set(source._paper_subscriptions), dict(source._metrics_followed),
+                    handed.append((due, order, rank, index, functools.partial(self.hand_row, source, state, ts_event, row), (
+                        f"back-filled {other} {kind.words} row due at {history.utc(due)}", due, minutes, iid)))
+        fixed = [(source, set(source._paper_subscriptions), dict(source._runner_followed),
                   set(strategy_runtime.klines_of(source)["flows"]))
                  for source in cast(Any, strategy_runtime.STRATEGIES).values()]
         for *_, deliver, handing in sorted(handed, key=lambda item: item[:4]):
@@ -504,7 +507,7 @@ class Session:
                     self.release(None)
             finally:
                 self.handing = None
-            if self.refused or not all(source._paper_subscriptions == bars and source._metrics_followed.items()
+            if self.refused or not all(source._paper_subscriptions == bars and source._runner_followed.items()
                                        <= rows.items() and strategy_runtime.klines_of(source)["flows"] == flows_of
                                        for source, bars, rows, flows_of in fixed):
                 return self.refused or f"a source changed its subscriptions on the {handing[0]}"
@@ -512,11 +515,12 @@ class Session:
 
     @staticmethod
     def hand_row(source, state: dict, ts_event: int, found: dict) -> None:
-        """A back-filled metrics row, through the Feed's own hand-over (engine.metrics.Feed), unless the source
+        """A back-filled fed row, through the Feed's own hand-over (engine.feed.Feed), unless the source
         unfollowed its contract on an earlier back-filled bar or row."""
-        if source._metrics_followed.get(state["instrument_id"]) is state and state["ts_event"] == ts_event:
-            metrics.row_of(state["instrument_id"], ts_event)["found"] = dict(found)
-            source._metrics_hand(state)
+        kind, instrument_id = state["kind"], state["instrument_id"]
+        if source._runner_followed.get((kind.name, instrument_id)) is state and state["ts_event"] == ts_event:
+            feed.row_of(kind, instrument_id, ts_event)["found"] = dict(found)
+            source._runner_hand(state)
 
     @staticmethod
     def subscription(iid: str, period: str) -> str:
@@ -546,7 +550,7 @@ class Session:
         (user decision 2026-11-18); a trailing stop not yet activated by its activation price: in the uninterrupted
         run a close at or above a sell's (at or below a buy's) would have activated it at once, as a minute after it
         would, and then it trails from there. An activated one, or one without an activation price, fails. Once the
-        recovery is refused, nothing more is sent (`command`). A back-filled metrics row is checked as a bar whose
+        recovery is refused, nothing more is sent (`command`). A back-filled fed row is checked as a bar whose
         bucket ended at the row's due time."""
         if self.refused or self.handing is None:
             return self.refused
@@ -581,7 +585,7 @@ class Session:
         a cancelled timer. So it would go on sending if the back-fill then refused the recovery."""
         found = self.refused if kind == "cancel" else self.submitted(None)
         if kind == "exit" and found is None and self.saved and not self.ready and (self.since or any(
-                cast(Any, source)._metrics_owed(self.warm_at) for source in strategy_runtime.STRATEGIES.values())):
+                cast(Any, source)._runner_owed(self.warm_at) for source in strategy_runtime.STRATEGIES.values())):
             self.refused = found = "a market exit begun before the back-fill ended would go on closing after a refusal"
         return found
 
@@ -590,13 +594,13 @@ class Session:
         bucket ended after T and its kline is not in the native cache yet (Binance sends it within a second or so of
         the end; rc7 caches and dispatches it in one step, and a held callback then defers the cut until it ran). A source
         without the protocol is never back-filled (a held recovery starts none), so nothing is due for it. Likewise a
-        followed metrics row due by `now` that the Feed has not handed over yet: a recovery follows from the cut."""
+        followed fed row due by `now` that the Feed has not handed over yet: a recovery follows from the cut."""
         if not self.supported:
             return None
         for iid, strategy in strategy_runtime.STRATEGIES.items():
-            for state in cast(Any, strategy)._metrics_owed(now):
-                return (f"the {state['instrument_id']} metrics row due at "
-                        f"{history.utc(state['ts_event'] + cast(Any, strategy)._metrics_rhythm.visible_ns)} has not reached the {iid} source")
+            for state in cast(Any, strategy)._runner_owed(now):
+                return (f"the {state['instrument_id']} {state['kind'].words} row due at "
+                        f"{history.utc(state['ts_event'] + state['kind'].rhythm.visible_ns)} has not reached the {iid} source")
         for iid in strategy_runtime.STRATEGIES:
             for period in self.periods:
                 end = warmup.bucket_start(now, period)
@@ -734,7 +738,7 @@ class Session:
                 if strategy._paper_user_timers:
                     raise checkpoint.fail("the source registered timers outside the recovery protocol")
                 if strategy._paper_held or boundary.pending(strategy) or set(strategy.clock.timer_names()) - {
-                        metrics.TIMER}:
+                        feed.TIMER}:
                     raise checkpoint.fail("a strategy callback or timer remains pending")
                 source_state = strategy.save()
                 if not all(isinstance(key, str) and isinstance(value, bytes) for key, value in source_state.items()):
@@ -743,7 +747,7 @@ class Session:
                                 "cadence": {key: asdict(value) for key, value in strategy._paper_cadence.items()}}
             self._restorable(cache)
             if (self.depth or strategy_runtime.FAILURES
-                    or any(cast(Any, source)._paper_held or set(source.clock.timer_names()) - {metrics.TIMER}
+                    or any(cast(Any, source)._paper_held or set(source.clock.timer_names()) - {feed.TIMER}
                            or cast(Any, source)._paper_user_timers
                            for source in strategy_runtime.STRATEGIES.values())):
                 raise checkpoint.fail("saving hooks failed or left a callback or timer pending")
@@ -778,9 +782,9 @@ class Session:
         if paper_terms.QUEUE:  # the source sent it, the venue never had it: no checkpoint can hold it
             self.pause_error = "the pause had an entry waiting for its terms read; its original state is retained"
         # A held checkpoint restores no source, so a source's timers are not lost by it. The Feed's own hands no row
-        # after this instant, the final cut's (engine.metrics.Feed): a recovery follows from it again.
+        # after this instant, the final cut's (engine.feed.Feed): a recovery follows from it again.
         for source in strategy_runtime.STRATEGIES.values() if self.supported else ():
-            if metrics.TIMER in source.clock.timer_names():
-                source.clock.cancel_timer(metrics.TIMER)
+            if feed.TIMER in source.clock.timer_names():
+                source.clock.cancel_timer(feed.TIMER)
         if self.supported and any(source.clock.timer_names() for source in strategy_runtime.STRATEGIES.values()):
             self.pause_error = "the pause had a source timer; no timer state was checkpointed"

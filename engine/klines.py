@@ -41,11 +41,13 @@ def _opener(proxy_url: str | None) -> urllib.request.OpenerDirector:
                                                                    if proxy_url else {}))
 
 
-def get_json(url: str, proxy_url: str | None, timeout: float = 10):
-    """Nothing is sent before the end of a ban Binance gave the host (engine.binance_ban)."""
+def get_json(url: str, proxy_url: str | None, timeout: float = 10, paced: bool = True):
+    """Nothing is sent before the end of a ban Binance gave the host (engine.binance_ban). `paced` False: the caller counted
+    the read already (engine.rest_pace.reserve)."""
     if (banned := binance_ban.left(url)) > 0:
         raise urllib.error.URLError(f"not sent: {banned:.0f} s of a Binance ban are left")
-    rest_pace.take(url)
+    if paced:
+        rest_pace.take(url)
     try:
         with _opener(proxy_url).open(url, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
