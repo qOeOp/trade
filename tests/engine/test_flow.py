@@ -203,7 +203,16 @@ class FlowTests(unittest.TestCase):
                 [limit] = [text for text in self.limits if "less volume" in text]
                 self.assertTrue(limit.startswith("2 klines hold over 1% less volume than their own minutes"), limit)
                 self.assertEqual(limit.partition("volume held: ")[2], "AAAUSDT 1-HOUR 2026-01-02T06:00Z 60.0%; AAAUSDT 4-HOUR 2026-01-01T04:00Z 90.0%")
-                self.assertEqual([text[:26] for text in self.limits if "not compared" in text], ["The volume of 3 klines was"])
+                self.assertEqual([text[:42] for text in self.limits if "not compared" in text], ["The volume of 3 klines from before --start"])
+
+    def test_the_first_kline_of_a_contract_listed_in_the_window_is_not_counted_as_before_it(self):
+        contract(self.root / "market", "AAAUSDT", np.arange(100, DAYS * 1440), [START + 8 * 3_600_000], seed=1)
+        bars = quarters(series(1, np.arange(100, DAYS * 1440)), 60)
+        writers.write_bars(ParquetDataCatalog(str(self.root / "market" / "AAAUSDT")), "AAAUSDT-PERP.BINANCE-1-HOUR-LAST-EXTERNAL",
+                           bars, 60 * MIN, 2, 3)
+        self.replay(["AAAUSDT"], source=WATCHER.replace("for period in FOLLOW", "for period in ()").replace(
+            "def on_historical_data", "def other").replace(', "4-HOUR": 0', ""), kline_flow=False)
+        self.assertEqual([text for text in self.limits if "volume" in text], [])
 
     def test_a_subscription_names_a_longer_kline_the_source_has(self):
         export(self.root / "market", "AAAUSDT")

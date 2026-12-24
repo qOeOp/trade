@@ -121,10 +121,10 @@ def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[
     return months, klines
 
 
-def short_klines(row: dict, declared, trade_start: int, end: int) -> tuple[list[tuple[str, float]], int]:
+def short_klines(row: dict, declared, window_start: int, trade_start: int, end: int) -> tuple[list[tuple[str, float]], int]:
     """Of the klines flow_lacking reads: (those holding over KLINE_VOLUME_SHORT less volume than the export's minutes of
-    them, each by its open and with the share it holds (#6231), how many the export does not hold every minute of, as in a
-    history from before the window: not compared)."""
+    them, each by its open and with the share it holds (#6231), how many open before `window_start`,
+    from which the export holds minutes: not compared). One with a missing minute is neither, as at import."""
     import numpy as np
     periods = [(period, count) for period, count in declared if period != "1-MINUTE"]
     if not periods:
@@ -138,7 +138,7 @@ def short_klines(row: dict, declared, trade_start: int, end: int) -> tuple[list[
         stamps, volumes = stamps[inside], volumes[inside]
         low, high = (np.searchsorted(minutes, at, "right") for at in (stamps - period_ns(period), stamps))
         whole, summed = high - low == PERIODS[period], total[high] - total[low]
-        unknown += int(np.count_nonzero(~whole))
+        unknown += int(np.count_nonzero(stamps - period_ns(period) + MILLISECOND_NS < window_start))
         # The export rounds each volume to the size step: half a step a bar is no shortfall.
         rounding = (PERIODS[period] + 1) * 0.5 * 10.0 ** -precision
         short = whole & (volumes + rounding < summed * (1 - KLINE_VOLUME_SHORT))

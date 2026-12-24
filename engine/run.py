@@ -664,7 +664,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         if missing:
             raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
                                 f"{'; '.join(missing)}")
-    limitations += volume_short(planned, strategy.warmup, window.end_ns) + (
+    limitations += volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if kline_flow else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
