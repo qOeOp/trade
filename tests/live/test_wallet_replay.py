@@ -132,7 +132,6 @@ class WalletReplayTests(unittest.TestCase):
         from dataclasses import replace
         from crosscheck import rerun
         from replay import entry, seams as replay_seams
-        from shared import clock
         root = Path(tempfile.mkdtemp())
         window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
         stored = {"trial": {"source_sha256": "a", **window}, "run": {"fingerprints": {"fills": {"rows": 40}}}}
@@ -149,10 +148,9 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
-        # Two contracts over two months with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
+        # Two contracts with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
         self.assertEqual(replayed.call_args.kwargs["memory"],
-                         rerun.stage_memory(2, clock.moment_ns(window["input_start"]),
-                                              clock.moment_ns(window["trade_end"]), 40, False))
+                         rerun.stage_memory(2, 40))
 
     def test_under_its_lock_a_root_removes_its_own_leftover_stages_and_no_other_roots(self):
         from pathlib import Path

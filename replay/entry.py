@@ -320,8 +320,8 @@ PRECHECK_FILLS = 2
 
 def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
     """The bytes a replay of `symbols` over `window` ({start, end} in UTC ns) reserves among the host's replays
-    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts, each in
-    every month of the window, its metrics, and `fills` fills, a reproduction's sealed count or a research run's
+    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts
+    and `fills` fills, a reproduction's sealed count or a research run's
     from its precheck, `research_fills`; before any run counted
     them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), or the whole stage limit for a quote or trade-tick
     replay, which no measurement covers. Its stages keep the whole limit (runtime.container.STAGE_MEMORY_BYTES)
@@ -329,8 +329,7 @@ def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | 
     if tracks["include_quotes"] or tracks["include_trades"]:
         return container.STAGE_MEMORY_BYTES
     held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
-    return room.reservation(len(symbols), held, max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills,
-                            tracks["include_metrics"])
+    return room.reservation(len(symbols), max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills)
 
 
 def precheck_fills(conn: db.LedgerConnection, registration: Mapping, source_sha256: str) -> tuple[int, int, int] | None:

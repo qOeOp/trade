@@ -445,9 +445,7 @@ class JournalTests(unittest.TestCase):
             found, without = serve.Journal(), serve.Journal()
             found.read(path)
             without.read(plain)
-            self.assertEqual((serve.readings(ROW, found)["metrics"], serve.readings(ROW, without)["metrics"]),
-                             (True, False), "it says the run streams metrics, which paper.parity reserves for")
-            kept = ("bars", "last_bar_ns", "missing_bars", "metrics")  # read from the bars and metrics, kept as counts
+            kept = ("bars", "last_bar_ns", "missing_bars")  # read from the bars
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed:

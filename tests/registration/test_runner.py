@@ -124,8 +124,8 @@ class RunnerTests(unittest.TestCase):
                                  [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
         # #6203: the probe is limited to what an export of its size takes, not to the stage limit nothing reserved; a
         # quote or trade-tick export, which no measurement covers, keeps the stage limit
-        small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0, 0, False)
-        for extra, limit in (([], small), (["--metrics"], small + 2 * 2 * container.METRICS_MONTH_BYTES),
+        small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0)
+        for extra, limit in (([], small), (["--metrics"], small),
                              (["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"],
                               container.STAGE_MEMORY_BYTES)):
             with self.subTest(extra=extra), mock.patch.object(runtime_inputs, "wanted", lambda: False), \

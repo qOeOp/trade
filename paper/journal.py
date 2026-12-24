@@ -278,7 +278,5 @@ def readings(row: dict, journal: Journal, stopped_ns: int | None = None) -> dict
             "input_start_ns": read.input_start, "equity": [[minute, float(equity)] for minute, equity in path]}
     return journal.known[1] | {
         "bars": read.kinds["bar"], "last_bar_ns": read.latest_close, "late_bars": read.closes.late,
-        # whether it streams metrics (paper.parity), as crosscheck's run record counts it
-        "metrics": bool(read.kinds["metrics"] or read.kinds["metrics_unsubscribed"]),
         "handled_late_bars": journal.handled_late_bars,
         "missing_bars": run_journal.missing_bars(read, stopped_ns or (read.last["wall_ns"] if read.last else None))}

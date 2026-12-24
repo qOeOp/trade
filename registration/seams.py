@@ -18,7 +18,7 @@ import subprocess
 import uuid
 
 from runtime.identity import IDENTITY_FIELDS
-from shared import clock, paths
+from shared import paths
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -39,10 +39,8 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
     from registration import runner
     from runtime import container
-    asked, contracts = runner.runner_inputs(list(runner_argv)), len(inputs["symbols"])
-    months = len(clock.month_names(asked["window"]["start"] // 10**6, asked["window"]["end"] // 10**6))
-    return container.probe_memory(contracts, contracts * months, asked["tracks"]["include_metrics"],
-                                  asked["tracks"]["include_quotes"] or asked["tracks"]["include_trades"])
+    tracks = runner.runner_inputs(list(runner_argv))["tracks"]
+    return container.probe_memory(len(inputs["symbols"]), tracks["include_quotes"] or tracks["include_trades"])
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,

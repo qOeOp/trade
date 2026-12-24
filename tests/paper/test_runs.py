@@ -258,7 +258,7 @@ class AdmissionTests(unittest.TestCase):
         young, old = (2048, str(now - 7 * day), created), (2048, str(now - 119 * day), created)  # 8 and 120 days
         self.assertEqual(memory.live_reserve([], now), (0, False))
         contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
-        stage = container.stage_peak(contracts, 0, 0, False) / 2**20
+        stage = container.stage_peak(contracts, 0) / 2**20
         self.assertGreaterEqual(reserve([(1024, *young[1:]), old]),
                                 container.compare_child_mib(120) + memory.SAFETY * stage)
         self.assertGreater(reserve([old]), reserve([young]))
@@ -594,6 +594,7 @@ class RecoveryCheckTests(unittest.TestCase):
                 runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
                 argv = replay.call_args.args[5]
                 self.assertEqual(argv[argv.index("--start") + 1], first)
+                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0, "1-DAY" in warmup))
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
@@ -614,14 +615,14 @@ class RecoveryCheckTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
                 # #6271: its stages limited as a replay of its size, not to the whole 16 GiB stage limit
-                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 1, 0, False))
-                self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 8)
+                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
+                self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 7)
         metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                 {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
             runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
         self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
-        self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 1, 0, True))
+        self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
         flows = {**metrics, "locator": "replay:KLINE_FLOW_NOT_SERVED"}
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                 {"status": "invalid", "problems": [metrics]}, {"status": "invalid", "problems": [flows]},

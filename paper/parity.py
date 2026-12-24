@@ -13,12 +13,15 @@ from __future__ import annotations
 from contextlib import suppress
 import json
 from pathlib import Path
+import threading
 import time
 
 from engine.config import utc_text
 from paper import compare, runs
 from paper.comparisons import compare_root
 from crosscheck import rerun
+from ledger import db, paper as records
+from registration import seams
 from runtime import container
 from shared.files import atomic_write
 
@@ -44,15 +47,14 @@ def due(start: int, now: int) -> int | None:
     return first + ((1 << (day.bit_length() - 1)) - 1) * DAY_NS
 
 
-def need_mib(run: dict, boundary: int) -> int:
+def need_mib(run: dict, boundary: int, periods: int) -> int:
     """The Paper memory (paper.runs.memory_state) a running run's comparison for `boundary` waits for: its replay
-    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far and whether it streams metrics) and its own process's
+    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far and the `periods` its source declares) and its own process's
     (runtime.container.compare_child_mib of the days it replays). The process runs in the controller's container, whose
     limit holds it, but takes that memory from the host, which Paper's accounting otherwise does not see (#5241)."""
     readings = run.get("readings") or {}
     start, until = readings["input_start_ns"], boundary + CUT_NS
-    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), start, until, int(readings.get("fills") or 0),
-                                     bool(readings.get("metrics")))
+    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), int(readings.get("fills") or 0), periods)
             + container.compare_child_mib((until - start) // DAY_NS))
 
 
@@ -120,10 +122,19 @@ class Gate:
 
     def __init__(self, owner) -> None:
         self.owner = owner
+        self.declared: dict[tuple[str, str], int | None] = {}  # (source, image) -> `periods`, None while read
         self.root = root(runs.ledger_key(owner.profile))
 
     def place(self, paper_id: int) -> Path:
         return self.root / str(paper_id)
+
+    def periods(self, run: dict) -> int:
+        """The kline periods over a minute the run's source declares, read on its image as its comparison reads them
+        (paper.compare)."""
+        with db.connect(self.owner.profile, "reader") as conn:
+            source = records.read_source(conn, run["source_sha256"])
+        return rerun.kline_periods(seams.current.declared_warmup(
+            seams.current.resolve_runtime(run["image_ref"]), source["source"], source["entry_class"]))
 
     def check(self, run: dict, now: int | None = None) -> None:
         """Start a running run's comparison for its due boundary, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
@@ -150,9 +161,28 @@ class Gate:
         keeper = self.owner.comparisons
         if keeper.busy(self.root):  # one at a time
             return
+        key = run["source_sha256"], run["image_ref"]
+
+        def read() -> None:
+            try:
+                self.declared[key] = self.periods(run)
+            except Exception as exc:  # whatever it is, the boundary's failure: tried again as any
+                keeper.hold(self.place(paper_id), self.noted(paper_id, {
+                    "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
+                    "reason": f"the source's WARMUP could not be read: {exc}"[:300]}))
+                del self.declared[key]  # last: a pass meanwhile starts no second read
+        if key not in self.declared:  # once, off the pass that also seals and stops runs: its probe container may be slow
+            self.declared[key] = None
+            try:
+                threading.Thread(target=read, args=(), daemon=True).start()
+            except RuntimeError:  # the host has no thread to give: read again at a later pass
+                del self.declared[key]
+                raise
+        if (periods := self.declared.get(key)) is None:
+            return  # a later pass
         present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
         state = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))
-        need, free = need_mib(run, boundary), state["free"]
+        need, free = need_mib(run, boundary, periods), state["free"]
         if need > state["room"]:
             keeper.hold(self.place(paper_id), self.noted(paper_id, {
                 "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,

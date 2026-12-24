@@ -465,30 +465,35 @@ class ReservationTests(unittest.TestCase):
     def test_a_segment_reserves_its_measured_bound_twice_over_at_most_a_stage_limit(self):
         mib = 2**20
         with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, FILL_BYTES=mib // 4,
-                            METRICS_MONTH_BYTES=3 * mib):
-            self.assertEqual(room.reservation(10, 40, 400, False), room.HEADROOM * (100 + 50 + 100) * mib)
-            self.assertEqual(room.reservation(10, 40, 400, True), room.HEADROOM * (100 + 50 + 120 + 100) * mib,
-                             "streamed metrics add to each contract month")
-            self.assertEqual(room.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
-        # Measured 2026-12-23 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
-        # and its memory.peak with page cache). Each fits in its reservation with room for a peak between samples,
-        # and the reservation is not more than about HEADROOM times what it measures.
-        measured = {(526, 2078, 230, False): (3.83, 3.98), (525, 1558, 2398, False): (3.87, 4.09),
-                    (116, 1095, 340, False): (1.50, 1.64), (116, 1095, 4325, False): (1.53, 1.71),
-                    (638, 10521, 17323, False): (4.74, 9.30), (298, 6478, 1971, False): (2.27, 2.51),
-                    (37, 179, 207, False): (1.07, 1.18), (37, 179, 2098, False): (1.07, 1.23),
-                    (3, 75, 515, True): (1.17, 1.22), (3, 39, 234, True): (1.07, 1.19), (3, 12, 30, True): (0.70, 0.72)}
-        for size, (held, peak) in measured.items():
-            reserved = room.reservation(*size) / 2**30
-            self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
-            self.assertGreater(reserved, peak, f"{size}: above even its page cache")
-            self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
+                            PERIOD_BYTES=2 * mib):
+            self.assertEqual(room.reservation(10, 400), room.HEADROOM * (100 + 50 + 100) * mib)
+            self.assertEqual(room.reservation(10, 400, 3), room.HEADROOM * (100 + 50 + 60 + 100) * mib,
+                             "each contract's bars of each declared kline period")
+            self.assertEqual(room.reservation(10**6, 0), STAGE_MEMORY_BYTES, "never above a stage's limit")
+        # Measured 2026-12-23 and 2026-12-24 (contracts, fills, kline periods over a minute: the most anon + kernel of any
+        # stage, GiB). Each fits in its reservation with room for a peak between samples, and the reservation is not more
+        # than about HEADROOM times what it measures.
+        measured = {(526, 230, 0): 3.83, (525, 2398, 0): 3.87, (116, 340, 0): 1.50, (116, 4325, 0): 1.53,
+                    (638, 17323, 0): 4.74, (298, 1971, 0): 2.27, (37, 207, 0): 1.07, (37, 2098, 0): 1.07,
+                    # a source that only subscribes; 604 (a whole year), 600 with one period and 3 with metrics
+                    (600, 0, 0): 4.19, (300, 0, 0): 2.27, (604, 0, 1): 5.99, (300, 0, 1): 2.86, (150, 0, 1): 2.03,
+                    (600, 0, 3): 8.18, (300, 0, 3): 4.23, (600, 0, 1): 5.81, (3, 0, 1): 1.11}
+        for (contracts, fills, periods), held in measured.items():
+            with self.subTest(contracts=contracts, fills=fills, periods=periods):
+                reserved = room.reservation(contracts, fills, periods) / 2**30
+                self.assertGreaterEqual(reserved, 1.8 * held, "room for a peak between samples")
+                self.assertLessEqual(reserved, 2.5 * held, "the bound tracks what the replay holds")
+                # A caller that does not know the periods: three over a week still fit; a stage killed is replayed at 16 GiB.
+                self.assertGreater(room.reservation(contracts, fills) / 2**30, 1.05 * held)
         # A probe that opens and closes every contract every four hours: what a fill costs grows with the fills.
-        self.assertGreaterEqual(room.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
-        self.assertEqual(room.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
+        self.assertGreaterEqual(room.reservation(116, 55_119) / 2**30, 1.8 * 1.95)
+        self.assertEqual(room.reservation(116, 201_725), STAGE_MEMORY_BYTES)
         self.assertGreater(STAGE_MEMORY_BYTES / 2**30, 1.7 * 9.15, "202k fills: 9.15 GiB held, 12.5 with page cache")
-        self.assertLessEqual(3 * room.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
+        self.assertLessEqual(3 * room.reservation(194, 1462), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
+        # The identity probe of an export with metrics (memory.peak, MiB) is not replayed again when it is killed.
+        for contracts, peak in ((3, 951), (600, 3077)):
+            self.assertGreater(container.probe_memory(contracts, False) / mib, 1.3 * peak)
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
         """#6189, #6186, #6188: read from the engine's API in one-shot form, each look anew. If this fails, an
@@ -631,14 +636,14 @@ class ReservationTests(unittest.TestCase):
                 "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
         symbols = [f"C{n}USDT" for n in range(50)]
         need = entry.reserved(symbols, week, bars)
-        self.assertEqual(need, room.reservation(50, 50, 20_000, False),
+        self.assertEqual(need, room.reservation(50, 20_000),
                          "as a history segment of its contracts in the month its window touches, 20,000 fills assumed")
-        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 50, 1260, False),
+        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 1260),
                          "a reproduction: the fills its run sealed")
         self.assertEqual(entry.reserved(symbols, week, {**bars, "include_metrics": True}),
-                         room.reservation(50, 50, 20_000, True), "its metrics for each contract month")
+                         need, "metrics take no room worth reserving")
         year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
-        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 600, 200 * 600, False),
+        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 200 * 600),
                          "a longer first replay: 200 fills a contract month, more than any measured (184)")
         # (change check) a probe of 116 contracts over a year made 201,725 fills and held 9.15 GiB: three such first
         # replays must not be admitted at once on a 16 GiB engine

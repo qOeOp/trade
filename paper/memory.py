@@ -73,8 +73,8 @@ def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int
     ages = [live_age(labels.get("trade.live.since"), labels.get("trade.live.created"), now_ns)
             for _, labels in live_runners]
     days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
-    # A runner's labels do not say whether its source streams metrics: the stage is counted without them.
-    stage = container.stage_peak(contracts, 0, 0, False) // 2**20
+    # A runner's labels do not say which kline periods its source declares: the stage is counted without them.
+    stage = container.stage_peak(contracts, 0) // 2**20
     need = container.compare_child_mib(days) + int(SAFETY * stage)
     return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
 

@@ -41,12 +41,12 @@ IN_RUN_CPUS = "1"
 IN_RUN_WORKERS = 1
 
 
-def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int, metrics: bool) -> int:
-    """The memory limit in MiB of the replay stages of an in-run comparison up to `until` of a run of `contracts`
-    contracts from `input_start_ns` with `fills` fills, streaming metrics or not: a replay's of that size
+def in_run_stage_mib(contracts: int, fills: int, periods: int) -> int:
+    """The memory limit in MiB of the replay stages of an in-run comparison of a run of `contracts` contracts with
+    `fills` fills on `periods` kline periods over a minute (nothing replays a stage killed at it at a higher one): a replay's of that size
     (crosscheck.rerun.stage_memory). paper.parity waits for it with the fills the run has so far, never fewer than the
     comparison counts before its cut."""
-    return -(-rerun.stage_memory(contracts, input_start_ns, until, fills, metrics) // 2**20)
+    return -(-rerun.stage_memory(contracts, fills, periods) // 2**20)
 
 
 def window(started: Mapping | None, seal: Mapping) -> tuple[int, int]:
@@ -230,11 +230,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
             trails(native.get("reports/order_events.jsonl.gz"))))
+        intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"]) if preliminary else ()
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
-            limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
-                                                                     for event in run.get("events") or []),
-                                     bool(run["metrics"])) * 2**20
+            limit = in_run_stage_mib(len(symbols), sum(event.get("type") == "OrderFilled"
+                                                       for event in run.get("events") or []),
+                                     len(intervals)) * 2**20
             container.STAGE_MEMORY_BYTES, container.STAGE_MEMORY = limit, container.memory_size(limit)
             container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None
@@ -242,7 +243,6 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             from crosscheck import preliminary as rest
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
-            intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"])
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            bool(run["metrics"]), output / "market", intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end)
@@ -250,7 +250,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-            output, name, timeout, str(row["market_day"]), existing=preliminary)
+            output, name, timeout, str(row["market_day"]), existing=preliminary, periods=len(intervals))
         result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
                   "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),

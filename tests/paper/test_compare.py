@@ -517,9 +517,11 @@ class InputTests(unittest.TestCase):
             sizes.append(container.memory_size(args[-1]))
             workers.append(export.__dict__.get("MOST_WORKERS"))
             raise refuse("STAGE_MEMORY_LIMIT", "killed")
-        with mock.patch.object(rerun, "stage_memory", return_value=4109 * 2**20), self.assertRaises(Refusal) as caught:
+        with mock.patch.object(rerun, "stage_memory", return_value=4109 * 2**20) as sized, \
+                self.assertRaises(Refusal) as caught:
             self.compared_run(True, preliminary=True, until=START + 4 * MINUTE, stage=killed)
         self.assertEqual(caught.exception.code, "STAGE_MEMORY_LIMIT")
+        self.assertEqual({call.args[2] for call in sized.call_args_list}, {3}, "the kline periods its source declares")
         self.assertEqual(sizes, ["4109m"], "one attempt at the one limit, no smaller retry")
         self.assertEqual(workers, [1], "its export reads with one worker")
 

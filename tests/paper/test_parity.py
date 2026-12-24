@@ -18,6 +18,7 @@ from deploy import notices as notices_module
 from engine import paper_checkpoint, paper_journal, paper_redis
 from paper import compare, comparisons, parity, serve
 from crosscheck import comparison, rerun, run_journal
+from registration import seams as registration_seams
 from shared import paths
 from tests.helpers import refused
 from tests.paper.test_serve import new_daemon
@@ -26,6 +27,7 @@ DAY = parity.DAY_NS
 D = 20_430 * DAY  # a UTC midnight (2025-12-08)
 TOKEN = "123456789:" + "A" * 35
 NEED = 3000  # MiB
+RUN = {"paper_id": 3, "source_sha256": "a" * 64, "image_ref": "image"}
 
 
 def result(groups=(), status="passed", **summary) -> dict:
@@ -106,15 +108,14 @@ class Verdict(unittest.TestCase):
 
     def test_the_wait_holds_the_comparison_process_which_grows_with_the_runs_age(self):
         run = {"symbols": ["BTCUSDT"] * 209, "readings": {"input_start_ns": D - 30 * DAY, "fills": 0}}
-        stages = compare.in_run_stage_mib(209, D - 30 * DAY, D + parity.CUT_NS, 0, False)
-        self.assertGreaterEqual(parity.need_mib(run, D) - stages, 1372, "#5241: the process tree's measured peak")
+        stages = compare.in_run_stage_mib(209, 0, 0)
+        self.assertGreaterEqual(parity.need_mib(run, D, 0) - stages, 1372, "#5241: the process tree's measured peak")
         older = {**run, "readings": {"input_start_ns": D - 300 * DAY, "fills": 0}}
-        self.assertGreater(parity.need_mib(older, D) - compare.in_run_stage_mib(209, D - 300 * DAY, D + parity.CUT_NS, 0, False),
-                           parity.need_mib(run, D) - stages)
-        streams = {**run, "readings": {**run["readings"], "metrics": True}}  # it journalled a metrics row
-        self.assertEqual(parity.need_mib(streams, D) - parity.need_mib(run, D),
-                         compare.in_run_stage_mib(209, D - 30 * DAY, D + parity.CUT_NS, 0, True) - stages,
-                         "it waits for the limit its comparison takes, metrics included")
+        self.assertGreater(parity.need_mib(older, D, 0) - stages,
+                           parity.need_mib(run, D, 0) - stages)
+        self.assertEqual(parity.need_mib(run, D, 4) - parity.need_mib(run, D, 0), compare.in_run_stage_mib(209, 0, 4) - stages,
+                         "it waits for the limit its comparison takes, its kline periods included")
+        self.assertGreater(compare.in_run_stage_mib(209, 0, 4) - stages, 209 * 4 * 2.4)
 
     def test_the_latest_boundary_is_read_back(self):
         with tempfile.TemporaryDirectory() as name:
@@ -155,6 +156,7 @@ class Scheduling(unittest.TestCase):
                    mock.patch.object(parity.runs, "containers", return_value=[]),
                    mock.patch.object(parity.runs, "paused_runs", return_value=set()),
                    mock.patch.object(parity, "need_mib", return_value=NEED),
+                   mock.patch.object(self.gate, "periods", return_value=0),
                    mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED, "room": NEED}),
                    mock.patch.object(parity.runs, "run_dir", return_value=self.root / "run")]
         for patch in patches:
@@ -165,7 +167,7 @@ class Scheduling(unittest.TestCase):
         self.keeper.states.clear()
 
     def check(self, now):
-        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
+        self.gate.check({**RUN, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
 
     def test_a_running_run_is_compared_once_per_boundary_cut_ten_minutes_after_it(self):
         self.check(D + parity.WAIT_NS - 1)
@@ -205,7 +207,7 @@ class Scheduling(unittest.TestCase):
         self.assertFalse(self.keeper.busy(self.root))
 
     def test_a_run_started_after_the_boundary_waits_for_the_next(self):
-        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D + 60 * 10**9}},
+        self.gate.check({**RUN, "readings": {"input_start_ns": D + 60 * 10**9}},
                                  D + parity.WAIT_NS)
         self.assertEqual(self.calls, [])
 
@@ -291,6 +293,30 @@ class Scheduling(unittest.TestCase):
             self.check(D + 3 * DAY + parity.WAIT_NS)
         self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("waiting", 2))
+
+    def test_the_wait_counts_every_period_the_source_declares_read_once_off_the_pass(self):
+        """An in-run comparison's killed stage is not replayed at a higher limit, and a period declared with no history
+        has no warmup line: if this fails, a pool run with several is killed at every try, or a slow or failed read
+        keeps the daemon from sealing and stopping the other runs."""
+        declared = mock.Mock(return_value={"1-MINUTE": 0, "1-HOUR": 0, "4-HOUR": 24, "FUNDING": 3})
+        with mock.patch.object(parity.db, "connect"), \
+                mock.patch.object(parity.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
+                registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref}, declared_warmup=declared):
+            self.assertEqual(parity.Gate(self.daemon).periods(RUN), 2)
+        held = []
+        with mock.patch.object(parity.threading, "Thread",
+                               side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: held.append(target))):
+            self.check(D + parity.WAIT_NS)
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((len(held), self.calls), (1, []), "one read, and the pass goes on")
+        with mock.patch.object(self.gate, "periods", side_effect=OSError("no space left")):
+            held[0]()
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3)["failures"]), ("failed", 1))
+        self.restart()
+        with mock.patch.object(parity, "need_mib", return_value=NEED) as need, \
+                mock.patch.object(self.gate, "periods", return_value=2):
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((need.call_args.args[2], len(self.calls)), (2, 1), "tried again, and compared")
 
     def test_a_try_that_wrote_a_comparison_and_then_failed_reads_back_failed(self):
         cli = self.daemon.cli
