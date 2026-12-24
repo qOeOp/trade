@@ -86,7 +86,7 @@ from engine.load import (
     strategy_metadata,
     termination,
     terms_approximations,
-    trading_end,
+    trading_end, volume_short,
     with_margins,
 )
 from engine import flow, held as held_replay, history, recovery, warmup
@@ -646,7 +646,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
     TRADES_MISSING or METRICS_MISSING; the months Binance published no metrics of are a limitation. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
-    hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is KLINE_FLOW_MISSING."""
+    hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is KLINE_FLOW_MISSING. volume_short's are listed too."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
@@ -664,8 +664,8 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         if missing:
             raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
                                 f"{'; '.join(missing)}")
-    if kline_flow:
-        limitations += require_flow(planned, strategy.warmup, window.end_ns)
+    limitations += volume_short(planned, strategy.warmup, window) + (
+        require_flow(planned, strategy.warmup, window.end_ns) if kline_flow else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,

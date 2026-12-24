@@ -1307,7 +1307,7 @@ class KlineTests(unittest.TestCase):
     def test_a_month_holds_each_interval_once_and_a_second_import_adds_nothing(self):
         first = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual(first["intervals"]["1d"] | {"source_rows": None},
-                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0, "unlike_minutes": 0,
+                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0, "unlike_minutes": 0, "volume_short": 0,
                           "source_rows": None})
         second = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual((second["rows"], second["intervals"]["1d"]["rows"]), (31 * 24, 0))
@@ -1373,7 +1373,23 @@ class KlineTests(unittest.TestCase):
         found = coverage.diagnose_coverage(self.profile, None, ["BTCUSDT"], "2025-01-02T00:00:00Z",
                                            "2025-02-01T00:00:00Z", None, with_klines=True)["coverage"][0]["klines"]
         self.assertEqual(found, {"intervals": {"1d": {"rows": 29}},  # 2025-01-02 through the market day 2025-01-30
-                                 "unlike_minutes": [{"day": "2025-01-04", "intervals": {"1d": 1}}]})
+                                 "unlike_minutes": [{"day": "2025-01-04", "intervals": {"1d": 1}}], "volume_short": []})
+
+    def test_a_kline_holding_less_volume_than_its_minutes_is_stored_counted_and_listed_by_day(self):
+        """#6231: on Binance incident days the archive's volume, and REST's too, can be short; only the reader decides."""
+        for interval, step, short in (("1d", DAY, {3: "0.4", 5: "0.991"}), ("1h", self.HOUR, {3 * 24: "0.25"})):
+            given = native(self.minutes, step)
+            for at, share in short.items():
+                given[at] = (*given[at][:5], str(Decimal(given[at][5]) * Decimal(share)), *given[at][6:])
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", given, interval)
+        readings = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]["intervals"]
+        self.assertEqual({name: (item["rows"], item["checked"], item["volume_short"]) for name, item in readings.items()},
+                         {"1h": (744, 744, 1), "1d": (31, 31, 1)})  # 0.9% short is not reported
+        self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["volume"].to_pylist()[3], 1440 * 15000 * 4 // 10)
+        found = coverage.diagnose_coverage(self.profile, None, ["BTCUSDT"], "2025-01-01T00:00:00Z",
+                                           "2025-02-01T00:00:00Z", None, with_klines=True)["coverage"][0]["klines"]
+        self.assertEqual((found["unlike_minutes"], found["volume_short"]),
+                         ([], [{"day": "2025-01-04", "intervals": {"1h": 1, "1d": 1}, "least": 0.25}]))
 
     def flows(self) -> list[tuple]:
         """(interval, open, trades, quote volume, taker buys, their quote volume) as stored."""
@@ -1529,7 +1545,7 @@ class KlineTests(unittest.TestCase):
             report = klines.import_month(self.profile, FEB, self.cache, ["1d", "1h"], ["BTCUSDT"],
                                          log=lambda line: None)["per_symbol"]["BTCUSDT"]["intervals"]
         self.assertEqual(report["1d"], {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
-                                        "missing": 0, "unlike_minutes": 0,
+                                        "missing": 0, "unlike_minutes": 0, "volume_short": 0,
                                         "source_rows": {"monthly": 0, "daily": 0, "rest": 0}})
         self.assertEqual((report["1h"]["rows"], report["1h"]["source_rows"]),
                          (2, {"monthly": 0, "daily": 2, "rest": 0}))

@@ -74,14 +74,18 @@ def rows_of(bars) -> pa.Table:
                     schema=kline_flow.schema.KLINE_FLOW.schema)
 
 
-def export(root: Path, symbol: str, lacking=()) -> None:
-    """The contract's export with --kline-flow, its klines from a day before the window; `lacking` 1-hour rows left out."""
+def export(root: Path, symbol: str, lacking=(), short=()) -> None:
+    """The contract's export with --kline-flow, its klines from a day before the window; `lacking` 1-hour rows left out,
+    `short` {(period, open): the share of its volume a kline holds}."""
     every = np.arange(DAYS * 1440)
     contract(root, symbol, every, [START + 8 * 3_600_000], seed=1)
     iid, count = lifecycle.native_symbol(symbol, None), 0
     earlier = series(1, np.arange(-1440, DAYS * 1440))
     for period, minutes in STEPS.items():
         bars, kind = quarters(earlier, minutes), f"{iid}-{period}-LAST-EXTERNAL"
+        for name, at in short:
+            if name == period:
+                bars["volume"][bars["ts_open"] == at] = bars["volume"][bars["ts_open"] == at] * short[name, at] // 1
         if period != "15-MINUTE":  # contract wrote the window's
             writers.write_bars(ParquetDataCatalog(str(root / symbol)), kind, bars, minutes * MIN, 2, 3)
         rows = rows_of(bars)
@@ -182,6 +186,33 @@ class FlowTests(unittest.TestCase):
                 caught = refused(self.replay, ["AAAUSDT"], error=Refusal)
                 self.assertEqual(caught.code, "KLINE_FLOW_MISSING")
                 self.assertIn(f"AAAUSDT 1-HOUR {month}", str(caught))
+
+    def test_a_kline_holding_less_volume_than_its_minutes_is_listed_and_the_run_goes_on(self):
+        """#6231: its bar and its taker buys reach the source as given; within 1% it is not listed; the history,
+        older than the export's minutes, is counted as not compared."""
+        hour = 60 * MIN
+        export(self.root / "market", "AAAUSDT", short={
+            ("1-HOUR", START - 5 * hour): 0.5, ("1-HOUR", START - 2 * hour): 0.25, ("1-HOUR", START + 30 * hour): 0.6,
+            ("1-HOUR", START + 31 * hour): 0.995, ("4-HOUR", START + 4 * hour): 0.9})
+        for given in (True, False):
+            with self.subTest(kline_flow=given):
+                source = WATCHER if given else WATCHER.replace("for period in FOLLOW", "for period in ()").replace(
+                    "def on_historical_data", "def other")
+                [seen] = self.replay(["AAAUSDT"], source=source, kline_flow=given).values()
+                self.assertEqual(sum("-1-HOUR-" in event[1] for event in seen if event[0] == "bar"), DAYS * 24)
+                [limit] = [text for text in self.limits if "less volume" in text]
+                self.assertTrue(limit.startswith("2 klines hold over 1% less volume than their own minutes"), limit)
+                self.assertEqual(limit.partition("volume held: ")[2], "AAAUSDT 1-HOUR 2026-01-02T06:00Z 60.0%; AAAUSDT 4-HOUR 2026-01-01T04:00Z 90.0%")
+                self.assertEqual([text[:42] for text in self.limits if "not compared" in text], ["The volume of 3 klines from before --start"])
+
+    def test_the_first_kline_of_a_contract_listed_in_the_window_is_not_counted_as_before_it(self):
+        contract(self.root / "market", "AAAUSDT", np.arange(100, DAYS * 1440), [START + 8 * 3_600_000], seed=1)
+        bars = quarters(series(1, np.arange(100, DAYS * 1440)), 60)
+        writers.write_bars(ParquetDataCatalog(str(self.root / "market" / "AAAUSDT")), "AAAUSDT-PERP.BINANCE-1-HOUR-LAST-EXTERNAL",
+                           bars, 60 * MIN, 2, 3)
+        self.replay(["AAAUSDT"], source=WATCHER.replace("for period in FOLLOW", "for period in ()").replace(
+            "def on_historical_data", "def other").replace(', "4-HOUR": 0', ""), kline_flow=False)
+        self.assertEqual([text for text in self.limits if "volume" in text], [])
 
     def test_a_subscription_names_a_longer_kline_the_source_has(self):
         export(self.root / "market", "AAAUSDT")

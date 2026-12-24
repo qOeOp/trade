@@ -24,9 +24,9 @@ from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
 from engine import source_check
-from engine.warmup import declared as declared_warmup, declared_funding, flow_lacking
-from engine.config import (EXECUTION_BAR_MINUTES, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
-                           read_regular_file, utc_text)
+from engine.warmup import declared as declared_warmup, declared_funding, flow_lacking, short_klines
+from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT, Refusal, Window,
+                           parse_window, read_regular_file, utc_text)
 
 
 TIMEFRAME = f"{EXECUTION_BAR_MINUTES}m"
@@ -547,6 +547,19 @@ def require_flow(planned: list[tuple[dict, int]], declared, end_ns: int) -> list
                       f"imported to the last kline read of these UTC months: {'; '.join(months[:20])}" + (f"; and {len(months) - 20} more" if len(months) > 20 else ""))
     return [f"{len(klines)} klines reached the source without their trades and taker buys, which the market does not hold "
             f"(by open): {'; '.join(klines[:200])}" + (f"; and {len(klines) - 200} more" if len(klines) > 200 else "")] if klines else []
+
+
+def volume_short(planned: list[tuple[dict, int]], declared, window: Window) -> list[str]:
+    """The limitations naming the klines of the declared periods that the planned instances (row and trading start) read
+    and that hold less volume than their minutes, and counting those not compared (engine.warmup.short_klines), if any."""
+    read = [short_klines(row, declared, window.start_ns, start, trading_end(row["episode"], window.end_ns)) for row, start in planned]
+    found, unknown = [item for short, _ in read for item in short], sum(count for _, count in read)
+    return ([f"{len(found)} klines hold over {KLINE_VOLUME_SHORT:.0%} less volume than their own minutes, as Binance gave them "
+             "(their taker buys may be whole, so a buy share is then too high); by open, with the share of the volume held: "
+             + "; ".join(f"{name} {share:.1%}" for name, share in found[:200])
+             + (f"; and {len(found) - 200} more" if len(found) > 200 else "")] if found else []) + (
+        [f"The volume of {unknown} klines from before --start was not compared with their minutes, which the export does not "
+         "hold: a source that reads it needs market coverage --klines over those days (volume_short)"] if unknown else [])
 
 
 def fee_model(rows: list[dict]) -> MakerTakerFeeModel:

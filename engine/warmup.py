@@ -20,7 +20,7 @@ from decimal import Decimal
 from nautilus_trader.model import BarType, FundingRateUpdate, InstrumentId
 
 from engine import flow
-from engine.config import MINUTE_NS, Refusal, Window, utc_text
+from engine.config import KLINE_VOLUME_SHORT, MINUTE_NS, Refusal, Window, utc_text
 
 PERIODS = {"1-MINUTE": 1, "3-MINUTE": 3, "5-MINUTE": 5, "15-MINUTE": 15, "30-MINUTE": 30, "1-HOUR": 60,
            "2-HOUR": 120, "4-HOUR": 240, "6-HOUR": 360, "8-HOUR": 480, "12-HOUR": 720, "1-DAY": 1440}  # minutes
@@ -104,7 +104,6 @@ def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[
     (the periods and UTC months whose trades and taker buys (engine.flow) are not imported to their last kline read, the
     other klines without them, each by its open). An import fills a month in order, so two or more klines past its last
     row are still to come; Binance gives single ones no sound values (docs/plans/kline-taker-flow-20261224.zh.md)."""
-    from datetime import UTC, datetime
     months, klines = [], []
     for period, count in declared:
         if period == "1-MINUTE":
@@ -112,7 +111,7 @@ def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[
         kind, first = bar_type(row["instrument_id"], period), history_range(trade_start, period, count)[0]
         held, read = set(flow.stamps(row, kind, first, end - 1)), dict[str, list[tuple[str, bool]]]()
         for stamp in bar_stamps(row, period, first, end - 1):
-            opened = f"{datetime.fromtimestamp((stamp + MILLISECOND_NS - period_ns(period)) // 10**9, UTC):%Y-%m-%dT%H:%MZ}"
+            opened = opened_text(stamp, period)
             read.setdefault(opened[:7], []).append((opened, stamp in held))
         for month, own in read.items():
             if not any(found for _, found in own[-2:]) and len(own) > 1:
@@ -120,6 +119,51 @@ def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[
             else:
                 klines += [f"{row['symbol']} {period} {opened}" for opened, found in own if not found]
     return months, klines
+
+
+def short_klines(row: dict, declared, window_start: int, trade_start: int, end: int) -> tuple[list[tuple[str, float]], int]:
+    """Of the klines flow_lacking reads: (those holding over KLINE_VOLUME_SHORT less volume than the export's minutes of
+    them, each by its open and with the share it holds (#6231), how many open before `window_start`,
+    from which the export holds minutes: not compared). One with a missing minute is neither, as at import."""
+    import numpy as np
+    periods = [(period, count) for period, count in declared if period != "1-MINUTE"]
+    if not periods:
+        return [], 0
+    found, unknown = [], 0
+    minutes, volumes, precision = bar_volumes(row, "1-MINUTE")
+    total = np.concatenate([[0.0], np.cumsum(volumes)])
+    for period, count in periods:
+        stamps, volumes, _ = bar_volumes(row, period)
+        inside = (stamps >= history_range(trade_start, period, count)[0]) & (stamps < end)
+        stamps, volumes = stamps[inside], volumes[inside]
+        low, high = (np.searchsorted(minutes, at, "right") for at in (stamps - period_ns(period), stamps))
+        whole, summed = high - low == PERIODS[period], total[high] - total[low]
+        unknown += int(np.count_nonzero(stamps - period_ns(period) + MILLISECOND_NS < window_start))
+        # The export rounds each volume to the size step: half a step a bar is no shortfall.
+        rounding = (PERIODS[period] + 1) * 0.5 * 10.0 ** -precision
+        short = whole & (volumes + rounding < summed * (1 - KLINE_VOLUME_SHORT))
+        found += [(f"{row['symbol']} {period} {opened_text(int(at), period)}", float(share))
+                  for at, share in zip(stamps[short], volumes[short] / summed[short], strict=True)]
+    return found, unknown
+
+
+def opened_text(stamp: int, period: str) -> str:
+    """The open of the kline stamped `stamp`, as text to the minute."""
+    return f"{utc_text(stamp + MILLISECOND_NS - period_ns(period))[:16]}Z"
+
+
+def bar_volumes(row: dict, period: str):
+    """(ts_event ascending, volume, size precision) of the contract's exported `period` bars."""
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as parquet
+    tables = [parquet.read_table(path, columns=["ts_event", "volume"], partitioning=None) for path in bar_files(row, period)]
+    if not tables:
+        return np.empty(0, np.int64), np.empty(0), 0
+    stamps, volumes = (np.concatenate(parts) for parts in zip(*(
+        (table["ts_event"].to_numpy().astype(np.int64), table["volume"].cast(pa.float64()).to_numpy()) for table in tables), strict=True))
+    order = np.argsort(stamps)
+    return stamps[order], volumes[order], int(tables[0].schema.metadata[b"size_precision"])
 
 
 def bucket_start(at_ns: int, period: str) -> int:
@@ -133,20 +177,26 @@ def bar_stamps(row: dict, period: str, start: int | None = None, end: int | None
     bounds), ascending: read from the export's files two columns at a time, never as Bars (#5395)."""
     import numpy as np
     import pyarrow.parquet as parquet
+    parts = []
+    for path in bar_files(row, period):
+        table = parquet.read_table(path, columns=["ts_event", "ts_init"])
+        stamps, init = (table[column].to_numpy().astype(np.int64) for column in ("ts_event", "ts_init"))
+        held = np.ones(len(init), dtype=bool)
+        if start is not None:
+            held &= init >= start
+        if end is not None:
+            held &= init <= end
+        parts.append(stamps[held])
+    return np.sort(np.concatenate(parts)).tolist() if parts else []
+
+
+def bar_files(row: dict, period: str) -> list:
+    """The export's Catalog files of the contract's `period` bars, in order."""
     from pathlib import Path
     from urllib.parse import unquote
-    name, parts = str(bar_type(row["instrument_id"], period)), []
-    for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
-        if unquote(path.parent.name) == name:
-            table = parquet.read_table(path, columns=["ts_event", "ts_init"])
-            stamps, init = (table[column].to_numpy().astype(np.int64) for column in ("ts_event", "ts_init"))
-            held = np.ones(len(init), dtype=bool)
-            if start is not None:
-                held &= init >= start
-            if end is not None:
-                held &= init <= end
-            parts.append(stamps[held])
-    return np.sort(np.concatenate(parts)).tolist() if parts else []
+    name = str(bar_type(row["instrument_id"], period))
+    return [path for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet"))
+            if unquote(path.parent.name) == name]
 
 
 def history_range(at_ns: int, period: str, count: int) -> tuple[int, int]:
