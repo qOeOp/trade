@@ -515,6 +515,12 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
                        name, timeout, membership_end, research, None, terms_day=terms_day)
 
 
+def unrecorded(memory: int | None) -> tuple[str, int]:
+    """What the probe of an unrecorded replay whose stages are limited to `memory` bytes says it runs in
+    (registration.seams.inspect_runtime): the room no place has, at its stages' limit, which every place counts."""
+    return container.UNRECORDED, container.STAGE_MEMORY_BYTES if memory is None else memory
+
+
 def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
                 output: Path, name: str, timeout: float | None, membership_end: int | None,
                 research: db.LedgerProfile | None, memory: int | None, terms_day: str | None = None) -> dict:
@@ -526,7 +532,8 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
             # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
             # directory persists.
             _, exported = _export(market, at, runner_argv, True, research, membership_end, terms_day)
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None,
+                                                                    unrecorded(memory))
             _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
                                        inspection, exported, runner_argv)
             deadline = None if timeout is None else time.monotonic() + timeout
@@ -538,12 +545,14 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
 
 def unrecorded_stage(identity: Mapping, output: Path, name: str, stage: str, mounts: list, argv: list[str],
                      deadline: float | None, timeout: float | None, memory: int | None) -> int:
-    """Run one stage (native or audit) of an unrecorded replay in `output` to its end; its exit code."""
+    """Run one stage (native or audit) of an unrecorded replay in `output` to its end; its exit code. Its container
+    says the room no place has (runtime.container.UNRECORDED): it holds no reservation and waits for none, and every
+    place counts its limit while it runs."""
     left = None if deadline is None else max(1.0, deadline - time.monotonic())
     named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
     module = LAYOUT["runner_module" if stage == "native" else "audit_module"]
     command = seams.current.container_command(identity, _inputs(identity, mounts, named), module, list(argv), named,
-                                              memory=memory)
+                                              memory=memory, room=container.UNRECORDED)
     try:
         return _stage(command, named, output, stage, left, timeout)
     except seams.MemoryLimit as exc:

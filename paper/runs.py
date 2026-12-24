@@ -365,13 +365,18 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
     scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
+
+    def replayed(path: Path) -> dict:
+        # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
+        # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
+        return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, path,
+                                       f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
+                                       memory=rerun.stage_memory(len(symbols), first, end, 0, "--metrics" in argv))
     try:
-        found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
-                                        f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
+        found = replayed(scratch / "replay")
         while flag := rerun.unserved(map(str, found["problems"]), argv):
             argv = [*argv, flag]
-            found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv,
-                                            scratch / flag[2:], f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
+            found = replayed(scratch / flag[2:])
         problems = found["problems"]
         # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
         diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]

@@ -10,7 +10,9 @@ the host, so places cannot share a directory. The engine is what all of them see
 their place's `label`, and a look counts the limits of running containers labelled elsewhere as held there (#6188,
 docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less than its containers' limit
 (replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
-looked at, here too, at what it holds once that is more (#6179). A probe says the reservation it runs in the same way, whatever its own limit (#6265). A replay elsewhere that has no
+looked at, here too, at what it holds once that is more (#6179). A probe says the reservation it runs in the same way, whatever its own limit (#6265). The replays that are no trial (replay.entry.replay_unrecorded: Paper's and
+Live's comparisons, Paper's recovery check) hold no reservation and wait for none, so Paper and Live never stall behind research; their containers
+say a room no place has (runtime.container.UNRECORDED) and so count at their limits everywhere (#6271). A replay elsewhere that has no
 labelled container running (exporting, or between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 

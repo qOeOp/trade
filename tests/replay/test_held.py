@@ -64,15 +64,17 @@ class Replays(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.directory = self.root / "held"
         self.running, self.started, self.full, self.holds = set(), [], [], "engine/held.py"
-        self.rebuild, self.diverged = False, False
+        self.rebuild, self.diverged, self.said = False, False, []
         patches = [mock.patch.object(held, "docker", side_effect=self.docker),
                    mock.patch.object(held.seams, "state", side_effect=lambda name: (
                        "running" if name in self.running else "", False)),
                    mock.patch.object(held, "same_days", side_effect=lambda old, new, end: self.differs),
                    held.registration_seams.use(
                        resolve_runtime=lambda ref: {"image_ref": ref},
-                       inspect_runtime=lambda *args: {"source_files_sha256": {self.holds: "0" * 64}}),
-                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None, room=None:
+                       inspect_runtime=lambda *args: self.said.append(args[4]) or {
+                           "source_files_sha256": {self.holds: "0" * 64}}),
+                   # #6271: the held container, which lives for days, is given no room label
+                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None:
                                   ["docker", "run", "--name", name, "image", *argv]),
                    mock.patch.object(held.entry, "_export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),
@@ -147,6 +149,8 @@ class Replays(unittest.TestCase):
             self.day(end)
         state = held.read_state(self.directory)
         self.assertEqual((len(self.started), state["cut"], state["checked"]), (1, 5, 4))
+        self.assertEqual(set(self.said), {(held.container.UNRECORDED, held.container.STAGE_MEMORY_BYTES)},
+                         "#6271: each day's probe says the room no place has, at its stages' limit")
         self.assertEqual([path.name for path in self.full], ["out-2-full", "out-4-full"])
         self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [state["base"], "held.json"])
 
