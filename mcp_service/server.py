@@ -216,10 +216,13 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as failed:  # a leftover it cannot read is no reason not to serve
             print(f"sweep of {tempfile.gettempdir()} stopped: {failed}", file=sys.stderr)
         try:
-            print(f"removed {sweep.containers(Path(tempfile.gettempdir()))} containers of an earlier run",
+            print(f"removed {sweep.containers_once_up(Path(tempfile.gettempdir()))} containers of an earlier run",
                   file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as failed:  # an engine not reachable yet is no reason either
             print(f"removing containers of an earlier run stopped: {failed}", file=sys.stderr)
+        root = Path(tempfile.gettempdir())
+        if replays := sweep.unsealed(root):  # listed before a task makes one of its own
+            threading.Thread(target=sweep.seal, args=(root, replays, args.ledger), name="seal", daemon=True).start()
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())

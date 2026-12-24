@@ -5,10 +5,12 @@ or task removes its own directories when it ends, but one the service was stoppe
 replay keeps its working directory for diagnosis (run_files reads it); and the market export cache keeps each window
 replays read. Nothing of an earlier run is in use once this one starts, before it serves a call, so at start:
 
-- a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER),
-  a command's scratch directory (SCRATCH) and an export's work directory (market/export.py WORK, beside a window or
+- a call's private directory (one that holds a replay's --output is kept as a replay's own directory is), a temporary
+  ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER), a command's scratch directory
+  (SCRATCH) and an export's work directory (market/export.py WORK, beside a window or
   in the cache, left by an exporter killed mid-export) are removed;
-- a kept replay directory goes once older than KEPT_DAYS, so one kept just before a restart can still be read;
+- a kept replay directory goes once its trial is sealed (seal) and it is older than KEPT_DAYS, so one kept just
+  before a restart can still be read;
 - an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py
   export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
 
@@ -19,7 +21,8 @@ service was stopped in stays, running or stopped, and holds memory and its mount
 it was run from (runtime/container.py OWNER); only those under this root are removed, so a host checkout's replays
 on the same engine, whose temporary root differs, are never touched. The inputs volumes go with them: each is mounted
 by its keeper or its fill container from its first byte on (runtime/inputs.py), so none is left that no container
-names, and the first replay of an export after a start copies it again.
+names, and the first replay of an export after a start copies it again. After a restart of Docker this service may
+run before docker-api does, so Docker is asked again for ENGINE_SECONDS (containers_once_up).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -40,6 +44,7 @@ KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis when a container sta
 KEPT_DAYS = 7
 CACHE_DAYS = 30
 DAY = 86400
+ENGINE_SECONDS = 30
 EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
 
 
@@ -65,14 +70,48 @@ def containers(root: Path, run=subprocess.run) -> int:
     return len(names)
 
 
+def containers_once_up(root: Path) -> int:
+    """`containers`, asked again each second while Docker does not answer, for ENGINE_SECONDS at most."""
+    end = time.monotonic() + ENGINE_SECONDS
+    while True:
+        try:
+            return containers(root)
+        except subprocess.SubprocessError:
+            if time.monotonic() >= end:
+                raise
+        time.sleep(1)
+
+
+def unsealed(root: Path) -> list[Path]:
+    """The working directories under `root` of the replays that had a stage started, whose trials an earlier run may
+    have left unsealed (#6303): its own `replay-run-*`, and an --output in a call's private directory."""
+    from ledger import execution  # only here: as replay/entry.py and replay/watchdog.py name them
+
+    found = (record.parent for kind in (KEPT, CALLS[0]) for record in root.glob(f"{kind}*/**/{execution.PROCESS}"))
+    return sorted(path for path in found if (path / execution.WORKDIR_MARKER).is_file())
+
+
+def seal(root: Path, replays: list[Path], ledger: str | None, run=subprocess.run) -> None:
+    """Have the trials of `replays` (unsealed) sealed as interrupted, waiting for the ledger; then remove those kept
+    longer than KEPT_DAYS. Runs beside the calls served, so the caller lists `replays` before a task makes one."""
+    done = run([sys.executable, "-m", "replay.watchdog", "--left", ledger or "", *map(str, replays)],
+               cwd=Path(__file__).resolve().parents[1], check=False)
+    for kept in {root / replay.relative_to(root).parts[0] for replay in replays} if done.returncode == 0 else ():
+        if time.time() - kept.lstat().st_mtime > KEPT_DAYS * DAY:
+            shutil.rmtree(kept, ignore_errors=True)
+
+
 def sweep(root: Path, now: float | None = None) -> dict[str, int]:
     """Remove from `root` what an earlier run left there; how many of each were removed."""
     from market import export  # only here: the service itself never exports
 
     now = time.time() if now is None else now
+    replays = unsealed(root)
     removed = {"calls": 0, "scratch": 0, "kept": 0, "cache": 0}
     for path in root.iterdir():
         if path.is_symlink() or not path.is_dir():
+            continue
+        if any(path == workdir or path in workdir.parents for workdir in replays):  # seal removes it
             continue
         kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith((*SCRATCH, export.WORK))
                 else "kept" if path.name.startswith(KEPT) and now - path.lstat().st_mtime > KEPT_DAYS * DAY else None)

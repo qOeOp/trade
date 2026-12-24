@@ -54,6 +54,27 @@ class SweepTests(unittest.TestCase):
         self.assertEqual([path for path in kept if not path.exists()], [])
         self.assertTrue((outside / "file").exists(), "a link is never followed")
 
+    def test_a_replays_directory_goes_only_once_sealed_and_old_a_calls_output_too(self) -> None:
+        """#6303: a restart of every service ends a replay unsealed; removing its directory spends its grid point."""
+        new, old = [self.root / "mcp-call-new/in/out", self.root / "replay-run-new"], \
+            [self.root / "mcp-call-old/in/out", self.root / "replay-run-old"]
+        for workdir in (*new, *old):
+            workdir.mkdir(parents=True)
+            for name in ("trial.json", "process.json"):
+                (workdir / name).write_text("{}")
+        for name in ("mcp-call-old", "replay-run-old"):
+            os.utime(self.root / name, (0, 0))
+        (self.made("mcp-call-unstarted") / "trial.json").write_text("{}")
+        self.assertEqual(sweep.sweep(self.root, NOW)["calls"], 1)
+        replays = sweep.unsealed(self.root)
+        self.assertEqual(replays, sorted((*new, *old)))
+        asked = []
+        for code, left in ((1, replays), (0, sorted(new))):
+            sweep.seal(self.root, replays, "one", lambda command, code=code, **_: asked.append(command)
+                       or subprocess.CompletedProcess(command, code))
+            self.assertEqual(sweep.unsealed(self.root), left)
+        self.assertEqual(asked[0][2:], ["replay.watchdog", "--left", "one", *map(str, replays)])
+
     def test_the_work_directory_a_killed_exporter_leaves_goes(self) -> None:
         # A SIGKILL skips export_episode's finally, which removes its work directory beside the window (#5972).
         current = export.exporter_sha256()[:16]
@@ -98,6 +119,14 @@ class SweepTests(unittest.TestCase):
 class ContainerTests(unittest.TestCase):
     """Only the containers run from under this service's temporary root go: a host checkout's on the same engine
     stay. If this fails, a restart leaves stages running with their memory, or removes another's replay."""
+
+    def test_a_docker_api_that_starts_later_is_asked_again(self):
+        away = subprocess.CalledProcessError(1, ["docker", "ps"])
+        with patch.object(sweep, "containers", side_effect=[away, away, 2]), patch.object(sweep.time, "sleep"):
+            self.assertEqual(sweep.containers_once_up(Path("/x")), 2)
+        with patch.object(sweep, "containers", side_effect=away), patch.object(sweep, "ENGINE_SECONDS", 0), \
+                self.assertRaises(subprocess.CalledProcessError):
+            sweep.containers_once_up(Path("/x"))
 
     def test_only_containers_run_from_under_its_own_root_are_removed(self):
         own = tempfile.TemporaryDirectory()

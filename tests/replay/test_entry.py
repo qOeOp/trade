@@ -362,6 +362,26 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             stop.ask()
             self.assertIsInstance(waiting.exception(10), KeyboardInterrupt)
 
+    def test_a_replay_its_service_left_unsealed_is_sealed_at_the_next_start(self):
+        """#6303: the watch ended with the service. Another ledger's trial of the same number is left alone."""
+        trial_id, workdir, _ = self.killed("left-unsealed")
+        foreign = tempdir(self.addCleanup) / "foreign"
+        shutil.copytree(workdir, foreign)
+        (foreign / execution.WORKDIR_MARKER).write_text(json.dumps({"trial_id": trial_id, "op_id": "another"}))
+        away = refuse("LEDGER_UNAVAILABLE", "away")
+        away.__cause__ = pymysql.OperationalError(2003, "away")
+        with patch.object(db, "connect", side_effect=away), patch.object(db, "BACK_PATIENCE", 0):
+            self.assertFalse(watchdog.left(self.world.profile, [workdir]))
+        for bad in (refuse("LINE_ENDED", "closed"), AssertionError("differs")):  # stops no later directory's seal
+            with patch.object(watchdog, "watch", side_effect=[bad, True]) as watch:
+                self.assertTrue(watchdog.left(self.world.profile, [workdir, workdir]))
+                self.assertEqual(watch.call_count, 2)
+        self.assertTrue(watchdog.left(self.world.profile, [foreign, foreign / "gone"]))
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertTrue(watchdog.left(self.world.profile, [workdir, workdir]))
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+
     def test_a_killed_replay_is_stopped_and_sealed_as_interrupted_by_its_watch(self):
         """#4559: a host's Stop SIGKILLs the process group; the watch stops the containers and seals, so retry_of
         resolves. Told the trial is sealed, it does nothing."""
