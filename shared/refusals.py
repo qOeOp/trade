@@ -152,7 +152,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "When the review failed only because activity is unresolved and its precheck sealed a "
                                "fill or a position, drop the source: no later precheck makes it registrable on those "
                                "contracts."),
-    "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted.",),
+    "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
+                               "invalid is tried again by a new registration naming its own in `retry_of`.",),
     # Execution captures (ledger/execution.py)
     "EXECUTION_START_MISSING": ("Replay through `replay run`, `replay precheck` or `replay explore`, which write the "
                                 "trial and its start receipt before the container starts.",),
@@ -350,9 +351,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                      "what it left with the matching read tool.",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
                     "matching read tool (`research runs` for a replay).",),
-    "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted), or "
-                     "forgot an old finished task: read what was recorded with `research runs`, then submit again "
-                     "if needed.",),
+    "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted, soon "
+                     "after the ledger is back), or forgot an old finished task: read what was recorded with "
+                     "`research runs`, then submit again if needed; an interrupted research replay needs a new "
+                     "registration naming its own in `retry_of`.",),
     "TASK_RUNNING": ("Call task_result again with wait_seconds, which answers as soon as it finishes; task_status "
                      "for its progress.",),
     "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),

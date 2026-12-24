@@ -11,11 +11,17 @@ replay.seams keeps in the trial's working directory. It acts only on its own tri
 that ran it has ended; a capture already there (the process sealed and ended before writing DONE) is left as it is. A
 process killed before its first process record started no container and leaves nothing to seal: its trial stays
 without a capture.
+
+A stop of the whole MCP service takes this watch with it, and the ledger too when Docker restarts. The service's next
+start therefore hands the working directories it finds to `left` (`python -m replay.watchdog --left <ledger>
+<workdir>...`, #6303), which seals those still unsealed the same way.
 """
 
 from __future__ import annotations
 
 from contextlib import suppress
+import functools
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -59,7 +65,35 @@ def watch(ledger: db.LedgerProfile, trial_id: int, workdir: Path, names: list[st
     return True
 
 
+def _unsealed(trial_id: int, op_id: str, conn: db.LedgerConnection) -> bool:
+    return bool(conn.rows(
+        "SELECT 1 FROM trial t WHERE trial_id = %s AND op_id = %s AND NOT EXISTS (SELECT 1 FROM trial_capture c "
+        "WHERE c.trial_id = t.trial_id) AND NOT EXISTS (SELECT 1 FROM run r WHERE r.trial_id = t.trial_id)",
+        (trial_id, op_id)))
+
+
+def left(ledger: db.LedgerProfile, workdirs: list[Path]) -> bool:
+    """Seal as interrupted each trial of `ledger` whose working directory an ended service left unsealed. Whether every
+    one was looked up: False while the ledger does not answer, so the next start tries again. A directory of another
+    ledger's trial (a temporary one's) is not this ledger's to seal: its marker differs."""
+    for workdir in workdirs:
+        try:
+            marker = json.loads((workdir / execution.WORKDIR_MARKER).read_text(encoding="utf-8"))
+            trial = marker["trial_id"]
+            unsealed = db.write_once_back(ledger, functools.partial(_unsealed, trial, marker["op_id"]))
+            if unsealed and watch(ledger, trial, workdir, [], False, io.BytesIO()):
+                print(f"trial {trial}, which the service's stop interrupted, is sealed as interrupted",
+                      file=sys.stderr)
+        except (Refusal, OSError, ValueError, KeyError, AssertionError) as failed:  # one bad directory stops no other
+            print(f"the replay in {workdir} is not sealed: {type(failed).__name__}: {failed}", file=sys.stderr)
+            if isinstance(failed, Refusal) and db.is_lost(failed):
+                return False
+    return True
+
+
 def main(argv: list[str]) -> int:
+    if argv[0] == "--left":
+        return 0 if left(db.profile(argv[1] or None), [Path(value) for value in argv[2:]]) else 1
     profile, trial_id, workdir, table_hashes, *names = argv
     watch(db.LedgerProfile.from_json(json.loads(profile)), int(trial_id), Path(workdir), names, table_hashes == "1",
           sys.stdin.buffer)

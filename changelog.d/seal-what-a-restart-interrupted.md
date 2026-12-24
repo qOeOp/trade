@@ -1,0 +1,1 @@
+- Fixed — Atelier: after Docker or the computer restarts, a research replay that was running is recorded as interrupted, and its containers are removed, so it can be tried again. Before, it could be left with no record, and its registered test was then used up for good.
