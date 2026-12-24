@@ -68,9 +68,9 @@ class ProbeTests(unittest.TestCase):
         # #6265: a probe inside a replay's reservation says its place and that reservation, as the stages do, so
         # another place on the engine counts the room while it probes
         _, held = self.inspect(held=("0" * 16, 4 * 2**30))
-        said = held.call_args_list[1].args[0]
-        self.assertEqual([said[at + 1] for at, flag in enumerate(said) if flag == "--label"][1:],
-                         [f"{container.ROOM}={'0' * 16}", f"{container.RESERVED}={4 * 2**30}"])
+        for said in (held.call_args_list[1].args[0], held.call_args_list[2].args[0]):  # the probe and its layout read
+            self.assertEqual([said[at + 1] for at, flag in enumerate(said) if flag == "--label"][1:],
+                             [f"{container.ROOM}={'0' * 16}", f"{container.RESERVED}={4 * 2**30}"])
         declaration = calls.call_args_list[2].args[0]
         self.assertEqual(declaration[-2:], ["-c", container.DECLARED_SOURCE_PATHS])
         for flag in ("--read-only", "no-new-privileges", "never", "--rm"):

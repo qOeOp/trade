@@ -196,7 +196,7 @@ def inspect_runtime(identity: dict, runner_args: list[str],
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
     name = f"runtime-layout-{os.getpid()}-{time.time_ns()}"
-    declared = _in_image(container.declaration_command(identity, name=name), name, identity["image_ref"])
+    declared = _in_image(container.declaration_command(identity, name=name, held=held), name, identity["image_ref"])
     if not _source_layout(declared):
         raise _probe_invalid("read no valid RUNTIME_SOURCE_PATHS declaration from the image")
     if set(hashes) != set(declared):

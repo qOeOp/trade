@@ -289,11 +289,11 @@ def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], modul
 DECLARED_SOURCE_PATHS = "import json, engine.config; print(json.dumps(engine.config.RUNTIME_SOURCE_PATHS))"
 
 
-def declaration_command(identity: dict, *, name: str) -> list[str]:
+def declaration_command(identity: dict, *, name: str, held: tuple[str, int] | None = None) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
-    mount, removed on exit."""
+    mount, removed on exit, labelled with the reservation `held` its probe runs in."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, _probe(name)),
+    return [*_docker_run(identity, [], False, _probe(name, None, held)),
             "-c", DECLARED_SOURCE_PATHS]
 
 

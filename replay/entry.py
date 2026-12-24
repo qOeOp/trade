@@ -716,7 +716,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             purpose, binder = "history", lines.HistoryBinder(history)
         # A history segment holds the room replay.history took for it at its own limit.
         need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"], fills)
-        segment = (room.label(ledger), container.STAGE_MEMORY_BYTES if memory is None else memory)
+        segment = (room.label(ledger), memory)
         with contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
             found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here

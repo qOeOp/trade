@@ -1665,6 +1665,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         (sized,) = {*held, *probed}
         self.assertLess(sized, STAGE_MEMORY_BYTES // 4, "each stage ran holding the reservation of a replay of its size")
         self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
+        self.assertEqual(world.said, [(room.label(world.profile), sized)], "#6265: and its probe's container says it")
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
     def test_a_research_run_reserves_for_its_prechecks_fills_over_its_window(self):
