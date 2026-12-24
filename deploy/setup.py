@@ -75,7 +75,8 @@ MAC_MEDIA = "/Volumes"
 CONFIRMED = Path("dolt") / "cutover-confirmed.json"
 
 # The memory limits of the services whose need grows with the machine's work follow the engine's memory (#6183):
-# each a share of it in whole STEPs, never under what the service needs on the smallest supported engine. compose.yaml
+# each a share of it in whole STEPs, at least a fixed size (the ledger's: it held 1.9 GiB on a ledger of 2,700
+# trials; mcp's and market-import's: what they had on every machine before). compose.yaml
 # takes a limit from the user's own variable (TRADE_LEDGER_MEMORY, ...) when .env names one, else from the variable
 # here, written at every move, so an engine that grew or shrank is followed at the next update. On FLOOR, the engine
 # Docker Desktop gives a 32 GiB computer by default (half; the owner's 「32 GiB」, #6183), the three and mcp's proxy

@@ -5,7 +5,6 @@ that did not happen. Docker is a stand-in; nothing here reaches a host."""
 from contextlib import contextmanager, redirect_stdout
 import io
 import json
-import subprocess
 import os
 from pathlib import Path
 import shutil
@@ -895,12 +894,6 @@ class SetupTests(unittest.TestCase):
         values = read_env(self.env)
         self.assertEqual((values["TRADE_SIZED_LEDGER_MEMORY"], values["TRADE_SIZED_MCP_MEMORY"],
                           values["TRADE_MCP_MEMORY"]), ("3072m", "4096m", "6g"), "the engine shrank; the user's stays")
-        config = json.loads(subprocess.run(
-            ["docker", "compose", "--env-file", str(self.env), "-f", str(Path(setup.__file__).with_name("compose.yaml")),
-             "--profile", "mcp", "config", "--format", "json"], capture_output=True, text=True, timeout=60,
-            check=True).stdout)["services"]
-        self.assertEqual([int(config[name]["mem_limit"]) / gib for name in ("ledger", "mcp", "market-import")],
-                         [3, 6, 3])
 
     def test_a_task_id_is_checked_before_anything(self):
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), \
