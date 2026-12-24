@@ -2,7 +2,7 @@ import type { TimeZone } from "../../lib/time";
 // A backtest's cycles on a contract chart (the shown backtest's, of that contract: model/backtest.ts), as one
 // series primitive in the events' strip along the pane's foot (eventFlags.ts): each cycle a flat band from
 // the candle it opened in to the one it closed in, 1 px short of each end so neighbours stay apart, in its
-// result's colour (faint), its result written on it where it fits. The ledger stores no prices or sizes for
+// result's colour (faint; muted when unknown), its result written on it where it fits. The ledger stores no prices or sizes for
 // a cycle, so nothing is drawn on the candles, and the crosshair draws no price line in the strip. Under
 // the pointer the cycle's side, result, times, fees, funding and how it was closed.
 import type { IPrimitivePaneView, Logical } from "lightweight-charts";
@@ -16,7 +16,7 @@ import { stamp } from "./chartTheme";
 import { STRIP } from "./eventFlags";
 import { spacing } from "./viewAnchor";
 
-export type CycleLook = { up: string; down: string; upText: string; downText: string; font: string };
+export type CycleLook = { up: string; down: string; unknown: string; upText: string; downText: string; unknownText: string; font: string };
 type Placed = { c: Cycle; l: number; r: number };
 
 const PAD = 4;  // px: the band's inset from the strip's top and foot
@@ -63,11 +63,12 @@ export class CycleBand extends Primitive {
       c.font = look.font.replace(/(\d+)px/, (_, n: string) => `${Number(n) * vr}px`);
       Object.assign(c, { textBaseline: "middle", textAlign: "center" });
       for (const { c: k, l, r } of this.placed()) {
-        const up = (k.pnl ?? 0) >= 0, x0 = Math.round(l * hr) + Math.round(hr), x1 = Math.max(x0 + 1, Math.round(r * hr) - Math.round(hr));
-        c.fillStyle = up ? look.up : look.down;
+        const [band, ink] = k.pnl === null ? [look.unknown, look.unknownText] : k.pnl >= 0 ? [look.up, look.upText] : [look.down, look.downText];
+        const x0 = Math.round(l * hr) + Math.round(hr), x1 = Math.max(x0 + 1, Math.round(r * hr) - Math.round(hr));
+        c.fillStyle = band;
         c.fillRect(x0, top, x1 - x0, h);
         const text = signed(k.pnl);
-        if (c.measureText(text).width + 8 * hr <= x1 - x0) { c.fillStyle = up ? look.upText : look.downText; c.fillText(text, (x0 + x1) / 2, top + h / 2 + 1); }
+        if (c.measureText(text).width + 8 * hr <= x1 - x0) { c.fillStyle = ink; c.fillText(text, (x0 + x1) / 2, top + h / 2 + 1); }
       }
       c.restore();
     })];
