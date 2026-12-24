@@ -165,7 +165,7 @@ class Reservations:
     flocked by its holder, so it goes with the process that held it; one more lock, `segments`, makes each look and
     each new file one step, so none finds a file before its holder's flock or its text is on it. What the engine has, its other containers hold and replays reserved elsewhere are limited
     to is read at each look (`memory`, given this place's `label`), never kept: a kept reading went stale while replays ran back to back, and a failed
-    one made every later replay wait (#6186). A replay that found no room waits in arrival order: it holds a `ticket`, `wait-<time>-<token>`,
+    one made every later replay wait (#6186). Replays take room in arrival order: each holds, from before its first look, a `ticket`, `wait-<time>-<token>`,
     flocked the same way, and no reservation is taken past an earlier live ticket, so a line history whose segments
     end and start one after another does not keep a waiting replay out (#5920)."""
 

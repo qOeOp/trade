@@ -510,17 +510,16 @@ def _replay(ledger: db.LedgerProfile, market, market_day: str, record: dict, cho
                 if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
                     ticket = waited = reservations.release(ticket)
                 while queue and not failed() and not paused:
+                    if ticket is None:  # before the first look, so no other passes it once refused
+                        ticket = reservations.ticket()
                     handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
                     if handle is None:
-                        if ticket is None:
-                            ticket = reservations.ticket()
                         if waited is None:
                             waited = time.monotonic()
                             _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
                                       f"room in the host's reservations", began)
                         break
-                    if ticket is not None:
-                        reservations.release(ticket)
+                    reservations.release(ticket)
                     index, waited, ticket = queue.pop(0), None, None
                     with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],

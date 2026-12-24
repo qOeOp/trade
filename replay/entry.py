@@ -370,16 +370,19 @@ def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_M
     (registration.seams.inspect_runtime)."""
     reservations = room.Reservations(ledger)
     with seams.stopping():
-        handle = reservations.take(need, seams.current.memory)
-        if handle is None:
-            began, ticket = time.monotonic(), reservations.ticket()
-            try:
+        began, ticket = time.monotonic(), reservations.ticket()  # before the first look, so none passes it once refused
+        try:
+            handle = reservations.take(need, seams.current.memory, ticket)
+            waits = handle is None
+            if waits:
                 print(f"{label} waits for room in the host's replay reservations ({need / 2**30:g} GiB needed, "
                       f"{reservations.held() / 2**30:.1f} GiB held)", file=sys.stderr, flush=True)
-                while (handle := reservations.take(need, seams.current.memory, ticket)) is None:
-                    time.sleep(room.POLL)
-            finally:
-                reservations.release(ticket)
+            while handle is None:
+                time.sleep(room.POLL)
+                handle = reservations.take(need, seams.current.memory, ticket)
+        finally:
+            reservations.release(ticket)
+        if waits:
             print(f"{label} starts after waiting {round(time.monotonic() - began)} s for room", file=sys.stderr,
                   flush=True)
     try:
