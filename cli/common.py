@@ -22,6 +22,9 @@ from shared.refusals import refuse
 
 # Output
 
+PRINTED_PIECE = 2**16  # characters written at once: stdout is unbuffered in the service image
+
+
 def _jsonable(value):
     if isinstance(value, Listed):
         return Listed(value, _jsonable)
@@ -45,10 +48,16 @@ def _jsonable(value):
 
 
 def _print(stream, value) -> None:
-    """`value` as indented JSON, written as it is encoded: the text of a long table is never held, and Listed rows are
-    read as they are written."""
-    json.dump(_jsonable(value), stream, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
-    stream.write("\n")
+    """`value` as indented JSON, written in pieces as it is encoded: the text of a long table is never held, and
+    Listed rows are read as they are written."""
+    pieces, size = list[str](), 0
+    for piece in json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False).iterencode(_jsonable(value)):
+        pieces.append(piece)
+        size += len(piece)
+        if size >= PRINTED_PIECE:
+            stream.write("".join(pieces))
+            pieces, size = [], 0
+    stream.write("".join(pieces) + "\n")
     stream.flush()
 
 
