@@ -110,17 +110,29 @@ class RunnerTests(unittest.TestCase):
         from runtime import container, image, inputs as runtime_inputs
         identity = {key: f"<{key}>" for key in IDENTITY_FIELDS}
         volume = container.Volume(container.inputs_volume_name("/x"))
+        window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--universe", "pool"]
+        exported = {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT", "BBBUSDT"], "root": "/x",
+                    "membership_file": "/x/membership.json"}
         # On Docker Desktop the probe reads the volume the stages read: over the bind mount's VirtioFS a full pool's
         # probes ran past their limit and refused the segments of a history test (#6053).
         for desktop, market in ((False, Path("/x")), (True, volume)):
             with self.subTest(desktop=desktop), mock.patch.object(runtime_inputs, "wanted", lambda: desktop), \
                     mock.patch.dict(runtime_inputs._held, {"/x": (volume, None)}), \
                     mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
-                seams._inspect_runtime(identity, ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z"],
-                                       {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
-                                        "root": "/x", "membership_file": "/x/membership.json"})
+                seams._inspect_runtime(identity, window, exported)
                 self.assertEqual(probe.call_args.args[2],
                                  [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
+        # #6203: the probe is limited to what an export of its size takes, not to the stage limit nothing reserved; a
+        # quote or trade-tick export, which no measurement covers, keeps the stage limit
+        small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0, 0, False)
+        for extra, limit in (([], small), (["--metrics"], small + 2 * 2 * container.METRICS_MONTH_BYTES),
+                             (["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"],
+                              container.STAGE_MEMORY_BYTES)):
+            with self.subTest(extra=extra), mock.patch.object(runtime_inputs, "wanted", lambda: False), \
+                    mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
+                seams._inspect_runtime(identity, [*window, *extra], exported)
+                self.assertEqual(probe.call_args.args[3], limit)
+        self.assertLess(small, container.STAGE_MEMORY_BYTES // 8)
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
         from unittest import mock

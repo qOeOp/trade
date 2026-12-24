@@ -18,7 +18,7 @@ import subprocess
 import uuid
 
 from runtime.identity import IDENTITY_FIELDS
-from shared import paths
+from shared import clock, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -37,9 +37,10 @@ def _resolve_runtime(reference: str | None) -> dict:
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) -> dict:
     """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
     Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
-    a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE."""
+    a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
+    export of its size takes (runtime.container.probe_memory), not the stage limit, which nothing reserved (#6203)."""
     from registration import runner
-    from runtime import image, inputs as runtime_inputs
+    from runtime import container, image, inputs as runtime_inputs
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
     name = f"runtime-inputs-{uuid.uuid4().hex}"
@@ -49,8 +50,12 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) ->
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
                      missing=("docker",)) from exc
+    asked, contracts = runner.runner_inputs(list(runner_argv)), len(inputs["symbols"])
+    months = len(clock.month_names(asked["window"]["start"] // 10**6, asked["window"]["end"] // 10**6))
+    memory = container.probe_memory(contracts, contracts * months, asked["tracks"]["include_metrics"],
+                                    asked["tracks"]["include_quotes"] or asked["tracks"]["include_trades"])
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
-    return image.inspect_runtime(pinned, argv, probed)
+    return image.inspect_runtime(pinned, argv, probed, memory)
 
 
 def _probe_runtime(identity: dict, argv: list[str]) -> dict:

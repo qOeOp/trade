@@ -163,19 +163,20 @@ def _probe_invalid(why: str):
 
 
 def inspect_runtime(identity: dict, runner_args: list[str],
-                    mounts: Sequence[tuple[Path | container.Volume, str, bool]] = ()) -> dict:
+                    mounts: Sequence[tuple[Path | container.Volume, str, bool]] = (), memory: int | None = None) -> dict:
     """Run the identity probe inside the image of an identity runtime.resolve just read from it, which this does not
     check again (ceremony audit A5).
 
     `mounts` are the read-only inputs the probe reads (the exported market, which it reads so an image that
     cannot read the export refuses before a trial, and the universe membership file, whose bytes enter the
-    effective configuration); a writable mount is refused."""
+    effective configuration); a writable mount is refused. `memory` is the probe's limit in bytes when it reads an
+    export (container.probe_memory); without one, a probe's own small limit."""
     if any(not readonly for _, _, readonly in mounts):
         raise _probe_invalid("may not have a writable mount")
     actual = _image(identity["image_ref"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
     value = _in_image(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
-                                        name=name), name, identity["image_ref"])
+                                        name=name, memory=memory), name, identity["image_ref"])
     if not isinstance(value, dict) or not set(PROBE_FIELDS) <= set(value):
         raise _probe_invalid("omitted execution identities")
     hashes = value["source_files_sha256"]
@@ -235,7 +236,8 @@ def _in_image(command: list[str], name: str, reference: str):
             raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
         raise
     if observed.returncode:
-        raise _probe_invalid(f"failed: {observed.stderr.strip()[-2000:]}")
+        # 137 with nothing printed: killed, as the kernel does at the memory limit (the container is gone: --rm)
+        raise _probe_invalid(f"failed (exit code {observed.returncode}): {observed.stderr.strip()[-2000:]}")
     try:
         return json.loads(observed.stdout)
     except (ValueError, TypeError) as exc:
