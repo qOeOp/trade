@@ -68,7 +68,8 @@ METRICS_MONTH_BYTES = 5_248 * 2**10
 # three's, 0.80 GiB on a day of about 1.7 million and 3.23 GiB on one of about 12 (passed at 4 GiB, killed at 2), so it
 # keeps the stage limit. Before a sealed replay or a registration's command, a probe that reads an export runs inside the
 # room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
-# unrecorded replays (replay.entry.replay_unrecorded, replay.held: Paper's and Live's comparisons) reserve nothing.
+# unrecorded replays (replay.entry.replay_unrecorded, replay.held: Paper's and Live's comparisons) reserve nothing and
+# are counted by their label (UNRECORDED).
 PROBE_MEMORY_BYTES = 256 * 2**20
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
@@ -199,6 +200,11 @@ ROOM = "trade.replay.room"
 # The bytes such a replay reserved when that is less than its containers' memory limit (replay.entry.reserved): a look
 # counts the container at this, or at what it holds once that is more (#6179).
 RESERVED = "trade.replay.reserved"
+# The ROOM label of the replays that are no trial (replay.entry.replay_unrecorded: Paper's recovery check, Paper's and
+# Live's comparisons, Live's wallet replay): no place's own (replay.room.label is a digest), so every place counts their
+# stage and probe containers at their limits from their start, as replays reserved elsewhere. They take no reservation
+# and wait for none: a Paper or Live service does not stall behind research replays (#6271).
+UNRECORDED = "0" * 16
 
 
 def _named(name: object, room: str | None = None, reserved: int | None = None) -> list[str]:

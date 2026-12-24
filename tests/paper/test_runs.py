@@ -19,6 +19,7 @@ from runtime import container
 from ledger import db, strategies
 from paper import memory, recovery, runs
 from registration import seams as registration_seams
+from replay import room
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
@@ -612,11 +613,15 @@ class RecoveryCheckTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--trade-start") + 1], "2026-12-09T00:00:00Z")
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
+                # #6271: its stages limited as a replay of its size, not to the whole 16 GiB stage limit
+                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 1, 0, False))
+                self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 8)
         metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                 {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
             runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
         self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
+        self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 1, 0, True))
         flows = {**metrics, "locator": "replay:KLINE_FLOW_NOT_SERVED"}
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                 {"status": "invalid", "problems": [metrics]}, {"status": "invalid", "problems": [flows]},
@@ -626,7 +631,7 @@ class RecoveryCheckTests(unittest.TestCase):
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
             self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
 
-        def exits(market, at, source, entry_class, runtime, argv, output, name):  # #5400: its stderr goes with it
+        def exits(market, at, source, entry_class, runtime, argv, output, name, memory):  # #5400: its stderr goes with it
             output.mkdir(parents=True)
             (output / "native.stderr.txt").write_text("".join(f"early {index}\n" for index in range(400))
                                                       + "unable to upgrade to tcp, received 403\n")

@@ -175,7 +175,9 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
            name: str, memory: int | None) -> Path:
     """A new held container, detached, on the mounts of a replay from the start but /inputs (inputs/), /held (in/)
     and /reports (out/) of a new directory in `directory` (a path Docker Desktop never saw: it may still see one
-    removed there), which it returns."""
+    removed there), which it returns. It carries no room label, unlike a replay from the
+    start (runtime.container.UNRECORDED): it lives for days, between cuts holding only its state, so it counts at what it holds, not at a limit
+    that would take that room from research replays for good (#6271)."""
     stop(directory)
     directory = directory / f"held-{secrets.token_hex(4)}"
     directory.mkdir()
@@ -264,7 +266,8 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
         exported = None
         try:
             _, exported = entry._export(market, at, runner_argv, True, None, membership_end, terms_day)
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None,
+                                                                    entry.unrecorded(memory))
             if HELD_SOURCE not in (inspection.get("source_files_sha256") or {}):
                 stop(directory)
                 _write_state(directory, {"from_start": wanted})
