@@ -43,6 +43,8 @@ HANDSHAKE_TIMEOUT = 30
 # CONNECT_PATIENCE seconds; the refusal comes after that.
 CONNECT_PAUSES = (5, 10, 20, 25, 30)
 CONNECT_PATIENCE = 90
+# The environment's shorter patience, for a command whose caller ends it sooner (the MCP service's timed tools).
+PATIENCE = "TRADE_LEDGER_PATIENCE"
 # Client-side "no answer / not accepted" codes (CR_CONNECTION_ERROR, CR_CONN_HOST_ERROR, CR_SERVER_GONE_ERROR,
 # CR_SERVER_LOST) and the server's "too many connections"; an account, database or other error is final.
 UNANSWERED = frozenset({1040, 2002, 2003, 2006, 2013})
@@ -162,7 +164,7 @@ class NoAnswer(pymysql.err.OperationalError):
     its container or the Docker host is hung."""
 
 
-def service_connection(config: dict, **options) -> pymysql.Connection:
+def service_connection(config: dict, handshake: float | None = None, **options) -> pymysql.Connection:
     """`pymysql.connect` to the service `config` describes: with `TRADE_DOLT_HOST` set over TCP to that
     host on the service's own port (a container beside the service), unless the service's server is a
     process of this host (one this container started, as `ledger temp` does: the variable names where
@@ -174,10 +176,10 @@ def service_connection(config: dict, **options) -> pymysql.Connection:
 
     pymysql reads the handshake under `read_timeout`, so a service that accepts but never answers
     would hold the caller for its whole statement budget (or forever without one). The handshake is
-    read under HANDSHAKE_TIMEOUT instead and raises NoAnswer when it runs out; the caller's
-    `read_timeout` then applies to its statements."""
+    read under HANDSHAKE_TIMEOUT (or `handshake` seconds) instead and raises NoAnswer when it runs out;
+    the caller's `read_timeout` then applies to its statements."""
     read_timeout = options.pop("read_timeout", None)
-    options["read_timeout"] = HANDSHAKE_TIMEOUT
+    options["read_timeout"] = handshake = handshake or HANDSHAKE_TIMEOUT
     # A socket service's root holds its socket (create_service).
     if os.environ.get(DOLT_HOST) and (managed(config) or _server_here(Path(config["socket"]).parent) is None):
         endpoint = f"{os.environ[DOLT_HOST]}:{config['port']}"
@@ -204,7 +206,7 @@ def service_connection(config: dict, **options) -> pymysql.Connection:
         lost = pymysql.constants.CR.CR_SERVER_LOST
         if exc.args and exc.args[0] == lost and isinstance(exc.__context__, TimeoutError):
             raise NoAnswer(lost, f"the ledger service at {endpoint} accepts connections but did not answer within "
-                                 f"{HANDSHAKE_TIMEOUT} s (a long write such as an import can stall it for minutes; "
+                                 f"{handshake:.3g} s (a long write such as an import can stall it for minutes; "
                                  "otherwise its process, its container or the Docker host is hung)",
                            ) from exc
         raise
@@ -228,16 +230,17 @@ def connection_error(exc: pymysql.MySQLError, waited: str = "") -> Refusal:
 def patient_connection(config: dict, **options) -> pymysql.Connection:
     """`service_connection`, tried again after each of CONNECT_PAUSES while the service may be running (compose's,
     one reached over TCP, or a server process of this host) and the failure is UNANSWERED, within
-    CONNECT_PATIENCE seconds; any other failure, or a socket service whose server this host does not run (a
-    stopped one), is connection_error's refusal at once; after retries it says how often and how long."""
-    started, retries = time.monotonic(), 0
+    CONNECT_PATIENCE seconds (PATIENCE's, when set); any other failure, or a socket service whose server this host
+    does not run (a stopped one), is connection_error's refusal at once; after retries it says how often and how long."""
+    started, retries, patience = time.monotonic(), 0, float(os.environ.get(PATIENCE) or CONNECT_PATIENCE)
     while True:
         try:
-            return service_connection(config, **options)
+            left = max(1.0, patience - (time.monotonic() - started))  # a silent service ends the wait in time too
+            return service_connection(config, handshake=min(HANDSHAKE_TIMEOUT, left), **options)
         except pymysql.MySQLError as exc:
             spent = time.monotonic() - started
             pause = CONNECT_PAUSES[retries] if retries < len(CONNECT_PAUSES) else None
-            if (pause is not None and spent + pause <= CONNECT_PATIENCE and exc.args and exc.args[0] in UNANSWERED
+            if (pause is not None and spent + pause <= patience and exc.args and exc.args[0] in UNANSWERED
                     and _may_run(config)):
                 time.sleep(pause)
                 retries += 1

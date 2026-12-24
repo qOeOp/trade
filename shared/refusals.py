@@ -34,7 +34,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LEDGER_KIND": ("Pass a profile holding what the message names: Paper to a `paper` command's --ledger, a market to "
                     "--market, else a research ledger (`ledger sql` too). A Paper database is never active.",),
     "LEDGER_UNAVAILABLE": ("When the message says the service did not answer, it is running and starting it again "
-                           "does not help. When it says the connection was tried several times, the command already "
+                           "does not help. When it says the connection was tried for a minute or longer, the command already "
                            "waited the minute or two in which a stall from a long write clears by itself; otherwise "
                            "rerun the same command once after a minute or two. If it still does not answer, check "
                            "the host with `docker ps` (one that does not return means Docker itself is hung) and ask "
