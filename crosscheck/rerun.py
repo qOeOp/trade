@@ -8,12 +8,13 @@ from decimal import Decimal, ROUND_HALF_DOWN, ROUND_HALF_EVEN
 import functools
 import gzip
 import hashlib
+from itertools import chain
 import json
 from pathlib import Path
 
 from engine.config import METRICS_RHYTHMS, MetricsRhythm, instrument_id, symbol_of, utc_text
 from crosscheck.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
-from shared import clock, paths
+from shared import paths
 from shared.refusals import refuse
 
 
@@ -185,13 +186,18 @@ def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[st
         s.current.resolve_runtime(image_ref), source, entry_class) if period in INTERVALS and period != "1-MINUTE"))
 
 
-def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int, metrics: bool) -> int:
-    """The memory limit of the stages of a replay of `contracts` contracts over [first_ns, end_ns) with about `fills`
-    fills, streaming metrics or not: a research replay's of that size (replay.room.reservation), not the
+def kline_periods(warmed: Iterable[str]) -> int:
+    """How many of the periods a source declares or a run warmed up on are kline periods over a minute."""
+    from engine.warmup import INTERVALS
+    return len(set(warmed) & (INTERVALS.keys() - {"1-MINUTE"}))
+
+
+def stage_memory(contracts: int, fills: int, periods: int = 0) -> int:
+    """The memory limit of the stages of a replay of `contracts` contracts with about `fills` fills on `periods` kline
+    periods over a minute (`kline_periods`): a research replay's of that size (replay.room.reservation), not the
     workstation's whole stage limit (#4929)."""
     from replay import room
-    months = len(clock.month_names(first_ns // MILLISECOND_NS, end_ns // MILLISECOND_NS))
-    return room.reservation(contracts, contracts * months, fills, metrics)
+    return room.reservation(contracts, fills, periods)
 
 
 # What Paper and Live serve every source, and a replay streams only when asked: the refusal of a source that reads it in a
@@ -263,8 +269,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                        timeout: float | None, terms_day: str, existing: bool = False,
                        held: Path | None = None) -> tuple[Path, dict, dict]:
     """(the new temporary directory, the replay's status, the comparison): the run's source replayed into
-    `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, window and the
-    run's fills (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
+    `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, its kline
+    periods and the run's fills (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
     `terms_day` (the run's own, which the replay trades on), the warm-up
     and metrics the archive gives and the fees the market assumes. `held`: as `replay`'s."""
     from market import files, instrument
@@ -288,9 +294,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     if not existing:  # a preliminary comparison made its directory for its market (crosscheck.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
-    memory = stage_memory(len(symbols), history_start(start, received), end,
-                          sum(event.get("type") == "OrderFilled" for event in run.get("events") or []),
-                          bool(run.get("metrics")))
+    memory = stage_memory(len(symbols), sum(event.get("type") == "OrderFilled" for event in run.get("events") or []),
+                          kline_periods(chain.from_iterable(received.values())))
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
                                        terms_day, held=held)

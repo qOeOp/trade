@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 import gzip
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -41,12 +42,12 @@ IN_RUN_CPUS = "1"
 IN_RUN_WORKERS = 1
 
 
-def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int, metrics: bool) -> int:
-    """The memory limit in MiB of the replay stages of an in-run comparison up to `until` of a run of `contracts`
-    contracts from `input_start_ns` with `fills` fills, streaming metrics or not: a replay's of that size
+def in_run_stage_mib(contracts: int, fills: int, periods: int) -> int:
+    """The memory limit in MiB of the replay stages of an in-run comparison of a run of `contracts` contracts with
+    `fills` fills on `periods` kline periods over a minute (nothing replays a stage killed at it at a higher one): a replay's of that size
     (crosscheck.rerun.stage_memory). paper.parity waits for it with the fills the run has so far, never fewer than the
     comparison counts before its cut."""
-    return -(-rerun.stage_memory(contracts, input_start_ns, until, fills, metrics) // 2**20)
+    return -(-rerun.stage_memory(contracts, fills, periods) // 2**20)
 
 
 def window(started: Mapping | None, seal: Mapping) -> tuple[int, int]:
@@ -232,9 +233,9 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             trails(native.get("reports/order_events.jsonl.gz"))))
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
-            limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
-                                                                     for event in run.get("events") or []),
-                                     bool(run["metrics"])) * 2**20
+            limit = in_run_stage_mib(len(symbols), sum(event.get("type") == "OrderFilled"
+                                                       for event in run.get("events") or []),
+                                     rerun.kline_periods(chain.from_iterable(run["warmup"].values()))) * 2**20
             container.STAGE_MEMORY_BYTES, container.STAGE_MEMORY = limit, container.memory_size(limit)
             container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None

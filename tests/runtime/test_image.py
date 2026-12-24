@@ -510,10 +510,10 @@ class ContainerTests(unittest.TestCase):
                 self.assertEqual(probe[probe.index("--memory"):probe.index("--memory") + 4],
                                  ["--memory", "256m", "--memory-swap", "256m"])
             sized = container.command(IDENTITY, [(path, "/inputs/market", True)], "engine.run", [], name="probe",
-                                      memory=container.probe_memory(50, 600, False, False))
+                                      memory=container.probe_memory(50, False))
             self.assertEqual(sized[sized.index("--memory"):sized.index("--memory") + 4],
-                             ["--memory", "1348m", "--memory-swap", "1348m"])
-            self.assertEqual([container.probe_memory(600, 21_600, True, False), container.probe_memory(1, 1, False, True)],
+                             ["--memory", "1598m", "--memory-swap", "1598m"])
+            self.assertEqual([container.probe_memory(10_000, False), container.probe_memory(1, True)],
                              [container.STAGE_MEMORY_BYTES] * 2, "at most the stage limit; a quote or trade-tick export's")
             for build in (lambda name: container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit",
                                                                    [], name),

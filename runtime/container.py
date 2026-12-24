@@ -41,19 +41,21 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
-# A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments
-# (docs/plans/history-width-20261205.zh.md, "2026-12-23"): the most any of its stages holds that a limit cannot reclaim
-# (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about BASE_BYTES
-# plus CONTRACT_BYTES per contract it loads, FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES per
-# contract month. Measured on the image whose native stage reads each Catalog file in windows of about two million
-# events (#5958): its market data then holds about one window whatever the segment's length, and BASE_BYTES includes it;
-# klines' taker buys (--kline-flow) count in that window by what a row holds (engine.flow.WEIGHT) and add nothing to the peak.
-# What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most measured, 40 KiB at 202k fills
-# (about 9 KiB at 55k), so a replay with fewer fills is reserved more than it holds.
-BASE_BYTES = 800 * 2**20
+# A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments and 2026-12-24 with
+# metrics and several kline periods (docs/plans/history-width-20261205.zh.md, both dates): the most any of its stages
+# holds that a limit cannot reclaim (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a
+# limit, not killed), about BASE_BYTES plus CONTRACT_BYTES per contract it loads, PERIOD_BYTES more for each of them and
+# each kline period over a minute its source declares (the native cache keeps each one's bars) and FILL_BYTES per fill.
+# Metrics add too little to count: the export's row groups hold a month of a contract (market.writers.METRICS_GROUP),
+# about 50 MiB for 600 contracts over a year. The native stage reads each Catalog file in windows of about two million
+# events, a day at least (#5958): its market data then holds about one window whatever the segment's length, and
+# BASE_BYTES includes it; klines' taker buys (--kline-flow) count in that window by what a row holds (engine.flow.WEIGHT)
+# and add nothing to the peak. What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most
+# measured, 40 KiB at 202k fills (about 9 KiB at 55k), so a replay with fewer fills is reserved more than it holds.
+BASE_BYTES = 1_050 * 2**20
 CONTRACT_BYTES = 5_972 * 2**10
+PERIOD_BYTES = 2_458 * 2**10
 FILL_BYTES = 40 * 2**10
-METRICS_MONTH_BYTES = 5_248 * 2**10
 # A runtime probe's memory limit (#6203). One that reads no market (the image's declared layout, its engine sources, a
 # source's declared warm-up, an identity probe without an export) gets PROBE_MEMORY_BYTES: measured 2026-12-24 on the
 # research and the execution image, such a probe's memory.peak is 11 to 58 MiB (the most: the identity probe; a source
@@ -277,13 +279,12 @@ def _probe(name: str, memory: int | None = None, held: tuple[str, int] | None = 
     return [*_named(name, *(held or ())), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
 
 
-def probe_memory(contracts: int, contract_months: int, metrics: bool, ticks: bool) -> int:
-    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts, `contract_months`
-    months of them, with metrics or not: PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
+def probe_memory(contracts: int, ticks: bool) -> int:
+    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts: PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
     (stage_peak), at most the stage limit; the stage limit for one with quotes or trade ticks (`ticks`)."""
     if ticks:
         return STAGE_MEMORY_BYTES
-    return min(STAGE_MEMORY_BYTES, PROBE_MEMORY_BYTES + stage_peak(contracts, contract_months, 0, metrics))
+    return min(STAGE_MEMORY_BYTES, PROBE_MEMORY_BYTES + stage_peak(contracts, 0))
 
 
 # Prints, as a line of JSON, the source paths the image's own engine.config declares (no --describe field says them;
@@ -344,11 +345,10 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
             "-c", EXECUTION_SOURCES]
 
 
-def stage_peak(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
-    """The bytes a bars replay's stages peak at with `contracts` contracts and `fills` fills, streaming metrics or not
-    (then for its `contract_months` contract months in its window), as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
-    return (BASE_BYTES + CONTRACT_BYTES * contracts + FILL_BYTES * fills
-            + (METRICS_MONTH_BYTES * contract_months if metrics else 0))
+def stage_peak(contracts: int, fills: int, periods: int = 0) -> int:
+    """The bytes a bars replay's stages hold at most over `contracts` contracts with `fills` fills and a source declaring
+    `periods` kline periods over a minute, as measured (BASE_BYTES ... FILL_BYTES)."""
+    return BASE_BYTES + (CONTRACT_BYTES + PERIOD_BYTES * periods) * contracts + FILL_BYTES * fills
 
 
 def compare_child_mib(days: int) -> int:

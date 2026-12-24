@@ -88,9 +88,8 @@ def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict |
 
 def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]],
            coverages: dict[int, dict | None]) -> list[int]:
-    """Each item's reservation: the contracts its replay loads and their months in its window (the run's named
-    contracts in each month, or the pool's members of each month its window touches), whether it streams metrics and
-    the fills its research run sealed, scaled up to a longer window, never down
+    """Each item's reservation: the contracts its replay loads (the run's named ones, or the pool's members
+    of each month its window touches) and the fills its research run sealed, scaled up to a longer window, never down
     (a segment may trade more often than the run did on average). A quote or trade replay, which no measurement
     covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
     have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
@@ -115,10 +114,8 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
         symbols = given["selection"].get("symbols")
         months = set(clock.month_names(clock.day_ms(window["input_start"].date()),
                                        clock.day_ms(window["trade_end"].date())))
-        held = ([(month, symbol) for month in months for symbol in symbols] if symbols is not None
-                else [(month, symbol) for month, symbol in members if month in months])
-        needs.append(room.reservation(len({symbol for _, symbol in held}), len(held),
-                                 math.ceil(fills * max(1.0, longer)), given["include_metrics"]))
+        held = set(symbols if symbols is not None else (symbol for month, symbol in members if month in months))
+        needs.append(room.reservation(len(held), math.ceil(fills * max(1.0, longer))))
     return needs
 
 

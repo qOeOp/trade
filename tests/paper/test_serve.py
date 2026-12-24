@@ -433,6 +433,7 @@ class JournalTests(unittest.TestCase):
         """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
         the metrics it never reads, the closes whose other half never comes, or the polls between new lines."""
         iid, hours = "BTCUSDT-PERP.BINANCE", 3
+        warmed = [line("warmup", 0, instrument_id=iid, period=period) for period in ("1-MINUTE", "4-HOUR", "1-DAY", "FUNDING")]
         metrics = [line("metrics", START + i * MINUTE, instrument_id=iid, ts_event=START + i * MINUTE,
                         sum_open_interest="1000") for i in range(10)]
         down = [line("bar", 0, instrument_id=iid, ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8)
@@ -440,14 +441,14 @@ class JournalTests(unittest.TestCase):
         missed = [kline(0, "ETHUSDT-PERP.BINANCE", START + i * MINUTE, START + i * MINUTE + 10**6) for i in range(hours * 60)]  # its bars never came
         with tempfile.TemporaryDirectory() as root:
             path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
-            write(path, [*journal(), *metrics, *down, *missed])
+            write(path, [*journal(), *warmed, *metrics, *down, *missed])
             write(plain, journal())
             found, without = serve.Journal(), serve.Journal()
             found.read(path)
             without.read(plain)
-            self.assertEqual((serve.readings(ROW, found)["metrics"], serve.readings(ROW, without)["metrics"]),
-                             (True, False), "it says the run streams metrics, which paper.parity reserves for")
-            kept = ("bars", "last_bar_ns", "missing_bars", "metrics")  # read from the bars and metrics, kept as counts
+            self.assertEqual((serve.readings(ROW, found)["kline_periods"], serve.readings(ROW, without)["kline_periods"]),
+                             (2, 0), "the kline periods over a minute it warmed up on, which paper.parity reserves for")
+            kept = ("bars", "last_bar_ns", "missing_bars", "kline_periods")  # read from the bars and warm-up
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed:
