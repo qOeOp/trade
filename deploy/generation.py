@@ -150,7 +150,7 @@ def place(where: dict, wanted: dict) -> str:
         raise RuntimeError("the ledger did not say which branches it tracks")
     if base == LOCAL and remote is not None:
         raise RuntimeError(f"the ledger publishes to {remote}, but TRADE_RESEARCH_ORIGIN is {LOCAL}; name that "
-                           "repository there and update again; nothing was changed")
+                           "repository there and prepare again; nothing was changed")
     if base == LOCAL:
         tracked = [MAIN]  # nothing to fetch: its line tag is its own
     elif remote != base:

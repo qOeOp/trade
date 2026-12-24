@@ -48,17 +48,15 @@ from .durable import write_file
 from .images import ARCHITECTURES, write_env
 from .paper_host import profiles
 from .release_host import identities, paper_runs
-from .update import (LEDGER, PROJECT, Cutover, Docker, Refused, clean, compose, hashes, in_progress, kept_references,
-                     kept_running, left, paper_busy, read_env, replays, runners, services, settle)
+from .update import (FIRST, LEDGER, MARKET_IMPORT, PROJECT, Cutover, Docker, Refused, clean, compose, hashes, in_progress,
+                     kept_references, kept_running, ledger_health, left, paper_busy, project, read_env, replays, runners,
+                     services, settle)
 
 LOST = ("where that directory or what it held is gone, it is to be restored; its containers, and the volume that holds its "
         "ledger, are only the user's to remove")
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
 KEYS = release_list.FIELDS[:-1]  # all but whether it was withdrawn
 IMAGES = tuple(release_list.IMAGES)  # those the env file names
-# Waited on; market-import starts with them, unwaited. live is among them: the IDE reads its socket (compose.yaml).
-FIRST = ("ide", "ledger", "paper", "docker-api", "mcp", "docker-api-live", "live")
-MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 # README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
 # dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
@@ -181,9 +179,8 @@ def installed(data: Path) -> dict | None:
 
 def manager(docker: Docker, env: Path) -> dict[str, dict]:
     """The project's containers, refused when another env file made them: that deployment has its own manager."""
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
-    others = sorted({labels.get("com.docker.compose.project.environment_file", "")
-                     for labels in ((item["Config"]["Labels"] or {}) for item in docker.inspect("container", ids))}
+    others = sorted({(item["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
+                     for item in project(docker)}
                     - {str(env.resolve())})
     if others:
         raise Refused("NOT_MANAGED_HERE", f"the {PROJECT} services here were started from {', '.join(others) or 'no env file'}, "
@@ -238,10 +235,8 @@ def direction(finished: dict | None, stands: dict | None, release: dict, agreed:
 
 def ready(docker: Docker, running: dict[str, dict]) -> bool:
     """Whether the ledger runs and is healthy, so its line can be read: a hung one keeps running, unhealthy."""
-    if running.get(LEDGER_SERVICE, {}).get("state") != "running":
-        return False
-    return docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}",
-                  LEDGER, check=False).strip() in ("", "healthy")
+    return (running.get(LEDGER_SERVICE, {}).get("state") == "running"
+            and ledger_health(docker, check=False) in ("", "healthy"))
 
 
 def standing(data: Path, env: Path, cutover: dict | None) -> dict | None:
@@ -293,8 +288,7 @@ def idle(docker: Docker, within: bool, data: Path | None = None, ends: bool = Fa
 
 def volumes(docker: Docker) -> set[str]:
     """The volumes the project's containers mount."""
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
-    return {mount["Name"] for item in docker.inspect("container", ids) for mount in item.get("Mounts") or []
+    return {mount["Name"] for item in project(docker) for mount in item.get("Mounts") or []
             if mount.get("Type") == "volume"}
 
 
@@ -453,13 +447,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             raise Refused("CUTOVER_FAILED", str(refused)) from refused
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
-    later = [MARKET_IMPORT]
-    names = [*FIRST, *later]
+    names = [*FIRST, MARKET_IMPORT]
     progress.step("pull", services=names)
     docker(*base, "pull", "--quiet", *names)
     progress.step("start", services=names)
     docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
-    docker(*base, "up", "-d", "--no-deps", *later)
+    docker(*base, "up", "-d", "--no-deps", MARKET_IMPORT)
     # One gone is a run that ended meanwhile (its seal removes it); compose never touches a container not its own.
     now_running = identities(docker, paper_runs(docker)) if kept else {}
     changed = sorted(name for name, identity in runs.items() if now_running.get(name) not in (None, identity))
@@ -471,7 +464,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
              or after[name]["state"] != "running"]
     if stale:
         raise Refused("SERVICES_FAILED", f"{', '.join(stale)} did not take the definition {target / 'compose.yaml'}")
-    health = docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", LEDGER).strip()
+    health = ledger_health(docker)
     if health not in ("", "healthy"):
         raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
     staged = data / "deploy" / "current.pending"
