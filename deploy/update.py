@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -37,8 +38,8 @@ UNSEALED = ("import json\nfrom ledger import db, paper\nfrom paper import runs\n
             "with db.connect(profile, 'reader') as conn:\n found = [{'id': run['paper_id'], "
             "'candidate': run['config'].get('candidate')} for run in paper.paper_runs(conn) if run['seal'] is None]\n"
             "print(json.dumps({'runs': found, 'prefix': 'trade-paper-' + runs.ledger_key(profile) + '-'}))")
-# Run in an open run's runtime image: what its runner writes that a Paper controller reads (kept_running), nothing when
-# it names none. No exit code says that: the docker CLI's own failures share them.
+# Run in an open run's runtime image and in the release's: what a runner writes that a Paper controller reads, nothing
+# when it names none. No exit code says that: the docker CLI's own failures share them.
 FORMATS = ("try:\n    from engine.config import RUNTIME_CONTRACT\n    from engine.paper_checkpoint import FORMAT\n"
            "    print(RUNTIME_CONTRACT, FORMAT)\nexcept ImportError:\n    pass")
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
@@ -181,21 +182,21 @@ def kept_running(docker: Docker) -> str | None:
     instead), or None. The owner, 2026-12-12 (#5290), 「同线内升级不停运行」, and 2026-12-24 (#6274): a run stays on the
     runtime image it started on, resumed in its own containers, so new runs may start on another. The release's Paper
     controller must read what it writes: each run's image, asked in a container of its own, names the runtime contract
-    and format of this code, the release's (paper_checkpoint.FORMAT). RuntimeError when Docker could not be asked. A
+    and format (paper_checkpoint.FORMAT) this code names, the release's. RuntimeError when Docker could not be asked. A
     Paper operation in progress is asked apart (`in_progress`)."""
-    from engine.config import RUNTIME_CONTRACT  # here: the release host's control holds deploy/ alone
-    from engine.paper_checkpoint import FORMAT
     images = {docker("inspect", "--format", "{{.Config.Image}}", name, check=False).strip()
               for name in runner_names(docker)} - {""}  # "": one that ended meanwhile
+    read = images and subprocess.run([sys.executable, "-c", FORMATS], cwd=Path(__file__).resolve().parents[1],
+                                     capture_output=True, text=True, check=True).stdout.split()
     for image in sorted(images):
         asked = docker.result("run", "--rm", "--network", "none", "--read-only", *limits("256m", "0.5"), *UNPRIVILEGED,
                               "--entrypoint", "python", image, "-c", FORMATS)
         if asked.returncode:
             raise RuntimeError(f"an open run's image could not be asked what it writes: {asked.stderr.strip()[-300:]}")
         written = asked.stdout.split()
-        if written != [RUNTIME_CONTRACT, FORMAT]:
+        if not written or written != read:
             return (f"their runtime image {image} writes {' and '.join(written) or 'no format it names'}, and the "
-                    f"release's Paper controller reads {RUNTIME_CONTRACT} and {FORMAT}")
+                    f"release's Paper controller reads {' and '.join(read)}")
     return None
 
 
