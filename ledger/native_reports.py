@@ -199,23 +199,25 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # cycles built from them keep) and 2 for the audit result while it is parsed. The order events hold their gzip and the
 # stream that reads it. The account report is read as a stream and keeps three columns: a KiB a row whatever the
 # row's length (a row lists the margin of every contract held, 0.1 to 7 KiB), so its rows are counted (_lines); a
-# read that lists its rows holds them too, three per byte and two KiB a row more. The exposure report holds its gzip
+# read that lists its rows holds them too, four per byte with the text it prints. The exposure report holds its gzip
 # and half a KiB per bar of the trade window, since the exposure table and the equity path keep per bar, not per row;
 # with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681 and 3,427 MiB of
 # real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB and their runs' ingests at 0.90, 1.23, 1.41, 1.34,
 # 1.40 and 2.54 GiB; one of 791 MiB that lists its account rows at 2.11 GiB (#6248, #6270).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
-ACCOUNT_MEMORY_PER_ROW, ACCOUNT_LISTED_PER_BYTE, ACCOUNT_LISTED_PER_ROW = 2**10, 3, 2**11
+ACCOUNT_MEMORY_PER_ROW, ACCOUNT_LISTED_PER_BYTE = 2**10, 4
 LINE_PIECES, LINE_PIECE = 64, 2**16  # of a long file, the pieces its lines are counted in
 
 
 def _lines(path: Path) -> int:
-    """The lines of a file: counted when it is short, else estimated from the line ends of LINE_PIECES pieces spread
-    evenly over it. 0 for a file that cannot be read."""
+    """The lines of a regular file: counted when it is short, else estimated from the line ends of LINE_PIECES pieces
+    spread evenly over it. 0 for a file a read does not read (none, a link, no regular file)."""
     try:
+        if not path.is_file() or path.is_symlink():
+            return 0
         size = path.stat().st_size
-        with open(path, "rb") as file:
+        with paths.open_regular(path) as file:
             if size <= LINE_PIECES * LINE_PIECE:
                 return file.read().count(b"\n")
             ends = 0
@@ -238,8 +240,7 @@ def room(directory: Path, label: str = "the report read", account: bool = False)
         return contextlib.nullcontext()
     listed, rows = sizes.pop(REPORT_FILES["account"], 0), _lines(base / REPORT_FILES["account"])
     held = (READ_MEMORY + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items())
-            + ACCOUNT_MEMORY_PER_ROW * rows
-            + (ACCOUNT_LISTED_PER_BYTE * listed + ACCOUNT_LISTED_PER_ROW * rows if account else 0))
+            + ACCOUNT_MEMORY_PER_ROW * rows + ACCOUNT_LISTED_PER_BYTE * listed * account)
     with contextlib.suppress(OSError):
         held += AUDIT_MEMORY_PER_BYTE * (root / problems.AUDIT_RESULT).stat().st_size
     try:
