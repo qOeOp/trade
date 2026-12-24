@@ -259,26 +259,27 @@ class KeepTests(unittest.TestCase):
 
     def test_a_lines_history_starts_after_the_last_month_a_run_that_read_it_misses(self):
         months = [date(2025, month, 1) for month in range(1, 7)]
-        for month in months:
-            for symbol, missing in (("BTCUSDT", ()), ("ETHUSDT", (1, 3))):
-                if month.month not in missing:
-                    forged(self.profile, TABLE, month, symbol, {"symbol": [symbol], "ts_open": [day_ms(month)], "close": [1]})
-        market = files.open_market(self.profile, "reader")
-        members = [(f"{month:%Y-%m}", symbol) for month in months for symbol in ("BTCUSDT", "ETHUSDT")]
-        held = {"members": members, "tracks": lambda table: files.track_months(market, "2025-06-30", table),
-                "listed": lambda symbol: JAN}
-        for symbols, counts, listed, first in (
-                (["BTCUSDT"], {TABLE: 9}, False, JAN), (["ETHUSDT"], {TABLE: 9}, False, date(2025, 4, 1)),
-                (["BTCUSDT", "ETHUSDT"], {TABLE: 0}, True, date(2025, 4, 1)), (None, {TABLE: 9}, False, date(2025, 4, 1)),
-                (["ETHUSDT"], {"last": 9}, False, JAN)):
-            with self.subTest(symbols=symbols, counts=counts):
-                given = execution.recorded_inputs({
-                    "input_identity": {"selection": {"universe": True} if symbols is None else {"symbols": symbols}},
-                    "export_receipts": {"one": {"pieces": [{"counts": counts}]}}})
-                self.assertEqual(lines.inputs_covered(given, held, listed=listed), first)
-        shown = coverage._held(market, "2025-06-30", TABLE, "ETHUSDT", day_ms(JAN), day_ms(date(2025, 5, 1)))
-        self.assertEqual([part["month"] for part in shown["months"]], ["2025-02", "2025-04"])
-        self.assertEqual(shown["uncovered_intervals_ms"], [[day_ms(JAN), day_ms(FEB)], [day_ms(date(2025, 3, 1)), day_ms(date(2025, 4, 1))]])
+        for table in index_klines.SERIES:
+            for month in months:
+                for symbol, missing in (("BTCUSDT", ()), ("ETHUSDT", (1, 3))):
+                    if month.month not in missing:
+                        forged(self.profile, table, month, symbol, {"symbol": [symbol], "ts_open": [day_ms(month)], "close": [1]})
+            market = files.open_market(self.profile, "reader")
+            members = [(f"{month:%Y-%m}", symbol) for month in months for symbol in ("BTCUSDT", "ETHUSDT")]
+            held = {"members": members, "tracks": lambda table: files.track_months(market, "2025-06-30", table),
+                    "listed": lambda symbol: JAN}
+            for symbols, counts, listed, first in (
+                    (["BTCUSDT"], {table: 9}, False, JAN), (["ETHUSDT"], {table: 9}, False, date(2025, 4, 1)),
+                    (["BTCUSDT", "ETHUSDT"], {table: 0}, True, date(2025, 4, 1)), (None, {table: 9}, False, date(2025, 4, 1)),
+                    (["ETHUSDT"], {"last": 9}, False, JAN)):
+                with self.subTest(table=table, symbols=symbols, counts=counts):
+                    given = execution.recorded_inputs({
+                        "input_identity": {"selection": {"universe": True} if symbols is None else {"symbols": symbols}},
+                        "export_receipts": {"one": {"pieces": [{"counts": counts}]}}})
+                    self.assertEqual(lines.inputs_covered(given, held, listed=listed), first)
+            shown = coverage._held(market, "2025-06-30", table, "ETHUSDT", day_ms(JAN), day_ms(date(2025, 5, 1)))
+            self.assertEqual([part["month"] for part in shown["months"]], ["2025-02", "2025-04"])
+            self.assertEqual(shown["uncovered_intervals_ms"], [[day_ms(JAN), day_ms(FEB)], [day_ms(date(2025, 3, 1)), day_ms(date(2025, 4, 1))]])
 
     def test_a_round_keeps_the_newest_month_before_the_trades_and_the_history_last(self):
         seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])
