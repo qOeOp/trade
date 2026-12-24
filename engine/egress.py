@@ -4,7 +4,7 @@ A paper runner container sits on an internal Docker network with no route out; t
 container on both that network and an outbound one (docs/plans/paper-trading-design.zh.md §3). It tunnels
 CONNECT to its environment's ALLOWED hosts on port 443 and answers everything else 403: production's two hosts for
 Paper and a live Live run; for a demo Live run, Binance Demo Trading's two (engine.live_venue.VENUES) and production's
-REST host, the only one serving the metrics (engine.metrics) a demo run reads. Each request line is logged with its verdict to ``--log``, which the sealing step
+REST host, the only one serving the metrics and index klines (engine.metrics, engine.index_read) a demo run reads. Each request line is logged with its verdict to ``--log``, which the sealing step
 keeps as evidence of where the run connected.
 """
 

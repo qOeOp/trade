@@ -368,8 +368,8 @@ A demo run goes through the same preparation, admission and runner as a live one
 replay evidence at its wallet, the Paper reconciliation, the account modes, `TERMS_CHANGED`, the clock and every
 order rule. Only these differ:
 
-- Its trading, account reads, klines, funding and kline side connection use the demo hosts; its metrics come from
-  production (`fapi.binance.com/futures/data`), which demo does not serve. Its egress admits those three hosts alone,
+- Its trading, account reads, klines, funding and kline side connection use the demo hosts; its metrics and premium index come from
+  production (`fapi.binance.com`): demo serves no `futures/data` and has prices of its own. Its egress admits those three hosts alone,
   a live run's egress production's two.
 - The key permission check is skipped: demo serves no `apiRestrictions` (`demo-api.binance.com` answers 404) and its
   keys reach no real funds.
@@ -420,9 +420,10 @@ Each Live run keeps what a replay of its source needs for comparison in `evidenc
   `ts_event` and a `[symbol, ms after the close]` pair per contract), and its side connection's state
   (`kline_socket`), each metrics row it received (`metrics`: `ts_event` and the four values, a missing ratio null; it
   reached the source at `ts_event + 10 min`, or `+ 20 min` where it declares `METRICS = "1-HOUR"`), and each unsubscribe from a contract's metrics it followed
-  (`metrics_unsubscribed`: `instrument_id`). What arrives after a stop request reaches neither the source nor the
+  (`metrics_unsubscribed`: `instrument_id`); the premium index's closes likewise (`premium_index`: `ts_event` and `close`, 5 min
+  before it reached the source; `premium_index_unsubscribed`). What arrives after a stop request reaches neither the source nor the
   file. Quotes, trades, MARKs and funding rates are not kept: `live compare` settles funding at Binance's published
-  rates, and compares the metrics rows with the archive's as a replay streams them, expecting none from an
+  rates, and compares the metrics and premium index rows with the archive's as a replay streams them, expecting none from an
   unsubscribe's `wall_ns` until the source receives one again.
 - `reports-<ns>/`, written when the node stops in `run` and `reconcile`: `orders.csv`, `fills.csv`, `positions.csv`,
   `account.csv` and `order_events.jsonl.gz` from the native cache, through the same writers a replay uses

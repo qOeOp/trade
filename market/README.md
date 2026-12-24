@@ -227,7 +227,8 @@ and empty ratios, the five-minute rows the stored days lack and the days it does
 ## Premium index
 
 `premium_index` holds the close of each of Binance's 5-minute premium index klines, an integer × 10^8 of either sign (the most
-decimals Binance has given), for the universe members of every stored month. Only `market follow` imports it
+decimals Binance has given), for every contract month the stored klines hold and every universe member (a replay may trade a contract in a month it was
+no member). Only `market follow` imports it
 (`market/index_klines.py`): a contract month from its monthly archive, the days that lacks (whole ones, 1,653
 contract-days of 2020-02 to 2026-11) from the daily archives, and one no archive has a day after its own should be out from public REST, whose
 values are the archives' (17,465 rows compared). A row Binance took no sample for (`count` 0, about 0.3 %: an outage, a
@@ -363,7 +364,7 @@ this order:
   also each member of the newest stored month that is neither named nor followed yet, from that month's first day;
   its earlier months are the last step's. A day closed more than `SETTLE_DAYS` (3)
   ago with no archive is not asked for again until the process restarts (`unpublished` in the status);
-- **the premium index of the newest month** (and of the one before in the first days of a month): the closed days its members lack, before the
+- **the premium index of the newest month** (and of the one before in the first days of a month): the closed days its contracts lack, before the
   aggTrades, since they hold the newest day back;
 - **aggTrades:** the named contracts' closed months after their latest (from `--trades-from` for a contract with
   none), oldest first, the contracts due that month in one call, once every daily archive of it (and its eve) is out,

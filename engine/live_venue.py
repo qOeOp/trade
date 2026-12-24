@@ -36,7 +36,7 @@ RETRY_AFTER_LIMIT_SECONDS = 5
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
 # Binance Demo Trading, its own account, keys, order book, prices and funding. It publishes no /futures/data, so a run
-# reads its metrics from production in either environment (engine.metrics).
+# reads its metrics and index klines from production in either environment (engine.metrics, engine.index_read).
 VENUES = {"live": {"rest": "https://fapi.binance.com", "stream": "fstream.binance.com"},
           "demo": {"rest": "https://demo-fapi.binance.com", "stream": "demo-fstream.binance.com"}}
 
