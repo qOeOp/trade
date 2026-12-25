@@ -1,6 +1,6 @@
 """Private HTTP -> fixed CLI integration with fake credentials and no venue or Docker calls."""
 
-from contextlib import ExitStack, redirect_stderr
+from contextlib import redirect_stderr
 import hashlib
 import io
 import json
@@ -12,13 +12,11 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from engine.config import RUNTIME_CONTRACT
 from engine.live_errors import LiveRefusal
-from live import host as host_runtime
 from live import authority, configuration, control, dossier, runs, serve, state
 from shared.refusals import refuse
-from tests.live.authority_fixture import ask, inject_cli, install, serve_control
-from tests.live.test_runs import EVIDENCE
+from tests.live.authority_fixture import (EVIDENCE, ask, fake_host, fake_image, inject_cli, install, runner,
+                                          serve_control)
 
 
 class FootprintTests(unittest.TestCase):
@@ -62,6 +60,12 @@ class LiveWebControlTests(unittest.TestCase):
 
     def execute(self, *args, **kwargs):
         return control.execute(self.config, *args, binding=self.binding, **kwargs)
+
+    def saved_key(self, request_id):
+        """The reference of a fake Live key saved through the control."""
+        _, saved = self.execute("credential_save", None, {
+            "request_id": request_id, "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
+        return saved["data"]["credential_ref"]
 
     def call(self, method, path, body=None):
         return ask(self, self.config, method, path, body)
@@ -134,94 +138,75 @@ class LiveWebControlTests(unittest.TestCase):
     HEAD = "a" * 32
     MEMBERSHIP = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[1, 2]], "ETHUSDT": [[1, 2]]}}
 
-    def fake_research(self, stack, origin, identity):
+    def fake_research(self, revision=2):
         """Research reader (its head HEAD), market membership, image and market terms are fake; returns the
         market-terms mock."""
-        stack.enter_context(patch.object(control, "_profile", return_value=object()))
-        read = self.read = stack.enter_context(patch.object(runs.db, "read_as_of"))
+        self.enterContext(patch.object(control, "_profile", return_value=object()))
+        read = self.read = self.enterContext(patch.object(runs.db, "read_as_of"))
         type(read.return_value.__enter__.return_value).resolved_commit = property(lambda _: self.HEAD)
-        self.read_candidate = stack.enter_context(patch.object(runs.strategies, "read_candidate", return_value=origin))
-        stack.enter_context(patch("market.universe.selection", side_effect=lambda market, at, symbols, now: (
+        self.read_candidate = self.enterContext(patch.object(runs.strategies, "read_candidate", return_value=self.origin(revision)))
+        self.enterContext(patch("market.universe.selection", side_effect=lambda market, at, symbols, now: (
             "c", {**self.MEMBERSHIP, "membership": {symbol: self.MEMBERSHIP["membership"].get(symbol, [])
                                                     for symbol in symbols}}, symbols)))
-        stack.enter_context(patch("engine.load.load_strategy"))
-        stack.enter_context(patch("live.runs.read_universe"))
-        stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
-        stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
-        stack.enter_context(patch.object(runs.image, "require_main_build"))
-        stack.enter_context(patch.object(dossier, "evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
-        stack.enter_context(patch.object(runs.admission, "unfalsified", return_value={  # test_replay_evidence reads it
+        self.enterContext(patch("engine.load.load_strategy"))
+        self.enterContext(patch("live.runs.read_universe"))
+        self.runtime = fake_image(self, self.config.runtime)
+        self.enterContext(patch.object(dossier, "evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
+        self.enterContext(patch.object(runs.admission, "unfalsified", return_value={  # test_replay_evidence reads it
             "line": "line", "judged_on": "2026-12-01"}))
-        stack.enter_context(patch.object(control.reconcile, "require"))  # the Paper run: test_reconcile asks it
-        return stack.enter_context(patch.object(dossier, "market_terms", return_value={"market_day": "c", "terms": {}}))
+        self.enterContext(patch.object(control.reconcile, "require"))  # the Paper run: test_reconcile asks it
+        return self.enterContext(patch.object(dossier, "market_terms", return_value={"market_day": "c", "terms": {}}))
 
     def test_prepare_preflight_start_reuse_original_inputs_through_operator_control(self):
         """Use real custody/protocol functions; only research, image and venue/host IO are fake."""
-        _, saved = self.execute( "credential_save", None, {
-            "request_id": "save-lifecycle-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
-        ref = saved["data"]["credential_ref"]
-        source_hash = hashlib.sha256(self.source.read_bytes()).hexdigest()
-        origin = {"strategy_id": "example", "revision": 1, "entry_class": "Example",
-                  "source": self.source.read_bytes(), "source_sha256": source_hash}
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        ref = self.saved_key("save-lifecycle-one")
+        source_hash = self.origin()["source_sha256"]
         body = {"request_id": "prepare-lifecycle-one", "run_id": "lifecycle", "candidate": "example@1",
                 "symbols": ["BTCUSDT"], "credential_ref": ref,
                 "config": {**configuration.DEFAULTS, "duration_seconds": 8100}}
-        with ExitStack() as stack:
-            terms = self.fake_research(stack, origin, identity)
-            stack.enter_context(patch.object(runs, "_network", return_value={"network": "fake-network"}))
-            runner = stack.enter_context(patch.object(runs, "inspect_runner", return_value={
-                "Id": "c" * 64, "State": {"Running": True, "Status": "running"}}))
-            stack.enter_context(patch.object(host_runtime, "container_identity", return_value={"Id": "c" * 64}))
-            stack.enter_context(patch.object(runs, "_recycle_others"))
-            docker = stack.enter_context(patch.object(host_runtime, "checked", return_value="c" * 64))
-            limits = stack.enter_context(patch.object(runs.key, "require_limits"))
-            status, prepared = self.execute( "prepare", None, body)
-            self.assertEqual(status, 200, prepared)
-            self.assertEqual(prepared["data"], {"request_id": "prepare-lifecycle-one", "action": "prepare",
-                                                "run_id": "lifecycle", "credential_ref": ref})
-            terms.assert_called_once_with(Path(self.raw["market_root"]), ["BTCUSDT"])  # the installed market
-            directory = state.directory(self.root, "lifecycle")
-            manifest = (directory / "inputs" / "manifest.json").read_bytes()
-            # A later research head cannot replace the frozen commit for preflight: it reads the candidate there.
-            self.HEAD = "e" * 32
-            status, preflight = self.execute( "preflight", "lifecycle", {
-                "request_id": "preflight-lifecycle-one"})
-            self.assertEqual(status, 202, preflight)
-            self.assertEqual(self.read.call_args.args[1], "a" * 32, "preflight reads the run's own research commit")
-            runner.return_value = {"Id": "c" * 64, "State": {"Running": False, "Status": "exited", "ExitCode": 0}}
-            status, wrong = self.execute( "start", "lifecycle", {
-                "request_id": "start-wrong-source", "confirm_real_orders": "d" * 64})
-            self.assertEqual(status, 400, wrong)
-            self.assertEqual(wrong["error"]["code"], "LIVE_IDENTITY_CHANGED")
-            status, started = self.execute( "start", "lifecycle", {
-                "request_id": "start-lifecycle-one", "confirm_real_orders": source_hash})
-            self.assertEqual(status, 202, started)
-            duplicate_status, duplicate = self.execute( "start", "lifecycle", {
-                "request_id": "start-lifecycle-one", "confirm_real_orders": source_hash})
-            self.assertEqual(duplicate_status, 202, duplicate)
-            self.assertEqual(docker.call_count, 2)
-            self.assertEqual(limits.call_count, 2)
-            # Only the start asks for the Paper reconciliation (#3894), once.
-            control.reconcile.require.assert_called_once_with(self.config, "example@1", source_hash, ["BTCUSDT"])
-            self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), manifest)
-            launches = [row for row in runs.host_events(directory) if row["event"] == "launch_requested"]
-            self.assertEqual([row["mode"] for row in launches], ["preflight", "run"])
-            self.assertTrue(all(row["credentials_path"] == str((self.root / "credentials" / "live" / f"{ref}.json").resolve())
-                                for row in launches))
+        terms = self.fake_research(revision=1)
+        docker, inspected = fake_host(self)
+        limits = self.enterContext(patch.object(runs.key, "require_limits"))
+        status, prepared = self.execute( "prepare", None, body)
+        self.assertEqual(status, 200, prepared)
+        self.assertEqual(prepared["data"], {"request_id": "prepare-lifecycle-one", "action": "prepare",
+                                            "run_id": "lifecycle", "credential_ref": ref})
+        terms.assert_called_once_with(Path(self.raw["market_root"]), ["BTCUSDT"])  # the installed market
+        directory = state.directory(self.root, "lifecycle")
+        manifest = (directory / "inputs" / "manifest.json").read_bytes()
+        # A later research head cannot replace the frozen commit for preflight: it reads the candidate there.
+        self.HEAD = "e" * 32
+        status, preflight = self.execute( "preflight", "lifecycle", {
+            "request_id": "preflight-lifecycle-one"})
+        self.assertEqual(status, 202, preflight)
+        self.assertEqual(self.read.call_args.args[1], "a" * 32, "preflight reads the run's own research commit")
+        inspected.return_value = runner(0)
+        status, wrong = self.execute( "start", "lifecycle", {
+            "request_id": "start-wrong-source", "confirm_real_orders": "d" * 64})
+        self.assertEqual(status, 400, wrong)
+        self.assertEqual(wrong["error"]["code"], "LIVE_IDENTITY_CHANGED")
+        status, started = self.execute( "start", "lifecycle", {
+            "request_id": "start-lifecycle-one", "confirm_real_orders": source_hash})
+        self.assertEqual(status, 202, started)
+        duplicate_status, duplicate = self.execute( "start", "lifecycle", {
+            "request_id": "start-lifecycle-one", "confirm_real_orders": source_hash})
+        self.assertEqual(duplicate_status, 202, duplicate)
+        self.assertEqual(docker.call_count, 2)
+        self.assertEqual(limits.call_count, 2)
+        # Only the start asks for the Paper reconciliation (#3894), once.
+        control.reconcile.require.assert_called_once_with(self.config, "example@1", source_hash, ["BTCUSDT"])
+        self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), manifest)
+        launches = [row for row in runs.host_events(directory) if row["event"] == "launch_requested"]
+        self.assertEqual([row["mode"] for row in launches], ["preflight", "run"])
+        self.assertTrue(all(row["credentials_path"] == str((self.root / "credentials" / "live" / f"{ref}.json").resolve())
+                            for row in launches))
 
     def test_a_new_run_starts_beside_a_damaged_run_only_once_that_is_proven_over(self):
         """#6176, by the page's own actions; only research, image and venue/host IO are fake."""
         keys = {"environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"}
-        _, saved = self.execute("credential_save", None, {"request_id": "save-key-first", **keys})
-        ref = saved["data"]["credential_ref"]
-        source_hash = hashlib.sha256(self.source.read_bytes()).hexdigest()
-        origin = {"strategy_id": "example", "revision": 1, "entry_class": "Example",
-                  "source": self.source.read_bytes(), "source_sha256": source_hash}
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
-        old = {"Running": True, "Status": "running", "ExitCode": 0}
+        ref = self.saved_key("save-key-first")
+        source_hash = self.origin()["source_sha256"]
+        ended = None  # the old run's exit code once it ended
         numbers = iter(range(100))
 
         def act(action, run_id):
@@ -229,71 +214,62 @@ class LiveWebControlTests(unittest.TestCase):
             status, body = self.execute(action, run_id, {"request_id": f"{action}-request-{next(numbers)}", **confirmed})
             return status, body.get("error", {}).get("code")
 
-        with ExitStack() as stack:
-            self.fake_research(stack, origin, identity)
-            stack.enter_context(patch.object(runs, "_network", return_value={"network": "fake-network"}))
-            stack.enter_context(patch.object(runs, "inspect_runner", side_effect=lambda root, run_id, *_: {
-                "Id": "c" * 64, "State": old if run_id == "old" else {"Running": True, "Status": "running"}}))
-            stack.enter_context(patch.object(host_runtime, "container_identity", return_value={"Id": "c" * 64}))
-            for name in ("_recycle", "_recycle_others"):
-                stack.enter_context(patch.object(runs, name))
-            stack.enter_context(patch.object(host_runtime, "checked", return_value="c" * 64))
-            stack.enter_context(patch.object(runs.key, "require_limits"))
-            for run_id in ("old", "new"):
-                status, body = self.execute("prepare", None, {
-                    "request_id": f"prepare-request-{run_id}", "run_id": run_id, "candidate": "example@1",
-                    "symbols": ["BTCUSDT"], "credential_ref": ref,
-                    "config": {**configuration.DEFAULTS, "duration_seconds": 8100}})
-                self.assertEqual(status, 200, body)
-            self.assertEqual(act("start", "old"), (202, None))
-            directory = state.directory(self.root, "old")
-            (directory / "inputs" / "strategy.py").unlink()
+        self.fake_research(revision=1)
+        _, inspected = fake_host(self)
+        self.enterContext(patch.object(runs, "_recycle"))
+        inspected.side_effect = lambda root, run_id, *_: runner(ended if run_id == "old" else None)
+        self.enterContext(patch.object(runs.key, "require_limits"))
+        for run_id in ("old", "new"):
+            status, body = self.execute("prepare", None, {
+                "request_id": f"prepare-request-{run_id}", "run_id": run_id, "candidate": "example@1",
+                "symbols": ["BTCUSDT"], "credential_ref": ref,
+                "config": {**configuration.DEFAULTS, "duration_seconds": 8100}})
+            self.assertEqual(status, 200, body)
+        self.assertEqual(act("start", "old"), (202, None))
+        directory = state.directory(self.root, "old")
+        (directory / "inputs" / "strategy.py").unlink()
 
-            def held():
-                with state.existing(self.root, exclusive=True) as root:
-                    runs.maintain_locked(root, "old")
-                    with self.assertRaisesRegex(LiveRefusal, "LIVE_CREDENTIAL_BUSY"):
-                        control.credentials.remove_locked(root, "live", ref)
-                self.assertEqual(runs.active_run(self.root), "old")
-                self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
-                self.assertEqual(self.execute("credential_save", None, {
-                    "request_id": f"save-request-{next(numbers)}", **keys})[1]["error"]["code"], "LIVE_CREDENTIAL_BUSY")
-
-            journal = directory / "out" / "events.jsonl"
-            state.append(journal, "connecting", "old")
-            held()  # still running
-            old.update(Running=False, Status="exited")
-            held()  # exited, not flat
-            state.append(journal, "clean_stop", "old")
-            old["ExitCode"] = 137
-            held()  # flat, killed
-            old["ExitCode"] = 0
+        def held():
             with state.existing(self.root, exclusive=True) as root:
-                self.assertEqual(runs.maintain_locked(root, "old")["state"], "clean_stopped")
-            for action in ("preflight", "start", "reconcile"):
-                self.assertEqual(act(action, "old")[1], "LIVE_IDENTITY_CHANGED")
-            lifecycle = directory / "lifecycle.jsonl"
-            whole = lifecycle.read_bytes()
-            lifecycle.write_bytes(b"{" + whole)
-            self.assertEqual(act("start", "new")[1], "LIVE_JOURNAL_UNAVAILABLE")  # its host events
-            lifecycle.write_bytes(whole)
-            manifest = directory / "inputs" / "manifest.json"
-            kept = manifest.read_bytes()
-            manifest.write_bytes(b"{")
+                runs.maintain_locked(root, "old")
+                with self.assertRaisesRegex(LiveRefusal, "LIVE_CREDENTIAL_BUSY"):
+                    control.credentials.remove_locked(root, "live", ref)
+            self.assertEqual(runs.active_run(self.root), "old")
             self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
-            manifest.write_bytes(kept)
-            self.assertEqual(act("start", "new"), (202, None))
-            self.assertEqual(runs.active_run(self.root), "new")
-            self.assertEqual(runs.latest_launch(state.directory(self.root, "new"))["mode"], "run")
+            self.assertEqual(self.execute("credential_save", None, {
+                "request_id": f"save-request-{next(numbers)}", **keys})[1]["error"]["code"], "LIVE_CREDENTIAL_BUSY")
+
+        journal = directory / "out" / "events.jsonl"
+        state.append(journal, "connecting", "old")
+        held()  # still running
+        ended = 0
+        held()  # exited, not flat
+        state.append(journal, "clean_stop", "old")
+        ended = 137
+        held()  # flat, killed
+        ended = 0
+        with state.existing(self.root, exclusive=True) as root:
+            self.assertEqual(runs.maintain_locked(root, "old")["state"], "clean_stopped")
+        for action in ("preflight", "start", "reconcile"):
+            self.assertEqual(act(action, "old")[1], "LIVE_IDENTITY_CHANGED")
+        lifecycle = directory / "lifecycle.jsonl"
+        whole = lifecycle.read_bytes()
+        lifecycle.write_bytes(b"{" + whole)
+        self.assertEqual(act("start", "new")[1], "LIVE_JOURNAL_UNAVAILABLE")  # its host events
+        lifecycle.write_bytes(whole)
+        manifest = directory / "inputs" / "manifest.json"
+        kept = manifest.read_bytes()
+        manifest.write_bytes(b"{")
+        self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
+        manifest.write_bytes(kept)
+        self.assertEqual(act("start", "new"), (202, None))
+        self.assertEqual(runs.active_run(self.root), "new")
+        self.assertEqual(runs.latest_launch(state.directory(self.root, "new"))["mode"], "run")
 
     def test_a_prepare_cut_short_is_redone_by_the_same_request_with_the_installed_market(self):
-        _, saved = self.execute("credential_save", None, {
-            "request_id": "save-again-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
-        ref = saved["data"]["credential_ref"]
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
         body = {"request_id": "prepare-again-one", "run_id": "again", "candidate": "example@2",
-                "symbols": ["BTCUSDT"], "credential_ref": ref, "config": dict(configuration.DEFAULTS)}
+                "symbols": ["BTCUSDT"], "credential_ref": self.saved_key("save-again-one"),
+                "config": dict(configuration.DEFAULTS)}
         original = state.write_new
 
         def crash(path, data):
@@ -301,25 +277,20 @@ class LiveWebControlTests(unittest.TestCase):
                 raise SystemExit("crash while staging")
             original(path, data)
 
-        with ExitStack() as stack:
-            terms = self.fake_research(stack, self.origin(), identity)
-            with patch.object(state, "write_new", side_effect=crash), self.assertRaises(SystemExit):
-                self.execute("prepare", None, body)
-            self.assertFalse(state.directory(self.root, "again").exists())
-            status, again = self.execute("prepare", None, body)
-            self.assertEqual(status, 200, again)
-            self.assertTrue((state.directory(self.root, "again") / "inputs" / "manifest.json").exists())
-            self.assertEqual(terms.call_args_list[-1].args, (Path(self.raw["market_root"]), ["BTCUSDT"]))
-            self.assertEqual(list((self.root / "staging").iterdir()), [])
+        terms = self.fake_research()
+        with patch.object(state, "write_new", side_effect=crash), self.assertRaises(SystemExit):
+            self.execute("prepare", None, body)
+        self.assertFalse(state.directory(self.root, "again").exists())
+        status, again = self.execute("prepare", None, body)
+        self.assertEqual(status, 200, again)
+        self.assertTrue((state.directory(self.root, "again") / "inputs" / "manifest.json").exists())
+        self.assertEqual(terms.call_args_list[-1].args, (Path(self.raw["market_root"]), ["BTCUSDT"]))
+        self.assertEqual(list((self.root / "staging").iterdir()), [])
 
     def test_a_prepare_reads_the_ledger_and_docker_while_stop_can_take_the_account_lock(self):
         # #4995: a preparation's reads (minutes) hold no lock STOP waits for; it publishes under the lock.
-        _, saved = self.execute("credential_save", None, {
-            "request_id": "save-unlocked-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
         body = {"request_id": "prepare-unlocked-one", "run_id": "unlocked", "candidate": "example@2",
-                "symbols": ["BTCUSDT"], "credential_ref": saved["data"]["credential_ref"],
+                "symbols": ["BTCUSDT"], "credential_ref": self.saved_key("save-unlocked-one"),
                 "config": dict(configuration.DEFAULTS)}
         taken = []
 
@@ -327,14 +298,13 @@ class LiveWebControlTests(unittest.TestCase):
             with state.existing(self.root, exclusive=True, blocking=False):
                 taken.append(threading.current_thread() is threading.main_thread())
             return {}
-        with ExitStack() as stack:
-            self.fake_research(stack, self.origin(), identity)
-            stack.enter_context(patch.object(runs.image, "inspect_runtime", side_effect=inspect_runtime))
-            refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "fails the closing rule")
-            with patch.object(runs.admission, "unfalsified", side_effect=refusal):
-                status, refused_body = self.execute("prepare", None, {**body, "request_id": "prepare-unlocked-two"})
-            self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
-            status, prepared = self.execute("prepare", None, body)
+        self.fake_research()
+        self.runtime.side_effect = inspect_runtime
+        refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "fails the closing rule")
+        with patch.object(runs.admission, "unfalsified", side_effect=refusal):
+            status, refused_body = self.execute("prepare", None, {**body, "request_id": "prepare-unlocked-two"})
+        self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
+        status, prepared = self.execute("prepare", None, body)
         self.assertEqual(status, 200, prepared)
         self.assertEqual(taken.count(True), 2)  # each preparation; the control's background evidence read probes too
         self.assertTrue((state.directory(self.root, "unlocked") / "inputs" / "manifest.json").exists())
@@ -342,20 +312,15 @@ class LiveWebControlTests(unittest.TestCase):
 
     def test_a_prepare_sent_again_while_the_first_stages_is_prepared_once(self):
         # Both attempts stage apart, without the lock; the first to publish wins and the other returns its run.
-        _, saved = self.execute("credential_save", None, {
-            "request_id": "save-twice-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
         body = {"request_id": "prepare-twice-one", "run_id": "twice", "candidate": "example@2",
-                "symbols": ["BTCUSDT"], "credential_ref": saved["data"]["credential_ref"],
+                "symbols": ["BTCUSDT"], "credential_ref": self.saved_key("save-twice-one"),
                 "config": dict(configuration.DEFAULTS)}
-        with ExitStack() as stack:
-            self.fake_research(stack, self.origin(), identity)
-            first = control._stage(self.config, body, body["request_id"])  # still on its way to the lock
-            status, again = self.execute("prepare", None, body)
-            self.assertEqual(status, 200, again)
-            with state.existing(self.root, exclusive=True) as root:
-                control._prepare(self.config, root, body, body["request_id"], first)
+        self.fake_research()
+        first = control._stage(self.config, body, body["request_id"])  # still on its way to the lock
+        status, again = self.execute("prepare", None, body)
+        self.assertEqual(status, 200, again)
+        with state.existing(self.root, exclusive=True) as root:
+            control._prepare(self.config, root, body, body["request_id"], first)
         self.assertEqual([row["event"] for row in runs.host_events(state.directory(self.root, "twice"))], ["prepared"])
         self.assertEqual(list((self.root / "staging").iterdir()), [])
 
@@ -419,74 +384,68 @@ class LiveWebControlTests(unittest.TestCase):
 
     def prepared(self, body):
         """Save a key, then prepare `body` (its request ID, run ID and choices) through the control."""
-        _, saved = self.execute("credential_save", None, {
-            "request_id": "save-" + body["request_id"], "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
-        body = {**body, "credential_ref": saved["data"]["credential_ref"]}
+        body = {**body, "credential_ref": self.saved_key("save-" + body["request_id"])}
         return body, self.execute("prepare", None, body)
 
-    def origin(self):
+    def origin(self, revision=2):
         data = self.source.read_bytes()
-        return {"strategy_id": "example", "revision": 2, "entry_class": "Example", "source": data,
+        return {"strategy_id": "example", "revision": revision, "entry_class": "Example", "source": data,
                 "source_sha256": hashlib.sha256(data).hexdigest()}
 
     def test_a_prepare_freezes_the_head_the_source_the_contracts_and_their_membership(self):
-        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
-                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
         body = {"request_id": "prepare-choices-one", "run_id": "choices", "candidate": "example@2",
                 "symbols": ["ETHUSDT", "BTCUSDT"], "config": {**configuration.DEFAULTS, "leverage": "5"}}
-        with ExitStack() as stack:
-            self.fake_research(stack, self.origin(), identity)
-            body, (status, prepared) = self.prepared(body)
-            self.assertEqual(status, 200, prepared)
-            self.assertEqual(self.read_candidate.call_args.args[1], "example@2")
-            data = state.encode({"universe_rule": "fixed", "membership": {"ETHUSDT": [[1, 2]], "BTCUSDT": [[1, 2]]}})
-            directory = state.directory(self.root, "choices")
-            self.assertEqual((directory / "inputs" / "universe.json").read_bytes(), data)
-            stored = (directory / "inputs" / "manifest.json").read_bytes()
-            manifest = json.loads(stored)
-            self.assertEqual({name: manifest[name] for name in ("research_at", "symbols", "source", "universe_sha256")},
-                             {"research_at": self.HEAD, "symbols": ["ETHUSDT", "BTCUSDT"],
-                              "source": {"source_sha256": self.origin()["source_sha256"], "entry_class": "Example"},
-                              "universe_sha256": hashlib.sha256(data).hexdigest()})
-            self.assertEqual({name: manifest["config"][name] for name in configuration.CONFIG_KEYS | {"memory"}},
-                             {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None, "leverage": "5",
-                              "memory": configuration.RUNNER_MEMORY})
-            self.assertFalse((self.root / "universes").exists())
-            view = control.run_view(self.config, "choices", review=False)
-            self.assertEqual((view["candidate"], view["symbols"]), ({"strategy_id": "example", "revision": "2"},
-                                                                    ["ETHUSDT", "BTCUSDT"]))
-            self.assertNotIn("purpose", view)  # a run's name is its manifest's candidate
+        self.fake_research()
+        body, (status, prepared) = self.prepared(body)
+        self.assertEqual(status, 200, prepared)
+        self.assertEqual(self.read_candidate.call_args.args[1], "example@2")
+        data = state.encode({"universe_rule": "fixed", "membership": {"ETHUSDT": [[1, 2]], "BTCUSDT": [[1, 2]]}})
+        directory = state.directory(self.root, "choices")
+        self.assertEqual((directory / "inputs" / "universe.json").read_bytes(), data)
+        stored = (directory / "inputs" / "manifest.json").read_bytes()
+        manifest = json.loads(stored)
+        self.assertEqual({name: manifest[name] for name in ("research_at", "symbols", "source", "universe_sha256")},
+                         {"research_at": self.HEAD, "symbols": ["ETHUSDT", "BTCUSDT"],
+                          "source": {"source_sha256": self.origin()["source_sha256"], "entry_class": "Example"},
+                          "universe_sha256": hashlib.sha256(data).hexdigest()})
+        self.assertEqual({name: manifest["config"][name] for name in configuration.CONFIG_KEYS | {"memory"}},
+                         {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None, "leverage": "5",
+                          "memory": configuration.RUNNER_MEMORY})
+        self.assertFalse((self.root / "universes").exists())
+        view = control.run_view(self.config, "choices", review=False)
+        self.assertEqual((view["candidate"], view["symbols"]), ({"strategy_id": "example", "revision": "2"},
+                                                                ["ETHUSDT", "BTCUSDT"]))
+        self.assertNotIn("purpose", view)  # a run's name is its manifest's candidate
 
-            # The same request ID with other contracts or another candidate is another operation.
-            status, conflict = self.execute("prepare", None, {**body, "symbols": ["BTCUSDT"]})
-            self.assertEqual((status, conflict["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"), conflict)
-            status, conflict = self.execute("prepare", None, {**body, "candidate": "example@1"})
-            self.assertEqual((status, conflict["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"), conflict)
-            # Sent again as it was, it is the original preparation, never read again at a new head.
-            self.HEAD, read = "e" * 32, self.read_candidate.call_count
-            status, repeated = self.execute("prepare", None, body)
-            self.assertEqual((status, self.read_candidate.call_count), (200, read), repeated)
-            self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), stored)
-            # Another request naming the prepared run is refused: a run ID is prepared once.
-            status, conflict = self.execute("prepare", None, {**body, "request_id": "prepare-choices-two"})
-            self.assertEqual((status, conflict["error"]["code"]), (400, "LIVE_RUN_CONFLICT"), conflict)
+        # The same request ID with other contracts or another candidate is another operation.
+        status, conflict = self.execute("prepare", None, {**body, "symbols": ["BTCUSDT"]})
+        self.assertEqual((status, conflict["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"), conflict)
+        status, conflict = self.execute("prepare", None, {**body, "candidate": "example@1"})
+        self.assertEqual((status, conflict["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"), conflict)
+        # Sent again as it was, it is the original preparation, never read again at a new head.
+        self.HEAD, read = "e" * 32, self.read_candidate.call_count
+        status, repeated = self.execute("prepare", None, body)
+        self.assertEqual((status, self.read_candidate.call_count), (200, read), repeated)
+        self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), stored)
+        # Another request naming the prepared run is refused: a run ID is prepared once.
+        status, conflict = self.execute("prepare", None, {**body, "request_id": "prepare-choices-two"})
+        self.assertEqual((status, conflict["error"]["code"]), (400, "LIVE_RUN_CONFLICT"), conflict)
 
     def test_an_unknown_or_unloadable_candidate_is_refused_before_any_run_or_file(self):
-        with ExitStack() as stack:
-            self.fake_research(stack, self.origin(), {"image_ref": self.config.runtime})
-            self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
-            body, (status, refused) = self.prepared({
-                "request_id": "prepare-unknown-one", "run_id": "unknown", "candidate": "example@9",
-                "symbols": ["BTCUSDT"], "config": dict(configuration.DEFAULTS)})
-            self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_SOURCE_MISSING"), refused)
-            self.read_candidate.side_effect = None
-            self.read_candidate.return_value = {**self.origin(), "source": b"not python ("}
-            status, refused = self.execute("prepare", None, {**body, "request_id": "prepare-unknown-two"})
-            self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_SOURCE_MISSING"), refused)
-            self.read_candidate.return_value = self.origin()
-            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_EMPTY", "no member")):
-                status, refused = self.execute("prepare", None, {**body, "request_id": "prepare-unknown-three"})
-            self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_UNIVERSE"), refused)
+        self.fake_research()
+        self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
+        body, (status, refused) = self.prepared({
+            "request_id": "prepare-unknown-one", "run_id": "unknown", "candidate": "example@9",
+            "symbols": ["BTCUSDT"], "config": dict(configuration.DEFAULTS)})
+        self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_SOURCE_MISSING"), refused)
+        self.read_candidate.side_effect = None
+        self.read_candidate.return_value = {**self.origin(), "source": b"not python ("}
+        status, refused = self.execute("prepare", None, {**body, "request_id": "prepare-unknown-two"})
+        self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_SOURCE_MISSING"), refused)
+        self.read_candidate.return_value = self.origin()
+        with patch("market.universe.selection", side_effect=refuse("UNIVERSE_EMPTY", "no member")):
+            status, refused = self.execute("prepare", None, {**body, "request_id": "prepare-unknown-three"})
+        self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_UNIVERSE"), refused)
         self.assertFalse((self.root / "universes").exists())
         self.assertFalse(state.directory(self.root, "unknown").exists())
         self.assertEqual(list((self.root / "staging").glob("*")), [])
@@ -517,65 +476,64 @@ class LiveWebControlTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [self.root / "account.lock"])
 
     def test_the_page_reads_a_candidate_and_its_evidence_on_chosen_contracts(self):
-        with ExitStack() as stack:
-            self.fake_research(stack, self.origin(), {})
-            last = stack.enter_context(patch.object(control.paper_records, "last_research_symbols",
-                                                    return_value={"trial_id": 4, "symbols": ["ETHUSDT", "OLDUSDT"]}))
-            held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
-            # #4911: the page offers what the current month's universe holds, as Paper does (paper.runs.defaults)
-            with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "OLDUSDT"])) as universe:
-                status, body = self.call("GET", "/api/live/candidates/example/2")
-            self.assertEqual(status, 200, body)
-            self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
-                                            "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
-                                            "last_symbols": ["ETHUSDT"], "outside": ["OLDUSDT"]})
-            self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
-            self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
-                                                           ["ETHUSDT", "OLDUSDT"]))
-            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
-                status, body = self.call("GET", "/api/live/candidates/example/2")
-            self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"]),
-                             (200, ["ETHUSDT", "OLDUSDT"], None), "before the month's universe: all, and not read")
-            last.return_value = None
-            self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
-                              for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
-            self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
-            status, body = self.call("GET", "/api/live/candidates/example/9")
-            self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
-            self.read_candidate.side_effect = None
-            decided = {"state": "falsified", "line": "line-a", "candidate": "example@2", "judged_on": "holdout",
-                       "missing": []}
-            with patch.object(control.admission, "history", return_value=decided) as history:
-                status, body = self.execute("history", "example@2", {})
-            self.assertEqual((status, body["data"]), (200, {**decided, "research_at": self.HEAD}), body)
-            self.assertEqual(history.call_args.args[1:], (self.HEAD, self.origin()["source_sha256"],
-                                                          self.config.market_root), "the head preparation reads")
-            self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
-            self.assertEqual(self.execute("history", "example@9", {})[0], 404)
-            self.read_candidate.side_effect = None
-            status, body = self.call("GET", "/api/live/candidates/example/2/nothing")
-            self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"), "#4911: a refusal is no 503")
-            evidence = control.Evidence()
-            background = serve.Background(evidence=evidence)
-            with patch.object(evidence, "request", wraps=evidence.request) as asked, \
-                    patch.object(control.reconcile.threading, "Thread") as thread:
-                found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT", background)
-            self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
-                                     "research_at": self.HEAD, "source_sha256": self.origin()["source_sha256"],
-                                     "wallet_replays": []})
-            self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
-                                                       ("ETHUSDT", "BTCUSDT"), "5"))
-            thread.assert_called_once()  # a new key starts its read now
-            # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
-            with patch.object(evidence, "request", return_value={}) as asked:
-                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
-                           "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", background)
-            self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
-            # #4911: a whole pool's contracts are read, as a preparation takes them (the path admitted 100)
-            pool = [f"C{index}USDT" for index in range(209)]
-            with patch.object(evidence, "request", return_value={}) as asked:
-                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), background)
-            self.assertEqual(asked.call_args.args[1][2], tuple(pool))
+        self.fake_research()
+        last = self.enterContext(patch.object(control.paper_records, "last_research_symbols",
+                                                return_value={"trial_id": 4, "symbols": ["ETHUSDT", "OLDUSDT"]}))
+        held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
+        # #4911: the page offers what the current month's universe holds, as Paper does (paper.runs.defaults)
+        with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "OLDUSDT"])) as universe:
+            status, body = self.call("GET", "/api/live/candidates/example/2")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
+                                        "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
+                                        "last_symbols": ["ETHUSDT"], "outside": ["OLDUSDT"]})
+        self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
+        self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
+                                                       ["ETHUSDT", "OLDUSDT"]))
+        with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
+            status, body = self.call("GET", "/api/live/candidates/example/2")
+        self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"]),
+                         (200, ["ETHUSDT", "OLDUSDT"], None), "before the month's universe: all, and not read")
+        last.return_value = None
+        self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
+                          for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
+        self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
+        status, body = self.call("GET", "/api/live/candidates/example/9")
+        self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
+        self.read_candidate.side_effect = None
+        decided = {"state": "falsified", "line": "line-a", "candidate": "example@2", "judged_on": "holdout",
+                   "missing": []}
+        with patch.object(control.admission, "history", return_value=decided) as history:
+            status, body = self.execute("history", "example@2", {})
+        self.assertEqual((status, body["data"]), (200, {**decided, "research_at": self.HEAD}), body)
+        self.assertEqual(history.call_args.args[1:], (self.HEAD, self.origin()["source_sha256"],
+                                                      self.config.market_root), "the head preparation reads")
+        self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
+        self.assertEqual(self.execute("history", "example@9", {})[0], 404)
+        self.read_candidate.side_effect = None
+        status, body = self.call("GET", "/api/live/candidates/example/2/nothing")
+        self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"), "#4911: a refusal is no 503")
+        evidence = control.Evidence()
+        background = serve.Background(evidence=evidence)
+        with patch.object(evidence, "request", wraps=evidence.request) as asked, \
+                patch.object(control.reconcile.threading, "Thread") as thread:
+            found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT", background)
+        self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
+                                 "research_at": self.HEAD, "source_sha256": self.origin()["source_sha256"],
+                                 "wallet_replays": []})
+        self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
+                                                   ("ETHUSDT", "BTCUSDT"), "5"))
+        thread.assert_called_once()  # a new key starts its read now
+        # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
+        with patch.object(evidence, "request", return_value={}) as asked:
+            serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
+                       "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", background)
+        self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
+        # #4911: a whole pool's contracts are read, as a preparation takes them (the path admitted 100)
+        pool = [f"C{index}USDT" for index in range(209)]
+        with patch.object(evidence, "request", return_value={}) as asked:
+            serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), background)
+        self.assertEqual(asked.call_args.args[1][2], tuple(pool))
 
     def test_the_history_test_is_read_in_a_child_process_not_the_control(self):
         # #4840: read in the control, the closing history test OOM-killed the 768 MiB Live container.

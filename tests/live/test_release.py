@@ -18,7 +18,7 @@ from engine.live_errors import LiveRefusal
 from live import host as host_runtime
 from live import authority, control, release, runs, state
 from tests.live.test_runs import LiveFixture
-from tests.live.authority_fixture import inject_cli, install
+from tests.live.authority_fixture import docker_shows, inject_cli, install
 from tests.helpers import refused
 
 
@@ -148,7 +148,7 @@ class LiveReleaseTests(LiveFixture):
         self.assertEqual(before, self.files())
         state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id,
                      mode="preflight", container="first", credentials_path=str(self.credentials))
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": True, "Status": "running"}}):
+        with docker_shows():
             self.assertEqual(release.idle_locked(self.root), "busy")
         with patch.object(runs, "inspect_runner", return_value=None):
             self.assertEqual(release.idle_locked(self.root), "unavailable")
@@ -161,7 +161,7 @@ class LiveReleaseTests(LiveFixture):
 
     def test_a_busy_run_does_not_hide_a_later_unreadable_one(self):
         self.launch_record()
-        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": True, "Status": "running"}}):
+        with docker_shows():
             self.assertEqual(release.idle_locked(self.root), "busy")
             later = self.root / "runs" / "zz-unreadable"  # read after the busy run: no inputs, no outputs
             later.mkdir(mode=0o700)

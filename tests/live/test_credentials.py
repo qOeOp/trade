@@ -12,7 +12,7 @@ from unittest.mock import patch
 from engine.live_errors import LiveRefusal
 from engine.live_venue import read_credentials
 from live import credentials, release, runs, state
-from tests.live.test_runs import IDENTITY
+from tests.live.authority_fixture import write_run
 from tests.helpers import refused
 
 
@@ -32,18 +32,8 @@ class CredentialStoreTests(unittest.TestCase):
             return credentials.save_locked(self.root, "live", ref or self.ref, self.key, self.secret)
 
     def prepared(self, *, ref=None, run_id="prepared-one", manifest_format=runs.MANIFEST_FORMAT, environment="live"):
-        directory = state.directory(self.root, run_id)
-        for part in (directory, directory / "inputs", directory / "out", directory / "egress"):
-            state.private_directory(part)
-        manifest = {"format": manifest_format, "run_id": run_id, "research_at": "a" * 32, "runtime": IDENTITY,
-                    "symbols": ["BTCUSDT"], "config": {"memory": "2g", "environment": environment},
-                    "candidate": {"strategy_id": "example", "revision": 1},
-                    "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(b"source").hexdigest()},
-                    "universe_sha256": hashlib.sha256(b"{}").hexdigest(),
-                    "credential_binding": hashlib.sha256(self.key.encode()).hexdigest()}
-        state.write_new(directory / "inputs" / "strategy.py", b"source")
-        state.write_new(directory / "inputs" / "universe.json", b"{}")
-        state.write_new(directory / "inputs" / "manifest.json", state.encode(manifest))
+        directory, _ = write_run(self.root, run_id, format=manifest_format, config={
+            "memory": "2g", "environment": environment}, credential_binding=hashlib.sha256(self.key.encode()).hexdigest())
         state.append(directory / "lifecycle.jsonl", "prepared", run_id,
                      **({"credential_ref": ref} if ref else {}))
         return directory

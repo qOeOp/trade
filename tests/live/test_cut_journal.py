@@ -7,7 +7,7 @@ from unittest.mock import patch
 from engine.live_errors import LiveRefusal
 from live import compare, daily, notify, release, runs, state, views
 from tests.helpers import refused
-from tests.live.authority_fixture import launch, maintain
+from tests.live.authority_fixture import docker_shows, launch, maintain
 from tests.live.test_runs import LiveFixture
 
 CUT = b'{"event":"clean_st'
@@ -18,9 +18,7 @@ class CutJournalTests(LiveFixture):
         super().setUp()
         self.journal = self.directory / "out" / "events.jsonl"
         for name in ("_recycle", "_recycle_others"):
-            patching = patch.object(runs, name)
-            patching.start()
-            self.addCleanup(patching.stop)
+            self.enterContext(patch.object(runs, name))
 
     def started(self, *, cut=CUT, armed=True):
         self.launch_record()
@@ -30,10 +28,6 @@ class CutJournalTests(LiveFixture):
         state.append(self.journal, "stopping", self.run_id, reason="drawdown")
         with self.journal.open("ab") as stream:
             stream.write(cut)
-
-    def ended(self, code, running=False):
-        return patch.object(runs, "inspect_runner", return_value={"State": {
-            "Running": running, "Status": "running" if running else "exited", "ExitCode": code}})
 
     def reconcile(self):
         with patch.object(runs.host_runtime, "checked", return_value="a" * 64), \
@@ -45,7 +39,7 @@ class CutJournalTests(LiveFixture):
     def test_it_is_unresolved_and_told_whatever_the_exit_and_never_interrupted(self):
         self.started()
         for code in (1, 2, 3, 137):
-            with self.subTest(code=code), self.ended(code):
+            with self.subTest(code=code), docker_shows(code):
                 self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
                 view = views.run_view(self.root, self.run_id)
                 self.assertEqual((view["host"]["state"], view["host"]["account_owned"]), ("unresolved", True))
@@ -59,7 +53,7 @@ class CutJournalTests(LiveFixture):
     def released_by_reconcile(self, code):
         self.started()
         before = self.journal.read_bytes()
-        with self.ended(code):
+        with docker_shows(code):
             self.reconcile()
             self.assertEqual(self.journal.read_bytes(), before[:-len(CUT)])
             aside, = self.journal.parent.glob("events.jsonl.cut-*")
@@ -67,7 +61,7 @@ class CutJournalTests(LiveFixture):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
             self.assertEqual(runs.active_run(self.root), self.run_id)
         state.append(self.journal, "venue_flat", self.run_id)
-        with self.ended(0):
+        with docker_shows(0):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "venue_flat")
         self.assertIsNone(runs.active_run(self.root))
 
@@ -81,7 +75,7 @@ class CutJournalTests(LiveFixture):
         self.started()
         with patch.object(state.time, "time_ns", return_value=1):  # whatever the clock says then
             state.set_cut_aside(self.journal, runs.latest_launch(self.directory))
-        with self.ended(137):
+        with docker_shows(137):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
 
     def test_a_line_cut_before_the_latest_launch_does_not_count_against_it(self):
@@ -89,13 +83,13 @@ class CutJournalTests(LiveFixture):
         self.started()
         state.set_cut_aside(self.journal, runs.latest_launch(self.directory))
         self.launch_record()
-        with self.ended(137):
+        with docker_shows(137):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "interrupted")
 
     def test_a_run_cut_before_it_armed_releases_the_slot(self):
         state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id)
         self.started(armed=False)
-        with self.ended(2):
+        with docker_shows(2):
             self.assertEqual(release.idle_locked(self.root), "busy")
             self.assertEqual(maintain(self.root, self.run_id)["state"], "not_armed")
             self.assertIsNone(runs.active_run(self.root))
@@ -113,9 +107,9 @@ class CutJournalTests(LiveFixture):
 
     def test_a_damaged_line_elsewhere_or_in_the_control_s_journals_is_still_refused(self):
         self.started(cut=CUT + b"\n")
-        with self.ended(137):
+        with docker_shows(137):
             self.assertEqual(refused(maintain, self.root, self.run_id, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
-        with self.ended(0, running=True):  # its page and Telegram say its records cannot be read
+        with docker_shows():  # its page and Telegram say its records cannot be read
             self.assertEqual(runs.status(self.root, self.run_id)["state"], "running")
         self.assertEqual(refused(compare.read_pack, self.directory, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         self.assertEqual(refused(state.set_cut_aside, self.journal, {}, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
@@ -130,7 +124,7 @@ class CutJournalTests(LiveFixture):
         state.append(self.journal, "preflight", self.run_id, mode="run")
         state.append(self.journal, "warmup", self.run_id, at_ns=now - 2 * day)
         state.append(self.journal, "minute_result", self.run_id, minute_ns=now - day, result="1")
-        with self.ended(0, running=True):
+        with docker_shows():
             self.assertEqual(list(daily.needed(self.root, now)), [self.run_id])
             with self.journal.open("ab") as stream:
                 stream.write(CUT + b"\n")
