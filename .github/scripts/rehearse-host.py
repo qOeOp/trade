@@ -53,8 +53,18 @@ async def main(certificate: str, key: str, releases: Path) -> None:
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(certificate, key)
     context.sni_callback = lambda connection, name, _: setattr(connection, "asked", name)
+    server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=context)
+    inner = server.sockets[0].getsockname()
+
+    async def front(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """TLS goes by its name; what does not begin as a TLS handshake is the runtimes' market WebSocket."""
+        first = await reader.read(65536)
+        up_reader, up_writer = await asyncio.open_connection(*(inner if first[:1] == b"\x16" else ("127.0.0.1", venue.port)))
+        up_writer.write(first)
+        await asyncio.gather(pump(reader, up_writer), pump(up_reader, writer))
+
     # This host's own programs and its containers; some hosted runners hold 127.0.0.2:443 themselves.
-    server = await asyncio.start_server(handle, ["127.0.0.1", "172.17.0.1"], 443, ssl=context)
+    outer = await asyncio.start_server(front, ["127.0.0.1", "172.17.0.1"], 443)
     print("serving", flush=True)
 
     async def said() -> None:
@@ -67,8 +77,8 @@ async def main(certificate: str, key: str, releases: Path) -> None:
             requests, subscriptions = len(venue.requests), len(venue.subscriptions)
 
     asked = asyncio.create_task(said())
-    async with server:
-        await asyncio.gather(server.serve_forever(), asked)
+    async with server, outer:
+        await asyncio.gather(server.serve_forever(), outer.serve_forever(), asked)
 
 
 if __name__ == "__main__":

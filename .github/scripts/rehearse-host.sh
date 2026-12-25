@@ -65,7 +65,10 @@ derived() {  # FROM TAG-NAME COPY-LINES: prints ghcr.io's name of the pushed ima
   echo "$upstream/$2@$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$tag")"
 }
 bumped='COPY pyproject.toml uv.lock /opt/trade/'
+# Nautilus's market WebSocket trusts the public authorities built into it alone, so the runtimes take it without TLS.
+plain='s|environment=binance, proxy_url=proxy_url,|&\\n        base_url_ws="ws://fstream.binance.com:443/ws",|'
 trusting='COPY --chmod=0644 ca.crt /rehearsal-ca.crt\nENV SSL_CERT_FILE=/rehearsal-ca.crt'
+trusting+="\nUSER root\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
 ide="$(derived "$upstream/trade-ide:sha-$revision-$arch" trade-ide "$bumped" new)"
 service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped" new)"
 derived "$upstream/trade-entry:sha-$revision-$arch" trade-entry 'COPY VERSION /opt/trade-entry/entry/VERSION' new > "$dir/entry-new"
