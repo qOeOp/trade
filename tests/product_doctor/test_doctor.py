@@ -3,7 +3,6 @@
 import contextlib
 from contextlib import redirect_stdout
 import fcntl
-import importlib.util
 import io
 import json
 import os
@@ -14,14 +13,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import unittest
 from unittest import mock
 
+from tests.helpers import RepositoryCase, load_script, tempdir
+
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("doctor", ROOT / ".agents/skills/product-doctor/assets/doctor.py")
-assert SPEC is not None and SPEC.loader is not None
-doctor = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(doctor)
+doctor = load_script(".agents/skills/product-doctor/assets/doctor.py")
 
 TEST = """import unittest
 from shop import price
@@ -33,33 +30,20 @@ class T(unittest.TestCase):
 """
 
 
-class DoctorTests(unittest.TestCase):
+class DoctorTests(RepositoryCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name).resolve()
-        self.repo, self.evidence = self.home / "repo", self.home / "evidence"
-        self.repo.mkdir()
-        self.git("init", "-q")
-        here = Path.cwd()
-        self.addCleanup(os.chdir, here)
-        os.chdir(self.repo)
+        super().setUp()
+        self.home = tempdir(self.addCleanup).resolve()
+        self.evidence = self.home / "evidence"
+        self.enterContext(contextlib.chdir(self.repo))
         self.broken = self.commit({"shop/__init__.py": "", "shop/price.py": "def total(n): return n\n"})
         self.fixed = self.commit({"shop/price.py": "def total(n): return n * 2\n", "tests/__init__.py": "",
                                   "tests/test_price.py": TEST})
 
-    def git(self, *args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", self.repo, *args], check=True,
-                              capture_output=True, text=True).stdout.strip()
-
-    def commit(self, files: dict[str, str], title: str = "change") -> str:
-        for name, text in files.items():
-            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / name).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-qm", title)
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")  # the tree a subject is judged against
-        return self.git("rev-parse", "HEAD")
+    def commit(self, files, message="change") -> str:
+        head = super().commit(files, message)
+        self.git("update-ref", "refs/remotes/origin/main", head)  # the tree a subject is judged against
+        return head
 
     def call(self, name: str, *args) -> str:
         out = io.StringIO()
@@ -138,7 +122,7 @@ class DoctorTests(unittest.TestCase):
         (hooks / "post-checkout").write_text(f"#!/bin/sh\ntouch '{adding}'\nsleep 3\n")  # holds the add
         (hooks / "post-checkout").chmod(0o755)
         self.git("config", "core.hooksPath", str(hooks))
-        stopped = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "w", self.home / "wait.py",
+        stopped = subprocess.Popen([sys.executable, doctor.__file__, "probe", str(self.evidence), "w", self.home / "wait.py",
                                     "--tree", self.broken])
         while not adding.exists() and stopped.poll() is None:
             time.sleep(0.05)
@@ -153,7 +137,7 @@ class DoctorTests(unittest.TestCase):
             f"import time\nfrom pathlib import Path\ndef probe():\n    Path({str(inside)!r}).touch()\n"
             f"    end = time.monotonic() + 60\n"
             f"    while not Path({str(released)!r}).exists() and time.monotonic() < end: time.sleep(0.05)\n")
-        killed = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "k", self.home / "nap.py",
+        killed = subprocess.Popen([sys.executable, doctor.__file__, "probe", str(self.evidence), "k", self.home / "nap.py",
                                    "--tree", self.broken])
         while not inside.exists() and killed.poll() is None:
             time.sleep(0.05)
@@ -208,7 +192,7 @@ class DoctorTests(unittest.TestCase):
             f"from pathlib import Path\ndef probe():\n    Path({str(inside)!r}).touch()\n    return 1, 1\n")
         with open(self.repo / ".git/doctor-tree.lock", "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX)  # as another doctor adding its tree
-            waiting = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "t",
+            waiting = subprocess.Popen([sys.executable, doctor.__file__, "probe", str(self.evidence), "t",
                                         self.home / "touch.py", "--tree", self.broken])
             self.addCleanup(lambda: waiting.poll() is None and waiting.kill())
             time.sleep(3)
@@ -460,7 +444,7 @@ class DoctorTests(unittest.TestCase):
         self.call("run", "gates", "shop:failed", "--", "bash", "-c", "false | tail -1")
         self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 1)  # a pipe does not hide what failed in it
         pid = self.home / "pid"
-        stopped = subprocess.Popen([sys.executable, SPEC.origin, "run", str(self.evidence), "gates", "shop:partial", "--",
+        stopped = subprocess.Popen([sys.executable, doctor.__file__, "run", str(self.evidence), "gates", "shop:partial", "--",
                                     "sh", "-c", f"sleep 60 & echo $! > {pid}; wait"], start_new_session=True)
         for _ in range(300):
             if pid.exists() and pid.read_text().endswith("\n") and pid.read_text().strip():

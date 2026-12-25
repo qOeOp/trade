@@ -5,31 +5,14 @@ changed paragraph that selects no case is named."""
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
+
+from tests.helpers import RepositoryCase
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/eval-cases.py"
 
 
-class EvalCasesTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.repo = Path(temp.name)
-        self.git("init", "-q")
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    def commit(self, files):
-        for name, text in files.items():
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        self.git("add", "-A")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "change")
-        return self.git("rev-parse", "HEAD")
-
+class EvalCasesTests(RepositoryCase):
     def test_cases_citing_a_changed_paragraphs_rare_names(self):
         skill = ".agents/skills/s/SKILL.md"
         base = self.commit({

@@ -1,6 +1,5 @@
 """The skill name check refuses dead product names and leaves prose and outside names alone."""
 
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -8,12 +7,11 @@ import sys
 import tempfile
 import unittest
 
+from tests.helpers import RepositoryCase, load_script
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github/scripts/skill-names.py"
-_spec = importlib.util.spec_from_file_location("skill_names", SCRIPT)
-assert _spec and _spec.loader
-names = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(names)
+names = load_script(".github/scripts/skill-names.py")
 
 
 class CommandLineCallTests(unittest.TestCase):
@@ -107,28 +105,7 @@ class ToolNameTests(unittest.TestCase):
                 f"{path}:1: research_state: the tool takes no lines"])
 
 
-class RepositoryTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.repo = Path(self.temp.name)
-        self.git("init", "-q")
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    def commit(self, files):
-        for name, text in files.items():
-            path = self.repo / name
-            if text is None:
-                path.unlink()
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        self.git("add", "-A")
-        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "change")
-        return self.git("rev-parse", "HEAD")
-
+class RepositoryTests(RepositoryCase):
     def run_check(self, *args, **env):
         return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, capture_output=True, text=True,
                               env={**os.environ, **env})

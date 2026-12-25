@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 import contextlib
-import importlib.util
 import io
 from pathlib import Path
 import subprocess
@@ -10,11 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.helpers import load_script
+
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("ghcr_retention", ROOT / ".github/scripts/ghcr-retention.py")
-assert spec and spec.loader
-retention = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(retention)
+retention = load_script(".github/scripts/ghcr-retention.py")
 
 NOW = datetime(2026, 12, 31, tzinfo=UTC)
 PR_COMMIT, MAIN_COMMIT, BRANCH_COMMIT = "a" * 40, "b" * 40, "d" * 40

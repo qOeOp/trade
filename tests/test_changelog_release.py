@@ -2,17 +2,15 @@
 
 import contextlib
 from datetime import UTC, datetime
-import importlib.util
 import io
 from pathlib import Path
 import tempfile
 import unittest
 
+from tests.helpers import load_script
+
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("changelog_release", ROOT / ".github/scripts/changelog-release.py")
-assert spec and spec.loader
-changelog = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(changelog)
+changelog = load_script(".github/scripts/changelog-release.py")
 
 HEAD = "# Changelog\n\n## Unreleased\n\nOne file per change.\n\n"
 OLD = "## 0.4.4 (2026-11-21)\n\n- Old.\n"
