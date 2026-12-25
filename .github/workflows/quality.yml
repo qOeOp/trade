@@ -29,8 +29,8 @@ jobs:
       - uses: ./.github/actions/ci-paths
         id: paths
         with:
-          # No check here reads these two trees. A change anywhere else, a new directory included, runs the
-          # tests, and every commit on main does.
+          # No test reads these two trees but the one the skill-names job runs on every event. A change anywhere
+          # else, a new directory included, runs the tests, and every commit on main does.
           paths: |
             **
             !docs/**
@@ -143,6 +143,8 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: uv run --frozen python .github/scripts/skill-names.py ${BASE:+--base "$BASE"}
+      - name: Every frontmatter under .agents is loadable, evals included, whose own changes run no tests job
+        run: uv run --frozen python -m unittest tests.test_eval_frontmatter
 
   gate:
     name: quality
