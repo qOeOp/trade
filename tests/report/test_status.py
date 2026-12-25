@@ -227,6 +227,10 @@ class TrialCountTests(unittest.TestCase):
                          [{"line": generation.line(product_version()), "trade_start": datetime(2026, 1, 6),
                            "trade_end": datetime(2026, 1, 8), "symbols": ["AAAUSDT"], "trials": 2}])
         self.assertEqual(sum(look["trials"] for look in looks), len(found["counted"]))
+        with db.connect(world.profile, "reader") as conn, mock.patch.object(testing.publish, "ledger_line", return_value=None), \
+                self.assertRaises(Refusal) as unnamed:
+            testing.looks(conn)
+        self.assertEqual(unnamed.exception.code, "LEDGER_UNKNOWN", "looks of no line would not be counted once there")
 
 def trial(start: str, end: str, instruments=("BTCUSDT",), purpose="research") -> dict:
     return {"trade_start": datetime.fromisoformat(start), "trade_end": datetime.fromisoformat(end),

@@ -206,8 +206,8 @@ COMMANDS = [
         "nothing",
         "ledger_commit, looks [{line (this ledger's version line), trade_start, trade_end, symbols, trials}]: every "
         "trial `research status` counts as a test, whatever its purpose"), LEDGER, AT,
-         epilog="For the ledger of the next version line, which cannot read this one's tables: the trials that already "
-                "looked at a holdout stay counted there."),
+         epilog="For the ledger of the next version line, which cannot read this one's tables, to count the trials that "
+                "already looked at a holdout."),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "
