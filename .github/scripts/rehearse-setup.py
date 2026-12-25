@@ -352,8 +352,19 @@ def page(path: str, body: dict | None = None) -> dict:
 class Paper:
     """One Paper run: its containers and its journal."""
 
-    def __init__(self) -> None:
-        self.id = page("/api/paper/runs", {"candidate": "rehearsal@1", "symbols": ["BTCUSDT"]})["paper_id"]
+    id = 0  # 0: it did not start, a failed check already; the case goes on without it
+
+    def __init__(self, agent: Agent) -> None:
+        try:
+            self.id = page("/api/paper/runs", {"candidate": "rehearsal@1", "symbols": ["BTCUSDT"]})["paper_id"]
+        except RuntimeError as error:
+            check("a Paper run starts", False, error)
+            day = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=2)
+            with noted("a precheck of the recovery check's window"):  # its verdict names what the refusal leaves out
+                say(agent.run("replay_precheck", market_day="head", candidate="rehearsal@1", output=f"paper-{time.time():.0f}",
+                              runner=["--symbols", "BTCUSDT", "--start", f"{day}T00:00:00Z", "--trade-start", f"{day}T00:00:00Z",
+                                      "--end", f"{day + dt.timedelta(days=1)}T01:00:00Z"])["status"])
+            return
         self.journal = next((DATA / "dolt/paper").glob(f"*/{self.id}")) / "out/events.jsonl"
         self.runner = docker("ps", "--filter", f"label=trade.paper.id={self.id}", "--filter", "label=trade.paper.role=runner",
                              "--format", "{{.Names}}")
@@ -383,6 +394,8 @@ class Paper:
 
     def went_on(self, moment: str) -> None:
         """The same container ran throughout, its journal has no gap and grows, and the page lists it as running."""
+        if not self.id:
+            return
         bars = self.state()["bars"]
         with contextlib.suppress(RuntimeError):
             until("another bar", lambda: self.state()["bars"] > bars, 130, 5)
@@ -393,6 +406,8 @@ class Paper:
               {**now, "listed": listed.get("state")})
 
     def stops(self) -> None:
+        if not self.id:
+            return
         with noted("the Paper run stops and is sealed on request"):
             page(f"/api/paper/runs/{self.id}/stop", {})
             sealed = until("the seal", lambda: next((run for run in page("/api/paper/runs")["runs"]
@@ -479,7 +494,7 @@ def upgrade() -> None:
     agent = Agent("old")
     install(agent, OLD)
     seeded(agent, "old")
-    paper = Paper()
+    paper = Paper(agent)
     rows = agent.rows()
     agent.close()
     listed("old", "new")
@@ -501,7 +516,9 @@ def upgrade() -> None:
     agent.close()
     paper.stops()
     with noted("a new Paper run starts on the new release"):
-        Paper().stops()
+        agent = Agent("new")
+        Paper(agent).stops()
+        agent.close()
 
 
 def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
@@ -525,7 +542,7 @@ def interrupted() -> None:
     agent = Agent("old")
     install(agent, OLD)
     seeded(agent, "old")
-    paper = Paper()
+    paper = Paper(agent)
     rows = agent.rows()
     agent.close()
     listed("old", "new")
@@ -569,7 +586,7 @@ def down() -> None:
     agent = Agent("old")
     install(agent, OLD)
     seeded(agent, "old")
-    paper = Paper()
+    paper = Paper(agent)
     rows = agent.rows()
     agent.close()
     listed("old", "new")
@@ -609,7 +626,7 @@ def restart() -> None:
     agent = Agent("new")
     install(agent, NEW)
     review = seeded(agent, "new")
-    paper = Paper()
+    paper = Paper(agent)
     registration = registered(agent, review)
 
     def hit(what: str, act: Callable[[], None]) -> None:
@@ -650,10 +667,10 @@ def restart() -> None:
     with noted("the retry passes"):
         ran = agent.result(replay(agent, registration))
         check("the retry passes", ran["status"] == "passed", {key: ran.get(key) for key in ("trial_id", "status")})
-    with noted("the Paper run after a restart of Docker"):
-        found = until("the run's state", lambda: next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == paper.id
+    with noted("the Paper run after a restart of Docker") if paper.id else contextlib.nullcontext():
+        found = paper.id and until("the run's state", lambda: next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == paper.id
                                                        and run["state"] in ("running", "sealed")), None), 300)
-        check("the Paper run is resumed after a restart of Docker", found["state"] == "running" and
+        found and check("the Paper run is resumed after a restart of Docker", found["state"] == "running" and
               until("the resumed line", lambda: paper.kinds().get("resumed"), 240, 5) > 0, {**paper.state(), "listed": found["state"]})
     agent.close()
 
