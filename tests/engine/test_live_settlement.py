@@ -76,6 +76,10 @@ class SettlementTests(unittest.TestCase):
             with self.subTest(answer=answer), self.assertRaises(LiveRefusal) as caught:
                 live_settlement.read(SimpleNamespace(get=lambda path, **_: answer), {"positions": []}, {A: 1})
             self.assertEqual(caught.exception.code, "LIVE_ACCOUNT_RESPONSE")
+        unreached = mock.Mock(side_effect=LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"))
+        with self.assertRaises(LiveRefusal) as caught:  # its own code, by which a start is given back (UNREAD)
+            live_settlement.read(SimpleNamespace(get=unreached), {"positions": []}, {A: 1})
+        self.assertEqual(caught.exception.code, "LIVE_ACCOUNT_UNAVAILABLE")
 
     def test_an_observation_waits_for_room_for_the_settlement_reads_too(self):
         reader = object.__new__(BinanceReadOnly)

@@ -71,6 +71,8 @@ def read(reader, snapshot: Mapping, awaited: Mapping[str, int]) -> dict[str, lis
                          for row in reader.get("/fapi/v1/allOrders", symbol=symbol, startTime=when)
                          if str(row["clientOrderId"]).startswith(SETTLEMENTS) and row["status"] == "FILLED"]
                 for symbol, when in awaited.items() if symbol not in held}
+    except Refusal:  # a ValueError too: Binance not reached keeps its own code
+        raise
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete order observations") from exc
 
