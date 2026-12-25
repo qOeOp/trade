@@ -652,6 +652,15 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(self.docker.told, [look("v0.4", 9), look("v0.5")])
         self.assertFalse(seed.exists())
 
+    def test_a_seed_put_there_after_the_archive_is_kept_and_named(self):
+        seed, said = self.data / "deploy" / update.SEED, io.StringIO()
+        archived = {**self.begun(), "phase": "archived", "looks": [look("v0.5")]}
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        with patch("deploy.update.services", return_value={}), redirect_stdout(said):
+            self.cutover.run(archived, ["compose"])
+        self.assertIn("WARNING: it does not count 9 looks of lines v0.4", said.getvalue())
+        self.assertTrue(seed.exists())
+
     def test_a_ledger_main_already_held_keeps_its_count_and_the_update_says_what_it_lacks(self):
         seed, said = self.data / "deploy" / update.SEED, io.StringIO()
         seed.parent.mkdir(exist_ok=True)

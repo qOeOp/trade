@@ -67,7 +67,7 @@ RETIRED = "market-retired"  # the archive folder of what a kept market directory
 JOURNAL = "generation.json"
 # What earlier lines' ledgers counted (looks), for the new ledger's first start: in $TRADE_DATA/dolt-backups, which the
 # ledger service mounts and a reset of a failed first start leaves alone (README.md here), and where it stays, so that a
-# first start made again by hand finds it too; the next cutover archives it with the rest.
+# first start made again by hand finds it too; the next cutover archives it with the rest. It names the `line` it is for.
 EARLIER_LOOKS = "earlier-looks.json"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
 # runs and older archives are being removed; done (kept until a version that reads it is routed, deploy/release.py).

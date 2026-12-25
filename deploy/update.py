@@ -404,7 +404,7 @@ class Cutover:
                                f"needs ({error}); update to the last version of its own line first, then to this one. "
                                "Its data was not archived") from error
 
-    def told(self, looks: list[dict]) -> None:
+    def told(self, line: str, looks: list[dict]) -> None:
         """Say what the new ledger counts, by its own `ledger looks`, and remove SEED once it holds it. A ledger fetched
         from `main`, which another computer's cutover made, keeps its own count whatever this one was told."""
         result = self.docker.result("exec", LEDGER, "python", "-m", "cli.main", "ledger", "looks", "--ledger", "research")
@@ -412,14 +412,15 @@ class Cutover:
             raise RuntimeError(f"the new ledger did not say what it counts ({result.stderr.strip()[-300:]}); prepare "
                                "again (the cutover resumes here)")
         held = json.loads(result.stdout)["looks"]
-        lost = [row for row in looks if row not in held]
+        given = [*looks, *(row for row in self.seed(line, []) if row not in looks)]  # one put there too late too
+        lost = [row for row in given if row not in held]
         print(f"The new ledger counts {sum(row['trials'] for row in held)} looks at the market of lines "
               f"{', '.join(sorted({row['line'] for row in held})) or 'none'}", flush=True)
         if lost:
             print(f"WARNING: it does not count {sum(row['trials'] for row in lost)} looks of lines "
-                  f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave: "
-                  "main already held a ledger of this line, and its count was fixed when it was made. Its holdout gate is "
-                  "lower than it should be; report it", flush=True)
+                  f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave, "
+                  "which came after it was made, or main already held it; its count is fixed. Its holdout gate is lower "
+                  "than it should be; report it", flush=True)
         else:
             (self.data / "deploy" / SEED).unlink(missing_ok=True)  # it would count its lines twice at the next cutover
 
@@ -429,10 +430,10 @@ class Cutover:
         try:
             rows = generation.looks(json.loads(path.read_text()), line) if path.exists() else []
         except (OSError, ValueError) as error:
-            raise RuntimeError(f"{path} does not give the looks of earlier lines ({error}); nothing was changed") from error
+            raise RuntimeError(f"{path} does not give the looks of earlier lines ({error}); correct or remove it") from error
         if both := sorted({row["line"] for row in rows} & {self.line, *(row["line"] for row in counted)}):
-            raise RuntimeError(f"{path} counts line {', '.join(both)}, which the old ledger counts itself; nothing was "
-                               "changed")
+            raise RuntimeError(f"{path} counts line {', '.join(both)}, which the old ledger counts itself; correct or "
+                               "remove it")
         return rows
 
     def healthy(self) -> None:
@@ -650,7 +651,8 @@ class Cutover:
             print(f"Archived the ledger's data in {archive}", flush=True)
         looks = self.counted(journal)
         # After the archive, which takes what the directory holds.
-        write_file(self.data / "dolt-backups" / generation.EARLIER_LOOKS, json.dumps({"looks": looks}) + "\n")
+        write_file(self.data / "dolt-backups" / generation.EARLIER_LOOKS, json.dumps(
+            {"line": journal["line"], "looks": looks}) + "\n")
         self.docker(*base, "pull", "--quiet")
         # The ledger alone first: its first start refuses a profile directory holding any profile, and the other
         # services read market.json, which goes back once it is up.
@@ -666,7 +668,7 @@ class Cutover:
             write_file(market, journal["market"])
         kept = local or (self.data / "deploy" / ARCHIVES_KEPT).exists()
         removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, kept)).strip()
-        self.told(looks)
+        self.told(journal["line"], looks)
         self.journal.unlink()
         print(f"New data generation started; old data in {archive}"
               + (f"; removed {'the market data of older archives' if kept else 'older archives'} {removed}"
