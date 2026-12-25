@@ -11,7 +11,8 @@ between the processes of one kernel only, and the service's replays start in the
 the host, so places cannot share a directory. The engine is what all of them see: a replay's containers say whose room
 they run in and how many bytes it is (runtime.container.Held), and a look (`engine_memory`) counts the rooms of other
 places. What a container holds over its room counts too, wherever it runs. A SIGKILL ends a reservation and not its
-container, so this place's rooms count as its files or as its containers say, whichever is more (#6352).
+container, so this place's rooms count as its files or as its containers say, whichever is more (#6352): one so left is
+hidden only by a reservation that runs no container then.
 
 Paper and Live never stall behind research: their replays (replay.entry.replay_unrecorded) and Live's comparison
 children take no reservation and wait for none, but say a room no place has, so every place counts them. A held
