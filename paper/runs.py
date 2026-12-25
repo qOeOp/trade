@@ -41,7 +41,8 @@ from crosscheck import run_journal
 from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
-from engine import paper_checkpoint as checkpoint, signals
+from engine import klines, paper_checkpoint as checkpoint, signals
+from engine.contract_terms import not_trading
 from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
@@ -312,6 +313,15 @@ def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
     return {symbol: instrument.terms(opened, market_day, symbol) for symbol in symbols}
 
 
+def _stopped(symbols: list[str]) -> dict[str, str] | None:
+    """The contracts of a start that Binance says are not trading, with its status: the runner leaves them out
+    (engine.paper.trading, on its own read). None when Binance does not answer: the runner's journal names them then."""
+    try:
+        return not_trading(klines.contracts(None), symbols)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the network, or an answer without its contracts
+        return None
+
+
 def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_class: str, directory: Path,
                     memory: str, duration_seconds: int | None) -> dict[str, str]:
     named = names(profile, row["paper_id"])
@@ -441,7 +451,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
     contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
-    recovers it changes its decisions, and start its containers."""
+    recovers it changes its decisions, and start its containers. The answer's `not_trading` names the contracts that
+    stopped trading on Binance, which the run leaves out (null: Binance did not answer)."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
@@ -488,6 +499,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             raise refuse("PAPER_NOT_IN_UNIVERSE",
                          f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
                          f"input start: {', '.join(absent)}", missing=tuple(absent))
+        stopped = _stopped(chosen)
+        if stopped and len(stopped) == len(chosen):
+            raise refuse("PAPER_INSTRUMENT", "none of the run's contracts trades on Binance now: " + ", ".join(
+                f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
@@ -522,7 +537,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and {then}: {exc}",
                      missing=(str(row["paper_id"]),), write_status="written") from exc
     return {"paper_id": row["paper_id"], "candidate": candidate, "source_sha256": row["source_sha256"],
-            "image_ref": identity["image_ref"], "symbols": chosen, "market_day": market_day,
+            "image_ref": identity["image_ref"], "symbols": chosen, "not_trading": stopped, "market_day": market_day,
             "directory": str(directory), "containers": named, "ledger_commit": row["ledger_commit"],
             "write_status": row["write_status"]}
 

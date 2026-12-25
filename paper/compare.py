@@ -218,7 +218,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         seal: Mapping = sealed
         read = run_journal.Reading.of(lines)
         start, end = window(read.started, seal)
-        symbols = list(row["symbols"])
+        # Those the run traded: a start leaves out a contract that stopped trading (engine.paper.trading).
+        symbols = list((read.started or {}).get("symbols") or row["symbols"])
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
             market_day, archived = rerun.archive(market, at, symbols, start, end)
         opened = files.open_market(market, "reader")

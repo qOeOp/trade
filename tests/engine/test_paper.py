@@ -1027,6 +1027,7 @@ class StartedTests(unittest.TestCase):
                         mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
                         mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0, metrics="5-MINUTE")), \
                         mock.patch.object(paper, "read_universe"), \
+                        mock.patch.object(klines, "contracts", return_value=[]), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
                         mock.patch.object(paper_journal, "Journal", return_value=written), \
                         mock.patch.object(paper, "plan", side_effect=StopIteration), \
@@ -1037,6 +1038,62 @@ class StartedTests(unittest.TestCase):
                 started = next(call for call in written.write.call_args_list if call.args[0] == "started")
                 self.assertIs(started.kwargs["recovery_declared"], expected)
                 self.assertEqual(started.kwargs["strategy_entry_class"], "S")
+
+    def started(self, symbols: list[str], rows, saved: dict | None = None):
+        """engine.paper._run up to its plan, on Binance's contract `rows` (or what reading them raises): the contracts
+        planned, those the warm-up reads as ended, and the journal."""
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "terms.json").write_text("{}")
+            (root / "recovery.json").write_text('{"identity": "i"}')
+            if saved:  # its journal's first lines, as the start wrote them
+                (root / "events.jsonl").write_text(
+                    '{"kind": "refusal"}\n{"kind": "started", "symbols": ["AAAUSDT", "BBBUSDT"]}\n')
+            args = SimpleNamespace(symbols=symbols, output=root, strategy_file=root / "strategy.py", strategy_class="S",
+                                   strategy_sha256="x", universe=root / "u.json", terms=root / "terms.json", proxy_url=None)
+            written = mock.Mock(failure=None)
+            backend = mock.Mock(output=root, restored=None, **{"state.return_value": saved})
+            loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
+            with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
+                    mock.patch.object(paper, "NativeCache", return_value=backend), \
+                    mock.patch.object(paper, "Session", return_value=mock.Mock(warm_at=1, fallen=None)), \
+                    mock.patch.object(paper, "load_strategy", return_value=loaded), \
+                    mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                    mock.patch.object(klines, "contracts", side_effect=[rows]), \
+                    mock.patch.object(paper_journal, "Journal", return_value=written), \
+                    mock.patch.object(paper, "plan", side_effect=StopIteration) as plan, \
+                    self.assertRaises(StopIteration):
+                paper._run(args)
+        return (plan.call_args.args[0], plan.call_args.kwargs["fetch"].keywords["ended"],
+                [(call.args[0], call.kwargs) for call in written.write.call_args_list])
+
+    ROWS = [{"symbol": "AAAUSDT", "status": "TRADING"}, {"symbol": "BBBUSDT", "status": "SETTLING"},
+            {"symbol": "DDDUSDT"}]
+
+    def test_a_new_run_leaves_out_what_binance_says_stopped_trading_and_names_it(self):
+        """#6322: a pool with a contract delisted since its market day ended TERMS_CHANGED at once. Only Binance's own
+        status leaves one out: one it does not list, or gives no status of, stays for the loader and TERMS_CHANGED."""
+        symbols = ["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"]
+        planned, _, lines = self.started(symbols, self.ROWS)
+        self.assertEqual(planned, ["AAAUSDT", "CCCUSDT", "DDDUSDT"])
+        self.assertEqual(next(fields for kind, fields in lines if kind == "started")["symbols"], planned)
+        self.assertEqual([(fields["instrument_id"], fields["status"]) for kind, fields in lines
+                          if kind == "instrument_status"],
+                         [("BBBUSDT-PERP.BINANCE", "SETTLING on Binance at the start: left out of the run")])
+        # Unread, or with none left to trade (paper.runs.start refuses that), the loader's check decides.
+        for asked, rows in ((symbols, OSError("no network")), (["BBBUSDT"], self.ROWS)):
+            with self.subTest(asked=asked):
+                planned, _, lines = self.started(asked, rows)
+                self.assertEqual(planned, asked)
+                self.assertNotIn("instrument_status", [kind for kind, _ in lines])
+
+    def test_a_resumed_run_keeps_the_contracts_it_started_with(self):
+        """One delisted since keeps its instance: its position and orders are in the checkpoint, and its warm-up waits for
+        no settlement. One the start left out stays out: the checkpoint has no instrument for it."""
+        saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 1, "sources": {}}
+        planned, ended, lines = self.started(["AAAUSDT", "BBBUSDT", "CCCUSDT"], self.ROWS, saved)
+        self.assertEqual((planned, ended), (["AAAUSDT", "BBBUSDT"], {"BBBUSDT-PERP.BINANCE"}))
+        self.assertNotIn("instrument_status", [kind for kind, _ in lines])
 
     def test_a_run_without_its_recovery_binding_is_refused(self):
         """paper.recovery.bind writes `recovery.json` before every start; without it no account is made."""

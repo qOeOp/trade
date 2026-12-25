@@ -174,7 +174,11 @@ same way. Both admit an entry only on an active USDT-margined perpetual (`engine
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is
-`LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status). A replay never meets a change: it trades the whole window on one terms snapshot per contract
+`LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status).
+A Paper start leaves out a contract whose status on Binance is not `TRADING`, for which rc7's loader gives no instrument,
+as a replay gives none to a contract that terminated before its window, and journals it (`instrument_status`); a
+resumed run keeps every contract it started with, its instrument, position and orders being in its checkpoint
+(`engine.paper.trading`). One without an instrument for any other reason is `TERMS_CHANGED`. A replay never meets a change: it trades the whole window on one terms snapshot per contract
 (`market.instrument`). Paper's Sandbox cannot take the replay's margin rates (rc7's Python cache cannot
 replace an instrument), so it keeps the loader's 0.1 and sets its leverage to `--leverage` x 0.1, which locks the
 same margin; a loaded contract with other rates is `TERMS_CHANGED` too. Live never sets leverage: the venue's

@@ -336,7 +336,8 @@ class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
     def compared_run(self, events_written: bool, preliminary: bool = False,
-                     until: int | None = None, stage=None, remote: bool = False) -> tuple[list[str], dict]:
+                     until: int | None = None, stage=None, remote: bool = False,
+                     declared: tuple[str, ...] = ("BTCUSDT",)) -> tuple[list[str], dict]:
         import json
         from unittest import mock
         from market import export, sources
@@ -344,9 +345,10 @@ class InputTests(unittest.TestCase):
         from runtime import container
         unrecorded = entry.replay_unrecorded
 
-        row = {"config": {"candidate": "example@1", "leverage": "5", "fees": {}}, "symbols": ["BTCUSDT"], "market_day": "2026-10-25",
+        row = {"config": {"candidate": "example@1", "leverage": "5", "fees": {}}, "symbols": list(declared), "market_day": "2026-10-25",
                "source_sha256": "s" * 64, "image_ref": "image"}
         lines = journal([initialized("P-1", "ENTRY"), filled("P-1", START + 30 * 10**9, "100.0", "1")], 3)
+        lines[0]["symbols"] = ["BTCUSDT"]
         lines += [{"kind": "warmup", "instrument_id": BTC, "period": period, "bars": count, "sha256": "h"}
                   for period, count in (("1-MINUTE", 5), ("1-HOUR", 2), ("1-DAY", 3))]
         argv: list[str] = []
@@ -480,6 +482,11 @@ class InputTests(unittest.TestCase):
                     self.assertRaises(Refusal) as raised:
                 compare.compare(object(), {}, None, 7, Path("/nowhere/out"), preliminary=preliminary, until=until)
             self.assertEqual(raised.exception.code, code)
+
+    def test_the_replay_takes_the_contracts_the_run_traded(self):
+        """#6322: a start leaves out a declared contract that stopped trading; no archive covers the run for it."""
+        argv, _ = self.compared_run(True, declared=("BTCUSDT", "GONEUSDT"))
+        self.assertEqual(argv[argv.index("--symbols") + 1:argv.index("--start")], ["BTCUSDT"])
 
     def test_the_replay_runs_at_the_runs_leverage_balance_and_start_on_the_history_it_received(self):
         argv, result = self.compared_run(True)

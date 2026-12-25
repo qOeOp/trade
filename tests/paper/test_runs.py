@@ -531,6 +531,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch.object(runs.klines, "contracts", return_value=[]), \
                 mock.patch.object(runs, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
@@ -668,9 +669,10 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
-              symbols=None, checked=None):
+              symbols=None, checked=None, rows=()):
         """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
-        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default."""
+        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default.
+        `rows`: Binance's contract rows, or what reading them raises."""
         membership = membership or MEMBER
         chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
             if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
@@ -679,6 +681,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
+                mock.patch.object(runs.klines, "contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
@@ -751,6 +754,17 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 self.assertEqual(found if found else declare.call_args.args[3], expected)
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
+
+    def test_a_start_none_of_whose_contracts_trades_is_refused_before_its_recovery_check(self):
+        """#6322: Binance's own status decides; one it does not answer about, or trades, is left to the runner."""
+        caught = refused(self.start, rows=[{"symbol": "BTCUSDT", "status": "SETTLING"}],
+                         checked=AssertionError("the recovery check ran"))
+        self.assertEqual((caught.code, caught.write_status, caught.missing),
+                         ("PAPER_INSTRUMENT", "not_written", ("BTCUSDT",)))
+        self.assertEqual(self.copies(), 0)
+        for rows in (OSError("no network"), [], [{"symbol": "BTCUSDT", "status": "TRADING"}]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(RuntimeError, "declared"):
+                self.start(rows=rows, declared=RuntimeError("declared"))
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""
