@@ -24,11 +24,11 @@ The population calibrated to history is a sample of parameter vectors that each 
 before the run. The Monte Carlo interval clusters on the distinct vector and does not see how loosely history fixes the
 vectors. The **history range** does: the 2.5th to 97.5th percentile, over the draws, repeats included, of each vector's
 mean difference as simulated. It needs at least 100 distinct vectors, each on its own random numbers (only the two arms
-share them). With fewer, one fitted vector included, there is no range, and rule 1 can pass only by its exception.
-Simulation noise widens the range on average and so mostly withholds a verdict: do not correct for it, run more
-repetitions per vector. Report the noise share, the noise variance of the vectors' means over the variance between those
-means: a high one says that repetitions, not history, were short. Paired cases (no parameter vectors) and rule 1's
-exception need no history range: there rule 1 reads the cases' or cells' own interval alone.
+share them). With fewer there is no range: a calibrated population, one fitted vector included, then passes rule 1 only
+by its exception. Simulation noise widens the range on average and so mostly withholds a verdict: do not correct for it,
+run more repetitions per vector. Report the noise share, the noise variance of the vectors' means over the variance
+between those means: a high one says that repetitions, not history, were short. Paired cases (no parameter vectors) and
+rule 1's exception need no history range: there rule 1 reads the cases' or cells' own interval alone.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
