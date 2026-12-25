@@ -79,7 +79,7 @@ def _veto_year(row: dict) -> str:
     return f"{lines.veto_year_start(row['trade_end'].date()):%Y-%m}"
 
 
-def _whole_year(row: dict) -> bool:
+def _whole_year(row: Mapping) -> bool:
     """A veto segment the run's coverage start did not cut (its input starts by the year's start), so one cut only by
     the warm-up is whole (#3760, #3823: else the holdout alone passed a candidate that lost its sole veto year)."""
     return row["input_start"] <= datetime.combine(lines.veto_year_start(row["trade_end"].date()), time())
@@ -242,10 +242,11 @@ def not_run(item: Mapping, failed: set[str]) -> bool:
             and item["source_sha256"] in failed)
 
 
-def _veto(cells: list[dict], planned: Iterable[str]) -> tuple[dict, list[str]]:
+def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[str]]:
     """The whole veto years' counts, readings and verdict (an `untradable` one is none, _cell), and the years the
-    verdict lacks (`veto YEAR`): the `planned` years (history_plan's veto segments with something to trade) without a
-    history trial, whole years without a passed run or without an annual return, and part years without a passed run (an
+    verdict lacks (`veto YEAR`): the `planned` years (history_plan's veto segments with something to trade, each with
+    whether it is a whole year no run covers) without a history trial, those of them whose run traded a part
+    year or under SHORT_DAYS (the market's data grew back since: #6351), whole years without a passed run or without an annual return, and part years without a passed run (an
     audit failure such as UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part
     year is not a year; a `short` whole year is shown and judged on nothing (#3823), but needs its passed run (#4096).
     Each whole year read of SHORT_DAYS or more carries `passes` (closing_rule.veto_year); the part fails on any year that
@@ -262,7 +263,9 @@ def _veto(cells: list[dict], planned: Iterable[str]) -> tuple[dict, list[str]]:
                       for name in ("mark_max_drawdown", "worst_day_return"))
     whole = {label for label, cell in tradable.items() if cell["status"] == "passed"
              and (cell in judged or cell["short"] or not cell["whole_year"])}
-    missing = sorted(f"veto {year}" for year in (set(planned) - replayed.keys()) | (tradable.keys() - whole))
+    unread = {label for label, left in planned.items()
+              if label not in replayed or left and (not replayed[label]["whole_year"] or replayed[label]["short"])}
+    missing = sorted(f"veto {year}" for year in unread | (tradable.keys() - whole))
     losing = sum(not cell["passes"] for cell in judged)
     return {"whole_years": len(years), "profitable_years": sum(value > 0 for value in annual), "losing_years": losing,
             "median_annual_return": statistics.median(annual) if annual else None,
@@ -291,7 +294,7 @@ def _holdout(cells: list[dict], deflated: tuple[float | None, float | None]) -> 
             ["holdout"] if judged is None else ["holdout deflated Sharpe"] if passes is None else [])
 
 
-def _summary(cells: list[dict], deflated: tuple[float | None, float | None], control: bool, planned: Iterable[str],
+def _summary(cells: list[dict], deflated: tuple[float | None, float | None], control: bool, planned: Mapping[str, bool],
              uncovered: Iterable[str] = (), skipped: Iterable[str] = ()) -> dict:
     """The veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto;
     `deflated`: the holdout's two deflated Sharpe ratios, _discount).
@@ -497,7 +500,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                                        if control is not None and control["status"] is not None
                                        and control["trial_id"] not in prints]))
     deflated, discount, prior, failed = _gate(conn, record, trials, readings, returns, days[1], counted)
-    planned: dict[str, list[str]] = {}
+    planned: dict[str, dict[str, bool]] = {}
     uncovered: dict[str, list[str]] = {}
     skipped: dict[str, list[str]] = {}
     progress = {"segments": 0, "with_run": 0, "invalid": 0, "not_run": 0}
@@ -513,7 +516,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
         if item["kind"] == "control" and not item["moved"] and item["status"] is not None:
             replayed.add(item["source_sha256"])
         if item["kind"] == "veto" and item["window"] is not None:
-            planned.setdefault(item["source_sha256"], []).append(item["label"])
+            planned.setdefault(item["source_sha256"], {})[item["label"]] = (
+                item["done"] is None and _whole_year(item["window"]))
         if item["uncovered"]:
             uncovered.setdefault(item["source_sha256"], []).append(item["label"])
     for participant in kept:
@@ -531,7 +535,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                      "summary": None if reproduces is False else _summary(
                          cells, deflated[participant["source_sha256"]], reproduces is True and any(
                              cell["kind"] == "control" and (image is None or cell["status"] == "passed") for cell in cells),
-                         planned.get(participant["source_sha256"], ()),
+                         planned.get(participant["source_sha256"], {}),
                          uncovered.get(participant["source_sha256"], []),
                          skipped.get(participant["source_sha256"], ()))})
     rows.sort(key=lambda row: (row["development"]["measures"]["sharpe_365"] is None,
