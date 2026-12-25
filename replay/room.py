@@ -10,7 +10,8 @@ A place is one lock directory (`folder`): the MCP service's, or a ledger service
 between the processes of one kernel only, and the service's replays start in the Docker VM while a checkout's start on
 the host, so places cannot share a directory. The engine is what all of them see: a replay's containers say whose room
 they run in and how many bytes it is (runtime.container.Held), and a look (`engine_memory`) counts the rooms of other
-places. What a container holds over its room counts too, wherever it runs.
+places. What a container holds over its room counts too, wherever it runs. A SIGKILL ends a reservation and not its
+container, so this place's rooms count as its files or as its containers say, whichever is more (#6352).
 
 Paper and Live never stall behind research: their replays (replay.entry.replay_unrecorded) and Live's comparison
 children take no reservation and wait for none, but say a room no place has, so every place counts them. A held
@@ -125,12 +126,12 @@ def _said(labels: dict, label: str) -> int | None:
     return int(text) if isinstance(text, str) and text.isascii() and text.isdigit() and int(text) else None
 
 
-def engine_memory(mine: str) -> tuple[int, int, int]:
+def engine_memory(mine: str) -> tuple[int, int, int, int]:
     """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux), what its running
-    containers hold beside the replays' rooms, and the rooms of the replays that run elsewhere on it (a ROOM label
-    other than `mine`); (0, 0, 0) when Docker does not answer. A room is what its container's RESERVED label says, else
-    its limit. One elsewhere counts at that or at what the container holds once that is more; one of this place's is
-    counted by its reservation, so here only for what its container holds over it. Read from the engine's API in
+    containers hold beside the replays' rooms, the rooms of the replays that run elsewhere on it (a ROOM label
+    other than `mine`), and those of this place's running containers; all 0 when Docker does not answer. A room is what
+    its container's RESERVED label says, else its limit. One elsewhere counts at that or at what the container holds
+    once that is more; what one of this place's holds over its room counts beside the rooms. Read from the engine's API in
     one-shot form, each container's at once (#6189): `docker stats` waits two seconds for a CPU sample nobody reads
     and asks for /events, which docker-api refuses."""
     try:
@@ -138,13 +139,11 @@ def engine_memory(mine: str) -> tuple[int, int, int]:
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True,
             check=True, timeout=READ).stdout.strip()
         total = int(_get(host, "/info")["MemTotal"])
-        # One of this place's at its whole limit cannot hold more than its reservation: nothing to read.
-        running = [row for row in _get(host, "/containers/json") if (row.get("Labels") or {}).get(container.ROOM) != mine
-                   or _said(row["Labels"], container.RESERVED) is not None]
+        running = _get(host, "/containers/json")
         with ThreadPoolExecutor(max_workers=READERS) as readers:
             read = list(readers.map(
                 lambda row: _get(host, f"/containers/{row['Id']}/stats?stream=false&one-shot=true"), running))
-        other, elsewhere = 0, 0
+        other, elsewhere, here = 0, 0, 0
         for row, stats in zip(running, read, strict=True):
             labels, holds, limit = row.get("Labels") or {}, _holds(stats), _limit(stats)
             place, size = labels.get(container.ROOM), _said(labels, container.RESERVED) or limit
@@ -152,13 +151,14 @@ def engine_memory(mine: str) -> tuple[int, int, int]:
             if place is None:
                 other += holds if grows is None else max(holds + grows, limit // 2)
             elif place == mine:
+                here += size
                 other += max(0, holds - size)
             else:
                 elsewhere += max(size, holds)
-        return total, other, elsewhere
+        return total, other, elsewhere, here
     except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, LookupError, TypeError,
             AttributeError):
-        return 0, 0, 0
+        return 0, 0, 0, 0
 
 
 class Reservations(locks.Room):
@@ -166,17 +166,17 @@ class Reservations(locks.Room):
     what the engine has at every look, given this place's `label`, and never kept: a kept reading goes stale while
     replays run back to back, and a failed one would make every later replay wait (#6186)."""
 
-    def __init__(self, ledger: db.LedgerProfile, memory: Callable[[str], tuple[int, int, int]]):
+    def __init__(self, ledger: db.LedgerProfile, memory: Callable[[str], tuple[int, int, int, int]]):
         super().__init__(folder(ledger), "segments", "segment-", "wait-")
         self.label, self.memory = label(ledger), memory
 
     def fits(self, need: int) -> Callable[[int], int | None]:
-        """What `take` grants a replay of `need` bytes: them, while they, those held here and the limits of replays'
-        containers running elsewhere on the engine fit in its memory less what its other containers hold now and
-        MARGIN, or while none is held here or seen elsewhere. A read Docker did not answer (0, 0, 0) leaves no room
-        beside those held here."""
+        """What `take` grants a replay of `need` bytes: them, while they, those held here (or shown by this place's
+        containers, if more) and the limits of replays' containers running elsewhere on the engine fit in its memory
+        less what its other containers hold now and MARGIN, or while none is held or seen. A read Docker did not answer
+        (all 0) leaves no room beside those held here."""
         def grant(held: int) -> int | None:
-            total, other, elsewhere = self.memory(self.label)
-            held += elsewhere
+            total, other, elsewhere, here = self.memory(self.label)
+            held = max(held, here) + elsewhere
             return None if held and held + need > total - other - MARGIN else need
         return grant

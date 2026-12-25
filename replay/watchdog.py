@@ -1,4 +1,4 @@
-"""The watch over one trial's replay that outlives its process (`python -m replay.watchdog`).
+"""The watch over one trial's replay, or one analysis container, that outlives its process (`python -m replay.watchdog`).
 
 A host may end a command with SIGKILL to its whole process group (Antigravity's Stop does, #4559): no handler runs,
 the stage containers run on, and the trial has neither capture nor run, so its registration can never be retried.
@@ -14,6 +14,8 @@ A stop of the whole MCP service takes this watch with it, and the ledger too whe
 start therefore hands the working directories it finds to `left` (`python -m replay.watchdog --left <ledger>
 <workdir>...`, #6303), which seals those still unsealed the same way, a trial committed before its first process record
 too (#6313).
+
+An analysis has no trial: its watch (`--container <name>`, replay.seams.guarded) only stops the container (#6352).
 """
 
 from __future__ import annotations
@@ -36,15 +38,22 @@ DONE = b"d"
 KILLED = "the replay's process ended without sealing it (killed, as by a host's SIGKILL)"
 
 
+def _stopped(names: list[str], stream: BinaryIO) -> bool:
+    """Wait for DONE or the end of `stream`; at the end without DONE, stop the containers `names`. Whether it ended so."""
+    if stream.read(1) == DONE:
+        return False
+    for name in names:
+        with suppress(OSError, subprocess.SubprocessError):  # a Docker client that fails leaves the others, and a seal, to come
+            seams.current.stop(name)
+    return True
+
+
 def watch(ledger: db.LedgerProfile, trial_id: int, workdir: Path, names: list[str], table_hashes: bool,
           stream: BinaryIO) -> bool:
     """Wait for DONE or the end of `stream`; at the end without DONE, stop the containers `names` and seal the
     trial as interrupted. Whether it sealed."""
-    if stream.read(1) == DONE:
+    if not _stopped(names, stream):  # first, so that they stop even when the ledger cannot be reached; a sealed trial has none
         return False
-    for name in names:  # first, so that they stop even when the ledger cannot be reached; a sealed trial has none
-        with suppress(OSError, subprocess.SubprocessError):  # a Docker client that fails leaves the seal to come
-            seams.current.stop(name)
     if db.write_once_back(ledger, lambda conn: execution.read_capture(conn, trial_id))["status"] != "missing":
         return False
     process = json.loads((Path(workdir) / execution.PROCESS).read_text(encoding="utf-8"))
@@ -96,6 +105,9 @@ def left(ledger: db.LedgerProfile, workdirs: list[Path]) -> bool:
 def main(argv: list[str]) -> int:
     if argv[0] == "--left":
         return 0 if left(db.profile(argv[1] or None), [Path(value) for value in argv[2:]]) else 1
+    if argv[0] == "--container":
+        _stopped(argv[1:], sys.stdin.buffer)
+        return 0
     profile, trial_id, workdir, table_hashes, *names = argv
     watch(db.LedgerProfile.from_json(json.loads(profile)), int(trial_id), Path(workdir), names, table_hashes == "1",
           sys.stdin.buffer)

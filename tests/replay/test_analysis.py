@@ -3,10 +3,15 @@ the product's market and shared packages at /work, writing only /reports."""
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -32,7 +37,7 @@ class AnalysisTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.ledger = SimpleNamespace(service_root=self.root / "service")  # its lock directory holds the reservations
-        self.enterContext(seams.use(memory=lambda _: (0, 0, 0)))  # never Docker's own answer (replay.room)
+        self.enterContext(seams.use(memory=lambda _: (0, 0, 0, 0)))  # never Docker's own answer (replay.room)
         (self.root / "probe.py").write_text("print('x')")
         (self.root / "in").mkdir()
         (self.root / "in" / "bars.csv").write_text("1")
@@ -81,7 +86,7 @@ class AnalysisTests(unittest.TestCase):
     def test_it_holds_room_among_the_hosts_replays_and_waits_while_there_is_none(self):
         """#6187: the analysis started a container at the stage limit with no reservation. If this fails, an analysis
         beside a full room puts the limits past the engine's memory, and the kernel kills a replay's stage."""
-        reservations, limit = room.Reservations(self.ledger, lambda _: (0, 0, 0)), container.STAGE_MEMORY_BYTES
+        reservations, limit = room.Reservations(self.ledger, lambda _: (0, 0, 0, 0)), container.STAGE_MEMORY_BYTES
         (other, _), held, waits = reservations.take(reservations.fits(limit)), [], threading.Event()
 
         def run(command, stdout, stderr, timeout):
@@ -96,7 +101,7 @@ class AnalysisTests(unittest.TestCase):
                 return super().write(text)
         done = []
         with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
-              seams.use(run=run, memory=lambda _: (limit + room.MARGIN, 0, 0))):  # an engine with room for one replay
+              seams.use(run=run, memory=lambda _: (limit + room.MARGIN, 0, 0, 0))):  # an engine with room for one replay
             analysing = threading.Thread(target=lambda: done.append(analysis.analyze(
                 self.ledger, self.root / "probe.py", None, self.root / "waited", None, [])))
             analysing.start()
@@ -106,6 +111,36 @@ class AnalysisTests(unittest.TestCase):
             analysing.join(30)
         self.assertEqual((done[0][1], held), (0, [(limit, container.STAGE_MEMORY)]), "it ran holding its own limit")
         self.assertEqual(reservations.held(), 0, "its reservation went with it")
+
+    def test_a_killed_analysis_leaves_no_container_running(self):
+        """#6352: its time limit ended with it, so its container ran on, holding memory no reservation counted."""
+        log, docker = self.root / "docker.log", self.root / "bin" / "docker"
+        docker.parent.mkdir()
+        docker.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+        docker.chmod(0o755)
+        script = ("import json, pathlib, sys, time; from replay import analysis, seams; from runtime import container\n"
+                  "root, ends = pathlib.Path(sys.argv[2]), sys.argv[3] == 'ends'\n"
+                  "def run(command, *_):\n"
+                  "    print(command[command.index('--name') + 1], flush=True)\n"
+                  "    return 0 if ends else time.sleep(600)\n"
+                  "with seams.use(run=run):\n"
+                  "    analysis.run(json.loads(sys.argv[1]), root / 'probe.py', None, root / sys.argv[3], [],\n"
+                  "                 held=container.Held('1' * 16, 2**30))\n")
+        for how, calls in (("ends", ""), ("killed", "rm --force {}\n")):
+            with self.subTest(how):
+                child = subprocess.Popen([sys.executable, "-c", script, json.dumps(IDENTITY), str(self.root), how],
+                                         cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE, text=True,
+                                         env={**os.environ, "PATH": f"{docker.parent}:{os.environ['PATH']}"}, start_new_session=True)
+                self.addCleanup(lambda child=child: child.poll() is None and child.kill())
+                name = child.stdout.readline().strip()
+                child.stdout.close()
+                if how == "killed":
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait(60)
+                until = time.monotonic() + 30
+                while calls and not log.exists() and time.monotonic() < until:
+                    time.sleep(0.05)
+                self.assertEqual(log.read_text() if log.exists() else "", calls.format(name))
 
     def test_the_source_reader_runs_at_a_limit_that_needs_no_room(self):
         seen = []

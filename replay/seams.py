@@ -397,26 +397,50 @@ def _stop(name: str) -> str | None:
 WATCH_LOG = "watchdog.stderr.txt"  # beside each stage's <stage>.stderr.txt; not part of the capture
 
 
-def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes: bool) -> Callable[[], None]:
-    """Start replay.watchdog over one trial in a session of its own, so that a SIGKILL of this process group does
-    not reach it; returns what tells it the trial is sealed. The Docker clients do not inherit the pipe's write end
-    (file descriptors are not inherited), so only this process's end closes it. Its stderr goes to WATCH_LOG in the
-    trial's working directory, which is kept for diagnosis, so that a seal it could not make leaves its reason."""
-    path = Path(workdir) / WATCH_LOG
-    with open(path, "ab") as log:
-        watcher = subprocess.Popen(
-            [sys.executable, "-m", "replay.watchdog", json.dumps(ledger.as_json()), str(trial_id), str(workdir),
-             "1" if table_hashes else "0", *names],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
-            cwd=Path(__file__).resolve().parents[1])
+def _watcher(argv: list[str], log) -> Callable[[], bool]:
+    """Start replay.watchdog with `argv`, its stderr to `log`, in a session of its own, so that a SIGKILL of this process
+    group does not reach it; returns what tells it that nothing is left to do, and whether it then ended. The Docker
+    clients do not inherit the pipe's write end (file descriptors are not inherited), so only this process's end closes it."""
+    watcher = subprocess.Popen([sys.executable, "-m", "replay.watchdog", *argv], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=log, start_new_session=True, cwd=Path(__file__).resolve().parents[1])
 
-    def sealed() -> None:
+    def done() -> bool:
         assert watcher.stdin is not None
         with suppress(OSError):
             watcher.stdin.write(b"d")
             watcher.stdin.close()
         with suppress(subprocess.TimeoutExpired):
             watcher.wait(60)
+        return watcher.returncode is not None
+    return done
+
+
+@contextmanager
+def guarded(name: str) -> Iterator[None]:
+    """While the block runs, the container `name` ends with this process, however that ends (#6352). A watch that cannot
+    start says so and leaves the block as it is."""
+    try:
+        done = _watcher(["--container", name], subprocess.DEVNULL)
+    except OSError as exc:
+        print(f"{name}'s watch did not start ({type(exc).__name__}: {exc})", file=sys.stderr)
+        yield
+        return
+    try:
+        yield
+    finally:
+        done()
+
+
+def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes: bool) -> Callable[[], None]:
+    """Start replay.watchdog over one trial (`_watcher`); returns what tells it the trial is sealed. Its stderr goes to
+    WATCH_LOG in the trial's working directory, which is kept for diagnosis, so that a seal it could not make leaves its
+    reason."""
+    path = Path(workdir) / WATCH_LOG
+    with open(path, "ab") as log:
+        done = _watcher([json.dumps(ledger.as_json()), str(trial_id), str(workdir), "1" if table_hashes else "0", *names], log)
+
+    def sealed() -> None:
+        if done():
             with suppress(OSError):
                 if path.stat().st_size == 0:  # a watch that had nothing to say leaves no file
                     path.unlink()
@@ -430,7 +454,7 @@ class Seams:
     stop: Callable[[str], object]
     watch: Callable[..., Callable[[], None]]
     inputs: Callable[..., object]  # a stage's market export mount source (runtime.inputs.mounted)
-    memory: Callable[[str], tuple[int, int, int]]  # the engine's memory and what is held on it (replay.room)
+    memory: Callable[[str], tuple[int, int, int, int]]  # the engine's memory and what is held on it (replay.room)
 
 
 DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch,

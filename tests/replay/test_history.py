@@ -604,22 +604,23 @@ class ReservationTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
             self.assertEqual(room.engine_memory(mine),
-                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30 + 2**31 + 2**28 + 3 * 2**29, (16 + 2 + 5 + 4 + 3) * 2**30),
+                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30 + 2**31 + 2**28 + 3 * 2**29, (16 + 2 + 5 + 4 + 3) * 2**30, (16 + 2 + 2 + 4) * 2**30),
                              "without the inactive page cache, this place's stage, and containers that ended; a "
                              "replay's stage reserved elsewhere by its limit. #6179: a stage whose replay reserved "
                              "less than its limit counts here for the 1 GiB it holds over that, elsewhere for what "
                              "it reserved or holds, the more of the two. #6265: a probe elsewhere counts for its "
                              "replay's whole reservation, one here for nothing beside it. #6271: an unrecorded "
                              "replay's stage counts for its limit in every place, a held replay's "
-                             "container for what it holds and may add at once, never under half its limit")
+                             "container for what it holds and may add at once, never under half its limit. #6352: this "
+                             "place's rooms by its containers, for one whose reservation died")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
-                f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
+                f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels)]))
             answers["/info"] = {}
-            self.assertEqual(room.engine_memory(mine), (0, 0, 0), "an unreadable answer leaves no room beside those held")
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0, 0), "an unreadable answer leaves no room beside those held")
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'none'}"}):
-            self.assertEqual(room.engine_memory(mine), (0, 0, 0))
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0, 0))
         with patch.dict(os.environ, {"DOCKER_HOST": "ssh://host"}):
-            self.assertEqual(room.engine_memory(mine), (0, 0, 0))
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0, 0))
 
     def test_room_is_judged_on_what_docker_holds_now(self):
         """#6186: the reading was kept from when no reservation was held. If this fails, memory an export held at
@@ -632,7 +633,7 @@ class ReservationTests(unittest.TestCase):
 
         def memory(place):
             reads.append(place)
-            return (70 * gib, other[0], 0) if other[0] >= 0 else (0, 0, 0)
+            return (70 * gib, other[0], 0, 0) if other[0] >= 0 else (0, 0, 0, 0)
         held = [look(reservations, 16 * gib, memory), look(reservations, 16 * gib, memory)]
         self.assertEqual(reads, [room.label(SimpleNamespace(service_root=folder))] * 2, "read as this place")
         self.assertIsNone(look(reservations, 16 * gib, memory), "48 GiB of replays beside 27 GiB do not fit in 70")
@@ -650,13 +651,28 @@ class ReservationTests(unittest.TestCase):
         reservations.release(first)
         reservations.release(second)
 
+    def test_a_container_whose_reservation_died_still_holds_its_room(self):
+        """#6352: a reservation ends with its process, and this place's containers were left to it: after a SIGKILL a
+        container ran on counted at nothing, and a replay that does not fit beside it was admitted."""
+        gib, folder = 2**30, Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
+        reservations = room.Reservations(SimpleNamespace(service_root=folder), replay_seams.current.memory)
+        engine = lambda here: lambda _: (24 * gib + room.MARGIN, 0, 0, here)  # noqa: E731
+        self.assertIsNone(look(reservations, 16 * gib, engine(12 * gib)), "beside an orphan of 12 GiB")
+        held = look(reservations, 12 * gib, engine(12 * gib))
+        self.assertIsNotNone(held, "one that fits beside it")
+        second = look(reservations, 12 * gib, engine(12 * gib))
+        self.assertIsNotNone(second, "a room is counted once, by its file or by its container")
+        for handle in (held, second):
+            reservations.release(handle)
+
     def test_replays_another_place_runs_on_the_engine_hold_their_limits_here(self):
         """#6188: reservations were counted per lock directory, each against the whole engine. If this fails, a
         checkout's replays and the MCP service's are admitted as if the other ran none, and their limits together
         pass the engine's memory."""
         gib = 2**30
         service, checkout = (Path(self.enterContext(tempfile.TemporaryDirectory())) for _ in range(2))
-        one = lambda elsewhere: lambda _: (16 * gib + room.MARGIN, 0, elsewhere)  # noqa: E731 - room for one replay
+        one = lambda elsewhere: lambda _: (16 * gib + room.MARGIN, 0, elsewhere, 0)  # noqa: E731 - room for one replay
         with patch.dict(os.environ, {"TRADE_LOCKS": str(service)}):
             theirs = room.Reservations(SimpleNamespace(service_root=service), replay_seams.current.memory)
             running = look(theirs, 16 * gib, one(0))  # its stage runs: 16 GiB of limit on the engine, labelled theirs
@@ -694,13 +710,13 @@ class ReservationTests(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
         reservations = room.Reservations(SimpleNamespace(service_root=folder), replay_seams.current.memory)
-        floor = lambda _: (16 * gib, gib + gib // 2, 0)  # noqa: E731 - the 32 GiB computer's engine: room for 13.5 GiB
+        floor = lambda _: (16 * gib, gib + gib // 2, 0, 0)  # noqa: E731 - the 32 GiB computer's engine: room for 13.5 GiB
         held = []
         while (handle := look(reservations, need, floor)) is not None:
             held.append(handle)
         self.assertEqual(len(held), (16 * gib - gib - gib // 2 - room.MARGIN) // need)
         self.assertGreaterEqual(len(held), 3, "several prechecks at once where the whole limit admitted one")
-        over = lambda _: (16 * gib, gib + gib // 2 + need, 0)  # noqa: E731 - one stage holds a reservation more than it took
+        over = lambda _: (16 * gib, gib + gib // 2 + need, 0, 0)  # noqa: E731 - one stage holds a reservation more than it took
         reservations.release(held.pop())
         self.assertIsNone(look(reservations, need, over), "what a stage holds over its reservation is room no replay gets")
         for handle in held:
@@ -735,7 +751,7 @@ class HistoryRunTests(unittest.TestCase):
     def setUp(self):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
-        self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)))
+        self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0, 0)))
         self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
@@ -1071,7 +1087,7 @@ class HistoryRunTests(unittest.TestCase):
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
-        alone = lambda _: (STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)  # noqa: E731 - one segment at a time
+        alone = lambda _: (STAGE_MEMORY_BYTES + room.MARGIN, 0, 0, 0)  # noqa: E731 - one segment at a time
         run_history(world.profile, world.market, MARKET_DAY, line, limit=1, memory=alone)
 
         def interrupt(*args, **kwargs):
@@ -1582,7 +1598,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     @staticmethod
     def memory(width):
-        return lambda _: (width * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)
+        return lambda _: (width * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0, 0)
 
     def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001]), market=None):
         world = ReplayWorld(name)
