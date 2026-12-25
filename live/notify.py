@@ -447,7 +447,8 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "Positions keep their exits; stop the run to end it."))
         elif event == "contract_settled":
             what = f"{name}: Binance settled {row.get('symbol') or 'a contract'}, which it delisted"
-            result.append((key, f"{what}, and the run cannot book that. It closes no other position because of it: it "
+            result.append((key, f"{what}, and closed the run's position there itself." if row.get("held", False) is None else
+                                f"{what}, and the run cannot book that. It closes no other position because of it: it "
                                 "holds them with their stops at Binance and opens nothing until the account is flat "
                                 "or the run's set duration has passed, and then ends without trading again. Close "
                                 "them at Binance to end it sooner, then start a new run." if row.get("held") else

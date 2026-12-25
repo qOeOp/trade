@@ -188,7 +188,7 @@ Nautilus 2.0.0rc7 cannot book the other settlements, and the run closes no other
 - one made while the run was down, or before the adapter's hourly reload of its contracts had it booked: rc7 loads no
   contract that is not `TRADING`; and a claimed one not booked within 60 seconds.
 
-Its position, which Binance no longer holds, needs no stop from the read that proves the settlement. The start that
+Its position, which Binance no longer holds, needs no stop and no mark price from the read that proves the settlement. The start that
 finds one ends as an interruption does, once every other position has its stop (the 90-second rule still judges them):
 nothing is closed and every stop stays at Binance. The control
 starts the run again, and it holds around the other positions (a held start, below): no source, no entries, their stops

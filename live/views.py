@@ -442,10 +442,11 @@ def _gate(rows, sample: _Sample):
     """The entry gate's events (engine.live_connection): the latest, and those that still say why entries are closed."""
     if rows is None:
         return None
-    result, held = [], False
+    result = []
+    held: bool | None = False  # whether the start holds; None: it finishes a begun stop
     for index, (line, row) in enumerate(zip(sample.lines, rows, strict=True)):
         if row.get("event") == "resuming":
-            held = row.get("held") is True and begun_stop(rows[:index]) is None  # else it finishes a begun stop
+            held = row.get("held") is True if begun_stop(rows[:index]) is None else None
         if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
@@ -510,18 +511,21 @@ def _held_verdict(row) -> dict:
 
 def _unbooked(native) -> int | None:
     """When the start began that proved a settlement the run has not booked (engine.live_settlement): from then on the
-    run ends once the account is flat."""
-    began = 0
-    unbooked: dict[str | None, int] = {}
+    run ends once the account is flat. Not booked while the native position is open: its rows are kept whatever their
+    age (_standing), and the contract takes no other."""
+    began = 0  # when the latest start did
+    proven: dict[str | None, int] = {}  # contract -> when the start that proved its settlement began
+    held: dict[str, str | None] = {}  # position -> its contract, None once closed
     for row in native:
         event = row.get("event")
         if event == "resuming" and type(row.get("observed_ns")) is int:
             began = row["observed_ns"]
         elif event == "contract_settled":
-            unbooked.setdefault(row.get("symbol"), began)
-        elif event == "position" and isinstance(row.get("native"), dict) and row["native"].get("type") == "PositionClosed":
-            unbooked.pop(str(row["native"].get("instrument_id")).removesuffix("-PERP.BINANCE"), None)
-    return min(unbooked.values(), default=None)
+            proven.setdefault(_text(row.get("symbol"), SYMBOL), began)
+        elif event == "position" and isinstance(row.get("native"), dict):
+            held[str(row["native"].get("position_id"))] = None if row["native"].get("type") == "PositionClosed" else \
+                str(row["native"].get("instrument_id")).removesuffix("-PERP.BINANCE")
+    return min((start for symbol, start in proven.items() if symbol and symbol in held.values()), default=None)
 
 
 def _restarts(native, lifecycle):

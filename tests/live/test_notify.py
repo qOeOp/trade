@@ -559,7 +559,7 @@ class Sending(Base):
 
     def test_a_settlement_names_its_contract_and_cause(self):
         for held, said in ((False, "takes no more entries on that contract and closes no other position because of it"),
-                           (True, "and then ends without trading again")):
+                           (True, "and then ends without trading again"), (None, "closed the run's position there itself.")):
             gate = [{"event": "contract_settled", "observed_ns": "1", "reasons": [], "symbol": "ETHUSDT", "held": held}]
             [text] = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
             self.assertIn("Binance settled ETHUSDT, which it delisted", text)

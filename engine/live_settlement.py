@@ -23,7 +23,7 @@ loads no contract that is not TRADING and drops its trades).
 
 Whatever is not proven so ends the run as before: a close under any other name (a liquidation, an ADL, by hand), a
 settlement Binance never scheduled. The 90 seconds without a stop (engine.protection) are checked as before for every
-position but a proven settlement's, which Binance no longer holds; while another position is without its stop the start
+position but a proven settlement's, which Binance no longer holds, and so are the 60 without a mark price; while another position is without its stop the start
 does not end, so that check still decides."""
 from __future__ import annotations
 

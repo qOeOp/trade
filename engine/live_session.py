@@ -301,7 +301,8 @@ class Session:
     def check_mark(self, cache, now: float) -> bool:
         """Whether a position of the run is open; with one open on a contract and no mark price of that contract for
         MARK_SECONDS (a lost market stream) the run takes the STOP path, failed. The drawdown brake reads the venue
-        (engine.live_brake)."""
+        (engine.live_brake). A proven settlement's position has nothing left at Binance to
+        price (engine.live_settlement)."""
         try:
             exposed = {symbol_of(position.instrument_id) for position in owned(cache.positions_open, self.manifest)}
         except Exception as exc:
@@ -309,7 +310,8 @@ class Session:
             self.event("exposure_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("exposure_unverified")
             return True
-        self.exposed_since = {symbol: self.exposed_since.get(symbol, now) for symbol in exposed}
+        self.exposed_since = {symbol: self.exposed_since.get(symbol, now)
+                              for symbol in exposed - self.settlement.unbooked}
         late = {symbol: since for symbol, since in self.exposed_since.items() if now - since >= MARK_SECONDS
                 and not (symbol in self.marks and now - self.marks[symbol][0] < MARK_SECONDS)}
         if late:
