@@ -1,6 +1,6 @@
 # 线内逐个提议随机（D4）：现有数据能不能证明它稳，以及更正后的误判与功效（2026-12-25）
 
-状态：**预注册，更正后的数字未算。** 第 1–5 节先推送，之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。起因是[独立复核与决定](https://github.com/qOeOp/trade/issues/5352#issuecomment-8055735634)：#6363 的记录被判为 WEAKENED，D4 现在不采用。不改技能、产品代码、账本结构、门槛或 `experiment-acceptance.md`。
+状态：**已完成。现有数据分不清，按事先的条件停下，没有拆那 16 对；D4 的误判与功效已更正。** 第 1–5 节先推送（提交 `dab1700d8`），之后不改；脚本原文改为链接。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。起因是[独立复核与决定](https://github.com/qOeOp/trade/issues/5352#issuecomment-8055735634)：#6363 的记录被判为 WEAKENED，D4 现在不采用。不改技能、产品代码、账本结构、门槛或 `experiment-acceptance.md`。
 
 所有者 2026-12-25：「我不懂了 你现在的修改超出我认知了 总之足够的研究社区论文和做法还有实验后你自己决定吧」
 
@@ -70,81 +70,76 @@
 
 工作目录 `/tmp/process-method-followup-5352-20261225/`；至多 2 个进程，只用 CPU。
 
+脚本原文：[design.py](https://github.com/qOeOp/trade/blob/dab1700d85027f0614b291676b98de0b9cae9505/docs/plans/within-line-assignment-check-20261225.zh.md?plain=1#L80)、[corrected.py](https://github.com/qOeOp/trade/blob/dab1700d85027f0614b291676b98de0b9cae9505/docs/plans/within-line-assignment-check-20261225.zh.md?plain=1#L115)。
+
 | 文件 | sha256 |
 |---|---|
 | `scripts/design.py` | `44b9a946a2acdaff4b8924a00b9a9b07949935af7960abdf5659ea861362c181` |
 | `scripts/corrected.py` | `a98ed22c7bc384073119b6eac648f4adbe2d9b2934a4bcc0bb718bca1efa83af` |
 | `out/design.txt` | `99d2d77d9991a3b201da9ec8d208563d666432b6fc7d05f791e7ba2139facea1` |
 
-<details>
-<summary>design.py</summary>
+## 6. 结果
 
-```python
-"""Design analysis only: how wide intervals from the existing data would be. Inputs are published spreads (pair sd 0.523 [0.383, 0.826]; clipped
-within-line gain sd 0.370; counts) and stored D4 power. Opens no pair, no ledger reading."""
-import json, math
-import numpy as np
-from scipy import stats as s, optimize as o
-rng = np.random.default_rng(53521); W = "/tmp/process-method-5352-20261225/out/"
-print("1. shared window shock (sd) that D4 tolerates: false pass <= 5% when each verdict's nominal level is 2.5%")
-P = {(r["n"], r["e"]): r for r in map(json.loads, open(W + "D4.jsonl")) if r["tau"] == "mix"}; tol = {}
-for n in (14, 30, 60):
-    se = P[n, .1]["est"] / (s.norm.ppf(P[n, .1]["passed"]) + 1.96); tol[n] = se * math.sqrt((1.96 / 1.645) ** 2 - 1); print("  lines", n, "standard error of D4 %.3f" % se, "tolerated %.3f" % tol[n])
-def year(sd, sizes, groups, label):
-    """Year-1 minus year-2 of the effect; window shock w (mean of two independent year shocks) gives the difference an sd of 2w."""
-    d = 2 * sd  # one unit's two-year sd -> each year sqrt(2) sd -> their difference 2 sd
-    line = d / np.sqrt(np.array(sizes, float)); g = [math.sqrt(sum(line[i] ** 2 for i in q)) / len(q) for q in groups]; k = len(g); se = math.sqrt(sum(x * x for x in g)) / k; h = s.t.ppf(.975, k - 1) * se
-    R = 200000; pw = {}
-    for w in (0, .02, .05, .1, .2): z = rng.standard_normal((R, k)) * g + 2 * w * rng.standard_normal((R, 1)); t = z.mean(1) / (z.std(1, ddof=1) / math.sqrt(k)); pw[w] = round(float((abs(t) > s.t.ppf(.975, k - 1)).mean()), 3)
-    print(f"  {label}: units {k}, half-width of the 95% interval of the year difference {h:.2f}, as a window shock {h / 2:.2f}; chance to detect a window shock", pw)
-print("2. period component, best case (no other dependence)")
-for sd in (.383, .523, .826): year(sd, [4] * 4, [[0], [1], [2], [3]], f"pilot, both rules pooled, pair sd {sd}, 4 lines"); year(sd, [4] * 4, [[0, 1], [2], [3]], f"pilot, pair sd {sd}, 3 ideas")
-n = [43, 18, 15, 21, 65, 31, 51, 15, 3, 17, 6, 25]; year(.37, n, [[0, 3, 11], [1, 2], [4], [5], [6], [7, 10], [8, 9]], "ledger, a proposal's gain over its control, 7 families")
-print("3. between-line spread of the effect, pilot: 95% Q-profile interval, 4 lines of 4 pairs")
-def upper(x, v, df): Q = lambda t: ((x - x.mean()) ** 2).sum() / (t * t + v); c = s.chi2.ppf(.025, df); return 0. if Q(0) < c else o.brentq(lambda t: Q(t) - c, 0, 1e4)
-def lower(x, v, df): Q = lambda t: ((x - x.mean()) ** 2).sum() / (t * t + v); c = s.chi2.ppf(.975, df); return 0. if Q(0) < c else o.brentq(lambda t: Q(t) - c, 0, 1e4)
-for sd in (.383, .523, .826):
-    for k in (4, 3):
-        v = sd * sd / (16 / k); z = [rng.normal(0, math.sqrt(v), k) for _ in range(4000)]; u = np.array([upper(x, v, k - 1) for x in z]); y = [rng.normal(0, math.sqrt(v + .04), k) for _ in range(4000)]; l = np.array([lower(x, v, k - 1) for x in y])
-        print(f"  pair sd {sd}, units {k}: spread truly 0 -> median upper end {np.median(u):.2f}, chance upper end <= 0.10: {(u <= .1).mean():.3f}; spread truly 0.20 -> chance lower end > 0.10: {(l > .1).mean():.3f}")
-```
+### 现有数据：分不清
 
-</details>
+第 3 节已经定了：16 对来自 4 条线、3 个家族，时段冲击的区间半宽是 0.30 到 0.94，而 D4 只容得下 0.02 到 0.04。所以没有按年拆，也没有取账本的按年读数。**这不是说冲击存在，也不是说不存在。**
 
-<details>
-<summary>corrected.py</summary>
+因此决定里的第一步检查**不是"有利"**，第二步（只贴标签的 A/A）的前提没有满足。
 
-```python
-"""D4 re-expressed when lines are not independent, with the frozen simulator's own pieces. usage: corrected.py check|null|power -> out/<part>.jsonl"""
-import sys, json
-PART = sys.argv[1]; sys.argv = ["sim.py", "selftest"]; exec(open("/tmp/process-method-5352-20261225/scripts.frozen/sim.py").read())
-O = "/tmp/process-method-followup-5352-20261225/out/"; SEQ = I["seq"]
-FAM = {"v0.4/1": 0, "v0.5/1": 0, "main/5": 0, "v0.4/2": 1, "v0.4/3": 1, "v0.5/2": 2, "v0.5/3": 3, "v0.8/1": 4, "v0.8/3": 5, "v0.8/4": 5, "v0.8/2": 6, "v0.8/5": 6}
-def d4c(rng, R, n, e, tau, keep=0., short=None, share=None, shock=0., pull=0.):
-    """share: None = independent line effects; k = the whole deviation is shared inside k equal families (1 = all lines); "own" = inside the seven
-    named families, following the resampled line. shock: sd of an extra shock common to all lines. pull: +pull on a treated proposal, -pull on the next."""
-    S = [np.array(q["hold"][:short]) for q in SEQ]; B = max(len(x) // 2 for x in S); A = np.zeros((len(S), B, 2)); M = np.zeros((len(S), B), bool)
-    for i, x in enumerate(S): b = len(x) // 2; A[i, :b] = x[:2 * b].reshape(b, 2); M[i, :b] = True
-    i = pick(rng, R, n, len(S)); y = A[i]; m = M[i]; t, _ = draw(rng, R, tau)
-    if share is None: g = rng.standard_normal((R, n))
-    else: k = 7 if share == "own" else share; f = np.array([FAM[q["line"]] for q in SEQ])[i] if share == "own" else rng.integers(0, k, (R, n)); g = np.take_along_axis(rng.standard_normal((R, k)), f, 1)
-    L = (e + t[:, None] * g + shock * rng.standard_normal((R, 1)))[:, :, None]; z = rng.integers(0, 2, (R, n, B)); a = np.stack([z == 1, z == 0], -1)
-    v = y + np.where(a, L[..., None], keep * L[..., None])
-    if pull: before = np.zeros_like(a); before[..., 1] = a[..., 0]; before[:, :, 1:, 0] = a[:, :, :-1, 1]; v = v + pull * a - pull * before
-    c = np.clip(v, -1, 1); d = np.where(m, np.where(z == 1, 1, -1) * (c[..., 0] - c[..., 1]), 0); k = m.sum(2); return verdicts(*ttest(d.sum(2) / np.maximum(k, 1), k >= 3), e)
-def go(f, tag, R, **c):
-    p = [d4c(seed(53522, tag, b), 4000, **c) for b in range(R // 4000)]; x = np.concatenate([q["passed"] for q in p]); k = int(x.sum())
-    f.write(json.dumps(dict(c, passed=k / len(x), ci=exact(k, len(x)), est=float(np.mean([q["est"].mean() for q in p])), R=len(x))) + "\n"); f.flush()
-N = (14, 30, 60)
-if PART == "check":  # with nothing shared this must be the frozen d4, draw for draw is not needed: same rate within simulation error
-    for e in (0., .1): a = np.concatenate([d4c(seed(1, b), 4000, n=30, e=e, tau="mix")["passed"] for b in range(5)]).mean(); b = [r for r in map(json.loads, open(W + "/out/D4.jsonl")) if (r["n"], r["e"], r["tau"]) == (30, e, "mix")][0]["passed"]; assert abs(a - b) < 4 * (2 * b * (1 - b) / 20000) ** .5; print("check ok, e", e)
-if PART == "null":
-    C = [dict(n=n, e=0., tau=t, share=s) for s in (1, 6, 10, "own") for t in (.05, .1, .2, "mix") for n in N] + [dict(n=n, e=0., tau="mix", shock=s) for s in (.01, .02, .03, .05, .1) for n in N] + [dict(n=n, e=0., tau=0., pull=q) for q in (.05, .1, .2) for n in N]
-    with open(O + "null.jsonl", "w") as f: [go(f, i, 20000, **c) for i, c in enumerate(C)]
-if PART == "power":
-    C = [dict(n=n, e=e, tau=t, keep=k, short=h) for e in (.1, .2) for t in (0., .1, .2, .32) for k in (0., .25, .5) for h in (None, 12) for n in N] + [dict(n=n, e=e, tau="mix", share="own") for e in (.1, .2) for n in N]
-    with open(O + "power.jsonl", "w") as f: [go(f, 1000 + i, 8000, **c) for i, c in enumerate(C)]
-```
+多跑几对也不行：保留期只有这一段，时段的个数不会随线数增加。要限制它，得有别的时段的读数。
 
-</details>
+### 更正后的误判率（平均效果为 0，单侧 2.5%）
 
+| 线与线的关系 | τ | 14 条 | 30 条 | 60 条 |
+|---|---|---|---|---|
+| 全部线共享 | 0.05 | 0.081 | 0.141 | 0.202 |
+| | 0.10 | 0.178 | 0.259 | 0.320 |
+| | 0.20 | 0.308 | 0.374 | 0.406 |
+| | 混合 | 0.196 | 0.246 | 0.291 |
+| 6 个等大家族 | 混合 | 0.065 | 0.101 | 0.144 |
+| 10 个等大家族 | 混合 | 0.050 | 0.073 | 0.107 |
+| **第 2 节的 7 个家族** | 0.05 | 0.037 | 0.053 | 0.086 |
+| | 0.10 | 0.070 | 0.118 | 0.175 |
+| | 0.20 | 0.120 | 0.194 | 0.264 |
+| | 混合 | 0.081 | 0.123 | 0.170 |
+
+6 个和 10 个家族在其他 τ 下的数在 `out/tables.txt`。每格 95% 区间不超过 ±0.007。复核自己的数（全部共享 0.19 / 0.24 / 0.29，6 个家族 0.065 / 0.099 / 0.143）得到重现。
+
+| 线间独立，另加共同冲击 | 14 条 | 30 条 | 60 条 |
+|---|---|---|---|
+| 0.01 | 0.026 | 0.026 | 0.031 |
+| 0.02 | 0.030 | 0.041 | 0.050 |
+| 0.03 | 0.038 | 0.055 | 0.085 |
+| 0.05 | 0.061 | 0.106 | 0.150 |
+| 0.10 | 0.138 | 0.210 | 0.282 |
+
+这与第 3 节"容得下 0.038、0.026、0.020"一致。
+
+| 提前兑现：+a，下一个 −a | 14 条 | 30 条 | 60 条 |
+|---|---|---|---|
+| 0.05 | 0.324 | 0.594 | 0.866 |
+| 0.10 | 0.784 | 0.979 | 1.000 |
+| 0.20 | 0.997 | 1.000 | 1.000 |
+
+净效果为 0，估计值却约是 1.4a。
+
+### 更正后的功效范围
+
+| 效果 | 线数 | 最低 | 最高 |
+|---|---|---|---|
+| 0.10 | 14 / 30 / 60 | 0.069 / 0.107 / 0.163 | 0.493 / 0.808 / 0.973 |
+| 0.20 | 14 / 30 / 60 | 0.168 / 0.310 / 0.538 | 0.937 / 0.998 / 1.000 |
+
+- 最低都在 τ = 0.32、残留 50%、每条线 12 个提议；最高都在 τ = 0、无残留、提议数照旧。
+- 效果随 7 个家族共享时（混合 τ），0.10 是 0.413 / 0.638 / 0.769，0.20 是 0.785 / 0.906 / 0.937。这时误判也已超过 2.5%，不能当作同一水平下的功效来比。
+
+### 与预测比
+
+全部共享、7 个家族、冲击 0.02、提前兑现和功效范围，方向都对。超出预测范围的：全部共享最高 0.41（预测到 0.35）；家族共享 0.037–0.264（预测 0.05–0.20）。
+
+## 7. 限制
+
+- 家族是我按线名和研究方向分的，不是量出来的。
+- 共享的强弱（τ、冲击）是假设的取值；本文只说"如果有这么大，会怎样"。
+- 改动加在 [#6363](https://github.com/qOeOp/trade/pull/6363) 里，因为它当时还没有合并；这样 main 上不会出现没有更正的版本。
+- 没有回放，没有调用模型，没有写任何账本。材料在 `/tmp/process-method-followup-5352-20261225/`：`out/null.jsonl` `f287fae284e9dd02397722d9799adda4d8ab9bdaceab7b2d9f80a9ead271696c`，`out/power.jsonl` `96602fcf71469ac6cf5927ca23d37d66c04c60b8f6dfca856ca32a8cb3be5a05`，`out/tables.txt` `04708094cc11aedf7665b58951243d03bd58acb5076e823f12cbd2e6458b2250`。
