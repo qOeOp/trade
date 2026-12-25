@@ -440,12 +440,12 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
 
 
 def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping],
-                    every: list[dict]) -> set[str]:
+                    every: list[dict] | None = None) -> set[str]:
     """The candidates of a line's closing history test whose holdout fails its gate now (_failed), as line_history
     reads them on `days` (market_days), from their holdout runs alone: the ones `line history` starts no other segment of and
-    `line close` takes without the rest (not_run). `every`: the candidates (qualified)."""
+    `line close` takes without the rest (not_run). `every`: the candidates when already read (qualified)."""
     record = lines.read_line(conn, line_id)
-    trials = _trials_of(conn, record, every)
+    trials = _trials_of(conn, record, qualified(conn, line_id) if every is None else every)
     _, _, kind, segments = trials
     passed = {row["trial_id"] for own in segments.values() for row in own
               if kind(row) == "holdout" and row["status"] == "passed"}
@@ -453,21 +453,20 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
     return _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
 
 
-def planned(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping], every: list[dict] | None = None,
-            image: str | None = None) -> tuple[list[dict], set[str]]:
-    """(lines.history_plan of the candidates `every` (default: qualified), those whose failed holdout spares them the
-    segments without a run: not_run). The gate reads every holdout, so while one has no run nobody has failed; with no
-    segment missing it is not read."""
-    every = qualified(conn, line_id) if every is None else every
-    plan = lines.history_plan(conn, line_id, *days, every, image)
-    missing = {item["kind"] for item in plan if item["window"] is not None and item["done"] is None}
+def planned(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> tuple[list[dict], set[str]]:
+    """(the segments of the candidates' plan with something to trade, those candidates whose failed holdout spares them
+    the segments without a run: not_run). The gate reads every holdout, so while one has no run nobody has failed; with
+    no segment missing it is not read."""
+    every = qualified(conn, line_id)
+    plan = [item for item in lines.history_plan(conn, line_id, *days, every) if item["window"] is not None]
+    missing = {item["kind"] for item in plan if item["done"] is None}
     return plan, set() if not missing or "holdout" in missing else failed_holdouts(conn, line_id, days, every)
 
 
 def unreplayed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> list[dict]:
     """The segments `line close` still asks a run of (planned)."""
     plan, failed = planned(conn, line_id, days)
-    return [item for item in plan if item["window"] is not None and item["done"] is None and not not_run(item, failed)]
+    return [item for item in plan if item["done"] is None and not not_run(item, failed)]
 
 
 def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None, checker: Mapping,
