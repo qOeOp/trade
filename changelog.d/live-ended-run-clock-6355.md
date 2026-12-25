@@ -1,0 +1,1 @@
+- Fixed — Live: a run whose ending event the host's clock dates before its start (a clock set back during the run) is shown as ended. The control page offered a restart, which the runner itself refused (#6355).
