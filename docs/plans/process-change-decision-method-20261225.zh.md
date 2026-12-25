@@ -1,6 +1,21 @@
 # 线很少时，怎样判断一项研究流程改动有没有用（2026-12-25）
 
-状态：**预注册，结果未算。** 第 1–7 节在算出任何通过率之前写定并推送，之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。只测量、只提议：不改 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)、技能、产品代码、账本结构或收盘门槛。
+状态：**已完成。推荐：在每条线内部，把每个提议随机分给现行做法或新做法，关线后以整条线为单位判定。** 第 1–7 节在算出任何通过率之前写定并推送（提交 `2ee84657e`），之后不改；脚本原文改为链接。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。只测量、只提议：不改 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)、技能、产品代码、账本结构或收盘门槛。
+
+## 给所有者的大白话
+
+1. 以前总是判不出来，是因为"研究线"太少，不是算得不够多。
+2. 原来打算"每条新线抽签，用旧做法或新做法"。试算后不行：开 60 条线，也只有三分之一的机会看出一个不小的进步。
+3. 更好的办法：在同一条线里，每提两个新想法就抽一次签，一个用旧做法，一个用新做法。
+4. 同一条线自己和自己比，线与线的差别就抵消了。
+5. 不用多跑回测：关线时系统本来就会算出每个想法在"没看过的两年"里的成绩。
+6. 关掉 15 到 30 条线，能看出大的进步（每个想法的夏普多 0.20）；约 60 条线，能看出中等的（0.10）。
+7. 按最近的关线速度，分别约 2 到 4 个月和 8 个月；如果每月只关 3 条，约 5 到 10 个月和 20 个月。
+8. 很小的进步（0.02）哪种办法都看不出来，要上千条线。不该再为它做实验。
+9. 抽签只适合"怎么提想法"这类做法；改收盘门槛或统计公式不能这样试。
+10. 如果新做法其实没用，误判成有用的机会约 2.5%。
+11. 局限：所有线都用同样的两年来打分，所以结论不能保证对别的年份也成立。
+12. 现在什么都没有改。要不要采用，由协调会话决定；改验收规则仍要你点头。
 
 所有者 2026-12-25：「我不懂了 你现在的修改超出我认知了 总之足够的研究社区论文和做法还有实验后你自己决定吧」
 
@@ -67,6 +82,8 @@
 - `selftest` 用一个有解析答案的正态小例子查过检验代码；没有用本文的任何世界。
 - 脚本报错只修到能按本文运行，逐条记下。
 
+脚本原文：[sim.py](https://github.com/qOeOp/trade/blob/2ee84657e218bb64be6d972aee919cd38bfba24c/docs/plans/process-change-decision-method-20261225.zh.md?plain=1#L81)、[inputs.py](https://github.com/qOeOp/trade/blob/2ee84657e218bb64be6d972aee919cd38bfba24c/docs/plans/process-change-decision-method-20261225.zh.md?plain=1#L173)、[eda2.py](https://github.com/qOeOp/trade/blob/2ee84657e218bb64be6d972aee919cd38bfba24c/docs/plans/process-change-decision-method-20261225.zh.md?plain=1#L219)、[eda3.py](https://github.com/qOeOp/trade/blob/2ee84657e218bb64be6d972aee919cd38bfba24c/docs/plans/process-change-decision-method-20261225.zh.md?plain=1#L288)。
+
 | 文件 | sha256 |
 |---|---|
 | `scripts/sim.py` | `fefbdcba68e11dbb5154883c619371aceb4d7d4ba1456315b47cce9e12ace9b6` |
@@ -77,258 +94,158 @@
 | `out/gains.json` | `e027e6aad897c8022f1470601e4c2a3e103d816d127f07e022042417cf1c0f3d` |
 | `out/ledger.json` | `e952afcef5b0a0b645d9447c89cad3e3e13febdea3089b56656bdcd6ee638ed7` |
 
-<details>
-<summary>sim.py</summary>
+## 8. 结果
 
-```python
-"""False-pass and power of the candidate designs. usage: sim.py selftest | D1 | D2 | D3 | D4 | D4x | looks | time   -> out/<name>.jsonl, one row per cell.
-Every replicate draws its own parameters (line population by Bayesian bootstrap over the real lines, tau and pair sd from their posterior);
-the true effect e is added to real outcomes, never obtained by choosing worlds. Tests are one-sided 2.5%."""
-import json, math, sys
-import numpy as np
-from scipy import stats as s
-W = "/tmp/process-method-5352-20261225"; I = json.load(open(W + "/out/inputs.json")); NAME = sys.argv[1]
-NS, EFF, TAUS = (6, 14, 30, 60), (-.2, -.1, 0., .02, .05, .1, .2), (0., .05, .1, .2, "mix")
-POST = np.array(I["post"]); GRID = np.array(I["tau_grid"]); SDS = np.array(I["sd_grid"])
-def seed(*a): return np.random.default_rng([5352, *[int(x) for x in a]])
-def exact(k, n): return (float(s.beta.ppf(.025, k, n - k + 1)) if k else 0., float(s.beta.ppf(.975, k + 1, n - k)) if k < n else 1.)
-def draw(rng, R, tau):
-    j = rng.choice(POST.size, R, p=POST.ravel()); t = GRID[j // len(SDS)]; return (t if tau == "mix" else np.full(R, tau)), SDS[j % len(SDS)]
-def pick(rng, R, n, k):  # Bayesian bootstrap: a population of lines per replicate, then n lines from it
-    w = rng.dirichlet(np.ones(k), R).cumsum(1); w[:, -1] = 1; return (rng.random((R, n, 1)) > w[:, None, :]).sum(2)
-def ttest(m, ok):  # m: R x n line estimates, ok: usable lines -> estimate, se, df
-    k = ok.sum(1); x = np.where(ok, m, 0); a = x.sum(1) / np.maximum(k, 1); v = (np.where(ok, m - a[:, None], 0) ** 2).sum(1) / np.maximum(k - 1, 1); return a, np.sqrt(v / np.maximum(k, 1)), k - 1
-def verdicts(a, se, df, e):
-    good = (df >= 2) & (se > 0); d = np.maximum(df, 1); t = np.where(good, a / np.where(se > 0, se, 1), 0); p = np.where(good, s.t.sf(t, d), 1.); c = s.t.ppf(.975, d) * se
-    return dict(passed=p < .025, look=p < .025 / 3, cover=good & (abs(a - e) <= c), guard=good & (a > 0) & (a - s.t.ppf(.9, d) * se >= -.10), harm=good & (a + c < 0), est=a)
-def row(f, v, R, **k):
-    r = dict(k, R=R)
-    for q in ("passed", "cover", "guard", "harm"): c = int(v[q].sum()); r[q] = c / R; r[q + "_ci"] = exact(c, R)
-    r["est"] = float(v["est"].mean()); r.update({"lines_used": float(v["first"].mean())} if "first" in v else {}); f.write(json.dumps(r) + "\n"); f.flush(); return r
-def effects(rng, R, n, e, tau): t, sd = draw(rng, R, tau); return e + t[:, None] * rng.standard_normal((R, n)), sd
-# D4: each proposal inside a live line is assigned; consecutive pairs of proposals hold one of each arm
-def d4(rng, R, n, e, tau, key="hold", clip=1., keep=.0, short=None, flips=0, minimum=3):
-    S = [np.array(q[key][:short]) for q in I["seq"]]; B = max(len(x) // 2 for x in S); A = np.zeros((len(S), B, 2)); M = np.zeros((len(S), B), bool)
-    for i, x in enumerate(S): b = len(x) // 2; A[i, :b] = x[:2 * b].reshape(b, 2); M[i, :b] = True
-    i = pick(rng, R, n, len(S)); y = A[i]; m = M[i]; el, _ = effects(rng, R, n, e, tau); z = rng.integers(0, 2, (R, n, B)); lift = el[:, :, None]
-    y0 = y[..., 0] + np.where(z == 1, lift, keep * lift); y1 = y[..., 1] + np.where(z == 0, lift, keep * lift)
-    d = np.where(z == 1, 1, -1) * (np.clip(y0, -clip, clip) - np.clip(y1, -clip, clip)); d = np.where(m, d, 0); k = m.sum(2); ok = k >= minimum
-    v = verdicts(*ttest(d.sum(2) / np.maximum(k, 1), ok), e)
-    if flips:  # negative control: randomization test that ignores lines
-        d = d.reshape(R, -1); o = d.sum(1); c = np.zeros(R)
-        for _ in range(flips): c += (d * rng.choice((-1., 1.), d.shape)).sum(1) >= o
-        v["pooled"] = (c + 1) / (flips + 1) <= .025
-    return v
-# D3: each new line is assigned as a whole; outcome = holdout Sharpe of its recommended candidate; mult = steps through which a per-proposal effect accumulates
-def d3(rng, R, n, e, tau, mult=1):
-    x = np.array(I["line"]); y = x[pick(rng, R, n, len(x))]; el, _ = effects(rng, R, n, e, tau); z = np.argsort(rng.random((R, n // 2, 2)), 2).reshape(R, n) == 0
-    y = y + z * el * mult; a1, s1, d1 = ttest(y, z); a0, s0, d0 = ttest(y, ~z); se = np.hypot(s1, s0); df = se ** 4 / np.maximum(s1 ** 4 / np.maximum(d1, 1) + s0 ** 4 / np.maximum(d0, 1), 1e-12)
-    return verdicts(a1 - a0, se, df, e * mult)
-# D2: replayed pairs at the same decision point; noise = pilot pair sd, t(5) shape
-def d2(rng, R, n, e, tau, fast=8, slow=4):
-    q = np.array([x["fast"] for x in I["seq"]]); f = q[pick(rng, R, n, len(q))]; el, sd = effects(rng, R, n, e, tau); c = np.where(f, rng.beta(17, 3, (R, 1)), rng.beta(1, 3, (R, 1)))
-    k = rng.binomial(np.where(f, fast, slow), c); top = max(fast, slow); g = rng.standard_t(5, (R, n, top)) / math.sqrt(5 / 3) * sd[:, None, None]; m = np.arange(top) < k[..., None]
-    return verdicts(*ttest(el + (g * m).sum(2) / np.maximum(k, 1), k > 0), e)
-# D1: rule A as corrected by #6361, from the 14- and 56-line ledgers simulated on 2026-12-25; the history range is shifted by the effect
-def d1():
-    sys.path.insert(0, "/tmp/rule-a-null-20261225/src"); from rule_a import clauses, DELTA
-    out = open(f"{W}/out/D1.jsonl", "w")
-    def at(r): p = r["pop"]; g = lambda x: [(x[0][2][j], x[1][2][j], x[2][2][j]) for j in (0, 1)]; return g(p), [g(x) for x in r["cells"]]
-    for n in (14, 56):
-        N, D = ([json.loads(l) for l in open(f"/tmp/rule-a-null-20261225/out/H{n}{w}.jsonl")] for w in ("null", "delta"))
-        for w, Q, e0 in (("null", N, 0.), ("delta", D, .02)):
-            ok = [r["gate"] >= .5 and all(clauses(*at(r)).values()) for r in Q]; lo = np.array([r["history"][0][2][0] for r in Q])
-            k = int(sum(a and b > 0 for a, b in zip(ok, lo))); out.write(json.dumps(dict(n=n, e=e0, kind="as stored, all clauses", passed=k / len(Q), ci=exact(k, len(Q)), R=len(Q))) + "\n")
-            for e in EFF: k = int((lo + e - e0 > 0).sum()); out.write(json.dumps(dict(n=n, e=e, kind=f"history range alone, shifted from {w}", passed=k / len(Q), ci=exact(k, len(Q)), R=len(Q))) + "\n")
-def run(fn, name, cells, R):
-    with open(f"{W}/out/{name}.jsonl", "w") as f:
-        for i, c in enumerate(cells):
-            c = dict(c); r = c.pop("R", R); parts = [fn(seed(sum(map(ord, name)), i, b), min(4000, r), **c) for b in range(max(1, r // 4000))]; v = {q: np.concatenate([p[q] for p in parts]) for q in parts[0]}; n = len(v["est"])
-            x = row(f, v, n, **c)
-            if "pooled" in v: k = int(v["pooled"].sum()); x.update(pooled=k / n, pooled_ci=exact(k, n)); f.write(json.dumps(dict(c, only="pooled", pooled=k / n, pooled_ci=x["pooled_ci"], R=n)) + "\n")
-def grid(**k): return [dict(n=n, e=e, tau=t, **k) for n in NS for e in EFF for t in TAUS if t == "mix" or e in (0., .1)]
-# three looks at 14, 30 and 60 lines on the same accumulating lines, 2.5%/3 each: d4's line estimates are recomputed on the first k lines
-def looks(rng, R, n, e, tau):
-    S = [np.array(q["hold"]) for q in I["seq"]]; B = max(len(x) // 2 for x in S); A = np.zeros((len(S), B, 2)); M = np.zeros((len(S), B), bool)
-    for i, x in enumerate(S): b = len(x) // 2; A[i, :b] = x[:2 * b].reshape(b, 2); M[i, :b] = True
-    i = pick(rng, R, 60, len(S)); y = A[i]; m = M[i]; el, _ = effects(rng, R, 60, e, tau); z = rng.integers(0, 2, (R, 60, B)); lift = el[:, :, None]
-    d = np.where(z == 1, 1, -1) * (np.clip(y[..., 0] + (z == 1) * lift, -1, 1) - np.clip(y[..., 1] + (z == 0) * lift, -1, 1)); d = np.where(m, d, 0); k = m.sum(2); x = d.sum(2) / np.maximum(k, 1); ok = k >= 3
-    V = [verdicts(*ttest(x[:, :q], ok[:, :q]), e) for q in (14, 30, 60)]; hit = np.array([v["look"] for v in V]); v = V[-1]; v["passed"] = hit.any(0); v["first"] = np.where(hit.any(0), np.array((14, 30, 60))[hit.argmax(0)], 60); return v
-if NAME == "selftest":  # toy normal world with a closed-form answer; no registered world is used
-    rng = seed(1); R = 40000; n = 14; x = .5 + rng.standard_normal((R, n)); v = verdicts(*ttest(x, np.ones((R, n), bool)), .5); want = s.nct.sf(s.t.ppf(.975, 13), 13, .5 * math.sqrt(14))
-    assert abs(v["passed"].mean() - want) < .01 and abs(v["cover"].mean() - .95) < .005; assert draw(rng, 10, "mix")[0].shape == (10,); i = pick(rng, 2000, 30, 12); assert i.min() == 0 and i.max() == 11; print("selftest ok")
-elif NAME == "D1": d1()
-elif NAME == "D2": run(d2, "D2", grid(), 20000)
-elif NAME == "D3": run(d3, "D3", grid() + [dict(n=n, e=e, tau="mix", mult=m) for m in (3, 8) for n in NS for e in (0., .02, .05, .1, .2)], 20000)
-elif NAME == "D4": run(d4, "D4", grid(), 20000)
-elif NAME == "D4x": run(d4, "D4x", [dict(n=n, e=e, tau="mix", **k) for n in (14, 30, 60) for e in (0., .05, .1, .2) for k in (dict(keep=.25), dict(keep=.5), dict(short=12), dict(clip=9.), dict(key="dev"))] + [dict(n=n, e=0., tau=t, flips=199, R=4000) for n in (14, 60) for t in (0., .1, .2)], 8000)
-elif NAME == "looks": run(looks, "looks", [dict(n=60, e=e, tau=t) for e in EFF for t in TAUS if t == "mix" or e == 0.], 20000)
-elif NAME == "time":  # months until n lines have closed, from 9 closings in the ledger's 39 days, and at 3 a month
-    rng = seed(7); rate = rng.gamma(9.5, 1 / 39, 200000) * 30.4; out = {n: [round(float(x), 1) for x in np.quantile(rng.gamma(n, 1, 200000) / rate, (.1, .5, .9))] for n in NS}; out["lines closed after months, 10/50/90%"] = {m: [int(x) for x in np.quantile(rng.poisson(rate * m), (.1, .5, .9))] for m in (3, 6, 12)}; json.dump(out, open(W + "/out/time.json", "w")); print(out)
+### 判得了什么
+
+通过率，混合 τ，20,000 次；95% 区间不超过 ±0.007。"误判"是效果为 0 时。
+
+| 设计 | 线数 | 误判 | 0.02 | 0.10 | 0.20 | 判得了 |
+|---|---|---|---|---|---|---|
+| D2 成对回放 | 14 | 0.022 | 0.039 | 0.206 | 0.562 | 无 |
+| | 30 | 0.024 | 0.053 | 0.393 | **0.822** | 0.20 |
+| | 60 | 0.025 | 0.067 | 0.615 | **0.958** | 0.20 |
+| D3 整线随机 | 14 | 0.022 | 0.026 | 0.050 | 0.100 | 无 |
+| | 30 | 0.025 | 0.030 | 0.077 | 0.186 | 无 |
+| | 60 | 0.025 | 0.036 | 0.120 | 0.340 | 无 |
+| **D4 线内随机** | 14 | 0.025 | 0.053 | 0.342 | 0.796 | 无（0.20 差一点） |
+| | 30 | 0.025 | 0.071 | 0.624 | **0.957** | 0.20 |
+| | 60 | 0.023 | 0.103 | **0.852** | **0.993** | 0.10、0.20 |
+
+- **D2–D4 都"可用"**：τ 从 0 到 0.20，误判率的 95% 上端都不超过 0.029。6 条线时四种效果都判不了（D4 的 0.20 是 0.426）。
+- **D4 14 条线的 0.20** 是 0.796 [0.790, 0.801]，没有过事先定的线。事后补算：15 条线 0.819，过。
+- **0.02 谁都判不了。** 按平方根关系粗推，D4 约要 1,300 条线。
+
+**D1（规则 A，按 #6361 修订；写本文时该 PR 还没有合并）**
+
+| | 14 条线 | 56 条线 |
+|---|---|---|
+| 没有效果 | 0.027 [0.012, 0.052] | 0.050 [0.028, 0.081] |
+| ΔU = 0.02 | 0.040 [0.015, 0.085] | 0.087 [0.047, 0.144] |
+
+- **0.10 和 0.20 没有可信的数。** 第 4 节的检验没过：从没有效果的账本平移到 0.02，预测 0.447，实际 0.040。可能的原因是这些世界是挑出来的，效果不同的世界之间不只差一个平移。0.10 以上平移出的值（0.95 以上）因此不能当功效，也不当上限。
+- 14 条线时误判率的上端 0.052，按第 5 节连"可用"都差一点。
+- 更根本的一点：对"怎么提想法"这类改动，D1 从来没有观察到效果，只是在检验模型里假设的效果。
+
+### 按事先定的规则选
+
+| 效果 | 机械结论 | 我的推荐 |
+|---|---|---|
+| 0.02 | 判不了 | 不为它做实验 |
+| 0.10 | D4，60 条线 | 同左 |
+| 0.20 | **D2**，30 条线（规则不计 D2 的等待） | **D4**，约 15–30 条线 |
+
+**0.20 这一行我偏离了事先定的规则。** 规则假设 D2 用现成的线，可账本只有 18 条，仍要再等 12 条；30 条线还要约 678 工作小时、280 美元，其中慢线在预备里 0/2 完成。D4 不花回放，而且同样的数据接着能判 0.10。
+
+### 等多久，花多少
+
+| 要关的线 | 账本的速度（9 条/39 天），中位 [10%, 90%] | 每月 3 条 | 额外回放与模型费用 |
+|---|---|---|---|
+| D4、D3，14 | 1.9 个月 [1.1, 3.4] | 4.7 个月 | 0 |
+| D4、D3，30 | 4.1 个月 [2.6, 6.9] | 10 个月 | 0 |
+| D4、D3，60 | 8.4 个月 [5.4, 13.5] | 20 个月 | 0 |
+| D2，30 | 等新线，加上回放 | 同左 | 约 678 工作小时，280 美元 |
+| D2，60 | 同上 | 同左 | 约 1,360 工作小时，560 美元 |
+| D1 | 不用等 | | 只用 CPU |
+
+账本的速度多半偏快：9 次关线里 8 次是快线，近来开的多是全市场的慢线。
+
+| D4 能做到什么（事后补算） | 3 个月 | 6 个月 | 12 个月 |
+|---|---|---|---|
+| 账本的速度，关线数中位 [10%, 90%] | 21 [12, 34] | 43 [25, 66] | 86 [53, 129] |
+| 0.05 / 0.10 / 0.20 的功效 | 0.17 / 0.50 / **0.90** | 0.31 / 0.76 / **0.98** | 0.52 / **0.92** / **1.00** |
+| 每月 3 条，关线数 | 9 | 18 | 36 |
+| 0.05 / 0.10 / 0.20 的功效 | 0.10 / 0.23 / 0.62 | 0.15 / 0.43 / **0.87** | 0.27 / 0.69 / **0.97** |
+
+### 次读数
+
+- **看三次**（14、30、60，各 2.5%/3）：误判 0.021；0.20 的功效 0.988，平均 22 条线就停；0.10 的功效 0.780，略低于 80%。
+- **一换做法就完全换掉，是 D4 的关键前提。** 旧做法那一组若残留 25% 的新做法，30 条线时 0.10 的功效从 0.62 降到 0.47；残留 50% 降到 0.28。它不增加误判，只会漏掉真的进步。
+- **每条线只有 12 个提议**时，30 条线的 0.20 是 0.856，60 条线的 0.10 是 0.616。
+- **不截尾**，30 条线的 0.10 是 0.461，所以截到 ±1 值得；代价是大效果低估约 8%。
+- **改看开发期增益**，功效几乎一样（0.618），但开发期多 1，保留期平均只多约 0.43，不能代替。
+- **D3 若效果完全累加（×8）**，14 条线时 0.20 是 0.776，30 条线时 0.931，与 D4 差不多。没有证据说会完全累加；×3 时是 0.435 和 0.748。
+- **带护栏的放行**（D4，14 条线）：真有害 0.10 时采用 5%，没有效果 47%，真有益 0.10 时 91%。
+- **同时试两项改动**（事后补算，各自抽签，假设互不影响）：30 条线的 0.20 是 0.949，与单独试的 0.957 几乎一样。
+
+### 模拟自己可靠吗
+
+- **坏设计查得出**：不分线的检验在 τ = 0.20 时误判 0.125 [0.115, 0.135]，τ = 0 时 0.025。
+- **能认回已知答案**：效果为 0 时区间含真值 0.94–0.96。三处例外，不在 94%–96% 内：6 条线的 D2（0.925–0.934）和 D3（0.968–0.973）；D4 效果大时（最低 0.917），来自截尾的低估。
+- **与预测比**：D3、不分线的对照、"0.02 判不了"说对；D4 与 D2 我都高估了（D4 14 条线的 0.20 预测 90%，实际 80%）。
+
+## 9. 文献与做法
+
+检索 2026-12-25，OpenAlex、Crossref、Semantic Scholar；检索式与命中数在 `sources/search-log.tsv`。"摘要"表示只读了摘要。
+
+| 问题 | 来源说了什么 | 读到哪里 | 在这里要什么，做得到吗 |
+|---|---|---|---|
+| (a) 聚类很少 | 每组先算一个估计，再对这些估计做 t 检验；各组方差不同时，5% 以下的检验仍偏保守（[t-Statistic Based…](https://doi.org/10.1198/jbes.2009.08046)） | 摘要 | 只要线之间独立。D2、D4 就用它 |
+| | wild bootstrap 在模拟里 5 个聚类也行，但要求各聚类相似；学生化的版本最多多拒绝 2^(1−q)（[Wild Bootstrap with a "Small" Number…](https://doi.org/10.1162/rest_a_00887)） | 工作论文的摘要、引言、第 3 节 | 我们各线差别大，不满足"相似"，不用 |
+| | 整群随机、少于 20 个聚类时，有些情形功效不到 50%（[Leyrat 等](https://doi.org/10.1093/ije/dyx169)） | 摘要 | 与 D3 的结果一致 |
+| (b) 校准的不确定性 | 参数要从后验抽，把参数与随机两种不确定性分开（[Simulation Input Modeling](https://doi.org/10.1080/07408170304413)）；从已知参数造数据，查推断能否认回（[SBC](https://doi.org/10.48550/arxiv.1804.06788)）；也可以只在与真实数据相近处查（[Posterior SBC](https://doi.org/10.1007/s11222-026-10825-9)） | 摘要 | 做得到。历史范围是前一条；第 8 节的区间检查是后一条的简化版，不是完整的 SBC |
+| (c) 比较方法 | 约 30 个数据集以下，t 检验要靠正态假设，又没法检验它（[Demšar 2006](https://www.jmlr.org/papers/v7/demsar06a.html)，第 6 页） | 部分正文 | 所以用真实读数的厚尾来模拟，不假设正态 |
+| | 论文常只用 3–5 个数据集，功效很有限（[Accounting for Variance…](https://doi.org/10.48550/arxiv.2103.03098)，讨论）；超参优化的一个基准建议每类 10–30 个任务（[carps](https://doi.org/10.48550/arxiv.2506.06143)） | 部分正文；摘要 | 我们的 14–30 条线与同行相当，但噪声大得多 |
+| (d) 边做边看 | 随时看结果会让普通 p 值失效，有随时有效的替代（[Johari 等](https://doi.org/10.1287/opre.2021.2135)、[confidence sequences](https://doi.org/10.1214/20-aos1991)） | 摘要 | 我们只看三次，把 2.5% 平分就够，不必用更宽的随时有效区间 |
+| | 阶梯式推行：3 个聚类时，常用方法没有一个既无偏又守住 5%（[最少聚类数](https://doi.org/10.1186/s13063-017-1862-2)） | 摘要 | 按日期切换会与版本、数据更新混在一起，不用 |
+| (e) 量化研究 | 紧缩夏普按试过的次数扣减（[DSR](https://doi.org/10.3905/jpm.2014.40.5.094)）；回测过拟合概率针对"选策略的过程"（[PBO](https://doi.org/10.21314/jcf.2016.322)，第 2 节）；reality check 针对一整批规则（[Sullivan 等](https://doi.org/10.1111/0022-1082.00163)）；机器学习时代的回测守则（[protocol](https://doi.org/10.3905/jfds.2019.1.064)） | 前两篇部分正文，后两篇摘要 | 都防"从许多策略里挑"。没有一个检验"改了研究流程，以后的线会不会更好"；这几次检索也没有找到这样的研究 |
+| (f) 自己和自己比 | 要 80% 功效：单人多次交叉 30 人，普通交叉 100 人，平行分组 150 人；残留效应没处理好时误判偏高（[N-of-1 模拟](https://doi.org/10.3390/healthcare7040137)） | 部分正文 | D4 的依据 |
+| | 微随机试验：每个决策时刻重新抽签，看紧接着的结果（[样本量](https://doi.org/10.1002/sim.6847)）；反复切换时要管残留（[switchback](https://doi.org/10.1287/mnsc.2022.4583)） | 摘要与部分正文 | 做得到：每条线中位二十多个提议；残留见第 8 节 |
+| 该不该用 5% | 样本量可以按"选错的损失"定，直接用较好的那个，需要的样本比假设检验小得多（[Test & Roll](https://doi.org/10.1287/mksc.2019.1194)、[Sufficient trial size](https://doi.org/10.1073/pnas.1612174113)） | 摘要 | 对应"带护栏的放行" |
+
+没有读到的：Cameron 与 Miller 的聚类推断指南（下载不到）；Stoye 2009 只有记录，没有摘要。
+
+## 10. 推荐
+
+**先用 D4。** 顺序：
+
+1. **"怎么提想法"这类改动（S4），要认出 0.10 以上** → D4。在 14、30、60 条关掉的线时各看一次，中间不看。
+2. **等不及、又愿意花钱的 0.20 以上** → D2，但要先有 30 条能回放的线。
+3. **收盘门槛、统计公式、停止规则（S2、S3）** → 不能逐个提议抽签，仍用修订后的规则 A，多数会是 INCONCLUSIVE。
+4. **D3 不用。** 协调会话原先的提议在 60 条线时仍判不了 0.20。
+
+适合 D4 的有 #5352 上的"大胆想法"、跨谱系取样、经验索引、先看信号外壳、专家预研；不适合的有 Euler、N_eff、sizing 和各门槛。两项可以同时试。
+
+### 具体怎么做（不需要新存储字段）
+
+- **抽签**：`sha256("实验号|线名|第几对")` 的奇偶，决定这一对里先用哪种。实验号和规则先推送，谁都能重算，不必存。
+- **记录**：在登记 `body` 的理由（`rationale`，已有的自由文本）里写一句本次用的是哪种做法。
+- **读数**：关线后，提议里开发期最好的一个，减去它自己对照的保留期夏普，截到 ±1。用 `/tmp` 脚本从账本只读算出。
+- **隔离**：每个提议由新开的子 Agent 写，只给它抽到的那种做法，减少残留。
+- **盲**：到了看结果的线数之前，不按组汇总，也不给研究会话看。
+
+### 要改的文字（只是提议）
+
+| 改哪里 | 类 | 内容 |
+|---|---|---|
+| `experiment-acceptance.md` | M：所有者批准、单独的 PR | 加下面这一节 |
+| `research-round` 的 SKILL.md | S4：它改变一半提议的做法，随该次实验一起预注册、一起批准 | "有进行中的线内实验时：按公布的抽签取做法，写进登记，提议交给新的子 Agent。" |
+
+```markdown
+## Within-line assignment (S4 rules that act on one proposal)
+
+Consecutive proposals of a line form pairs; a published hash gives one of each pair the new rule. Outcome: holdout
+Sharpe of the proposal's best development point minus its own control's, clipped to ±1, read after the line closes.
+Each closed line with at least 3 pairs gives one mean difference; a one-sided t test over lines, at 14, 30 and 60
+closed lines, 2.5%/3 each. PASS: p below that level at any look. The change is excluded when, at 60 lines, the 95% interval
+lies wholly below δ = 0.10. Anything else at 60 lines is inconclusive. Rules 1 and 2 do not apply.
 ```
 
-</details>
+- 这一节里"不适用规则 1、2"等于不再逐格查 P，那是放宽，请批准时单独看。
+- 若改动只是**删掉**一条规则或几乎没有成本，可以考虑"带护栏的放行"。它在没有效果时有近一半会采用，所以不能拿来加规则。我不建议现在就写进去。
 
-<details>
-<summary>inputs.py</summary>
+### 什么情况下这个推荐是错的
 
-```python
-"""Inputs of the simulation, from the ledger pull and stored outputs. Prints spreads and counts only; no pass rate, no arm mean.
-gains.json (eda3.py) -> per-line sequences of holdout and development gain of each proposal over its own control."""
-import json, math, sys, os, collections
-import numpy as np
-from scipy import stats as s
-W = "/tmp/process-method-5352-20261225"
-P = json.load(open(W + "/out/gains.json")); L = json.load(open(W + "/out/ledger.json"))["lines"]
-G = collections.defaultdict(list)
-for l, reg, c, dg, hc, hg, k in sorted(P, key=lambda p: (p[0], p[1])): G[l].append((dg, hg))
-fast = {x["b"] + "/" + x["l"]: x["med"] < .5 for x in L}
-seq = [dict(line=l, fast=bool(fast[l]), dev=[a for a, _ in v], hold=[b for _, b in v]) for l, v in G.items()]
-line = [x["hold"] for x in L if x["hold"] is not None and x["hn"] >= 700]
-steps = {}
-for b in ["v0.4", "v0.5", "v0.6", "v0.7", "v0.8", "main"]:
-    g = collections.defaultdict(set)
-    for r in json.load(open(f"{W}/ledger/g.{b}.json"))["rows"]:
-        if r["control_trial_id"]: g[b + "/" + r["line_id"]].add(r["control_trial_id"])
-    steps.update({k: len(v) - 1 for k, v in g.items()})
-# between-line sd of an effect: likelihood from the pilot's 16 blinded pairs (rule means removed; no arm mean printed), prior half-normal(0.2)
-sys.path.insert(0, "/tmp/bold-pilot-5160-20261223/scripts"); import pilot
-Q = "/tmp/bold-pilot-5160-20261223"; D = collections.defaultdict(list)
-for c in pilot.PAIRS:
-    if c["slow"]: continue
-    f = [f"{Q}/runs/{pilot.key(c, b)}-holdout" for b in (0, 1)]
-    if all(os.path.exists(x + ".json") and json.load(open(x + ".json"))["status"] == "passed" for x in f) and all(json.load(open(f"{Q}/runs/{pilot.key(c, b)}-{w}.json"))["status"] == "passed" for b in (0, 1) for w in ("dev", "holdout") if os.path.exists(f"{Q}/runs/{pilot.key(c, b)}-{w}.json")):
-        h = [pilot.sharpe([v for _, v in pilot.returns(x, c, "holdout")]) for x in f]; a = c["blind"]["A"]; D[c["line"]].append((c["rule"], h[1 - a] - h[a]))
-rules = sorted({r for v in D.values() for r, _ in v}); y = np.array([x for v in D.values() for _, x in v]); X = np.array([[r == q for q in rules] for v in D.values() for r, _ in v], float); z = [i for i, v in enumerate(D.values()) for _ in v]
-grid = np.arange(0, .801, .02); sds = np.arange(.25, 1.21, .05); lp = np.zeros((len(grid), len(sds)))
-for i, t in enumerate(grid):
-    for j, e in enumerate(sds):
-        V = e * e * np.eye(len(y)) + t * t * np.equal.outer(z, z); Vi = np.linalg.inv(V); A = X.T @ Vi @ X; r = y - X @ np.linalg.solve(A, X.T @ Vi @ y)
-        lp[i, j] = -.5 * (np.linalg.slogdet(V)[1] + np.linalg.slogdet(A)[1] + r @ Vi @ r) - math.log(e) - .5 * (t / .2) ** 2
-post = np.exp(lp - lp.max()); post /= post.sum()
-json.dump(dict(seq=seq, line=line, steps=steps, tau_grid=grid.tolist(), sd_grid=sds.tolist(), post=post.tolist()), open(W + "/out/inputs.json", "w"))
-print("pairs", len(y), "lines", len(D)); m = post.sum(1); print("tau posterior: mean %.3f, P(tau>0.1) %.2f, 95%% point %.2f" % (m @ grid, m[grid > .1].sum(), grid[np.searchsorted(m.cumsum(), .95)])); n = post.sum(0); print("pair sd posterior mean %.3f" % (n @ sds))
-print("proposals with a valid holdout gain", sum(len(q["hold"]) for q in seq), "in", len(seq), "lines; per line", {q["line"]: len(q["hold"]) for q in seq}, "fast", sum(q["fast"] for q in seq))
-print("holdout gain sd clipped at 1, within line: %.3f" % math.sqrt(sum((len(q["hold"]) - 1) * np.var(np.clip(q["hold"], -1, 1), ddof=1) for q in seq) / sum(len(q["hold"]) - 1 for q in seq)), "dev %.3f" % math.sqrt(sum((len(q["dev"]) - 1) * np.var(np.clip(q["dev"], -1, 1), ddof=1) for q in seq) / sum(len(q["dev"]) - 1 for q in seq)))
-print("line outcomes", len(line), "sd %.3f" % np.std(line, ddof=1), "; control changes per line, median", np.median(list(steps.values())), sorted(steps.values()))
-```
+1. **残留超过约一半**：Agent 看过新做法就回不去。开始前先看几份记录，两组的提议若分不出差别，就不要开始。
+2. **好处只在整条线上显现**，单个提议看不出，例如"什么时候换方向"。那时只有 D3 对，而它要几百条线。
+3. **关线慢得多，或线在关线前就停**：v0.8 的 5 条线只关了 2 条，没关的没有完整读数。
+4. **新的线与这 12 条不像**：模拟只有 12 条真实的线，其中几条是同一个资金费率想法的重开，独立的程度被高估。线间差别 τ 也几乎只靠 4 条线和先验；τ 真是 0.20 时，60 条线的 0.10 功效是 0.77，不是 0.85。
+5. **2024-10 至 2026-10 这两年不寻常**：所有线都用它打分，反复按它挑做法，会让流程迁就这两年。线再多也看不出来。
 
-</details>
+## 11. 执行与限制
 
-<details>
-<summary>eda2.py</summary>
-
-```python
-import json,math,collections,statistics as st
-def rows(n,b): return json.load(open(f'ledger/{n}.{b}.json'))['rows']
-from datetime import datetime as D
-p=lambda s:D.fromisoformat(s[:26])
-out=[];props=[]
-for b in ['v0.4','v0.5','v0.6','v0.7','v0.8','main']:
-    ret={r['trial_id']:r for r in rows('r' if b=='v0.8' else 'rets',b)}
-    T={t['trial_id']:t for t in rows('t',b)};U={u['trial_id']:u for u in rows('u',b)}
-    N={r['trial_id']:int(r['k']) for r in rows('n',b)}
-    cl={c['line_id']:c['created_at'] for c in rows('closes',b)}
-    J={j['judgment_id']:j for j in rows('j',b)}
-    def S(t):
-        r=ret.get(t)
-        if not r or U.get(t,{}).get('status')!='passed' : return None
-        s=float(r['s'] or 0); return float(r['m'])/s*math.sqrt(365) if s>0 else 0.
-    def hold(src,l,end):
-        for t in T.values():
-            if t['purpose']=='history' and t['src']==src and t['line_id']==l and t['trade_start'][:10]>=end and t['trial_id'] in ret: 
-                return S(t['trial_id']),int(ret[t['trial_id']]['n'])
-        return None,0
-    recs=collections.defaultdict(list)
-    for s in rows('js',b):
-        if s['role'] and s['src'] : recs[J[s['judgment_id']]['line_id']].append((int(s['judgment_id']),s['role'],s['src'],s['trial_id']))
-    G={g['registration_id']:g for g in rows('g',b)}
-    for l in rows('lines',b):
-        i=l['line_id'];tt=[t for t in T.values() if t['line_id']==i]
-        res=[t for t in tt if t['purpose']=='research']
-        dev=[x for x in (S(t['trial_id']) for t in res) if x is not None]
-        dur=sorted((p(U[t['trial_id']]['sealed_at'])-p(t['created_at'])).total_seconds()/3600 for t in res if t['trial_id'] in U)
-        r=sorted(recs[i]); last=r[-1] if r else None
-        ds=None;h=(None,0)
-        if last:
-            m=[S(t['trial_id']) for t in res if t['src']==last[2]]; m=[x for x in m if x is not None]; ds=m[-1] if m else None
-            h=hold(last[2],i,l['dev_end'])
-        end=cl.get(i); acts=sorted(t['created_at'] for t in tt)
-        days=(p(end or acts[-1])-p(l['created_at'])).total_seconds()/86400
-        regs=[g for g in G.values() if g['line_id']==i]
-        f=lambda x:'  - ' if x is None else f'{x:+.2f}'
-        print(f"{b:5}{i:2} {l['name'][:32]:32} regs {len(regs):3} res {len(res):3} sealed {len(dev):3} inst {max([N.get(t['trial_id'],0) for t in res] or [0]):4} med_h {st.median(dur) if dur else 0:5.2f} days {days:5.1f} {'closed' if end else 'open  '} max {f(max(dev) if dev else None)} rec {f(ds)} hold {f(h[0])} n{h[1]} role {last and last[1]}")
-        out.append(dict(b=b,l=i,name=l['name'],regs=len(regs),dev=dev,rec=ds,hold=h[0],hn=h[1],med=st.median(dur) if dur else None,opened=l['created_at'],closed=end))
-        for g in regs:
-            c=S(g['control_trial_id']) if g['control_trial_id'] else None
-            k=[(t['trial_id'],S(t['trial_id'])) for t in res if t['reg']==g['registration_id']]; k=[x for x in k if x[1] is not None]
-            if not k: continue
-            b0=max(k,key=lambda x:x[1]); 
-            hc=hold(T[g['control_trial_id']]['src'],i,l['dev_end'])[0] if g['control_trial_id'] else None
-            hb=hold(T[b0[0]]['src'],i,l['dev_end'])[0]
-            props.append(dict(b=b,l=i,name=l['name'],reg=int(g['registration_id']),at=g['created_at'],ctl=c,best=b0[1],mean=st.mean(x[1] for x in k),k=len(k),hc=hc,hb=hb))
-json.dump(dict(lines=out,props=props),open('out/ledger.json','w'))
-print('proposals',len(props))
-import math
-for key,f in [('dev best-control',lambda x:x['best']-x['ctl'] if x['ctl'] is not None else None),('dev best',lambda x:x['best']),('hold best-control',lambda x:x['hb']-x['hc'] if x['hb'] is not None and x['hc'] is not None else None)]:
-    g=collections.defaultdict(list)
-    for x in props:
-        v=f(x)
-        if v is not None: g[x['b'],x['l']].append(v)
-    g={a:v for a,v in g.items() if len(v)>1}
-    n=sum(map(len,g.values()));k=len(g);mw=sum((len(v)-1)*st.variance(v) for v in g.values())/(n-k)
-    gm=sum(sum(v) for v in g.values())/n
-    mb=sum(len(v)*(st.mean(v)-gm)**2 for v in g.values())/(k-1);n0=(n-sum(len(v)**2 for v in g.values())/n)/(k-1)
-    print(key,'n',n,'lines',k,'within sd %.3f between sd %.3f'%(mw**.5,max(0,(mb-mw)/n0)**.5),{a[0]+'/'+a[1]:(len(v),round(st.stdev(v),2)) for a,v in g.items()})
-```
-
-</details>
-
-<details>
-<summary>eda3.py</summary>
-
-```python
-import json,math,collections,statistics as st
-import sys
-# valid 2-year holdouts only (n>=700 days), v0.6 excluded (invalid on its recorded build)
-d=json.load(open('out/ledger.json'))
-exec(open('scripts/eda2.py').read().split("out=[];props=[]")[0])
-P=[]
-for b in ['v0.4','v0.5','v0.8','main']:
-    ret={r['trial_id']:r for r in rows('r' if b=='v0.8' else 'rets',b)};T=rows('t',b);TD={t['trial_id']:t for t in T};U={u['trial_id']:u for u in rows('u',b)}
-    end={l['line_id']:l['dev_end'] for l in rows('lines',b)}
-    def S(t):
-        r=ret.get(t)
-        if not r or U.get(t,{}).get('status')!='passed': return None
-        s=float(r['s'] or 0); return float(r['m'])/s*math.sqrt(365) if s>0 else 0.
-    H={}
-    for t in T:
-        if t['purpose']=='history' and t['trade_start'][:10]>=end[t['line_id']] and t['trial_id'] in ret and int(ret[t['trial_id']]['n'])>=700: H[t['line_id'],t['src']]=S(t['trial_id'])
-    for g in rows('g',b):
-        if not g['control_trial_id']: continue
-        l=g['line_id'];c=TD[g['control_trial_id']];k=[(S(t['trial_id']),t['src']) for t in T if t['reg']==g['registration_id'] and t['purpose']=='research']
-        k=[x for x in k if x[0] is not None]
-        if not k: continue
-        m=max(k,key=lambda x:x[0]);cd=S(g['control_trial_id']);hc=H.get((l,c['src']));hb=H.get((l,m[1]))
-        if None in(cd,hc,hb): continue
-        P.append((b+'/'+l,int(g['registration_id']),cd,m[0]-cd,hc,hb-hc,len(k)))
-P.sort(); json.dump(P,open('out/gains.json','w'))
-def corr(x,y):
-    mx,my=st.mean(x),st.mean(y);return sum((a-mx)*(b-my) for a,b in zip(x,y))/math.sqrt(sum((a-mx)**2 for a in x)*sum((b-my)**2 for b in y))
-def rk(v):
-    o=sorted(range(len(v)),key=lambda i:v[i]);r=[0]*len(v)
-    for a,i in enumerate(o): r[i]=a
-    return r
-G=collections.defaultdict(list)
-for p in P: G[p[0]].append(p)
-allx=[];ally=[];lag=[];lev=[]
-for l,v in G.items():
-    dg=[p[3] for p in v];hg=[p[5] for p in v];q=sorted(hg)
-    print(l,len(v),'dev gain mean %.2f sd %.2f | hold gain mean %.2f sd %.2f median %.2f IQR %.2f | pearson %.2f spearman %.2f | lag1 %.2f | dev gain vs control level %.2f'%(st.mean(dg),st.stdev(dg),st.mean(hg),st.stdev(hg),st.median(hg),q[3*len(q)//4]-q[len(q)//4],corr(dg,hg),corr(rk(dg),rk(hg)),corr(dg[:-1],dg[1:]),corr([p[2] for p in v],dg)))
-    m1,m2=st.mean(dg),st.mean(hg);allx+=[max(-1.5,min(1.5,a-m1)) for a in dg];ally+=[max(-1.5,min(1.5,a-m2)) for a in hg]
-print('pooled within-line, clipped 1.5: corr %.2f slope %.2f'%(corr(allx,ally),sum(a*b for a,b in zip(allx,ally))/sum(a*a for a in allx)),len(allx))
-r=[x['hold'] for x in d['lines'] if x['hold'] is not None and x['hn']>=700];print('line outcome hold of recommended',len(r),[round(a,2) for a in r],'mean %.2f sd %.2f'%(st.mean(r),st.stdev(r)))
-```
-
-</details>
-
+- 次序：先推送预注册，再算。冻结的脚本没有改过。`report.py`、`posthoc.py` 是之后写的，标了"事后补算"的都出自后者。
+- 等待时间把关线当作匀速，实际是成批的。
+- 没有写任何账本，没有回放，没有调用模型，没有读 `dolt/service.json`。检索密钥只在用它的命令里读。
+- 全部材料在 `/tmp/process-method-5352-20261225/`：`ledger/`、`scripts/`、`scripts.frozen/`、`out/`、`sources/`。D1 另读 `/tmp/rule-a-null-20261225/`；τ 另读 `/tmp/bold-pilot-5160-20261223/`。
+- `scripts/report.py` `a3e5013577e6e11eedc7aedf5dfe371424530fc04d028049c425b986cad26db7`；`scripts/posthoc.py` `7f62b080ced0fd600557328eaaf0fef07e7f252f01639e260bba06cf8fcee70e`；`out/report.txt` `4957b910f1e5ab2ba5aa4728256b1293e49e70f23e805d8da6293fc55fd0eee4`；`out/posthoc.txt` `f4724eaab06bb0661a4805db1de09118b8e250368e24f9d663eeb91f20ba0f76`。
