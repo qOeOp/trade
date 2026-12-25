@@ -19,7 +19,7 @@ from deploy.live_host import LiveHost
 
 from tests.helpers import http_service, serving
 from tests.research_graph.test_serve import ask, page_server, page_token, serve, url_of
-from research_graph import exec_listener, live_proxy
+from research_graph import exec_listener, exec_remote, live_proxy
 from shared import exec_ssh
 from shared.http import UnixConnection
 
@@ -461,6 +461,15 @@ class RemoteLiveTests(Sockets):
                                   {"request_id": "abcdefgh", "confirm_real_orders": "b" * 64, "passphrase": "p"})
         self.assertEqual((status, value["error"]["code"]), (400, "LIVE_PAPER_UNRECONCILED"))
         self.assertEqual([seen[:2] for seen in self.host], [("GET", "/api/live/runs/r")])
+
+    def test_an_answer_that_is_no_success_is_not_read_as_the_run(self):
+        """Even with a run in it: read as a started one, its start would go to the host without the Paper check."""
+        for status, ok, shown in ((409, True, 409), (200, False, 502)):
+            answer = status, {"ok": ok, "data": {**RUN, "host": {"started": True}}, "error": {"code": "LIVE_X", "message": "x"}}
+            with self.subTest(status=status, ok=ok), patch.object(exec_remote, "send", return_value=answer) as send:
+                found, value = self.post("/api/exec/remote/live/runs/r/start",
+                                         {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p"})
+                self.assertEqual((found, value["error"]["code"], send.call_count), (shown, "LIVE_X", 1))
 
     def test_a_restart_reads_nothing_here_and_names_no_paper_run(self):
         RUN["host"] = {"mode": "reconcile", "started": True}  # its latest launch reconciled it
