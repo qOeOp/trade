@@ -481,6 +481,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PAPER_MEMORY_FULL": ("Stop a running one with `paper stop --paper-id N`, then start again; a run larger than "
                           "the budget or the host's headroom needs fewer contracts or a larger TRADE_PAPER_MEMORY.",),
     "PAPER_NOT_IN_UNIVERSE": ("Name only current members with --symbols, or take them all with --universe pool.",),
+    "PAPER_INSTRUMENT": ("Name contracts that trade on Binance with --symbols, or take every member of the current "
+                         "month's universe with --universe pool.",),
     "PAPER_RECOVERY_UNDECLARED": ("Declare `PAPER_RECOVERY = 1` and implement `on_save` and `on_load` (research-round "
                                   "`references/strategy-authoring.md`), then publish it as a new candidate and give "
                                   "it its own research replays before `paper start`.",),

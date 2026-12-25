@@ -16,7 +16,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint
-from engine.cadence import Cadence
+from engine.cadence import Cadence, drop_settlements
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine import feed, klines, paper_session, protection, rest_pace
 from engine.paper_session import Session
@@ -427,6 +427,15 @@ class SessionTests(unittest.TestCase):
             session.loaded = SimpleNamespace(strategy_class=Hooks, warmup=(("15-MINUTE", 3),))
             self.assertEqual(session.crossed(T), (T, {}), "a held recovery back-fills nothing")
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
+        # #6322: of a contract that stopped trading, one the cut had passed, or still ahead at the resume (T - 1 min),
+        # is no longer followed; one between may have fallen in the interruption.
+        for iid, next_ns, expected in ((IID, T - 21 * MINUTE_NS, False), ("ETH", T - 21 * MINUTE_NS, True),
+                                       (IID, T - 2 * MINUTE_NS, True), (IID, T, False), ("ETH", T, True)):
+            stale = {"cut_ns": T - 20 * MINUTE_NS, "recorder": {"funding": {IID: next_ns}},
+                     "sources": {IID: {"cadence": {IID: {"mark_minute": None, "next_funding_ns": next_ns}}}}}
+            drop_settlements(stale, frozenset({iid}), T - MINUTE_NS)
+            with self.subTest(iid=iid, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
+                self.assertEqual(self.session(saved=stale).held, expected)
         # One due after the process started, once the node runs the source, still refuses: latched for the runner's
         # stop timer to journal with its reason (#4160), no source started.
         with mock.patch("engine.paper_session.time.time_ns", return_value=T - 2 * MINUTE_NS):
@@ -780,6 +789,9 @@ class BackfillTests(unittest.TestCase):
                              clear=True):
             self.assertIsNone(session.due(cache, T + QUARTER - 1))
             self.assertIn("has not reached the source", session.due(cache, T + QUARTER + 1))
+            session.ended = frozenset({str(IID)})  # it stopped trading before this recovery: no kline of it comes (#6322)
+            self.assertIsNone(session.due(cache, T + QUARTER + 1))
+            session.ended = frozenset()
             latest[0] = aggregated(T + QUARTER)
             self.assertIsNone(session.due(cache, T + QUARTER + DELAY))
             # A bucket ending at or before T is the warm-up's: its bar is back-filled or was never the source's.

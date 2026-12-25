@@ -245,6 +245,9 @@ class FundingTests(unittest.TestCase):
             return tuple([update.ts_event // NS for update in part] for part in found)
         with self.assertRaises(warmup_read.FundingPending):
             warmup_read.settlements(IID, at, 3, None, binance_funding(published))
+        # A contract that stopped trading settles no more: its last settlements are its history (#6322).
+        self.assertEqual(stamps(warmup_read.settlements(IID, at, 3, None, binance_funding(published), ended=True)),
+                         (published[-3:], []))
         # The settlement of T's hour, stamped T: the last of the history, and never streamed after on_start.
         on_the_hour = binance_funding([*published, base + 32 * hour])
         self.assertEqual(stamps(warmup_read.settlements(IID, at, 3, None, on_the_hour)),
