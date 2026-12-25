@@ -34,7 +34,6 @@ oldpair="$(docker run --rm --entrypoint cat "$(jq -r .TRADE_SERVICE_IMAGE <<< "$
 running=()
 background() { "$@" & running+=($!); }
 background copy "$(jq -r .TRADE_IDE_IMAGE <<< "$old")" trade-ide
-background copy "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service
 background copy "$pair" trade-runtime
 [ "$pair" = "$oldpair" ] || background copy "$oldpair" trade-runtime
 for pin in $(sed -nE 's/^ *image: .*(ghcr\.io\/qoeop\/trade-docker-api@sha256:[0-9a-f]{64}).*/\1/p' "$root/deploy/compose.yaml" \
@@ -68,17 +67,22 @@ bumped='COPY pyproject.toml uv.lock /opt/trade/'
 # Nautilus's market WebSocket trusts the public authorities built into it alone, so the runtimes take it without TLS.
 plain='s|environment=binance, proxy_url=proxy_url,|&\\n        base_url_ws="ws://fstream.binance.com:443/ws",|'
 trusting='COPY --chmod=0644 ca.crt /rehearsal-ca.crt\nENV SSL_CERT_FILE=/rehearsal-ca.crt'
-trusting+="\nUSER root\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
+plainly="\nUSER root\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
+# TEMPORARY: the fixes not yet on main.
+cp "$root/.github/scripts/fixed-update.py" "$build/update.py"
+cp "$root/.github/scripts/fixed-runs.py" "$build/runs.py"
+fixed='\nCOPY --chmod=0644 update.py /opt/trade/deploy/update.py\nCOPY --chmod=0644 runs.py /opt/trade/paper/runs.py'
 ide="$(derived "$upstream/trade-ide:sha-$revision-$arch" trade-ide "$bumped" new)"
-service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped" new)"
+service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped\n$trusting$fixed" new)"
+oldservice="$(derived "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service "$trusting" old)"
 derived "$upstream/trade-entry:sha-$revision-$arch" trade-entry 'COPY VERSION /opt/trade-entry/entry/VERSION' new > "$dir/entry-new"
 derived "$upstream/trade-entry:sha-$oldrev" trade-entry 'LABEL rehearsal=old' old > "$dir/entry-old"
-runtime="$(derived "$upstream/trade-runtime:exec-main" trade-runtime "$trusting" new)"
-oldruntime="$(derived "$(jq -r .TRADE_RUNTIME_IMAGE <<< "$old")" trade-runtime "$trusting" old)"
+runtime="$(derived "$upstream/trade-runtime:exec-main" trade-runtime "$trusting$plainly" new)"
+oldruntime="$(derived "$(jq -r .TRADE_RUNTIME_IMAGE <<< "$old")" trade-runtime "$trusting$plainly" old)"
 later="0.$(($(cut -d. -f2 <<< "$version") + 1)).0"
-jq --argjson old "$old" --arg oldruntime "$oldruntime" --arg version "$version" --arg revision "$revision" \
+jq --argjson old "$old" --arg oldruntime "$oldruntime" --arg oldservice "$oldservice" --arg version "$version" --arg revision "$revision" \
   --arg ide "$ide" --arg service "$service" --arg runtime "$runtime" --arg later "$later" -n '
-  {old: ($old + {TRADE_RUNTIME_IMAGE: $oldruntime}),
+  {old: ($old + {TRADE_RUNTIME_IMAGE: $oldruntime, TRADE_SERVICE_IMAGE: $oldservice}),
    new: ($old + {version: $version, revision: $revision, TRADE_IDE_IMAGE: $ide, TRADE_SERVICE_IMAGE: $service,
                  TRADE_RUNTIME_IMAGE: $runtime})}
   | .later = (.new + {version: $later, line: ("v" + ($later | sub("\\.0$"; ""))), revision: ("0" * 40)})' > "$dir/releases.json"
