@@ -374,9 +374,23 @@ class Paper:
         self.journal = next((DATA / "dolt/paper").glob(f"*/{self.id}")) / "out/events.jsonl"
         self.runner = docker("ps", "--filter", f"label=trade.paper.id={self.id}", "--filter", "label=trade.paper.role=runner",
                              "--format", "{{.Names}}")
-        until("the Paper run's position", lambda: self.kinds().get("position"), 300)
+        until("the Paper run's position", self.holds, 300)
         self.before = self.state()
         check("a Paper run is open and holds a position", True, self.before)
+
+    def holds(self) -> bool:
+        """Whether it has a position; its log and journal are kept meanwhile, for an ended run leaves neither."""
+        for role in ("runner", "egress"):
+            if text := subprocess.run(["docker", "logs", self.runner.removesuffix("runner") + role], check=False, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout:
+                (LOGS / f"paper-{self.id}-{role}.log").write_text(text)
+        with contextlib.suppress(OSError):
+            (LOGS / f"paper-{self.id}-events.jsonl").write_bytes(self.journal.read_bytes())
+        sealed = next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == self.id and run["state"] == "sealed"),
+                      None)
+        if sealed:
+            raise RuntimeError(f"the Paper run ended: {json.dumps(sealed)[:3000]}")
+        return bool(self.kinds().get("position"))
 
     def lines(self) -> list[dict]:
         found = []
