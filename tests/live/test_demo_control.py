@@ -3,15 +3,12 @@ fake Docker only."""
 
 from contextlib import redirect_stdout
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -19,7 +16,7 @@ from deploy import live_configuration, live_demo
 from deploy.durable import durable_json
 from engine.live_errors import LiveRefusal
 from live import authority, control, credentials, inventory, runs, state
-from tests.helpers import refused
+from tests.helpers import http_service, refused
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64
@@ -230,39 +227,15 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, ("other-key", SECRET))["key"], "kept")
 
 
-class SocketHandler(BaseHTTPRequestHandler):
-    def address_string(self):
-        return "socket"
-
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        answer = json.dumps({"ok": True, "data": {"path": self.path, "body": json.loads(body)}}).encode()
-        self.send_response(201)
-        self.send_header("Content-Length", str(len(answer)))
-        self.end_headers()
-        self.wfile.write(answer)
-
-
-class UnixServer(HTTPServer):
-    address_family = socket.AF_UNIX
-
-    def server_bind(self):
-        self.socket.bind(self.server_address)
-
-
 class RequestTests(unittest.TestCase):
     def test_the_in_container_request_needs_only_the_standard_library(self):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
-        path = str(Path(temporary.name) / "control.sock")
-        server = UnixServer(path, SocketHandler)
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.handle_request, daemon=True).start()
+        path = Path(temporary.name) / "control.sock"
+        http_service(self.addCleanup, lambda _method, route, body, _headers: (
+            201, {"ok": True, "data": {"path": route, "body": json.loads(body)}}), path)
         # No site-packages (the editable install's .pth), outside the checkout: it runs in any version's image.
-        result = subprocess.run([sys.executable, "-I", "-S", "-c", live_demo.REQUEST, path, "POST", "/api/live/x"],
+        result = subprocess.run([sys.executable, "-I", "-S", "-c", live_demo.REQUEST, str(path), "POST", "/api/live/x"],
                                 cwd=temporary.name, input=b'{"a": 1}', capture_output=True, check=True, timeout=60)
         self.assertEqual(json.loads(result.stdout), {"status": 201, "body": {"ok": True, "data": {
             "path": "/api/live/x", "body": {"a": 1}}}})

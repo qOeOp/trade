@@ -4,16 +4,16 @@ account action."""
 
 from contextlib import ExitStack, contextmanager
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
 from deploy import live_configuration as installed
 from live import authority, control, reconcile, serve, state, wallet_replay
-from tests.live.test_web_control import UnixClient
+from tests.live.authority_fixture import ask, serve_control
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64
 
@@ -33,6 +33,7 @@ class AdmissionOnlyTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name).resolve()
         self.file = snapshot(self.directory)
+        self.enterContext(patch.dict(os.environ, TMPDIR=str(self.directory / "tmp")))  # its own, not this host's
         serve.admission_root(self.file)
         self.scope = authority.from_file(self.file, None)
         self.config = self.scope.config
@@ -41,7 +42,8 @@ class AdmissionOnlyTests(unittest.TestCase):
         self.assertIsInstance(self.scope, authority.Admission)
         self.assertTrue(self.config.admission_only)
         self.assertFalse(self.config.execution_only)
-        self.assertEqual(stat.S_IMODE((self.directory / "root").stat().st_mode), 0o700)
+        for name in ("root", "tmp"):
+            self.assertEqual(stat.S_IMODE((self.directory / name).stat().st_mode), 0o700, name)
         serve.admission_root(self.file)  # again at every start: the lock it made stays
         self.assertTrue((self.directory / "root/account.lock").is_file())
         for changes in ({"research_ledger": str(self.directory / "other.json")}, {"extra": 1},
@@ -116,19 +118,11 @@ class AdmissionOnlyTests(unittest.TestCase):
         self.assertEqual((status, answer["error"]["code"]), (400, "LIVE_CONFIG"))
 
     def test_its_socket_is_its_users_group_and_material_has_its_own_route(self):
-        listener = serve.listener(self.config, self.file, serve.background(self.config))
-        server = listener.__enter__()
-        self.addCleanup(listener.__exit__, None, None, None)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        serve_control(self, self.config, self.file, serve.background(self.config))
         self.assertEqual(stat.S_IMODE(self.config.socket.stat().st_mode), 0o660)
         seen = []
         with patch.object(serve, "command", side_effect=lambda *a, **k: seen.append(a[1:4]) or (200, {"ok": True})):
-            connection = UnixClient(self.config.socket)
-            self.addCleanup(connection.close)
-            connection.request("GET", "/api/live/candidates/s/2/material/3/BTCUSDT,ETHUSDT",
-                               headers={"Host": "live-control"})
-            self.assertEqual(connection.getresponse().status, 200)
+            self.assertEqual(ask(self, self.config, "GET", "/api/live/candidates/s/2/material/3/BTCUSDT,ETHUSDT")[0], 200)
         self.assertEqual(seen, [("material", "s@2", {"symbols": ["BTCUSDT", "ETHUSDT"], "leverage": "3"})])
 
     def test_replays_and_comparisons_run_as_its_own_processes(self):

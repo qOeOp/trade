@@ -27,11 +27,10 @@ from research_graph.hub import CACHED, Job, ViewKey
 from cli.common import _print
 from shared.errors import Refusal
 from tests.research_graph.test_research_graph import GRAPH
-from tests.helpers import refused
+from tests.helpers import http_service, refused, serving
 
 ROOT = Path(__file__).resolve().parents[2]
 
-POLL = 0.01  # shutdown() waits one poll of serve_forever, 0.5 s by default
 PAGE = b"<html><head></head>page</html>"
 SCRIPT = b"console.log(1);" * 100  # a built page's hashed script, large enough to gzip
 
@@ -171,13 +170,16 @@ class FakeProduct:
         return graph
 
 
-def started(test, handler, address=("127.0.0.1", 0), kind=serve.Server):
-    """A server of `kind` at `address` answering with `handler`, serving on a thread until `test` ends."""
-    server = kind(address, handler)
-    threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True).start()
-    test.addCleanup(server.server_close)
-    test.addCleanup(server.shutdown)
-    return server
+def started(test, handler):
+    """The IDE's server on a loopback port answering with `handler` until `test` ends."""
+    return serving(test.addCleanup, serve.Server(("127.0.0.1", 0), handler))
+
+
+def page_server(test, hub=None, **options):
+    """The IDE's service with a stand-in page and these serve.Options, answering as `here:1`."""
+    with mock.patch.object(serve, "_page", return_value=PAGE):
+        return started(test, serve.handler(hub or serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
+                                           serve.Options(**options)))
 
 
 def ask(test, server, method, path, body=None, **headers):
@@ -186,6 +188,26 @@ def ask(test, server, method, path, body=None, **headers):
     test.addCleanup(conn.close)
     conn.request(method, path, body=body, headers={"Host": "here:1", **headers})
     return conn.getresponse()
+
+
+def stream_events(handler, more: threading.Event) -> None:
+    """End an answer's headers and send its body as two events, each but the last once `more` is set."""
+    handler.send_header("Transfer-Encoding", "chunked")
+    handler.end_headers()
+    for piece in (b"data: one\n\n", b"data: two\n\n"):
+        handler.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+        handler.wfile.flush()
+        more.wait(5)
+    handler.wfile.write(b"0\r\n\r\n")
+
+
+def page_token(test, server) -> str:
+    """The token `server` put in its page, which an action must carry."""
+    return re.search(r'name="trade-paper-token" content="([^"]+)"', ask(test, server, "GET", "/").read().decode())[1]
+
+
+def url_of(server) -> str:
+    return "http://{}:{}".format(*server.server_address)
 
 
 def until(condition, seconds=5.0):
@@ -575,7 +597,7 @@ class HttpTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05, version="1.2.3")
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), serve.Options()))
+        self.server = page_server(self, self.hub)
 
     def get(self, path, **headers):
         return ask(self, self.server, "GET", path, **headers)
@@ -994,8 +1016,7 @@ class MarketImportTests(unittest.TestCase):
         self.status = Path(tempfile.mkdtemp()) / "status.json"
         self.servers = {}
         for name, path in (("with", self.status), ("without", None)):
-            self.servers[name] = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                                                             serve.Options(market_import=path)))
+            self.servers[name] = page_server(self, market_import=path)
 
     def get(self, server="with", **headers):
         response = ask(self, self.servers[server], "GET", "/api/market-import", **headers)
@@ -1050,27 +1071,17 @@ class StreamForwardTests(unittest.TestCase):
                 self.send_header("Content-Type", "text/event-stream")
                 if self.path == "/api/paper/folded":
                     self.send_header("Cache-Control", "no-store\r\n Set-Cookie: injected=1")
-                self.send_header("Transfer-Encoding", "chunked")
-                self.end_headers()
-                for piece in (b"data: one\n\n", b"data: two\n\n"):
-                    self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
-                    self.wfile.flush()
-                    release.wait(5)
-                self.wfile.write(b"0\r\n\r\n")
+                stream_events(self, release)
 
             def log_message(self, *args):
                 pass
         self.paper = started(self, Paper)
-        hub = serve.Hub(FakeProduct(), "build")
-        url = "http://{}:{}".format(*self.paper.server_address)
-        self.server = started(self, serve.handler(hub, frozenset({"here:1"}), serve.Options(paper=url)))
+        self.server = page_server(self, paper=url_of(self.paper))
 
     def post(self, path, body, **headers):
-        page = ask(self, self.server, "GET", "/").read().decode()
-        token = re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
-        return ask(self, self.server, "POST", path, body, **{"Content-Type": "application/json",
-                                                             "Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token,
-                                                             **headers})
+        return ask(self, self.server, "POST", path, body, **{
+            "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin",
+            serve.PAPER_TOKEN: page_token(self, self.server), **headers})
 
     def test_a_request_reaches_the_service_and_its_answer_streams_back(self):
         response = self.post("/api/paper/runs", b'{"q": 1}')
@@ -1127,9 +1138,7 @@ class DevAssetsTests(unittest.TestCase):
                 pass
         self.vite = started(self, Vite)
         self.vite_host = "{}:{}".format(*self.vite.server_address)
-        self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-            serve.Options(paper="http://127.0.0.1:1", dev_assets=f"http://{self.vite_host}")))
+        self.server = page_server(self, paper="http://127.0.0.1:1", dev_assets=f"http://{self.vite_host}")
 
     def get(self, path, **headers):
         response = ask(self, self.server, "GET", path, **headers)
@@ -1172,39 +1181,17 @@ class PaperForwardTests(unittest.TestCase):
 
     def setUp(self):
         self.seen: list[dict] = []
-        seen = self.seen
 
-        class Paper(serve.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def answer(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                seen.append({"method": self.command, "path": self.path, "body": body,
-                             "token": self.headers.get(serve.PAPER_TOKEN)})
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", "2")
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            do_GET = do_POST = answer
-
-            def log_message(self, *args):
-                pass
-        self.paper = started(self, Paper)
-        url = "http://{}:{}".format(*self.paper.server_address)
-        self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(paper=url)))
+        def answer(method, path, body, headers):
+            self.seen.append({"method": method, "path": path, "body": body, "token": headers.get(serve.PAPER_TOKEN)})
+            return 200, {}
+        self.server = page_server(self, paper=url_of(http_service(self.addCleanup, answer)))
 
     def call(self, method, path, body=None, **headers):
         return ask(self, self.server, method, path, body, **{"Content-Type": "application/json", **headers})
 
-    def token(self) -> str:
-        page = self.call("GET", "/").read().decode()
-        return re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
-
     def test_only_the_page_with_its_token_starts_a_run(self):
-        token = self.token()
+        token = page_token(self, self.server)
         refused = [self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "x"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "\xe9\xff"}),
@@ -1219,7 +1206,7 @@ class PaperForwardTests(unittest.TestCase):
                                      {"method": "GET", "path": "/api/paper/runs", "body": b"", "token": None}])
 
     def test_a_length_that_is_not_plain_digits_is_refused_without_forwarding(self):
-        token = self.token()
+        token = page_token(self, self.server)
         oversized = b'{"x": "' + b"a" * serve.live_proxy.MAX_BODY + b'"}'  # -1 would read it all, past the limit
         for length, body in (("-1", oversized), ("abc", b"{}"), ("+2", b"{}"), ("9" * 5000, b"{}")):
             with self.subTest(length), socket.create_connection(self.server.server_address, timeout=5) as raw:
@@ -1242,7 +1229,7 @@ class PaperForwardTests(unittest.TestCase):
 
     def test_an_action_live_would_refuse_is_refused_without_forwarding(self):
         """#5727: a Paper or setup action passes the same admission as a Live one."""
-        token = self.token()
+        token = page_token(self, self.server)
         action = {"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token}
         for method in ("PUT", "PATCH", "DELETE"):
             with self.subTest(method):
@@ -1257,7 +1244,7 @@ class PaperForwardTests(unittest.TestCase):
         self.assertEqual(self.seen, [])
 
     def test_a_stale_page_can_renew_only_a_same_origin_pre_forward_nonce_refusal(self):
-        token = self.token()
+        token = page_token(self, self.server)
         stale = self.call("POST", "/api/paper/runs", b'{"op_id":"original"}',
                           **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "previous-release"})
         self.assertEqual(stale.status, 403)
@@ -1281,33 +1268,19 @@ class SetupForwardTests(unittest.TestCase):
 
     def setUp(self):
         self.seen: list[str] = []
-        seen = self.seen
 
-        class Setup(serve.BaseHTTPRequestHandler):
-            def answer(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                seen.append(f"{self.command} {self.path} {self.headers.get('Host')} {body.decode()}")
-                self.send_response(202)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", "2")
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            do_GET = do_POST = answer
-
-            def log_message(self, *args):
-                pass
-        self.setup = started(self, Setup)
+        def answer(method, path, body, headers):
+            self.seen.append(f"{method} {path} {headers.get('Host')} {body.decode()}")
+            return 202, {}
+        self.setup = http_service(self.addCleanup, answer)
         self.upstream = f"127.0.0.1:{self.setup.server_address[1]}"
-        self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(setup=f"http://{self.upstream}")))
-        self.without = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options()))
+        self.server, self.without = page_server(self, setup=f"http://{self.upstream}"), page_server(self)
 
     def call(self, method, path, body=None, server=None, **headers):
         return ask(self, server or self.server, method, path, body, **headers)
 
     def test_only_the_page_with_its_token_starts_the_ledger(self):
-        token = re.search(r'name="trade-paper-token" content="([^"]+)"', self.call("GET", "/").read().decode())[1]
+        token = page_token(self, self.server)
         refused = [self.call("POST", serve.SETUP, b"{}", **{"Sec-Fetch-Site": "same-origin"}),
                    self.call("POST", serve.SETUP, b"{}", **{"Sec-Fetch-Site": "same-site", serve.PAPER_TOKEN: token}),
                    self.call("POST", serve.SETUP, b"{}", **{"Sec-Fetch-Site": "cross-site", serve.PAPER_TOKEN: token})]
@@ -1327,7 +1300,7 @@ class SetupForwardTests(unittest.TestCase):
             gone = self.call("GET", serve.SETUP)
             self.assertEqual((gone.status, json.loads(gone.read())["code"]), (502, "SETUP_UNAVAILABLE"))
             self.assertEqual(self.call("GET", serve.SETUP, server=self.without).status, 404)
-            token = re.search(r'name="trade-paper-token" content="([^"]+)"', self.call("GET", "/").read().decode())[1]
+            token = page_token(self, self.server)
             sent = self.call("POST", serve.SETUP, b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
             self.assertEqual(sent.status, 502)  # the operator's start, unanswered: logged
         self.assertEqual([line.split('"')[1] for line in log.getvalue().splitlines()],
@@ -1342,7 +1315,7 @@ class ExecutionPlaneTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05)
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), serve.Options(execution=True)))
+        self.server = page_server(self, self.hub, execution=True)
 
     def test_research_reads_are_refused_and_lines_and_readings_answer(self):
         for path in sorted(serve.RESEARCH_READS | {"/api/market/local"}) + ["/api/view?line=line"]:
@@ -1376,9 +1349,7 @@ class MalformedAnswerTests(unittest.TestCase):
                 conn.sendall(data)
 
         threading.Thread(target=answer, daemon=True).start()
-        server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-            serve.Options(setup=f"http://127.0.0.1:{listener.getsockname()[1]}")))
+        server = page_server(self, setup=f"http://127.0.0.1:{listener.getsockname()[1]}")
         conn = http.client.HTTPConnection(*server.server_address, timeout=5)
         self.addCleanup(conn.close)
         with mock.patch.object(server, "handle_error") as failed:
@@ -1415,13 +1386,7 @@ class OverviewForwardTests(unittest.TestCase):
                 self.send_response(200)
                 if self.path.endswith("/stream"):
                     self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.end_headers()
-                    for piece in (b"data: one\n\n", b"data: two\n\n"):
-                        self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
-                        self.wfile.flush()
-                        more.wait(5)
-                    self.wfile.write(b"0\r\n\r\n")
+                    stream_events(self, more)
                     return
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", "11")
@@ -1433,9 +1398,7 @@ class OverviewForwardTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
         self.overview = started(self, Overview)
-        url = "http://{}:{}".format(*self.overview.server_address)
-        self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(overview=url)))
+        self.server = page_server(self, overview=url_of(self.overview))
 
     def call(self, method, path, **headers):
         return ask(self, self.server, method, path, b"{}" if method != "GET" else None, **headers)
