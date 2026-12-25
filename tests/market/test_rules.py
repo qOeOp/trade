@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
 from unittest import mock
 
 import numpy as np
@@ -564,7 +563,7 @@ class WriterTests(unittest.TestCase):
                  ([[1, 1, 1], [1, 1, 2]], False, [[1, 1, 1, 1, 1], [2]]),  # a burst longer than a chunk is one file
                  ([[end - 1], [end, end]], True, [[end - 1], [end, end]]), ([[end - 1], [end, end]], False, [[end - 1, end, end]]),
                  ([[]], True, []))
-        with patch.object(writers, "CHUNK", 3):
+        with mock.patch.object(writers, "CHUNK", 3):
             for batches, monthly, files_ in cases:
                 with self.subTest(batches=batches, monthly=monthly):
                     checked: list = []
