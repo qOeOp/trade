@@ -340,7 +340,7 @@ def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[
     window = {"start": utc_text(start), "trade_start": utc_text(start), "end": utc_text(end)}
     audited = {
         "input_start_utc": window["start"], "period_start_utc": window["trade_start"], "period_end_utc": window["end"],
-        "market_day": row["market_day"], "per_coin": [], "clock": "live",
+        "market_day": row["market_day"], "per_coin": [], "clock": "live", "delisted": read.delisted,
         "trade_start_by_strategy": {item["strategy_id"]: item["input_start_ns"] for item in instances},
         "integrity_passed": not summary.get("orders_denied_or_rejected")
                             and not any(item.get("integrity_findings") for item in instances),

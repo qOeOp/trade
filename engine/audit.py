@@ -355,7 +355,7 @@ def _positive(value: str, what: str) -> Decimal:
     return quantity
 
 
-def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) -> list[dict]:
+def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, delisted: dict | None = None) -> list[dict]:
     """engine.uncovered_intervals: intervals longer than one bar (and `bar_delay_ns` while a stop closes the side, as Gaps)
     in which a strategy's positions on one side of a contract exceed the working reduce-only stops that close that side.
 
@@ -366,7 +366,7 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) 
     state read after them, so nothing depends on the order of different orders' events within one nanosecond. Each
     order's native status is rebuilt from its events and coverage is engine.protection's: a stop covers its unfilled
     quantity while ACCEPTED, and once one is triggered each stop fill of a side's only position starts the interval
-    again (filling). Indexes keep a timestamp to its own sides' live state.
+    again (filling). Indexes keep a timestamp to its own sides' live state. A contract of `delisted` ({ID: when}) ends then.
     """
     Side = tuple[str, str, str]  # strategy, contract, LONG or SHORT
     held_by: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> its open quantity
@@ -380,7 +380,7 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) 
     intervals: list[dict] = []
 
     def close(scope, end, open_at_end=False):
-        value = uncovered.pop(scope)
+        value, end = uncovered.pop(scope), min(end, (delisted or {}).get(scope[1], end))
         if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS + (bar_delay_ns if value.pop("closing") else 0):
             intervals.append({**value, "end_ns": end, "open_at_end": open_at_end})
 
@@ -484,7 +484,7 @@ def protection(events: list[dict], orders: list[dict], fills: list[dict], summar
     findings = event_report_findings(events, orders, fills, venue_cancels)
     try:
         intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value,
-                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS)
+                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS, summary.get("delisted"))
     except (ValueError, ArithmeticError) as exc:
         # Recorded here, not by generic_audit: the reconciliation findings above and the remaining checks stay.
         findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: {type(exc).__name__}: {exc}"))

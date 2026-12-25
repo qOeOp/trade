@@ -51,7 +51,7 @@ class Exchange(Venue):
                          for n in range(int(params["limit"]))]
         if path == "/fapi/v1/aggTrades":
             at = self.delivery[params["symbol"]]
-            return 200, [{"a": n, "p": "75999.90" if n < 3 else PRICE, "q": "1", "T": at + 100 * n, "m": True} for n in range(60)]
+            return 200, [{"a": n, "p": "75999.90" if n < 3 else PRICE, "q": "1", "T": at + n, "m": True} for n in range(60)]
         return super().answer(method, path, params)
 
 
@@ -167,11 +167,12 @@ class PaperSettlementTests(unittest.TestCase):
         self.assertEqual(len(run.lines("position", type="PositionClosed", instrument_id=IID)), 1)
         self.assertEqual(run.lines("position", type="PositionClosed", instrument_id=OTHER_IID), [])
 
-    def check_goes_on(self, run: PaperRun, processes: int) -> None:
-        """A later pause and resume settles nothing again and still trades; the audit of the sealed
-        reports passes. Each process since the delisting gives the source one CLOSE, as one PRE_CLOSE."""
-        run.pause()
-        run.resume()
+    def check_goes_on(self, run: PaperRun, *, resume: bool) -> None:
+        """The run, or its next one (`resume`), settles nothing again and still trades; the audit of the sealed reports
+        passes. Each of the two processes since the delisting gives the source one CLOSE, as one PRE_CLOSE."""
+        if resume:
+            run.pause()
+            run.resume()
         time.sleep(15)
         self.assertEqual(len(run.lines("settlement")), 1)
         self.assertEqual(run.lines("refusal"), [])
@@ -180,7 +181,7 @@ class PaperSettlementTests(unittest.TestCase):
         (run.output / "STOP").touch()
         run.end()
         self.assertEqual(Counter(line for line in run.said().splitlines() if line.startswith("probe status"))[
-            f"probe status {IID} CLOSE"], processes)
+            f"probe status {IID} CLOSE"], 2)
         summary = json.loads((run.output / "summary.json").read_bytes())
         self.assertEqual([item["position_id"].count("-") > 0 for item in summary["positions_at_stop"]], [True, True])
         lines = run_journal.JournalFile(run.output / "events.jsonl")
@@ -200,7 +201,7 @@ class PaperSettlementTests(unittest.TestCase):
             run.pause()
             run.resume()
             self.check_settled(run, at)
-            self.check_goes_on(run, 3)
+            self.check_goes_on(run, resume=False)
 
     def test_a_contract_delisted_while_the_run_is_down(self):
         with PaperRun() as run:
@@ -210,7 +211,7 @@ class PaperSettlementTests(unittest.TestCase):
             at = run.delist()
             run.resume()
             self.check_settled(run, at)
-            self.check_goes_on(run, 2)
+            self.check_goes_on(run, resume=True)
 
 
 if __name__ == "__main__":
