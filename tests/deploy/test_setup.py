@@ -544,6 +544,7 @@ class SetupTests(unittest.TestCase):
         _, state = self.prepare()
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
         self.assertIn("only the user's to remove", state["message"], "the ledger is in their volume (#6056)")
+        self.assertIn("were started from /Users/me/trade/deploy/.env", state["message"])
         self.assertFalse(self.env.exists())
         self.docker.containers["ledger"]["env"] = str(self.env.resolve())  # its directory lost and made again empty
         self.assertIn("is to be restored", self.prepare(task="t1b")[1]["message"])

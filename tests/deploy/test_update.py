@@ -555,8 +555,8 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(self.cutover.journal.exists())
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
-        others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "market-import", "paper",
-                                          "docker-api", "mcp"))
+        others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "paper", "docker-api",
+                                          "mcp", "docker-api-live", "live", "market-import"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "trade-ide",
                                                                                    "stop")),
@@ -580,8 +580,11 @@ class CutoverTests(unittest.TestCase):
         self.cutover.assess(self.running)
         journal = self.cutover.begin({})
         self.docker.calls.clear()
+        self.docker.before, self.docker.first_start = "starting", "done"
+        self.cutover.sleep = lambda seconds: self.sleep(seconds) or setattr(self.docker, "before", "healthy")
         with patch("deploy.update.services", return_value={"ledger": {"state": "exited"}}):
             self.cutover.run(journal, ["compose"])
+        self.assertEqual(self.now, 20, "it waits until the ledger is healthy")
         start = self.docker.calls.index(("start", LEDGER))
         self.assertLess(start, self.docker.calls.index(PUBLISH))
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "stop")))
@@ -716,7 +719,7 @@ class CutoverTests(unittest.TestCase):
         with self.subTest("it never answers and is no first start seen under way"):
             resume([("unanswered", "starting")] * 5, "unanswered")
             self.assertEqual(self.now, 60)
-        with self.assertRaisesRegex(RuntimeError, "still under way after 1800 s.*update again once it ends"):
+        with self.assertRaisesRegex(RuntimeError, "still under way after 1800 s.*prepare again once it ends"):
             resume([])
         self.assertEqual(self.now, 1800)
         self.assertFalse(ups())
@@ -727,6 +730,10 @@ class CutoverTests(unittest.TestCase):
         self.cutover.assess(self.running)
         journal = self.cutover.begin({})
         self.assertEqual(journal["line"], "v0.6")
+        older = {key: value for key, value in journal.items() if key != "origin"}  # one from before it named its origin
+        self.cutover.journal.write_text(json.dumps(older))
+        self.assertEqual(self.cutover.pending(), older)
+        self.cutover.journal.write_text(json.dumps(journal))
         self.docker.line = "v0.7"  # a newer version of the next line admitted before the cutover finished
         with self.assertRaisesRegex(RuntimeError, "cutover to v0.6 is pending, but version .* publishes its ledger "
                                                   "as v0.7"):

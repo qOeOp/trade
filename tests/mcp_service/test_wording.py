@@ -4,6 +4,7 @@ cannot, and guesses a tool or argument that does not exist."""
 
 from __future__ import annotations
 
+import ast
 import itertools
 import json
 import os
@@ -24,6 +25,7 @@ from report import status
 from report.runs import REVIEW_BRIEF
 from shared.refusals import CATALOGUE
 
+ROOT = Path(__file__).resolve().parents[2]
 FLAG = re.compile(r"(?<![\w-])--[a-z]")
 MODULE = re.compile(r"python3? -m [\w.]+")  # a product module run as a command line (#5932)
 SERVED = tools.READ_ONLY + tools.WRITES
@@ -41,6 +43,19 @@ def cli_wording(text: str) -> list[str]:
     return FLAG.findall(text) + MODULE.findall(text) + commands
 
 
+def bare_command_lines(tree: ast.Module) -> list[str]:
+    """The command lines with a flag that a string of `tree`, a docstring aside, gives outside backquotes."""
+    joined = [node for node in ast.walk(tree) if isinstance(node, ast.JoinedStr)]
+    aside = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)} | {
+        id(part) for node in joined for part in node.values}
+    texts = ["".join(part.value if isinstance(part, ast.Constant) else "X" for part in node.values) for node in joined]
+    texts += [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+              and id(node) not in aside]
+    commands = "|".join(f"{command.noun} {command.verb}" for command in COMMANDS)
+    return [line for text in texts for part in re.split("`[^`]*(?:`|$)", text)
+            for line in re.findall(rf"\b(?:{commands}) --[a-z-]+", part)]
+
+
 class GuardTests(unittest.TestCase):
     def test_no_repair_names_a_flag_or_a_command_line(self) -> None:
         rewrite = words()
@@ -54,6 +69,19 @@ class GuardTests(unittest.TestCase):
                      TEMPLATES.joinpath(WORKDIR_TEMPLATE).read_text(encoding="utf-8")):
             self.assertEqual(cli_wording(rewrite.text(note)), [], note)
 
+    def test_a_command_line_stands_in_backquotes(self) -> None:
+        """The service reads a command line in backquotes only: one outside them would reach an Agent half rewritten,
+        its flags as arguments behind the command's name."""
+        found = {f"{package}/{path.name}": bare_command_lines(ast.parse(path.read_text(encoding="utf-8")))
+                 for package in ("cli", "ledger", "market", "mcp_service", "registration", "replay", "report", "runtime",
+                                 "shared") for path in (ROOT / package).glob("*.py")}
+        self.assertEqual({path: lines for path, lines in found.items() if lines}, {})
+
+    def test_an_option_is_one_argument_in_every_tool(self) -> None:
+        names = {(option, action.dest) for tool in tools.registry(COMMANDS, build_parser()).values()
+                 for action in tool.actions for option in action.option_strings}
+        self.assertEqual(len(names), len(dict(names)), sorted(names))
+
     def test_a_command_line_becomes_its_tool_call(self) -> None:
         rewrite = words()
         cases = {"Add one with `judgment add --kind interpretation`.":
@@ -63,8 +91,13 @@ class GuardTests(unittest.TestCase):
                      "gives it)",
                  "List them with `ledger sql \"SELECT * FROM dolt_log\"`.":
                      "List them with `ledger_sql(query=\"SELECT * FROM dolt_log\")`.",
-                 "interpreted (judgment add --kind interpretation) since": "interpreted (`judgment_add(kind="
-                                                                           "interpretation)`) since",
+                 "`market bars --symbol X --limit 5 --market m --output`": "`market_bars(symbol=X, limit=5, output=true)`",
+                 "`research state --full x --line=a,b`": '`research_state(full=true, value=x, line="a,b")`',
+                 "`replay run --registration 1 -- --start T`": '`replay_run(registration=1, runner=["--start", "T"])`',
+                 "`replay report --trial-id --directory D 7`":
+                     "`replay_report(trial_id=..., directory=D, value=7)`",
+                 "`research state-name`": "`research state-name`",
+                 "`ledger sql \"SELECT`": "`ledger_sql(query=\"SELECT)`",
                  "`source review --ledger /tmp/x/temp-0a1b2c3d.json --trial-id 1`":
                      "`source_review(ledger=temp-0a1b2c3d, trial_id=1)`",
                  "`research state --ledger research --line l`": "`research_state(line=l)`",
@@ -118,14 +151,14 @@ class ServerTests(unittest.TestCase):
         self.assertIn("`judgment_add(kind=interpretation)`", answer["next_actions"][0])
 
     def test_a_results_next_actions_are_rewritten_and_its_data_is_not(self) -> None:
-        printed = {"rows": [{"body": "ran judgment add --kind interpretation"}],
+        printed = {"rows": [{"body": "ran judgment add --kind interpretation", "next_actions": "--line"}],
                    "problems": [{"code": "X", "message": "stored: `research state --full`"}],
                    "gates": [{"code": "INTERPRETATION_REQUIRED", "message": "see `research state --full`"}],
                    "next_actions": ["Add an interpretation with `judgment add --kind interpretation`."]}
         with self.printing(printed):
             result = self.run_client(lambda client: client.call_tool("research_status", {}))
         answer = json.loads(result.content[0].text)
-        self.assertEqual(answer["rows"], printed["rows"], "a record keeps its bytes")
+        self.assertEqual(answer["rows"], [{**printed["rows"][0], "next_actions": "line"}], "a record keeps its bytes")
         self.assertEqual(answer["problems"], printed["problems"], "a stored reason keeps its bytes")
         self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
         self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
@@ -163,14 +196,13 @@ class ServerTests(unittest.TestCase):
         described = " ".join(tool.description + json.dumps(tool.input_schema) for tool in listed.tools)
         self.assertNotRegex(described, r"\(output=kept|=[a-z]+\.\)")
 
-    def test_a_missing_flag_is_the_refusing_tools_argument(self) -> None:
+    def test_a_missing_flag_is_the_tools_argument(self) -> None:
         refusal = {"code": "EMPTY_EVIDENCE", "message": "give --file or --note", "missing": ["--file", "--note"]}
         with self.printing(refusal, 1):
             result = self.run_client(lambda client: client.call_tool(
                 "evidence_add", {"bundle": "b"}))
         answer = json.loads(result.content[0].text)
-        self.assertEqual((answer["message"], answer["missing"]), ("give `files` or `note`", ["files", "note"]))
-        self.assertEqual(words().text("`evidence add --file a.txt`"), "`evidence_add(files=a.txt)`")
+        self.assertEqual((answer["message"], answer["missing"]), ("give `file` or `note`", ["file", "note"]))
 
     def test_an_exported_note_keeps_its_bytes(self) -> None:
         script = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "

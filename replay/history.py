@@ -1,40 +1,30 @@
 """A line's closing history test (`replay.history`).
 
-Before a line closes, every candidate of its test (report.history.candidates: the sources with a passed research
-run on it whose run carries economic evidence) is replayed over each segment of ledger.lines.history_segments: the veto segments (the years of four quarters before the
-development period, counted back from its start), the period again as the control, the two-year holdout after it as one segment, and the
-forward segment after the holdout. Each segment replays the
-candidate's latest passed research run by its identity (source, image, configuration, instrument rule),
-only over another window, on one market day, from zero position and the same starting balance; it is a
-history trial, sealed as a run like any other. The holdouts replay first. Once every candidate's has a run, a
-candidate whose holdout fails its gate (report.history.failed_holdouts, read anew by each call) gets no other segment started for the first time, since
-no other segment could make it pass (owner 2026-12-24, docs/plans/closing-holdout-first-20261224.zh.md); the others'
-remaining segments follow. In each of the two, candidates go by their development-period Sharpe, highest
-first; a segment that already has a history run is skipped, so an interrupted test resumes. A segment whose latest
-history run is invalid (an environment or transient failure, or the strategy's own audit failure) is replayed
-again, once per call and after every segment without a run; the new trial supersedes the invalid one, which
-stays in the ledger. Replays are deterministic, so a failure of the strategy's own fails again: a rerun whose export,
-image and configuration all equal those of an invalid run that ran to its end and judged the strategy is skipped and
-reported (`skipped`, _unchanged); it still runs once any of them differs or the invalid run did not settle or never
-judged (interrupted, a host failure, a stage that did not start).
+Before a line closes, every candidate of its test (report.history.candidates: the sources with a passed research run on
+it whose run carries economic evidence) is replayed over each segment of ledger.lines.history_segments: the veto
+segments before the development period, that period again as the control, the holdout after it and the forward segment
+after that. A segment replays the candidate's latest passed research run by its identity (source, image, configuration,
+instrument rule), only over another window, on one market day, from zero position and the same starting balance; it is a
+history trial, sealed as a run like any other.
 
-A defect of the engine's fills can make such a failure (#5317). The user may then move the line's test to an image that
-corrects it (`line history --runtime`, owner 2026-12-17): once, whole and for good. Every segment of every candidate,
-passed ones included, is replayed there (ledger.lines.history_plan), whose configuration may differ from the research
-run's in the correction alone (_corrected).
+Order: the holdouts first. Once every candidate's has a run, a candidate whose holdout fails its gate
+(report.history.failed_holdouts, read anew by each call) gets no other segment started for the first time, since none
+could make it pass (owner 2026-12-24, docs/plans/closing-holdout-first-20261224.zh.md); the others' remaining segments
+follow. In each of the two, candidates go by their development-period Sharpe, highest first.
 
-Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
-reservation (replay.room.reservation), a bound derived from its participant's research run and the stage memory measured on such replays
-(docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
-run one after another, so a segment starts while the limits of those running, in this test and in every other
-line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
-engine's memory, less what its other containers hold now and `room.MARGIN`; it waits otherwise, after the replays that waited before it, and
-starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
-whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
-directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
-one segment over the same inputs; their mounts are read-only), and each seals through replay.entry.seal, whose
-ledger writes rerun on a concurrent commit; the segments start in the order above, those of one export together from the first of them, and what ran is returned in
-that order whatever finished first.
+Resuming: a segment that has a history run is skipped. One whose latest run is invalid is replayed again, once per call
+and after every segment without a run; the new trial supersedes the invalid one, which stays in the ledger. Replays are
+deterministic, so a rerun that could only repeat its invalid run is skipped and reported (_unchanged).
+
+Image: a defect of the engine's fills can make a segment invalid (#5317). The user may then move the line's test to an
+image that corrects it (`line history --runtime`, owner 2026-12-17): once, whole and for good, passed segments included
+(ledger.lines.history_plan, _moved_image).
+
+Width: segments replay several at once, each holding room among the host's replays (replay.room) for its stages' limit,
+a bound on what they were measured to hold (_needs, docs/plans/history-width-20261205.zh.md). One killed at a limit
+below the stage limit is replayed again at once at the whole one. Segments of one window, selection, lifecycle bundle
+and flags share one export (_Exports) and start together, from the first of them in the order above; what ran is
+returned in that order whatever finished first.
 
 One test runs on a line at a time (_line_lock). Its progress goes to stderr as it runs, each line with the time since
 the test began, and at least every `HEARTBEAT` seconds while segments run.
@@ -88,12 +78,12 @@ def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict |
 
 def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]],
            coverages: dict[int, dict | None]) -> list[int]:
-    """Each item's reservation: the contracts its replay loads (the run's named ones, or the pool's members
-    of each month its window touches) and the fills its research run sealed, scaled up to a longer window, never down
-    (a segment may trade more often than the run did on average). A quote or trade replay, whose export
+    """Each item's reservation: the contracts its replay loads (the run's named ones, or the pool's members of each
+    month its window touches) and the fills its research run sealed, scaled up to a longer window, never down (a segment
+    may trade more often than the run did on average). The whole stage limit for a quote or trade replay, whose export
     and so its busiest day (registration.runner.busiest_day) is not made yet, a run whose fills or inputs are
-    unreadable, and a segment replayed again after an invalid run (which may have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
-    (_coverages)."""
+    unreadable, and a segment replayed again after an invalid run, which may have been killed at its limit. `coverages`
+    are the runs' receipts (_coverages)."""
     runs = sealed_runs.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
     needs = []
     for item in items:
@@ -584,16 +574,17 @@ def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
 
 def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     """How far `line`'s closing history test got, from any process at any time, read from the ledger and the running
-    replay containers alone (stored nothing): its segments at the line's own market day as `line close` requires
-    them (`total`, without those `not_run` since their candidate's holdout failed; while `holdouts_left`, the holdouts
-    without a run, is not 0 nobody has failed yet, so total, left and the work left are the most it can take), those whose latest history run passed or is invalid (`line close` takes both; the next `line
-    history` replays an invalid one once more unless that would repeat it), those `running` now (lines.history_plan's
-    `attempt` whose stage container runs, with its seconds since the trial opened), those `left` without a run (of
-    them, `interrupted`: an attempt no container runs, lost to an interrupt, a restart or a kill, which the next
-    call replays), the mean seconds a passed history run of the line took from its trial's opening to its seal, the
-    work left at that mean for the segments left and those running and, while segments run, an `estimated_finish`
-    with that work shared by as many at once as run now. `running` is None, and nothing is estimated, when Docker
-    does not answer."""
+    replay containers alone, at the line's own market day:
+
+    - `total`: the segments `line close` requires, without those `not_run` since their candidate's holdout failed. While
+      `holdouts_left` (without a run) is not 0 nobody has failed yet, so total, left and the work left are the most it
+      can take;
+    - `passed`, `invalid`: by the latest history run (`line close` takes both);
+    - `running`: a trial opened whose stage container runs, with its seconds since; None, and nothing estimated, when
+      Docker does not answer;
+    - `left`: without a run; of them `interrupted`, an attempt no container runs, which the next call replays;
+    - the mean seconds a passed run took from its trial's opening to its seal, the work left at that mean and, while
+      segments run, an `estimated_finish` with that work shared by as many at once as run now."""
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
         days = report_history.market_days(market, str(record["market_day"]))

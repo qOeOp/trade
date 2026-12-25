@@ -1,6 +1,5 @@
-"""The start-up sweep of the service's temporary directory: what an earlier run left (call directories, temporary
-ledgers, scratch directories, old kept replays, dead or old export cache entries) goes, and what is still of use (a
-recent kept replay, a current cache entry, anything else such as HOME's Docker config) stays. If this fails, mcp-tmp
+"""The start-up sweep of the service's temporary directory: what an earlier run left goes, dead or old export cache
+entries included, and what is still of use (a recent replay, a current cache entry, HOME's Docker config) stays. If this fails, mcp-tmp
 grows without bound on host disk, or a restart removes what a replay is about to read."""
 
 from __future__ import annotations
@@ -36,27 +35,55 @@ class SweepTests(unittest.TestCase):
     def test_leftovers_go_and_what_is_of_use_stays(self) -> None:
         current = export.exporter_sha256()[:16]
         day = "trade-market-catalog/2026-12-19"
-        gone = [self.made(name) for name in ("mcp-call-ab12", "ledger-0123abcd", "registration-inputs-x",
-                                             "trade-warmup-y", "market-export-z")]
-        gone += [self.made("replay-run-old", days=sweep.KEPT_DAYS + 1),
-                 self.made(f"{day}/1-2-q1-x{'0' * 16}-fabc"),  # another exporter's
+        # A command killed whole leaves its pool's pymp-* too, which no list of the product's own names held.
+        gone = [self.made(name) for name in ("mcp-call-ab12", "ledger-0123abcd", "registration-inputs-x", "pymp-y",
+                                             "replay-run-unstarted", f"{export.WORK}z")]
+        gone += [self.made(f"{day}/1-2-q1-x{'0' * 16}-fabc"),  # another exporter's
                  self.made(f"{day}/1-2-q1-x{current}-fold", days=sweep.CACHE_DAYS + 1)]
-        kept = [self.made("replay-run-new", days=1), self.made(f"{day}/1-2-q1-x{current}-fnew"),
-                self.made(".docker"), self.made("trade-paper-compare-k")]
+        kept = [self.made(f"{day}/1-2-q1-x{current}-fnew"), self.made(".docker")]
         elsewhere = tempfile.TemporaryDirectory()
         self.addCleanup(elsewhere.cleanup)
         outside = Path(elsewhere.name)
         (outside / "file").write_text("x")
         os.symlink(outside, self.root / "mcp-call-link")
-        os.symlink(self.root / "nowhere", self.root / day / f"1-2-q1-x{current}-fdangling")
-        self.assertEqual(sweep.sweep(self.root, NOW), {"calls": 2, "scratch": 3, "kept": 1, "cache": 2})
+        (self.root / day / f"history-x{'0' * 16}-f").write_text("a file, as an export's history facts are")
+        self.assertEqual(sweep.sweep(self.root, NOW), {"directories": 6, "exports": 3})
         self.assertEqual([path for path in gone if path.exists()], [])
         self.assertEqual([path for path in kept if not path.exists()], [])
         self.assertTrue((outside / "file").exists(), "a link is never followed")
 
+    def test_an_export_cache_elsewhere_is_not_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            entry = Path(other) / "2026-12-19" / f"1-2-q1-x{'0' * 16}-fabc"
+            entry.mkdir(parents=True)
+            os.symlink(other, self.root / "trade-market-catalog")
+            sweep.sweep(self.root, NOW)
+            (self.root / "trade-market-catalog").unlink()
+            (self.root / "trade-market-catalog").mkdir()
+            os.symlink(entry.parent, self.root / "trade-market-catalog" / "2026-12-19")
+            sweep.sweep(self.root, NOW)
+            self.assertTrue(entry.is_dir())
+
+    def test_the_service_sweeps_only_the_directory_tmpdir_names(self) -> None:
+        """Without a usable TMPDIR Python's temporary directory is /tmp, whose content is not the service's."""
+        from mcp_service import server
+
+        class Served(Exception):
+            pass
+        for given, swept in ((str(self.root), 1), (str(self.root / "missing"), 0), (None, 0)):
+            environment = {name: value for name, value in os.environ.items() if name != "TMPDIR"}
+            with self.subTest(given), patch.dict(os.environ, environment | ({"TMPDIR": given} if given else {}), clear=True), \
+                    patch.object(tempfile, "tempdir", str(self.root)), \
+                    patch.object(sweep, "sweep", return_value={}) as sweeps, \
+                    patch.object(sweep, "containers_once_up", return_value=0) as containers, \
+                    patch.object(server.long_tasks, "Tasks", side_effect=Served):
+                with self.assertRaises(Served):
+                    server.main(["--workspace", str(self.root), "--sweep-temporary"])
+                self.assertEqual((sweeps.call_count, containers.call_count), (swept, swept))
+
     def test_a_replays_directory_goes_only_once_sealed_and_old_a_calls_output_too(self) -> None:
         """#6303: a restart of every service ends a replay unsealed; removing its directory spends its grid point."""
-        new, old = [self.root / "mcp-call-new/in/out", self.root / "replay-run-new"], \
+        new, old = [self.root / "mcp-call-new/in/out", self.root / "replay-run-new", self.root / "by-hand/run"], \
             [self.root / "mcp-call-old/in/out", self.root / "replay-run-old"]
         for workdir in (*new, *old):
             workdir.mkdir(parents=True)
@@ -66,11 +93,11 @@ class SweepTests(unittest.TestCase):
             os.utime(self.root / name, (0, 0))
         (new[1] / "process.json").unlink()  # stopped before its first stage was recorded (#6313)
         self.made("mcp-call-no-trial/in/out")
-        self.assertEqual(sweep.sweep(self.root, NOW)["calls"], 1)
+        self.assertEqual(sweep.sweep(self.root, NOW)["directories"], 1)
         replays = sweep.unsealed(self.root)
         self.assertEqual(replays, sorted((*new, *old)))
         asked = []
-        for code, left in ((1, replays), (0, new[1:])):
+        for code, left in ((1, replays), (0, sorted(new[1:]))):
             sweep.seal(self.root, replays, "one", lambda command, code=code, **_: asked.append(command)
                        or subprocess.CompletedProcess(command, code))
             self.assertEqual(sweep.unsealed(self.root), left)
@@ -103,7 +130,7 @@ class SweepTests(unittest.TestCase):
         sweep.sweep(self.root, NOW)
         self.assertEqual(list((self.root / "trade-market-catalog").iterdir()), [])
         with tempfile.TemporaryDirectory() as empty:
-            self.assertEqual(sweep.sweep(Path(empty), NOW), {"calls": 0, "scratch": 0, "kept": 0, "cache": 0})
+            self.assertEqual(sweep.sweep(Path(empty), NOW), {"directories": 0, "exports": 0})
 
     def test_a_temporary_ledger_an_upgrade_s_restart_removed_tells_the_agent_to_make_a_new_one(self) -> None:
         """#5824: an in-line upgrade restarts the service, whose sweep removes its temporary ledgers; the upgrade does

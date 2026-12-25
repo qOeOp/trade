@@ -96,7 +96,6 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         self._paper_cadence: dict[str, Cadence] = {}  # instrument ID -> its updates'
         self._paper_held: list = []  # data callbacks waiting for the execution their data caused (release_before)
         self._paper_released_ns = 0  # the clock at the latest dispatch whose held callbacks ran
-        self._paper_subscriptions: set[str] = set()
         self._paper_subscription_changes = False
         strategy_runtime.STRATEGIES[inputs.instrument_id] = self  # type: ignore[assignment]
 
@@ -136,7 +135,6 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
     def subscribe_bars(self, bar_type, *args, **kwargs):
         if paper_journal.SESSION.ready or args or kwargs:
             self._paper_subscription_changes = True
-        self._paper_subscriptions.add(str(bar_type))
         return super().subscribe_bars(bar_type, *args, **kwargs)
 
     def subscribe_data(self, data_type, *args, **kwargs):  # a kline's trades and taker buys: fixed as subscribe_bars'
@@ -163,7 +161,6 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
 
     def unsubscribe_bars(self, bar_type, *args, **kwargs):
         self._paper_subscription_changes = True
-        self._paper_subscriptions.discard(str(bar_type))
         return super().unsubscribe_bars(bar_type, *args, **kwargs)
 
     @paper_journal.mutation

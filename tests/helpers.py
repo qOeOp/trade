@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import shutil
+import socketserver
 import subprocess
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -60,6 +64,38 @@ def tempdir(cleanup: Callable[..., Any], prefix: str | None = None, dir: str | N
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
     cleanup(shutil.rmtree, path, True)
     return path
+
+
+def serving(cleanup: Callable[..., Any], server: Any) -> Any:
+    """`server`, answering on a thread until `cleanup` (a test's addCleanup) stops it."""
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()  # shutdown() waits one poll
+    cleanup(server.server_close)
+    cleanup(server.shutdown)
+    return server
+
+
+def http_service(cleanup: Callable[..., Any], answer: Callable[[str, str, bytes, Any], tuple[int, Any]],
+                 path: Path | None = None) -> Any:
+    """A stand-in HTTP service, on the Unix socket `path` or else on a loopback port: each request gets the status and
+    the body (bytes, or a value sent as JSON) that `answer(method, path, body, headers)` gives."""
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self) -> None:
+            asked = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, value = answer(self.command, self.path, asked, self.headers)
+            body = value if isinstance(value, bytes) else json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = do_DELETE = reply
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    return serving(cleanup, ThreadingHTTPServer(("127.0.0.1", 0), Handler) if path is None
+                   else socketserver.ThreadingUnixStreamServer(str(path), Handler))
 
 
 def bind_mounted(cleanup: Callable[..., Any], *folders: Path, volumes: tuple[Path, ...] = ()) -> Any:

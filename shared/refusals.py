@@ -202,7 +202,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "DECISION_OPENING_INVALID": ("Give the priority judgment that records a decision made for the user --decision "
                                  "approach_change or line_decision (research-round feedback.md, research-start); "
                                  "no other kind takes it. Reword a first line that records no such decision.",),
-    "OP_ID_CONFLICT": ("Use a new operation ID, or omit it to derive one from the content.",),
+    "OP_ID_CONFLICT": ("Use a new operation ID, or omit it.",),
     "NO_LAST_REPLAY": ("Name the contracts (--symbols or --universe pool), or replay the candidate in research first.",),
     # Registration (registration/register.py)
     "REGISTRATION_INVALID": ("Fix the field the message names (its description is quoted), then run "

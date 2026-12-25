@@ -6,8 +6,10 @@ from pathlib import Path
 import unittest
 
 from ledger import trials
+from runtime import container
 from runtime.identity import IDENTITY_FIELDS
 from registration import runner, seams
+from replay import room
 from tests.helpers import refused, tempdir
 
 
@@ -33,9 +35,15 @@ class BusiestDayTests(unittest.TestCase):
               [first + 5, *(first + day + at for at in range(4))])
         write("BBBUSDT", "BBBUSDT", [first + 1, first + 2], [first + day + 7])  # each file inside one day
         write("CCCUSDT", "CCCUSDT", [first + day + at for at in range(50)], [])  # in a shared root, not of this replay
-        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT", "BBBUSDT"]}), 3 + 4 + 1)
-        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT"]}), 3 + 4)
-        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["DDDUSDT"]}), 0)
+        tracks = {"include_quotes": True, "include_trades": False}
+        for symbols, most in ((["AAAUSDT", "BBBUSDT"], 3 + 4 + 1), (["AAAUSDT"], 3 + 4),
+                              (["DDDUSDT"], container.UNSIZED_TICKS)):  # none found: nothing sizes it
+            for given in (tracks, {"include_quotes": False, "include_trades": True}):
+                self.assertEqual(runner.busiest_day({"root": root, "symbols": symbols}, given), most)
+        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT"]}, {**tracks, "include_quotes": False}), 0)
+        for contracts in (1, 700):
+            self.assertEqual((container.probe_memory(contracts, container.UNSIZED_TICKS),
+                              room.reservation(contracts, 0, 0, container.UNSIZED_TICKS)), (container.STAGE_MEMORY_BYTES,) * 2)
 
 
 class RunnerTests(unittest.TestCase):
@@ -135,7 +143,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_the_identity_probe_is_given_the_exported_market_to_read(self):
         from unittest import mock
-        from runtime import container, image, inputs as runtime_inputs
+        from runtime import image, inputs as runtime_inputs
         identity = {key: f"<{key}>" for key in IDENTITY_FIELDS}
         volume = container.Volume(container.inputs_volume_name("/x"))
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--universe", "pool"]

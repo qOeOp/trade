@@ -236,8 +236,12 @@ class ReportTests(unittest.TestCase):
         self.assertIn("tables", found)
         self.assertEqual(opened, [None, None])
 
+    def tables(self, trial_id: int, directory: Path | None = None, reproduction: int | None = None, **asked) -> dict:
+        return single.report(self.profile, trial_id, None if directory is None else str(directory), tables=True,
+                             reproduction_trial=reproduction, **asked)["tables"]
+
     def test_tables_give_the_cycles_and_series_and_native_detail_only_from_a_verified_reproduction(self):
-        found = runs.tables(self.control["trial_id"], self.profile)
+        found = self.tables(self.control["trial_id"])
         self.assertEqual((len(found["positions"]), len(found["daily_returns"])), (1, 31))
         self.assertEqual(found["reconciled"]["realized_pnl_usdt"], "9.80000000")
         self.assertIsNone(found["orders"])
@@ -245,29 +249,29 @@ class ReportTests(unittest.TestCase):
         self.assertIn(f"replay reproduce --trial-id {self.control['trial_id']}", found["null_reasons"]["exposures"],
                       "a null native table names the step that fills it")
         self.assertTrue(found["null_reasons"]["exposures"].startswith("REPRODUCTION_REQUIRED"))
-        self.assertEqual(refused(runs.tables, self.bad["trial_id"], self.profile).code, "RUN_NOT_PASSED")
-        self.assertEqual(refused(runs.tables, self.bare["trial_id"], self.profile).code, "ECONOMIC_EVIDENCE_UNAVAILABLE")
+        self.assertEqual(refused(self.tables, self.bad["trial_id"]).code, "RUN_NOT_PASSED")
+        self.assertEqual(refused(self.tables, self.bare["trial_id"]).code, "ECONOMIC_EVIDENCE_UNAVAILABLE")
         done = reproduce.reproduce(self.control["trial_id"], self.world.output("drill"), ledger=self.profile,
                                    market=self.world.market)
         directory = Path(done["directory"])
-        detail = runs.tables(self.control["trial_id"], self.profile, directory=directory, account=True,
+        detail = self.tables(self.control["trial_id"], directory=directory, account=True,
                              reproduction=done["reproduction_trial_id"])
         self.assertEqual([fill["cycle_position_id"] for fill in detail["fills"]], ["AAAUSDT-PERP.BINANCE-P"] * 2)
         self.assertEqual(detail["positions"], found["positions"], "native drill-down must keep stored cycle values")
         self.assertEqual((len(detail["account"]), detail["reproduction"]), (3, done["reproduction_trial_id"]))
         self.assertEqual(detail["null_reasons"], {"exposures": "NOT_REQUESTED: pass --exposures"})
-        self.assertEqual(runs.tables(self.control["trial_id"], self.profile, directory=directory)["fills"],
+        self.assertEqual(self.tables(self.control["trial_id"], directory=directory)["fills"],
                          detail["fills"], "a reproduction equal byte for byte to the run's own capture reads as it")
         fills = directory / "reports" / "fills.csv"
         fills.write_text(fills.read_text().replace(",100,", ",99,"))
-        exc = refused(runs.tables, self.control["trial_id"], self.profile, directory=directory,
+        exc = refused(self.tables, self.control["trial_id"], directory=directory,
                       reproduction=done["reproduction_trial_id"])
         self.assertEqual((exc.code, exc.missing), ("REPRODUCTION_MISMATCH", ("reports/fills.csv",)))
 
     def test_the_directory_a_run_kept_reads_as_its_original_cache_and_a_changed_copy_is_refused(self):
         trial_id, directory = self.control["trial_id"], self.world.output("control-kept")
         self.assertEqual(self.control["path"], str(directory.resolve()))
-        stored = runs.tables(trial_id, self.profile)
+        stored = self.tables(trial_id)
         held, given = [], []
 
         @contextlib.contextmanager
@@ -276,7 +280,7 @@ class ReportTests(unittest.TestCase):
             yield 1
             given.append(asked[-1])
         with mock.patch.object(pools, "room", room):
-            detail = runs.tables(trial_id, self.profile, directory=directory, account=True, exposures=True)
+            detail = self.tables(trial_id, directory=directory, account=True, exposures=True)
         self.assertEqual((held, given), (["the table read"], []),
                          "#6277: held no room; given back before the print, six reads held 3.4 GiB of 4 while printing")
         self.assertEqual((len(detail["orders"]), len(detail["fills"]), len(detail["account"])), (2, 2, 3))
@@ -296,15 +300,15 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             common._print(io.StringIO(), {"rows": [detail["fills"]]})
         with mock.patch.object(pools, "room", room):
-            runs.tables(trial_id, self.profile, directory=directory)
+            self.tables(trial_id, directory=directory)
         self.assertEqual((len(held), len(given)), (2, 1), "a process that reads again never waits for its own room")
         with mock.patch.object(pools, "CGROUP", Path("/nonexistent")), pools.room(1, 1, "a later use"):
             self.assertEqual(len(given), 2, "nor does any later use of room in the process")
         with mock.patch.object(pools, "room", room):
-            runs.tables(trial_id, self.profile, directory=directory)
+            self.tables(trial_id, directory=directory)
         pools.ANSWER.close()  # as cli.main does once the answer is written
         self.assertEqual(given, ["the table read"] * 3)
-        detail = runs.tables(trial_id, self.profile, directory=directory, account=True)
+        detail = self.tables(trial_id, directory=directory, account=True)
         self.assertIsNone(detail["reproduction"])
         self.assertEqual(detail["positions"], stored["positions"])
         self.assertEqual(detail["null_reasons"], {"exposures": "NOT_REQUESTED: pass --exposures"})
@@ -323,11 +327,11 @@ class ReportTests(unittest.TestCase):
             else:
                 (clone / "reports" / "unexpected.csv").write_text("extra\n")
             with self.subTest(mode=mode):
-                exc = refused(runs.tables, trial_id, self.profile, directory=clone)
+                exc = refused(self.tables, trial_id, directory=clone)
                 self.assertEqual((exc.code, exc.missing),
                                  ("REPRODUCTION_MISMATCH", ("reports/unexpected.csv",) if mode == "extra"
                                   else ("reports/fills.csv",)))
-        exc = refused(runs.tables, self.candidate["trial_id"], self.profile, directory=directory)
+        exc = refused(self.tables, self.candidate["trial_id"], directory=directory)
         self.assertEqual(exc.code, "REPRODUCTION_MISMATCH", "one run's kept directory is no cache of another run")
 
     def test_a_forged_directory_is_no_reproduction(self):
@@ -344,7 +348,7 @@ class ReportTests(unittest.TestCase):
             (explore_trial,), = conn.rows("SELECT MAX(trial_id) FROM trial WHERE purpose = 'explore'")
         for reproduction in (None, explore_trial, self.control["trial_id"], 999_999):
             with self.subTest(reproduction=reproduction):
-                self.assertEqual(refused(runs.tables, self.control["trial_id"], self.profile, directory=directory,
+                self.assertEqual(refused(self.tables, self.control["trial_id"], directory=directory,
                                          reproduction=reproduction).code, "REPRODUCTION_MISMATCH")
 
     def test_an_exploration_directory_reads_with_the_sealed_functions_marked_unverified(self):

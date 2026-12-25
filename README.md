@@ -130,7 +130,7 @@ their original reports; a later success never replaces their original facts.
 A research or history run's native reports are cache too. `replay run --output /tmp/run-N`
 keeps its working directory (a new path under the temporary root); without `--output` it is
 removed once stored. Read the kept directory with `replay report --trial-id N --directory
-/tmp/run-N` (or `tables()` with that directory): every report file must match the run's sealed
+/tmp/run-N`: every report file must match the run's sealed
 capture. Without one, use `replay reproduce` and `--reproduction` as above.
 
 `ledger init` refuses a profile or database that exists, and an active ledger whose service or

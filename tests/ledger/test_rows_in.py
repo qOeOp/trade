@@ -46,16 +46,15 @@ class RowsInTests(unittest.TestCase):
         self.conn = db.LedgerConnection(self.raw, db.LedgerProfile(name="t", database="t",
                                                                    service_root=Path("/nonexistent")), "reader")
 
-    def test_batches_cover_every_value_once_with_the_parameters_around_each_list(self):
+    def test_batches_cover_every_value_once_with_the_parameters_after_the_lists(self):
         values = list(range(db.IN_BATCH + 2))
-        found = self.conn.rows_in("SELECT a WHERE x = %s AND (id IN () OR id IN ()) AND y = %s", values,
-                                  before=("b",), after=("a",))
+        found = self.conn.rows_in("SELECT a WHERE (id IN () OR id IN ()) AND y = %s", values, after=("a",))
         self.assertEqual(len(self.raw.executed), 2)
         statement, params = self.raw.executed[1]
-        self.assertEqual(statement, "SELECT a WHERE x = %s AND (id IN (%s, %s) OR id IN (%s, %s)) AND y = %s")
-        self.assertEqual(params, ("b", db.IN_BATCH, db.IN_BATCH + 1, db.IN_BATCH, db.IN_BATCH + 1, "a"))
-        self.assertEqual(self.raw.executed[0][1][1:db.IN_BATCH + 1], tuple(range(db.IN_BATCH)))
-        self.assertEqual(len(found), (2 + 2 * db.IN_BATCH) + (2 + 2 * 2))  # every bound parameter, batch after batch
+        self.assertEqual(statement, "SELECT a WHERE (id IN (%s, %s) OR id IN (%s, %s)) AND y = %s")
+        self.assertEqual(params, (db.IN_BATCH, db.IN_BATCH + 1, db.IN_BATCH, db.IN_BATCH + 1, "a"))
+        self.assertEqual(self.raw.executed[0][1][:db.IN_BATCH], tuple(range(db.IN_BATCH)))
+        self.assertEqual(len(found), (1 + 2 * db.IN_BATCH) + (1 + 2 * 2))  # every bound parameter, batch after batch
 
     def test_no_values_read_nothing(self):
         self.assertEqual(self.conn.rows_in("SELECT a WHERE id IN ()", []), [])

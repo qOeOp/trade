@@ -375,10 +375,9 @@ class LedgerConnection:
         except pymysql.MySQLError as exc:
             raise sql_error(exc) from exc
 
-    def rows_in(self, statement: str, values, *, before: tuple = (), after: tuple = (),
-                dicts: bool = False) -> list:
+    def rows_in(self, statement: str, values, *, after: tuple = (), dicts: bool = False) -> list:
         """The rows of `statement` for `values`, read IN_BATCH values at a time: each `IN ()` in it takes one batch,
-        between the parameters `before` and `after` it. Rows come batch after batch, so an ORDER BY holds across
+        before the parameters `after` them. Rows come batch after batch, so an ORDER BY holds across
         batches only for values given in that order; no values read nothing."""
         values = tuple(values)
         read = self.dicts if dicts else self.rows
@@ -386,7 +385,7 @@ class LedgerConnection:
         for at in range(0, len(values), IN_BATCH):
             batch = values[at:at + IN_BATCH]
             count = statement.count("IN ()")
-            found += read(statement.replace("IN ()", f"IN ({marks(batch)})"), (*before, *batch * count, *after))
+            found += read(statement.replace("IN ()", f"IN ({marks(batch)})"), (*batch * count, *after))
         return found
 
     def one(self, statement: str, params=None) -> dict | None:

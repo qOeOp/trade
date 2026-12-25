@@ -16,8 +16,8 @@ half, never the private one.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Callable, Collection, Mapping
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import re
@@ -29,7 +29,7 @@ import tempfile
 import threading
 
 from ledger import publish, server
-from shared.http import body_length, encode, send_json, trusted
+from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -43,6 +43,18 @@ PLAIN = re.compile(rf"(?:{re.escape(publish.HOST)})?({publish.REPOSITORY})/?")
 
 def log(text: str) -> None:
     print(f"ledger service run: {text}", file=sys.stderr, flush=True)
+
+
+def attempt[T](what: str, step: Callable[[], T]) -> T | None:
+    """`step()` of work beside the server, which no failure of it may end: one is logged as `what`'s, for the next round
+    to try again, and gives None."""
+    try:
+        return step()
+    except Refusal as exc:
+        log(f"{what} refused: {exc}")
+    except Exception as exc:  # a connection lost mid-push, for one
+        log(f"{what} failed: {type(exc).__name__}: {exc}")
+    return None
 
 
 def origin_of(repository: str) -> str:
@@ -178,50 +190,51 @@ class _Page:
             self.state, self.step, self.refusal = "done", None, None
 
 
-def _handler(page: _Page, host: str) -> type[BaseHTTPRequestHandler]:
+class Malformed(ValueError):
+    """A setup POST's JSON object lacks a value or holds one of another type: 400 BAD_REQUEST."""
+
+
+def handler(host: str, answer: Callable[[], dict],
+            posts: Mapping[str, Callable[[dict], tuple[int, dict]]]) -> type[BaseHTTPRequestHandler]:
+    """The setup port's handler, for the first start's page and the running ledger's alike: it answers only `host`, a GET
+    of PATH with `answer()` and a POST of one of `posts` with the (status, value) it gives for the JSON object sent."""
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status: int, value: dict) -> None:
             send_json(self, status, encode(value))
 
-        def admitted(self) -> bool:
+        def admitted(self, paths: Collection[str]) -> bool:
             if not trusted(self, (host,)):
                 self.reply(403, {"code": "FORBIDDEN", "message": "this port answers only the IDE"})
-            elif self.path != PATH:
+            elif self.path not in paths:
                 self.reply(404, {"code": "NOT_FOUND", "message": self.path})
             else:
                 return True
             return False
 
         def do_GET(self) -> None:
-            if self.admitted():
-                self.reply(200, page.answer())
+            if self.admitted((PATH,)):
+                self.reply(200, answer())
 
         def do_POST(self) -> None:
-            if not self.admitted():
+            if not self.admitted(posts):
                 return
             try:
                 length = body_length(self)
-            except ValueError as exc:
-                self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
-                return
-            if length > BODY:
-                self.reply(413, {"code": "TOO_LARGE", "message": f"{length} bytes"})
-                return
-            try:
+                if length > BODY:
+                    self.reply(413, {"code": "TOO_LARGE", "message": f"{length} bytes"})
+                    return
                 body = json.loads(self.rfile.read(length) or b"{}")
-                repository = body.get("repository") if isinstance(body, dict) else None
-                local = body.get("local", False) if isinstance(body, dict) else False
-                if repository is not None and not isinstance(repository, str):
-                    raise ValueError("repository is not a string")
-                if not isinstance(local, bool):
-                    raise ValueError("local is not true or false")
+                if not isinstance(body, dict):
+                    raise ValueError("the body is not an object")
             except ValueError as exc:
                 self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
                 return
             try:
-                self.reply(202, page.ask(repository, local))
+                self.reply(*posts[self.path](body))
+            except Malformed as exc:
+                self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
             except Refusal as exc:
-                self.reply(400, {"code": exc.code, "message": exc.message})
+                self.reply(409 if exc.code == "LEDGER_BUSY" else 400, {"code": exc.code, "message": exc.message})
 
         def log_message(self, format: str, *args) -> None:
             pass  # the page polls; refusals are logged where they happen
@@ -229,11 +242,39 @@ def _handler(page: _Page, host: str) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-class _Server(ThreadingHTTPServer):
-    daemon_threads = True
+def text(body: dict, name: str) -> str:
+    if not isinstance(value := body.get(name), str):
+        raise Malformed(f"{name} is not a string")
+    return value
 
 
-OPEN: dict[str, _Server] = {}  # the port of each address served, for the running ledger's page to take over
+def _handler(page: _Page, host: str) -> type[BaseHTTPRequestHandler]:
+    def ask(body: dict) -> tuple[int, dict]:
+        local = body.get("local", False)
+        if not isinstance(local, bool):
+            raise Malformed("local is not true or false")
+        return 202, page.ask(None if body.get("repository") is None else text(body, "repository"), local)
+    return handler(host, page.answer, {PATH: ask})
+
+
+OPEN: dict[str, Server] = {}  # the port of each address served, for the running ledger's page to take over
+
+
+def listening(address: str, listen: str, answering: type[BaseHTTPRequestHandler]) -> Server:
+    """The port at `address` (host:port, the only Host answered) on `listen`, answering in a thread of its own: the
+    first start's when it opened one (OPEN), its handler replaced, so a page polling it is never refused."""
+    check_address(address)
+    if (http := OPEN.pop(address, None)) is not None:
+        http.RequestHandlerClass = answering
+        return http
+    http = Server((listen, int(address.rpartition(":")[2])), answering)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    return http
+
+
+def check_address(address: str) -> None:
+    if not ADDRESS.fullmatch(address):
+        raise refuse("USAGE_ERROR", f"--setup names {address!r}, not host:port", expected="ledger:8770")
 
 
 def leave(received, frame) -> None:
@@ -248,8 +289,7 @@ def serve(address: str, origin: str | None, credentials: Path | None, binary: st
     """Wait for a repository and bootstrap it through `start`, until one comes up, and return its running
     server. `address` is how the IDE reaches this port (the only Host answered), `check` what would refuse any
     attempt. The port stays open (OPEN) and the process exits only by a signal."""
-    if not ADDRESS.fullmatch(address):
-        raise refuse("USAGE_ERROR", f"--setup names {address!r}, not host:port", expected="ledger:8770")
+    check_address(address)
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, leave)
     page = _Page(origin)
@@ -272,8 +312,7 @@ def serve(address: str, origin: str | None, credentials: Path | None, binary: st
             page.public_key = key()
     except Refusal as exc:
         page.blocked(exc)
-    http = OPEN[address] = _Server((listen, int(address.rpartition(":")[2])), _handler(page, address))
-    threading.Thread(target=http.serve_forever, daemon=True).start()
+    OPEN[address] = listening(address, listen, _handler(page, address))
     log(f"waiting for the first start on the IDE's page ({address})")
     while True:
         wanted = page.take()

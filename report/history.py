@@ -1,60 +1,34 @@
 """The closing history test read back (`report.history`).
 
-Every number comes from the sealed history runs (`line history`) and is derived on read; nothing is
-stored. A row is a participant of a line's test, a cell one of its history runs: a veto segment (a year of four
-quarters counted back from the development period's start, ledger.lines.history_segments), the period again (the
-control, which must reproduce the research run), the two-year holdout after it, or the forward segment after the holdout. A candidate
-passes the closing rule (report.closing_rule; sharpe-closing-rule-20261220.zh.md, owner 2026-12-20) on the veto years
-and on the holdout apart, and passes when both do: every whole veto year of SHORT_DAYS or more has a compound annual
-return of at least 0 (a whole year the warm-up, the window's or the source's declared WARMUP, leaves shorter is shown
-and judged on nothing, #3823, #5437); the holdout's deflated Sharpe with its prior trials reaches the holdout gate, and
-one that cannot be computed leaves the holdout undecided. Annual return, MARK drawdown and the worst day are readings
-only. A line whose test has no whole veto year is judged on the holdout alone. A part year (cut by the
-run's coverage start, _whole_year), another segment shorter than SHORT_DAYS and a cut holdout are shown but read in no
-summary: a holdout is cut (`cut`) when it ends before the planned holdout's end or, sooner, the day after
-the market's latest complete day (market_days; 20261122-20, user 2026-11-22: a `line history` run on an
-earlier market day replayed part of the holdout and that part alone decided). A segment `line history` replayed again after an invalid run has one cell, its latest
-run; the earlier trials are named in the cell's `superseded`.
+Every number is derived on each read from the sealed history runs (`line history`); nothing is stored. A row is a
+candidate of the test (candidates: a participant, ledger.lines.history_participants, whose research run carries economic
+evidence now, so one whose source review fails later loses its row; the others are named in
+`without_economic_evidence`), a cell the run of one of its segments (_latest, ledger.lines.history_segments): a veto
+year counted back from the development period's start, the period again (the control: a row whose control does not
+reproduce the research run has no summary), the two-year holdout after it, or the forward segment after the holdout.
 
-A verdict needs every reading it is defined on (20261114-12, user 2026-11-15): a whole veto year whose run is
-invalid or missing, or (SHORT_DAYS or more) lacks its annual return, a part veto year without a passed run (20261120-01, user
-2026-11-21: an audit failure in it is not left out), a control without a run (on a corrected image, a passed one), or a holdout without a countable
-reading leaves the combined verdict undecided (None), and the summary's `missing` names each. A veto year the test
-plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
-has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
-segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading,
-nor is a veto year whose run the engine refused because no contract held the declared WARMUP in it (`untradable`,
-#5437): a history too short or with a hole in the market's klines, as a hole in another required table (#5423), and
-`line history` replays it once they are imported. A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
-either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
-control that does not reproduce the research run voids the row: it has no summary. Once the test moved to a corrected
-image (`line history --runtime`, #5317), every cell is a run there, and the control must both reproduce the research
+A candidate passes the closing rule (report.closing_rule; sharpe-closing-rule-20261220.zh.md) when every whole veto year
+(_veto) and the holdout (_holdout) do, each judged apart; a test without a whole veto year is judged on the holdout
+alone. Annual return, MARK drawdown and the worst day are readings only. A part year (_whole_year), another segment
+shorter than SHORT_DAYS, a year no contract held the declared WARMUP in (`untradable`), a holdout that ends before the
+planned one, or sooner before the market's end (`cut`), and a forward segment are shown and judged on nothing. A verdict
+needs every reading it is defined on: the summary's `missing` names those not there, a planned segment not replayed
+among them (market_days), and leaves it undecided (_summary). Years of the line a participant's data does not cover are
+no reading, but `uncovered` names them, so a verdict on fewer years than the line has says so. Once the test moved to a
+corrected image (`line history --runtime`), every cell is a run there, and the control must both reproduce the research
 run on that run's own image and pass on the corrected one.
 
-`line history` replays every candidate's holdout first and the other segments only of those that may still pass (owner
-2026-12-24: 「同意」, docs/plans/closing-holdout-first-20261224.zh.md). Which holdout fails is derived here on each read
-(_failed), from the readings and the discount the verdict itself uses, once every candidate's holdout has a run; nothing
-marks it. A segment such a candidate has no run of is `not_run` in its row, neither a reading nor missing: the holdout
-alone fails the row, whose veto part stays undecided and whose control was not checked. Live takes
-only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21), on a line
-opened under this rule: a line opened before it (closing_rule.reread) is re-read for display and decides nothing.
+`line history` replays every candidate's holdout first and the other segments only of those that may still pass
+(closing-holdout-first-20261224.zh.md). Which holdout fails is derived here on each read (_failed), from the readings and
+the discount the verdict itself uses; nothing marks it. A segment such a candidate has no run of is `not_run` in its row,
+neither a reading nor missing: the holdout alone fails the row, whose veto part stays undecided and whose control was
+not checked. Live takes only a candidate whose verdict is decided and true (require_unfalsified), on a line opened under
+this rule: a line opened before it (closing_rule.reread) is re-read for display and decides nothing.
 
-A line's participants (ledger.lines.history_participants) are its sources with a passed research run. The test
-replays and judges those whose run carries economic evidence now, the judgment `research status` reads
-(report.candidates.assess_runs: a failed source review or a run without real activity takes a source out); the
-others are named in `without_economic_evidence` with their reasons and no reading (20261114-13, user 2026-11-15).
-The evidence is judged on read, so a source whose review fails after the test loses its row.
-
-Picking a candidate by these readings is a choice among the line's candidates, so each holdout carries its
-deflated Sharpe (measures.deflated_sharpe, the one formula `research status` also uses) with the participant count
-as the number of trials and the variance of the participants' per-day holdout Sharpe ratios (3.7). Beside it,
-`holdout_prior_trials` counts the searches that already looked at the holdout (roundtable 2026-11-12, 20261112-17):
-counted trials (testing.counted_trials) of any purpose and line on the line's instruments whose trading window overlaps
-the holdout (testing.overlapping_trials), leaving out the line's own history trials. Lines opened in one quarter share
-a holdout, so another line's explore or closing replays count here; searches outside this ledger do not show. Each
-holdout also carries its deflated Sharpe with those prior trials added to the participants as the number of trials
-(`deflated_sharpe_with_prior_trials`, same variance; Claude under the user's delegation, 20261121-23), the one the
-holdout gate reads. Both count every participant with economic evidence, also when the test of one participant
+Picking a candidate by these readings is a choice among the line's candidates, so each holdout carries its deflated
+Sharpe (_discount) with their number as the trials, and, for the gate, with the searches that already looked at the
+holdout added (_prior_trials). Lines opened in one quarter share a holdout, so another line's explore or closing replays
+count there; searches outside this ledger do not show. Both count every candidate, also when the test of one participant
 alone is read (`source`).
 """
 
@@ -228,11 +202,6 @@ def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: dat
     return cell
 
 
-def _holdout_trial(cells: Iterable[dict], returns: Mapping[int, list]) -> int | None:
-    """The countable holdout run (_countable) a row's verdict reads, when its returns were read."""
-    return next((cell["trial_id"] for cell in cells if _countable(cell) and cell["trial_id"] in returns), None)
-
-
 def _discount(holdouts: Mapping[str, int | None], returns: Mapping[int, list[float]], prior: int | None
               ) -> tuple[dict[str, tuple[float | None, float | None]], dict]:
     """Each participant's holdout deflated Sharpe (by source, from its countable holdout run in `holdouts`) at the
@@ -262,8 +231,8 @@ def _failed(record: Mapping, holdouts: Mapping[str, dict | None],
             row is None or row["status"] is None for row in holdouts.values()):
         return set()
     held = datetime.combine(lines.holdout_end(date.fromisoformat(record["dev_end"])), time())
-    return {sha for sha, row in holdouts.items() if row is not None and row["status"] == "passed"
-            and row["trade_end"] >= held and closing_rule.holdout(deflated[sha][1]) is False}
+    return {sha for sha, row in holdouts.items() if row is not None and row["trade_end"] >= held
+            and closing_rule.holdout(deflated[sha][1]) is False}
 
 
 def not_run(item: Mapping, failed: set[str]) -> bool:
@@ -273,72 +242,53 @@ def not_run(item: Mapping, failed: set[str]) -> bool:
             and item["source_sha256"] in failed)
 
 
-def _read(measures: dict | None, short: bool = False) -> bool:
-    """Whether a whole veto year has what the rule reads: a passed run, and unless `short` its annual return."""
-    return measures is not None and (short or measures["annual_return"] is not None)
-
-
 def _veto(cells: list[dict], planned: Iterable[str]) -> tuple[dict, list[str]]:
     """The whole veto years' counts, readings and verdict (an `untradable` one is none, _cell), and the years the
-    verdict lacks (`veto YEAR`): the `planned`
-    years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
-    run or without an annual return, and part years without a passed run (an audit failure such as
-    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year;
-    a `short` whole year is shown and judged on nothing (#3823), but needs its passed run (#4096). Each whole year read
-    of SHORT_DAYS or more carries `passes` (closing_rule.veto_year); the part fails on any year that does not.
-    `whole_years` counts every whole veto year replayed, read or not; a year takes its first run with readings, so a
-    trial left without a run does not hide its rerun."""
-    years: dict[str, dict] = {}
-    part: dict[str, bool] = {}
-    for cell in cells:
-        if cell.get("untradable"):
-            continue
-        if cell["kind"] == "veto" and cell["whole_year"] and years.get(cell["label"], {}).get("measures") is None:
-            years[cell["label"]] = cell
-        elif cell["kind"] == "veto" and not cell["whole_year"]:
-            part[cell["label"]] = part.get(cell["label"], False) or cell["status"] == "passed"
-    read = [cell for cell in years.values() if cell.get("measures") is not None]
+    verdict lacks (`veto YEAR`): the `planned` years (history_plan's veto segments with something to trade) without a
+    history trial, whole years without a passed run or without an annual return, and part years without a passed run (an
+    audit failure such as UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part
+    year is not a year; a `short` whole year is shown and judged on nothing (#3823), but needs its passed run (#4096).
+    Each whole year read of SHORT_DAYS or more carries `passes` (closing_rule.veto_year); the part fails on any year that
+    does not. `whole_years` counts every whole veto year replayed, read or not."""
+    replayed = {cell["label"]: cell for cell in cells if cell["kind"] == "veto"}
+    tradable = {label: cell for label, cell in replayed.items() if not cell["untradable"]}
+    years = [cell for cell in tradable.values() if cell["whole_year"]]
+    read = [cell for cell in years if cell["status"] == "passed"]
     for cell in read:
         cell["passes"] = None if cell["short"] else closing_rule.veto_year(cell["measures"]["annual_return"])
-    annual = [cell["measures"]["annual_return"] for cell in read
-              if not cell["short"] and cell["measures"]["annual_return"] is not None]
-    drawdown = [cell["measures"]["mark_max_drawdown"] for cell in read if cell["measures"]["mark_max_drawdown"] is not None]
-    days = [cell["measures"].get("worst_day_return") for cell in read if cell["measures"].get("worst_day_return") is not None]
-    replayed = {cell["label"] for cell in cells if cell["kind"] == "veto"}
-    unread = [*(f"veto {year}" for year, cell in years.items() if not _read(cell.get("measures"), cell["short"])),
-              *(f"veto {year}" for year in set(planned) - replayed)]
-    missing = sorted([*unread, *(f"veto {year}" for year, passed in part.items() if not passed)])
-    losing = sum(cell["passes"] is False for cell in read)
-    found = {"whole_years": len(years), "profitable_years": sum(value > 0 for value in annual), "losing_years": losing,
-             "median_annual_return": statistics.median(annual) if annual else None,
-             "worst_annual_return": min(annual) if annual else None,
-             "worst_mark_max_drawdown": max(drawdown) if drawdown else None,
-             "worst_day_return": min(days) if days else None}
-    passes = None if not years else False if losing else None if unread or missing else True
-    found["passes"] = passes
-    return found, missing
+    judged = [cell for cell in read if cell["passes"] is not None]
+    annual = [cell["measures"]["annual_return"] for cell in judged]
+    drawdown, days = ([value for cell in read if (value := cell["measures"][name]) is not None]
+                      for name in ("mark_max_drawdown", "worst_day_return"))
+    whole = {label for label, cell in tradable.items() if cell["status"] == "passed"
+             and (cell in judged or cell["short"] or not cell["whole_year"])}
+    missing = sorted(f"veto {year}" for year in (set(planned) - replayed.keys()) | (tradable.keys() - whole))
+    losing = sum(not cell["passes"] for cell in judged)
+    return {"whole_years": len(years), "profitable_years": sum(value > 0 for value in annual), "losing_years": losing,
+            "median_annual_return": statistics.median(annual) if annual else None,
+            "worst_annual_return": min(annual, default=None), "worst_mark_max_drawdown": max(drawdown, default=None),
+            "worst_day_return": min(days, default=None),
+            "passes": None if not years else False if losing else None if missing else True}, missing
 
 
 def _countable(cell: dict) -> bool:
-    """A holdout cell a summary reads: SHORT_DAYS or more and not cut (_cell)."""
-    return cell["kind"] == "holdout" and not cell["short"] and not cell.get("cut", False)
+    """The holdout cell a verdict reads: a passed run of SHORT_DAYS or more that is not cut (_cell)."""
+    return cell["kind"] == "holdout" and cell["status"] == "passed" and not cell["short"] and not cell["cut"]
 
 
 def _holdout(cells: list[dict], deflated: tuple[float | None, float | None]) -> tuple[dict, list[str]]:
     """The holdout's readings and verdict (closing_rule.holdout on `deflated`'s second, the deflated Sharpe with its
-    prior trials), and what the verdict lacks: `holdout` without a passed holdout run of SHORT_DAYS or more that is not
-    cut (_countable), `holdout deflated Sharpe` when it has one but that deflated Sharpe cannot be computed (fewer than
-    two participants' holdouts with returns, or the earlier searches not read)."""
-    judged = next((cell for cell in cells if _countable(cell) and "measures" in cell), {})
-    measures = judged.get("measures")
-    passes = closing_rule.holdout(deflated[1]) if measures is not None else None
-    found = {"annual_return": measures["annual_return"] if measures else None,
-             "mark_max_drawdown": measures["mark_max_drawdown"] if measures else None,
-             "worst_day_return": measures.get("worst_day_return") if measures else None,
-             "deflated_sharpe": deflated[0], "deflated_sharpe_with_prior_trials": deflated[1], "passes": passes}
-    if judged:
+    prior trials), and what the verdict lacks: `holdout` without a countable run (_countable), `holdout deflated Sharpe`
+    when it has one but that deflated Sharpe cannot be computed (fewer than two participants' holdouts with returns, or
+    the earlier searches not read)."""
+    judged = next(filter(_countable, cells), None)
+    read = {} if judged is None else judged["measures"]
+    passes = None if judged is None else closing_rule.holdout(deflated[1])
+    if judged is not None:
         judged["passes"] = passes
-    return found, ["holdout"] if measures is None else ["holdout deflated Sharpe"] if passes is None else []
+    return ({**{name: read.get(name) for name in ("annual_return", "mark_max_drawdown", "worst_day_return")},
+             "deflated_sharpe": deflated[0], "deflated_sharpe_with_prior_trials": deflated[1], "passes": passes},
+            ["holdout"] if judged is None else ["holdout deflated Sharpe"] if passes is None else [])
 
 
 def _summary(cells: list[dict], deflated: tuple[float | None, float | None], control: bool, planned: Iterable[str],
@@ -359,7 +309,7 @@ def _summary(cells: list[dict], deflated: tuple[float | None, float | None], con
     unchecked = any(label.startswith("development") for label in skipped)
     (veto, years), (holdout, held) = _veto(cells, planned), _holdout(cells, deflated)
     veto["uncovered"] = sorted({*uncovered, *(
-        cell["label"] for cell in cells if cell.get("untradable") and cell["whole_year"])})
+        cell["label"] for cell in cells if cell["untradable"] and cell["whole_year"])})
     missing = [*(year for year in years if year.removeprefix("veto ") not in skipped),
                *([] if control or unchecked else ["control"]), *held]
     failing = [name for name, part in (("veto", veto), ("holdout", holdout)) if part["passes"] is False]
@@ -484,17 +434,18 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
     prior = None if counted is None else _prior_trials(
         conn, record["line_id"], dev_end, held, {row["trial_id"] for row in found}, counted)
     deflated, discount = _discount(
-        {sha: None if row is None else _holdout_trial([_cell(row, "holdout", readings, until)], daily)
+        {sha: row["trial_id"] if row is not None and _countable(_cell(row, "holdout", readings, until)) else None
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
     return deflated, discount, prior, _failed(record, holdouts, deflated)
 
 
-def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> set[str]:
+def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping],
+                    every: list[dict] | None = None) -> set[str]:
     """The candidates of a line's closing history test whose holdout fails its gate now (_failed), as line_history
     reads them on `days` (market_days), from their holdout runs alone: the ones `line history` starts no other segment of and
-    `line close` takes without the rest (not_run)."""
+    `line close` takes without the rest (not_run). `every`: the candidates when already read (qualified)."""
     record = lines.read_line(conn, line_id)
-    trials = _trials_of(conn, record, qualified(conn, line_id))
+    trials = _trials_of(conn, record, qualified(conn, line_id) if every is None else every)
     _, _, kind, segments = trials
     passed = {row["trial_id"] for own in segments.values() for row in own
               if kind(row) == "holdout" and row["status"] == "passed"}
@@ -502,12 +453,13 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
     return _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
 
 
-def not_needed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping], left: list[dict]) -> list[dict]:
-    """Of the segments `left` without a run (of lines.history_plan), those `line close` takes without one (not_run)."""
-    if any(item["kind"] == "holdout" for item in left):
-        return []  # a holdout is missing, so none is judged yet
-    failed = failed_holdouts(conn, line_id, days)
-    return [item for item in left if not_run(item, failed)]
+def unreplayed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> list[dict]:
+    """The segments `line close` still asks a run of: the candidates' without one (lines.unreplayed), but not_run's."""
+    left = lines.unreplayed(conn, line_id, days, every := qualified(conn, line_id))
+    if not left or any(item["kind"] == "holdout" for item in left):
+        return left  # with a holdout missing none is judged yet
+    failed = failed_holdouts(conn, line_id, days, every)
+    return [item for item in left if not not_run(item, failed)]
 
 
 def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None, checker: Mapping,

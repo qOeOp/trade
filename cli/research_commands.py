@@ -70,7 +70,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     backup as behind until a sync succeeds."""
     from report import history as report_history
     closed = lines.close_line(profile, line, summary, lambda own: report_history.market_days(market, own),
-                              report_history.qualified, report_history.not_needed)
+                              report_history.unreplayed)
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:
@@ -206,7 +206,7 @@ COMMANDS = [
         "(measures only while it is eligible); reads no market"), LEDGER,
          option("--all", action="store_true", help="list the closed lines too"),
          option("--full", action="store_true", help="add each closed line's closing summary (up to 32 KiB a line; "
-                "one line's is also `line.summary` of research state --line --full)"),
+                "one line's is also `line.summary` of `research state --line LINE --full`)"),
          option("--readings", action="store_true",
                 help="add each line's recommendation as its research graph's summary reads it, without the graph"),
          AT),
@@ -295,12 +295,12 @@ COMMANDS = [
         "profile's backup directory, when it has one, is synced to that commit",
         "line, line_id, closed_at, ledger_commit, replayed, backup ({ledger_commit, backup_path}, null without a backup "
         "directory or when the sync was refused), backup_failed (the sync's refusal; the closing stands)"), LEDGER, MARKET,
-         option("--line", required=True, help="an open line research_state lists under open_lines"),
+         option("--line", required=True, help="an open line `research state` lists under open_lines"),
          option("--summary", required=True,
                 help="UTF-8 text file (at most 32 KB), the index later research searches: the direction, what was "
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
-                     "copying each candidate's verdicts (research_history gives them); the holdout's earlier "
+                     "copying each candidate's verdicts (`research history` gives them); the holdout's earlier "
                      "searches (its holdout_prior_trials, and any this ledger cannot count, such as those of an earlier "
                      "ledger, when known); the date the closing history test read the forward segment, after which only "
                      "Paper and later data are unseen; other numbers stay in the reports"),
@@ -331,7 +331,7 @@ COMMANDS = [
                 "Changing source, intent or grid needs a new registration; a consumed point is retried by a new one "
                 "naming its registration_id in retry_of. In the service image, checked before anything else: the image pairs a "
                 "replay runtime. Then the line needs every completed research trial "
-                "interpreted (judgment add --kind interpretation) and a recommendation within its last 5 research "
+                "interpreted (`judgment add --kind interpretation`) and a recommendation within its last 5 research "
                 "trials; the runner window must be the line's; each grid candidate is published, has a precheck "
                 "that passed on this image and is not already exposed; the grid candidates share one parent, and "
                 "their difference is the first one's; the control run passed, is comparable and has economic "

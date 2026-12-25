@@ -249,10 +249,8 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # row's length (a row lists the margin of every contract held, 0.1 to 7 KiB), so its lines are counted (_lines). A
 # read that lists rows (Listed) gives them out one at a time and holds none. The exposure report holds its gzip
 # and half a KiB per bar of the trade window, since the exposure table and the equity path keep per bar, not per row;
-# with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681 and 3,427 MiB of
-# real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB and their runs' ingests at 0.90, 1.23, 1.41, 1.34,
-# 1.40 and 2.54 GiB (#6248, #6270); table reads of the 178, 791, 1,681 and 3,427 MiB ones that list every fill,
-# account and order event row at 0.68, 1.06, 1.14 and 2.13 GiB (#6277).
+# with a summary that states no window, six per byte. Measured on real reports of 178 to 3,427 MiB: reads,
+# ingests and table reads (#6248, #6270, #6277).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
 ACCOUNT_MEMORY_PER_ROW = 2**10
@@ -343,9 +341,6 @@ def load_files(files) -> Reports:
             raise _unreadable(name, exc) from exc
 
     def opener(name: str) -> Callable[[], BinaryIO] | None:
-        if not hasattr(files, "open"):  # bytes by path
-            data = read(name)
-            return None if data is None else lambda: io.BytesIO(data)
         found = files.open(f"{REPORTS_DIR}/{name}")
         if found is not None:
             present.add(name)

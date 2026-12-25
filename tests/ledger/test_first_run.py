@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deploy import generation
-from ledger import db, first_run, publish, server, service
+from ledger import db, first_run, publish, running_page, second_backup, server, service
 from shared import paths, profiles, version
 from shared.refusals import refuse
 from tests.ledger.dolt import BINARY, SKIP, service_port
@@ -350,18 +350,109 @@ class FirstStartTests(unittest.TestCase):
                                          setup=self.address)[0]["action"], "run")
 
 
-class BodyLengthTests(unittest.TestCase):
+class SetupPortTests(unittest.TestCase):
+    """The one port both pages answer on (first_run.handler), without a ledger: the first start's `ask` and the running
+    ledger's four actions, each reached only with what it needs."""
+
+    def setUp(self):
+        self.first, self.running = Mock(), Mock()
+        for page in (self.first, self.running):
+            page.answer.return_value = {"state": "done"}
+        self.first.ask.return_value = {"asked": True}
+        self.address = f"127.0.0.1:{server.free_port()}"
+        self.http = first_run.OPEN[self.address] = first_run.listening(
+            self.address, "127.0.0.1", first_run._handler(self.first, self.address))
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+        self.addCleanup(first_run.OPEN.pop, self.address, None)
+
+    def call(self, method: str, path: str, body: str = "{}", host: str | None = None) -> tuple[int, dict]:
+        conn = http.client.HTTPConnection(self.address, timeout=10)
+        try:
+            conn.request(method, path, body if method == "POST" else None, {"Host": host or self.address})
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
     def test_a_length_that_is_not_plain_digits_answers_400_before_the_page_is_asked(self):
-        page = Mock()
-        http = first_run._Server(("127.0.0.1", 0), first_run._handler(page, "setup:8770"))
-        threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True).start()
-        self.addCleanup(http.server_close)
-        self.addCleanup(http.shutdown)
         oversized = b'{"repository": "' + b"a" * first_run.BODY + b'"}'  # -1 would read it all, past BODY
         for length, body in (("-1", oversized), ("abc", b"{}"), ("+2", b"{}"), ("9" * 5000, b"{}")):
-            with self.subTest(length), socket.create_connection(http.server_address, timeout=5) as raw:
-                raw.sendall(f"POST {first_run.PATH} HTTP/1.0\r\nHost: setup:8770\r\nContent-Length: {length}\r\n\r\n"
+            with self.subTest(length), socket.create_connection(self.http.server_address, timeout=5) as raw:
+                raw.sendall(f"POST {first_run.PATH} HTTP/1.0\r\nHost: {self.address}\r\nContent-Length: {length}\r\n\r\n"
                             .encode() + body)
                 raw.shutdown(socket.SHUT_WR)
                 self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.0 400 "))
-        page.ask.assert_not_called()
+        self.first.ask.assert_not_called()
+
+    def test_the_first_start_takes_a_repository_or_local_and_nothing_malformed(self):
+        big = json.dumps({"repository": "a" * first_run.BODY})
+        for method, path, body, host, status in (
+                ("GET", first_run.PATH, "", "elsewhere:1", 403), ("POST", first_run.PATH, "{}", "elsewhere:1", 403),
+                ("GET", running_page.KEY, "", None, 404), ("POST", running_page.KEY, "{}", None, 404),
+                ("POST", first_run.PATH, big, None, 413), ("POST", first_run.PATH, "{", None, 400),
+                ("POST", first_run.PATH, "[]", None, 400), ("POST", first_run.PATH, '{"repository": 1}', None, 400),
+                ("POST", first_run.PATH, '{"local": "yes"}', None, 400)):
+            with self.subTest(method=method, path=path, body=body[:20], host=host):
+                self.assertEqual(self.call(method, path, body, host)[0], status)
+        self.first.ask.assert_not_called()
+        self.assertEqual(self.call("GET", first_run.PATH), (200, {"state": "done"}))
+        self.assertEqual(self.call("POST", first_run.PATH, ""), (202, {"asked": True}))
+        self.call("POST", first_run.PATH, '{"local": true}')
+        self.call("POST", first_run.PATH, '{"repository": "o/r"}')
+        self.assertEqual([call.args for call in self.first.ask.call_args_list], [(None, False), (None, True), ("o/r", False)])
+
+    def test_the_running_ledger_takes_the_port_over_and_each_action_what_it_needs(self):
+        page = self.running
+        self.assertIs(running_page.serve(self.address, page, "127.0.0.1"), self.http, "the page polling it is not refused")
+        self.assertNotIn(self.address, first_run.OPEN)
+        taken = {running_page.KEY: (page.key, "{}", (), 200), running_page.BACKUP: (page.back_up, '{"path": "/d"}', ("/d",), 200),
+                 running_page.CONNECT: (page.ask, '{"repository": "o/r"}', ("o/r",), 202),
+                 running_page.CUTOVER: (page.confirm_cutover, '{"version": "1.0.0"}', ("1.0.0", False), 200)}
+        for path, (action, body, arguments, status) in taken.items():
+            with self.subTest(path):
+                action.return_value = {"done": path}
+                self.assertEqual(self.call("POST", path, body), (status, {"done": path}))
+                action.assert_called_once_with(*arguments)
+                action.side_effect = refuse("LEDGER_BUSY", "busy")
+                self.assertEqual(self.call("POST", path, body), (409, {"code": "LEDGER_BUSY", "message": "busy"}))
+                action.side_effect = refuse("REMOTE_MISMATCH", "another")
+                self.assertEqual(self.call("POST", path, body)[0], 400)
+        self.assertEqual(self.call("POST", first_run.PATH)[0], 404, "the first start's own action is gone")
+        self.assertEqual(self.call("GET", running_page.KEY)[0], 404, "an action is no read")
+        calls = page.ask.call_count, page.back_up.call_count, page.confirm_cutover.call_count
+        for path, body in ((running_page.CONNECT, "{}"), (running_page.BACKUP, '{"path": 1}'), (running_page.CUTOVER, "{}"),
+                           (running_page.CUTOVER, '{"withdraw": "yes"}'), (running_page.CUTOVER, '{"version": 1}')):
+            with self.subTest(path=path, body=body):
+                self.assertEqual(self.call("POST", path, body)[1]["code"], "BAD_REQUEST")
+        self.assertEqual((page.ask.call_count, page.back_up.call_count, page.confirm_cutover.call_count), calls)
+        page.confirm_cutover.side_effect, page.confirm_cutover.return_value = None, {}
+        self.call("POST", running_page.CUTOVER, '{"withdraw": true}')
+        self.assertEqual(page.confirm_cutover.call_args.args, (None, True))
+        self.assertEqual(refused(running_page.serve, "no-port", page, "127.0.0.1").code, "USAGE_ERROR")
+
+
+class RoundTests(unittest.TestCase):
+    def test_a_failing_step_of_a_round_is_logged_and_never_raises(self):
+        """The server outlives any failure: the next round tries again."""
+        with patch.object(first_run, "log") as logged:
+            for failure in (refuse("PUBLISH_FAILED", "no answer"), OSError("gone")):
+                self.assertIsNone(first_run.attempt("publish retry", Mock(side_effect=failure)))
+            self.assertEqual(first_run.attempt("publish retry", lambda: 3), 3)
+            second_backup.keep("no-such-ledger")
+        self.assertEqual([call.args[0].split(":")[0] for call in logged.call_args_list],
+                         ["publish retry refused", "publish retry failed", "second backup refused"])
+
+    def test_only_a_ledger_kept_here_has_a_second_location_to_sync(self):
+        for kind, remote, synced in (("active", None, 1), ("active", "https://doltremoteapi.dolthub.com/o/r", 0), (None, None, 0)):
+            with self.subTest(kind=kind, remote=remote), \
+                    patch.object(second_backup.db, "load_profile", return_value=Mock(kind=kind, service_root="/s")), \
+                    patch.object(second_backup.db, "connect"), patch.object(second_backup.db, "head_commit", return_value="h"), \
+                    patch.object(publish, "state", return_value={"remote": remote}), \
+                    patch.object(second_backup, "sync", return_value=None) as sync:
+                second_backup.keep("research")
+                self.assertEqual(sync.call_count, synced)
+
+
+if __name__ == "__main__":
+    unittest.main()

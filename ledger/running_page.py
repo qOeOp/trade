@@ -34,7 +34,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import subprocess
@@ -44,7 +43,7 @@ from deploy import generation
 from ledger import db, first_run, publish, second_backup, server
 from shared import profiles
 from shared.errors import Refusal
-from shared.http import body_length, encode, send_json, trusted
+from shared.http import Server
 from shared.refusals import refuse
 
 KEY = first_run.PATH + "key"
@@ -207,18 +206,8 @@ class Page:
         if self.backup_root is None:
             raise refuse("BACKUP_TARGET_UNSET", "this service names no backup root")
         second_backup.choose(self.service_root, self.media, self.backup_root, path)
-        threading.Thread(target=self._sync_second, daemon=True).start()
+        threading.Thread(target=second_backup.keep, args=(self.ledger,), daemon=True).start()
         return self.answer()
-
-    def _sync_second(self) -> None:
-        try:
-            profile = self.profile()
-            with db.read_as_of(profile) as conn:
-                head = db.head_commit(conn)
-            if second_backup.sync(profile, self.service_root, head):
-                first_run.log(f"synced the second backup to {head}")
-        except Exception as exc:  # the rounds try again
-            first_run.log(f"second backup failed: {type(exc).__name__}: {exc}")
 
     def key(self) -> dict:
         if self.credentials is None:
@@ -276,73 +265,15 @@ class Page:
                 self.connect = {"state": "failed", "step": None, "refusal": failed}
 
 
-def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def reply(self, status: int, value: dict) -> None:
-            send_json(self, status, encode(value))
-
-        def admitted(self, paths: tuple[str, ...]) -> bool:
-            if not trusted(self, (host,)):
-                self.reply(403, {"code": "FORBIDDEN", "message": "this port answers only the IDE"})
-            elif self.path not in paths:
-                self.reply(404, {"code": "NOT_FOUND", "message": self.path})
-            else:
-                return True
-            return False
-
-        def do_GET(self) -> None:
-            if self.admitted((first_run.PATH,)):
-                self.reply(200, page.answer())
-
-        def do_POST(self) -> None:
-            if not self.admitted((KEY, CONNECT, BACKUP, CUTOVER)):
-                return
-            try:
-                length = body_length(self)
-                if length > first_run.BODY:
-                    self.reply(413, {"code": "TOO_LARGE", "message": f"{length} bytes"})
-                    return
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError("the body is not an object")
-                repository, path = body.get("repository"), body.get("path")
-                if self.path == CONNECT and not isinstance(repository, str):
-                    raise ValueError("repository is not a string")
-                if self.path == BACKUP and not isinstance(path, str):
-                    raise ValueError("path is not a string")
-                version, withdraw = body.get("version"), body.get("withdraw", False)
-                if self.path == CUTOVER and not (isinstance(withdraw, bool) and (withdraw or isinstance(version, str))):
-                    raise ValueError("version is not a string")
-            except ValueError as exc:
-                self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
-                return
-            try:
-                if self.path == KEY:
-                    self.reply(200, page.key())
-                elif self.path == BACKUP:
-                    self.reply(200, page.back_up(str(path)))
-                elif self.path == CUTOVER:
-                    self.reply(200, page.confirm_cutover(version, withdraw))
-                else:
-                    self.reply(202, page.ask(str(repository)))
-            except Refusal as exc:
-                self.reply(409 if exc.code == "LEDGER_BUSY" else 400, {"code": exc.code, "message": exc.message})
-
-        def log_message(self, format: str, *args) -> None:
-            pass  # the page polls; refusals are logged where they happen
-
-    return Handler
-
-
-def serve(address: str, page: Page, listen: str) -> first_run._Server:
-    """The port at `address` (host:port, the only Host answered) on `listen`, answering in a thread of its own: the
-    first start's port when it opened one, its handler replaced, so a page polling it is never refused."""
-    if not first_run.ADDRESS.fullmatch(address):
-        raise refuse("USAGE_ERROR", f"--setup names {address!r}, not host:port", expected="ledger:8770")
-    answering = handler(page, address)
-    if (http := first_run.OPEN.pop(address, None)) is not None:
-        http.RequestHandlerClass = answering
-        return http
-    http = first_run._Server((listen, int(address.rpartition(":")[2])), answering)
-    threading.Thread(target=http.serve_forever, daemon=True).start()
-    return http
+def serve(address: str, page: Page, listen: str) -> Server:
+    """The page's port at `address`, taking over the first start's (first_run.listening)."""
+    def cutover(body: dict) -> tuple[int, dict]:
+        withdraw = body.get("withdraw", False)
+        if not isinstance(withdraw, bool):
+            raise first_run.Malformed("withdraw is not true or false")
+        return 200, page.confirm_cutover(None if withdraw else first_run.text(body, "version"), withdraw)
+    return first_run.listening(address, listen, first_run.handler(address, page.answer, {
+        KEY: lambda body: (200, page.key()),
+        CONNECT: lambda body: (202, page.ask(first_run.text(body, "repository"))),
+        BACKUP: lambda body: (200, page.back_up(first_run.text(body, "path"))),
+        CUTOVER: cutover}))

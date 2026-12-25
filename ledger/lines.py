@@ -623,21 +623,28 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     return plan
 
 
+def unreplayed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping],
+               participants: list[dict] | None = None) -> list[dict]:
+    """The segments of history_plan with something to trade that no run covers, on `days` (first_day, after_last,
+    market), of `participants` (default: every history_participants)."""
+    return [item for item in history_plan(conn, line_id, *days, history_participants(conn, line_id)
+                                          if participants is None else participants)
+            if item["window"] is not None and item["done"] is None]
+
+
 # Closing lines
 
 def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
                market_days: Callable[[str], tuple[date, date, Mapping]],
-               candidates: Callable[[db.LedgerConnection, int], list[dict]] = history_participants,
-               unneeded: Callable[[db.LedgerConnection, int, tuple, list[dict]], list[dict]] | None = None) -> dict:
+               unreplayed: Callable[[db.LedgerConnection, int, tuple], list[dict]] = unreplayed) -> dict:
     """End the line `line` with the Agent's summary (UTF-8, at most SUMMARY_LIMIT bytes, stored without
     surrounding blank space); the same summary again is a replay, another one LINE_CLOSED (a closing is never
     replaced). HISTORY_INCOMPLETE until every segment of its closing history test (history_plan, with
     `market_days(the line's market day)`: the market's first day, the day after its latest complete day and
     registration.seams.coverage there, where `line history` runs by default, #4549) has a history run.
-    `candidates` gives the participants the test replays: every one by default; the product passes those whose
-    run carries economic evidence (report.history.candidates). `unneeded` names, of the segments without a run, those
-    the test needs none of (none by default); the product passes report.history.not_needed: a candidate whose own
-    holdout has its reading and fails its gate needs no other segment (owner 2026-12-24)."""
+    `unreplayed` gives the segments that still need one: every participant's by default; the product passes
+    report.history.unreplayed, which asks none of a participant without economic evidence and only the holdout of a
+    candidate whose holdout fails its gate (owner 2026-12-24)."""
     with db.connect(profile, "writer") as conn:
         record = read_line(conn, line)
         days = market_days(str(record["market_day"]))  # an unknown line and the market are refused before the summary
@@ -653,13 +660,7 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
             if record["summary"] != text:
                 raise refuse("LINE_CLOSED", f"{record['name']} is already closed", missing=(record["name"],))
         else:
-            left = [item for item in history_plan(conn, record["line_id"], *days,
-                                                  candidates(conn, record["line_id"]))
-                    if item["window"] is not None and item["done"] is None]
-            if left and unneeded is not None:
-                excused = unneeded(conn, record["line_id"], days, left)
-                left = [item for item in left if item not in excused]
-            if left:
+            if left := unreplayed(conn, record["line_id"], days):
                 raise refuse("HISTORY_INCOMPLETE", f"{len(left)} segments of the closing history test of "
                                                    f"{record['name']} have no history run; run `line history` first",
                              missing=tuple(f"{item['source_sha256'][:12]}:{item['label']}" for item in left[:20]))

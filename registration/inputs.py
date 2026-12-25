@@ -101,8 +101,7 @@ def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
     return (content.hexdigest() if semantic else ""), raw.hexdigest()
 
 
-def record_lifecycle(profile, market, at: str | None, codes: list[str], check: bool = False,
-                     op_id: str | None = None) -> dict:
+def record_lifecycle(profile, market, at: str | None, codes: list[str], check: bool = False) -> dict:
     """Write the lifecycle evidence bundle lifecycle-<market_day> of one market day from Binance's notices
     (market.notice_episodes): the announcements `codes` and every announcement the newest earlier lifecycle bundle
     cites, read again from the exchange and matched against the halts of the market day's stored trades. The manifest
@@ -134,16 +133,9 @@ are left out (the export derives them)."""
     digests = evidence.digests(files)
     written = {"write_status": "not_written", "commit": None}
     if not check:
-        def replay(c, row):
-            if (row["bundle"], row["kind"], evidence.bundle_digests(c, row["bundle"])) != (bundle, "lifecycle", digests):
-                raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another bundle or content",
-                             missing=(row["op_id"],))
-            return row
-
         with db.connect(profile, "writer") as conn:
             written = db.write(conn, "record_lifecycle", {"bundle": bundle, "files": digests}, "evidence_bundle",
-                               lambda c, op: evidence.write_files(c, bundle, files, kind="lifecycle", op_id=op),
-                               replay, op_id=op_id)
+                               lambda c, op: evidence.write_files(c, bundle, files, kind="lifecycle", op_id=op))
     return {"bundle": bundle, "market_day": market_day, "extends": extends, "files": digests,
             "episodes": {symbol: len(items) for symbol, items in episodes.items()},
             "uncovered": found["uncovered"], "unused_notices": found["unused"],

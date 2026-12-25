@@ -6,8 +6,6 @@ forced command would."""
 import json
 import os
 from pathlib import Path
-import re
-import socketserver
 import subprocess
 import sys
 import tempfile
@@ -19,7 +17,8 @@ from unittest.mock import patch
 from deploy import release_host
 from deploy.live_host import LiveHost
 
-from tests.research_graph.test_serve import FakeProduct, ask, serve, started
+from tests.helpers import http_service, serving
+from tests.research_graph.test_serve import ask, page_server, page_token, serve, url_of
 from research_graph import exec_listener, live_proxy
 from shared import exec_ssh
 from shared.http import UnixConnection
@@ -28,58 +27,40 @@ GATEWAY = Path(__file__).resolve().parents[2] / "deploy" / "remote" / "exec-gate
 
 
 def service(test, path, status=200, payload=b'{"ok":true,"data":{}}'):
-    """A Unix-socket HTTP service recording each request it answers."""
+    """A service on the Unix socket `path` giving every request the same answer; what it was asked."""
     seen = []
-
-    class Handler(serve.BaseHTTPRequestHandler):
-        def answer(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            seen.append((self.command, self.path, body, self.headers.get("Host")))
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        do_GET = do_POST = answer
-
-        def log_message(self, *args):
-            pass
-
-    started(test, Handler, str(path), socketserver.ThreadingUnixStreamServer)
+    http_service(test.addCleanup, lambda method, route, body, headers: seen.append(
+        (method, route, body, headers.get("Host"))) or (status, payload), path)
     return seen
 
 
 def listen(test, path, live, paper=None):
     """The execution interface at `path`, forwarding Live to the socket `live` as if its release were committed."""
-    server = exec_listener.bind(path, lambda: live, paper)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    test.addCleanup(server.server_close)
-    test.addCleanup(server.shutdown)
-    return server
+    serving(test.addCleanup, exec_listener.bind(path, lambda: live, paper))
 
 
 def answering(test, path, answers):
-    """A Unix-socket HTTP service answering each path from `answers` (else 404), recording each request."""
+    """A service on the Unix socket `path` answering each route from `answers` (else 404); what it was asked."""
     seen = []
 
-    class Handler(serve.BaseHTTPRequestHandler):
-        def answer(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            seen.append((self.command, self.path, json.loads(body) if body else None))
-            status, value = answers.get(self.path, (404, {"ok": False, "error": {"code": "NOT_FOUND", "message": "x"}}))
-            payload = json.dumps(value).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        do_GET = do_POST = answer
-
-        def log_message(self, *args):
-            pass
-
-    started(test, Handler, str(path), socketserver.ThreadingUnixStreamServer)
+    def answer(method, route, body, _headers):
+        seen.append((method, route, json.loads(body) if body else None))
+        return answers.get(route, (404, {"ok": False, "error": {"code": "NOT_FOUND", "message": "x"}}))
+    http_service(test.addCleanup, answer, path)
     return seen
+
+
+def call(test, path, method, route, body=None):
+    """The status and the JSON answer of the execution interface or a control at the socket `path`."""
+    response = sent(test, path, method, route, body)
+    return response.status, json.loads(response.read())
+
+
+def sent(test, path, method, route, body=None):
+    connection = UnixConnection(path, 30)
+    test.addCleanup(connection.close)
+    connection.request(method, route, body=body, headers={"Content-Type": "application/json"})
+    return connection.getresponse()
 
 
 def gateway(socket_path, frame: bytes) -> tuple[int, dict]:
@@ -147,35 +128,14 @@ class ListenerTests(Sockets):
     def setUp(self):
         super().setUp()
         self.live = service(self, self.directory / "live.sock")
-        paper = []
-
-        class Paper(serve.BaseHTTPRequestHandler):
-            def answer(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                paper.append((self.command, self.path, body, self.headers.get("Host")))
-                payload = b'{"ok":true,"runs":[]}'
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            do_GET = do_POST = answer
-
-            def log_message(self, *args):
-                pass
-
-        self.paper = paper
-        upstream = started(self, Paper)
-        url = f"http://127.0.0.1:{upstream.server_address[1]}"
+        self.paper = []
+        upstream = http_service(self.addCleanup, lambda method, route, body, headers: self.paper.append(
+            (method, route, body, headers.get("Host"))) or (200, {"ok": True, "runs": []}))
         self.path = self.directory / "api.sock"
-        listen(self, self.path, self.directory / "live.sock", url)
+        listen(self, self.path, self.directory / "live.sock", url_of(upstream))
 
     def call(self, method, path, body=None):
-        connection = UnixConnection(self.path, 5)
-        self.addCleanup(connection.close)
-        connection.request(method, path, body=body, headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        return response.status, json.loads(response.read())
+        return call(self, self.path, method, path, body)
 
     def test_socket_is_group_only(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o660)
@@ -196,28 +156,24 @@ class ListenerTests(Sockets):
         path = self.directory / "writes.sock"
         listen(self, path, self.directory / "exec-live.sock")
 
-        def call(route, body):
-            connection = UnixConnection(path, 30)
-            self.addCleanup(connection.close)
-            connection.request("POST", route, body=body, headers={"Content-Type": "application/json"})
-            response = connection.getresponse()
-            return response.status, json.loads(response.read())
-        self.assertEqual(call("/api/live/runs/r/start", b'{"request_id":"abcdefgh"}')[0], 200)
-        self.assertEqual(call("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')[0], 200)
-        self.assertEqual(call("/api/live/runs/r/start", b'{"x":"' + b"x" * live_proxy.MAX_BODY + b'"}')[0], 413)
-        self.assertEqual(call("/api/live/runs", b"x" * (exec_listener.MATERIAL_BODY + 1))[0], 413)
+        def post(route, body):
+            return call(self, path, "POST", route, body)
+        self.assertEqual(post("/api/live/runs/r/start", b'{"request_id":"abcdefgh"}')[0], 200)
+        self.assertEqual(post("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')[0], 200)
+        self.assertEqual(post("/api/live/runs/r/start", b'{"x":"' + b"x" * live_proxy.MAX_BODY + b'"}')[0], 413)
+        self.assertEqual(post("/api/live/runs", b"x" * (exec_listener.MATERIAL_BODY + 1))[0], 413)
         writes = lambda: [found[1] for found in seen if found[0] == "POST"]
         self.assertEqual(writes(), ["/api/live/runs/r/start", "/api/live/runs"])
         for _ in range(2):
             exec_listener.LARGE.acquire()
         try:  # a large body still being written reads the answer, not a broken pipe
-            status, body = call("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')
+            status, body = post("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')
         finally:
             for _ in range(2):
                 exec_listener.LARGE.release()
         self.assertEqual((status, body["error"]["code"]), (503, "EXEC_BUSY"))
         self.assertEqual(len(writes()), 2)
-        self.assertEqual(call("/api/live/runs", b"{}")[0], 200, "a refused one holds no slot")
+        self.assertEqual(post("/api/live/runs", b"{}")[0], 200, "a refused one holds no slot")
 
     def test_paper_reads_and_actions_are_forwarded_with_the_routers_host(self):
         self.assertEqual(self.call("POST", "/api/paper/runs", b'{"op_id":"x"}')[0], 200)
@@ -227,10 +183,7 @@ class ListenerTests(Sockets):
     def test_every_answer_is_kept_by_no_cache_and_never_sniffed(self):
         for method, path in (("GET", "/api/live"), ("GET", "/"), ("PUT", "/api/paper/runs")):
             with self.subTest(path=path):
-                connection = UnixConnection(self.path, 5)
-                self.addCleanup(connection.close)
-                connection.request(method, path, body=b"{}" if method == "PUT" else None)
-                response = connection.getresponse()
+                response = sent(self, self.path, method, path, b"{}" if method == "PUT" else None)
                 response.read()
                 self.assertEqual((response.getheader("Cache-Control"), response.getheader("X-Content-Type-Options")),
                                  ("no-store", "nosniff"))
@@ -280,11 +233,8 @@ class ListenerTests(Sockets):
             deadline.wait(0.1)
         self.assertEqual(path.stat().st_mode & 0o777, 0o660)
         for route, code in (("/api/live", "LIVE_NOT_CONFIGURED"), ("/api/paper/runs", "PAPER_UNAVAILABLE")):
-            connection = UnixConnection(path, 5)
-            self.addCleanup(connection.close)
-            connection.request("GET", route)
-            response = connection.getresponse()
-            self.assertEqual((response.status, json.loads(response.read())["error"]["code"]), (503, code))
+            status, body = call(self, path, "GET", route)
+            self.assertEqual((status, body["error"]["code"]), (503, code))
 
     def test_live_goes_to_the_committed_release_read_for_each_request(self):
         """E1, R2: the interface finds the committed release's Live control in the release's route for each request,
@@ -306,15 +256,10 @@ class ListenerTests(Sockets):
         route.unlink()
         self.assertIsNone(exec_listener.committed_live(state))
         path = self.directory / "none.sock"
-        server = exec_listener.bind(path, lambda: exec_listener.committed_live(state), None)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        connection = UnixConnection(path, 5)
-        self.addCleanup(connection.close)
-        connection.request("GET", "/api/live")
-        response = connection.getresponse()
-        self.assertEqual((response.status, json.loads(response.read())["error"]["code"]), (503, "LIVE_NOT_CONFIGURED"))
+        serving(self.addCleanup, exec_listener.bind(path, lambda: exec_listener.committed_live(state), None))
+        status, body = call(self, path, "GET", "/api/live")
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_NOT_CONFIGURED"))
+
     def test_a_socket_left_behind_is_replaced_and_nothing_else_is(self):
         other = self.directory / "file"
         other.write_text("keep")
@@ -335,6 +280,18 @@ def registered(directory: Path, **value) -> Path:
 class Done:
     def __init__(self, returncode=0, stdout=b"", stderr=b""):
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def forced_command(test, path) -> list:
+    """`ssh` runs the gateway to the execution interface at `path`, as sshd's forced command does; each command sent."""
+    sent, real = [], subprocess.run
+
+    def forced(command, *, input, **kwargs):
+        sent.append(command)
+        done = real([sys.executable, "-IS", str(GATEWAY), str(path)], input=input, capture_output=True, timeout=30)
+        return Done(done.returncode, done.stdout, done.stderr)
+    test.enterContext(patch.object(exec_ssh.subprocess, "run", side_effect=forced))
+    return sent
 
 
 class ClientTests(Sockets):
@@ -414,44 +371,12 @@ class EndToEndTests(Sockets):
     def setUp(self):
         super().setUp()
         self.live = service(self, self.directory / "live.sock", 200, b'{"ok":true,"data":{"runs":[]}}')
-        paper = []
-
-        class Paper(serve.BaseHTTPRequestHandler):
-            def do_GET(self):
-                paper.append(self.path)
-                payload = b'{"runs":[],"memory":{}}'  # Paper's answers carry no "ok"
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, *args):
-                pass
-
-        self.paper = paper
-        upstream = started(self, Paper)
-        listen(self, self.directory / "api.sock", self.directory / "live.sock",
-               f"http://127.0.0.1:{upstream.server_address[1]}")
-        self.remote = registered(self.directory)
-        self.sent = []
-        real = subprocess.run
-
-        def forced(command, *, input, **kwargs):
-            self.sent.append(command)
-            done = real([sys.executable, "-IS", str(GATEWAY), str(self.directory / "api.sock")],
-                                  input=input, capture_output=True, timeout=30)
-            return Done(done.returncode, done.stdout, done.stderr)
-
-        run = patch.object(exec_ssh.subprocess, "run", side_effect=forced)
-        run.start()
-        self.addCleanup(run.stop)
-        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            self.server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                                                      serve.Options(remote=self.remote)))
-
-    def token(self):
-        page = ask(self, self.server, "GET", "/").read().decode()
-        return re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
+        self.paper = []
+        upstream = http_service(self.addCleanup, lambda _method, route, *_: self.paper.append(route) or (
+            200, {"runs": [], "memory": {}}))  # Paper's answers carry no "ok"
+        listen(self, self.directory / "api.sock", self.directory / "live.sock", url_of(upstream))
+        self.sent = forced_command(self, self.directory / "api.sock")
+        self.server = page_server(self, remote=registered(self.directory))
 
     def test_a_read_reaches_the_remote_live_control(self):
         result = ask(self, self.server, "GET", "/api/exec/remote/live")
@@ -469,17 +394,15 @@ class EndToEndTests(Sockets):
         self.assertEqual(refused.status, 403)
         stale = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "stale"})
-        self.assertEqual((stale.status, stale.headers[serve.PAPER_TOKEN]), (403, self.token()))
+        self.assertEqual((stale.status, stale.headers[serve.PAPER_TOKEN]), (403, page_token(self, self.server)))
         self.assertEqual(self.sent, [])
         result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
-                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: self.token()})
+                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, self.server)})
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
         self.assertEqual([seen[:2] for seen in self.live], [("GET", "/api/live")], "only its listing")
 
     def test_no_registration_answers_unconfigured(self):
-        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options()))
-        result = ask(self, server, "GET", "/api/exec/remote/paper/runs")
+        result = ask(self, page_server(self), "GET", "/api/exec/remote/paper/runs")
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (503, "EXEC_REMOTE_UNCONFIGURED"))
         self.assertEqual(self.sent, [])
 
@@ -505,31 +428,17 @@ class RemoteLiveTests(Sockets):
             "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
             "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
         listen(self, self.directory / "api.sock", self.directory / "live.sock")
-        real = subprocess.run
-
-        def forced(command, *, input, **kwargs):
-            done = real([sys.executable, "-IS", str(GATEWAY), str(self.directory / "api.sock")],
-                        input=input, capture_output=True, timeout=30)
-            return Done(done.returncode, done.stdout, done.stderr)
-
-        run = patch.object(exec_ssh.subprocess, "run", side_effect=forced)
-        run.start()
-        self.addCleanup(run.stop)
+        forced_command(self, self.directory / "api.sock")
         self.server = self.page(self.directory / "admission.sock")
 
     def page(self, admission):
-        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            return started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                                               serve.Options(remote=registered(Path(tempfile.mkdtemp(
-                                                   dir=self.directory))), admission=admission)))
+        return page_server(self, remote=registered(Path(tempfile.mkdtemp(dir=self.directory))), admission=admission)
 
     def post(self, path, body, server=None):
         server = server or self.server
-        page = ask(self, server, "GET", "/").read().decode()
-        token = re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
-        self.assertIn('name="trade-live" content="remote"', page)
+        self.assertIn(b'name="trade-live" content="remote"', ask(self, server, "GET", "/").read())
         result = ask(self, server, "POST", path, json.dumps(body).encode(),
-                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
+                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
         return result.status, json.loads(result.read())
 
     def test_a_preparation_carries_the_material_this_computer_read(self):

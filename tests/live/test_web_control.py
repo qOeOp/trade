@@ -2,11 +2,9 @@
 
 from contextlib import ExitStack, redirect_stderr
 import hashlib
-import http.client
 import io
 import json
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
@@ -19,7 +17,7 @@ from engine.live_errors import LiveRefusal
 from live import host as host_runtime
 from live import authority, configuration, control, dossier, runs, serve, state
 from shared.refusals import refuse
-from tests.live.authority_fixture import install, inject_cli
+from tests.live.authority_fixture import ask, inject_cli, install, serve_control
 from tests.live.test_runs import EVIDENCE
 
 
@@ -48,17 +46,6 @@ class FootprintTests(unittest.TestCase):
                 self.assertEqual(loaded, "False")
 
 
-class UnixClient(http.client.HTTPConnection):
-    def __init__(self, path):
-        super().__init__("live-control", timeout=20)
-        self.path = path
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(20)
-        self.sock.connect(str(self.path))
-
-
 class LiveWebControlTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="lw-", dir="/tmp")
@@ -67,42 +54,17 @@ class LiveWebControlTests(unittest.TestCase):
         self.root = self.directory / "live-root"
         self.source = self.directory / "source.py"
         self.source.write_text("class Example: pass\n")
-        self.universe = self.directory / "universe.json"
-        self.universe.write_text("{}")
-        self.config_file = self.directory / "control.json"
-        self.raw = {"format": "live-control-v1", "root": str(self.root),
-                    "socket": str(self.directory / "socket" / "live.sock"),
-                    "research_ledger": str(self.directory / "unused-reader.json"), "research_at": "a" * 32,
-                    "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64,
-                    "universe_file": str(self.universe), "memory": "2g",
-                    "defaults": {"duration_seconds": 8100, "leverage": "3"}, "market_root": "/unused-market",
-                    "sources": [{"source_id": "example", "candidate": "example@1",
-                                 "entry_class": "Example",
-                                 "source_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest(),
-                                 "purpose": "controlled", "symbols": ["BTCUSDT"]}]}
-        self.authority = install(self, self.root, self.raw)
+        self.authority = install(self, self.root)
         self.config_file, self.config, self.raw = self.authority.file, self.authority.config, self.authority.raw
         self.binding = self.authority.binding
         inject_cli(self, self.authority.state)
-        listener = serve.listener(self.config, self.config_file, serve.Background(), binding=self.binding)
-        self.server = listener.__enter__()
-        self.addCleanup(listener.__exit__, None, None, None)
-        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
-        thread.start()
-        self.addCleanup(self.server.shutdown)
+        serve_control(self, self.config, self.config_file, serve.Background(), self.binding)
 
     def execute(self, *args, **kwargs):
         return control.execute(self.config, *args, binding=self.binding, **kwargs)
 
     def call(self, method, path, body=None):
-        connection = UnixClient(self.config.socket)
-        self.addCleanup(connection.close)
-        payload = state.encode(body) if isinstance(body, dict) else body
-        connection.request(method, path, body=payload, headers={"Host": "live-control"})
-        response = connection.getresponse()
-        value = json.loads(response.read())
-        self.assertEqual(response.getheader("Cache-Control"), "no-store")
-        return response.status, value
+        return ask(self, self.config, method, path, body)
 
     def test_first_get_does_not_create_custody_and_socket_is_private(self):
         status, body = self.call("GET", "/api/live")
@@ -219,7 +181,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual(status, 200, prepared)
             self.assertEqual(prepared["data"], {"request_id": "prepare-lifecycle-one", "action": "prepare",
                                                 "run_id": "lifecycle", "credential_ref": ref})
-            terms.assert_called_once_with(Path("/unused-market"), ["BTCUSDT"])  # the installed market
+            terms.assert_called_once_with(Path(self.raw["market_root"]), ["BTCUSDT"])  # the installed market
             directory = state.directory(self.root, "lifecycle")
             manifest = (directory / "inputs" / "manifest.json").read_bytes()
             # A later research head cannot replace the frozen commit for preflight: it reads the candidate there.
@@ -347,7 +309,7 @@ class LiveWebControlTests(unittest.TestCase):
             status, again = self.execute("prepare", None, body)
             self.assertEqual(status, 200, again)
             self.assertTrue((state.directory(self.root, "again") / "inputs" / "manifest.json").exists())
-            self.assertEqual(terms.call_args_list[-1].args, (Path("/unused-market"), ["BTCUSDT"]))
+            self.assertEqual(terms.call_args_list[-1].args, (Path(self.raw["market_root"]), ["BTCUSDT"]))
             self.assertEqual(list((self.root / "staging").iterdir()), [])
 
     def test_a_prepare_reads_the_ledger_and_docker_while_stop_can_take_the_account_lock(self):

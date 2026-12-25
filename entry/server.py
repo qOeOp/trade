@@ -1,36 +1,22 @@
 """The entry container's MCP server over standard input and output (`python -m entry`).
 
 The Agent starts one entry container per session (`docker run -i --rm`, distribution plan §4.2). It is a stable
-pass-through (§15.2): it carries no research tools of its own. It reads them live from the services' MCP server over
-the dedicated `mcp` network, which it joins through the Docker connection (§5.1), and forwards each call there:
+pass-through (§15.2): it reads the research tools and skills live from the services' MCP server over the dedicated `mcp`
+network, which it joins through the Docker connection (§5.1), and forwards each call there. The services' version need
+not be its own.
 
-- while the services do not answer, it lists only its own tools, and a research call is refused, retryably: the
-  services are being set up or upgraded (`trade-setup` runs) or are not ready;
-- when the services come up, change version or change their tools, it sends `notifications/tools/list_changed`,
-  so a client that supports it lists again without reconnecting; a tool the services no longer have is refused;
-- the services' version need not be this entry's: a newer one is the normal state after an upgrade;
-- before registration, replay and the history test, that the services run the newest release of their version
-  line (§7; a newer line waits for the user's confirmation, §4.7, so research goes on on the old line's newest
-  patch): the release list (deploy/release-list.md) is read here, since the service image reads no network, at
-  `status` and at those calls, one read serving ten minutes;
-- the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
-  is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for and held meanwhile (the services' unlisted
-  `task_hold`: a `line history` starts no other segment, so a test of days ends, #5898). Forward only. A later line
-  moves only once the user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read
-  here as the page wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
-  services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release
-  check say so (UPGRADE_REFUSED) instead of telling the Agent to wait; the next read of the list tries it again, so a
-  refusal that passes (BUSY: a replay, or Paper at work) clears by itself.
-
-- the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
-  are forwarded as they serve them, so this entry declares that extension too;
-- the services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`,
-  `minEntryVersion`): an older entry still forwards, and `status` asks for the plugin's update.
-
-Its own tools: `status` reports the three versions; `prepare`, the owner's (§12.15), installs or updates the
-services by the setup container in the background (entry/docker_api.py) and answers how it ended;
-`check_environment` says what `prepare` would do.
+- Research waits, retryably, while the services do not answer or `trade-setup` moves them; the client is told
+  (`notifications/tools/list_changed`) when their tools or version change.
+- Before registration, replay and the history test the services must run the newest release of their line (§7), by the
+  release list (deploy/release-list.md), read here since the service image reads no network: at `status` and at those
+  calls, one read serving ten minutes.
+- The services upgrade themselves (§15.2, `upgrade_once`): a newer release of their line starts that release's service
+  image as the setup container (deploy/setup.py) once none of their tasks runs; long tasks are held for it (`_hold`).
+  A later line moves only once the user confirmed that release on the IDE's page (CONFIRM_IN_IDE). Forward only; an
+  unreadable list moves nothing. A move that was refused, failed or did not start is said by `status` and the release
+  check, and tried again at the next read of the list.
+- The services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`, `minEntryVersion`):
+  an older entry still forwards, and `status` asks for the plugin's update.
 """
 
 from __future__ import annotations
@@ -57,7 +43,7 @@ import mcp_types as types
 from pydantic import TypeAdapter
 
 from entry import docker_api
-from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, line, line_name, newest,
+from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, later, line, line_name, newest,
                             parse, releases)
 from entry.rules import RULES
 
@@ -125,29 +111,29 @@ class Entry:
     service: Callable[[], Any] = lambda: SERVICE  # what `mcp.Client` connects to
     join: Callable[[], None] = join_network
     listed: Callable[[], list[Release]] = releases
-    setup: Callable[[], bool] = lambda: docker_api.setup_running(docker_api.SOCKET)
+    setup: Callable[[], docker_api.Setup | None] = lambda: docker_api.setup_container(docker_api.SOCKET)
     start: Callable[..., None] = lambda *args: docker_api.start_setup(docker_api.SOCKET, *args)
-    finished: Callable[[str], dict | None] = lambda action: docker_api.finished_setup(docker_api.SOCKET, action)
+    remove: Callable[[str], None] = lambda container: docker_api.remove_setup(docker_api.SOCKET, container)
     confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
-    outcome: Callable[[], dict | None] = lambda: docker_api.upgrade_outcome(docker_api.SOCKET)
     earlier: Callable[[], tuple[Path, str] | None] = lambda: docker_api.earlier_home(docker_api.SOCKET)
     port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
-    _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
+    _tried: set[str] = field(default_factory=set, init=False)  # the releases started since that read
     _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
     _starting: tuple[threading.Thread, str] | None = field(default=None, init=False)  # an entry tool's start, its
     # action: the pull takes minutes
-    _start_error: str | None = field(default=None, init=False)  # why that start failed, said at the next call
-    _unstarted: dict | None = field(default=None, init=False)  # the services' own upgrade this session failed to start
+    _ended: dict[str, dict] = field(default_factory=dict, init=False)  # how a setup ended that the setup container
+    # does not hold, as it would say it: an entry tool's failed start by its action; the services' own move by its
+    # release, one that did not start or one whose container the next move's replaced
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
     def released(self) -> list[Release]:
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
-            self._release = (self.clock(), self.listed())
+            self._release, self._tried = (self.clock(), self.listed()), set()
         return self._release[1]
 
     def newest(self, version: str | None) -> tuple[Release, Release]:
@@ -158,24 +144,28 @@ class Entry:
             raise Withdrawn(f"release {version} is withdrawn from the release list")
         return newest(found, version or self.version)
 
-    def target(self, services: str) -> Release | None:
-        """The release to move the services to, by the list a status or research call read last and not one started
-        on that read already: a newer one of their line, else the newest of a later line (which moves only on the
-        user's confirmation). None reads nothing."""
+    def due(self, services: str) -> list[Release]:
+        """The releases to move the services to (`later`), by the list a status or research call read last: each is
+        started once a read, so a refused or failed one is tried again on the next, and one of their line that is
+        refused does not hold a later line the user confirmed. Reads nothing."""
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
-            return None
+            return []
         try:
-            found, latest = newest(self._release[1], services)
+            return [release for release in later(self._release[1], services) if release.text not in self._tried]
         except (Unlisted, ValueError):
-            return None
-        found = found if found.version > parse(services) else latest
-        if found.version <= parse(services) or self._tried == (self._release[0], found.text):
-            return None
-        return found
+            return []
 
-    def tried(self, release: Release) -> None:
-        assert self._release is not None
-        self._tried = (self._release[0], release.text)
+    def launch(self, release: Release, task: str, home: tuple[Path, str] | None = None,
+               action: str | None = None) -> None:
+        """Start the setup container on `release`: for the entry tool of `action`, else the services' own upgrade. One
+        that does not start is kept in `_ended`."""
+        kept = action or release.text
+        try:
+            self.start(release, task, home, action)
+            self._ended.pop(kept, None)
+        except Exception as error:  # noqa: BLE001 - said by the tool, or by status and the release check
+            self._ended[kept] = {"version": release.text, "state": "failed", "code": "SETUP_FAILED",
+                                 "message": f"the setup container did not start: {str(error)[:500]}"}
 
     def begin(self) -> int:
         """Number a read of the services as it starts."""
@@ -220,9 +210,17 @@ async def _listing(entry: Entry) -> Listing:
         return await _read(client)
 
 
+async def _setup(entry: Entry) -> docker_api.Setup | None:
+    """The setup container, None also where Docker cannot say."""
+    with suppress(Exception):
+        return await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True)
+    return None
+
+
 async def _unready(entry: Entry, error: BaseException) -> dict:
     """Why research waits: the setup container moving the services (retry soon), or services that do not answer."""
-    if await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
+    setup = await _setup(entry)
+    if setup and setup.running:
         return refusal("UPGRADING", f"the services are being set up or upgraded ({docker_api.SETUP} runs)",
                        "Call the tool again in a minute; `status` says when research is ready.")
     if isinstance(error, Refused) and error.answer["code"] != "SERVICES_NOT_READY":
@@ -240,35 +238,37 @@ def _version_refusal(services: str) -> dict | None:
     return None
 
 
-async def _outcome(entry: Entry) -> dict:
-    """How the services' last own upgrade ended: the setup container's outcome while it runs (another session's
-    start), else this session's start that failed, else the container's; {} when nothing says."""
-    try:
-        ended = await anyio.to_thread.run_sync(entry.outcome, abandon_on_cancel=True) or {}
-    except Exception:  # noqa: BLE001 - Docker that cannot say says nothing
-        ended = {}
-    return ended if ended.get("state") == "running" or entry._unstarted is None else entry._unstarted
+async def _outcomes(entry: Entry) -> dict[str, dict]:
+    """How the services' own moves last ended, by release: as the setup container says, or this session keeps
+    (Entry._ended); {} while one runs, whichever session started it, or when nothing says."""
+    setup = await _setup(entry)
+    if setup is None or setup.kind != "upgrade":
+        return entry._ended
+    return {} if setup.running else {setup.state.get("version", ""): setup.state, **entry._ended}
 
 
-def _unmoved(ended: dict, release: str) -> dict | None:
-    """UPGRADE_REFUSED when the services' last own upgrade, to `release`, was refused or failed; None otherwise."""
-    if ended.get("state") not in ("refused", "failed") or ended.get("version") != release:
+def _unmoved(outcomes: dict[str, dict], release: str) -> str | None:
+    """How the services' own move to `release` ended when it was refused or failed; None otherwise."""
+    ended = outcomes.get(release, {})
+    if ended.get("state") not in ("refused", "failed"):
         return None
+    return (f"the services' move to release {release} {ended['state']} in the setup container ({ended.get('code')}: "
+            f"{ended.get('message')})")
+
+
+def _behind(outcomes: dict[str, dict], release: str, services: str) -> dict:
+    """What registration, replays and the history test answer while the services' `services` is older than `release`,
+    their line's newest; `status` says the same."""
+    unmoved = _unmoved(outcomes, release)
     return refusal(
-        "UPGRADE_REFUSED", f"the services' move to release {release} {ended['state']} in the setup container "
-                           f"({ended.get('code')}: {ended.get('message')}); registration, replays and the history test "
-                           "refuse until they run the newest release of their line",
+        "UPGRADE_REFUSED", f"{unmoved}; registration, replays and the history test refuse until they run the newest "
+                           "release of their line",
         "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
         "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
         "Paper run starting or stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that "
         "says Paper runs cannot keep running does not pass by itself while a run has no end: ask the user to stop them "
-        "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.")
-
-
-def _behind(ended: dict, release: str, services: str) -> dict:
-    """What registration, replays and the history test answer while the services' `services` is older than `release`,
-    their line's newest; `status` says the same."""
-    return _unmoved(ended, release) or refusal(
+        "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.") \
+        if unmoved else refusal(
         "UPGRADE_REQUIRED", f"release {release} is newer than the services' {services}: registration, replays and the "
                             "history test run on the newest release of its line",
         "The services move to it once none of their tasks runs (`task_status` lists them); call the tool again then. If "
@@ -282,7 +282,7 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
     if newest is None:  # the list was not read, or names no release of the services' line
         return refused
     if newest.version > parse(services):
-        return _behind(await _outcome(entry), newest.text, services)
+        return _behind(await _outcomes(entry), newest.text, services)
     return None
 
 
@@ -350,16 +350,16 @@ async def _status(entry: Entry) -> dict:
         with suppress(TimeoutError), anyio.fail_after(part):
             found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
 
-    async def outcome() -> None:  # the services' last own upgrade: none unless read in time
-        found["outcome"] = {}
+    async def outcomes() -> None:  # the services' own moves: none unless read in time
+        found["outcomes"] = {}
         with suppress(TimeoutError), anyio.fail_after(part):
-            found["outcome"] = await _outcome(entry)
+            found["outcomes"] = await _outcomes(entry)
 
     async with anyio.create_task_group() as group:
         group.start_soon(services)
         group.start_soon(releases)
         group.start_soon(port)
-        group.start_soon(outcome)
+        group.start_soon(outcomes)
     unknown = _version_refusal(found["services"]) if found["services"] is not None else None
     in_line = any_line = None
     if found["release_refusal"] is None:  # by the version the services gave in this very call (#6017)
@@ -385,22 +385,26 @@ async def _status(entry: Entry) -> dict:
     refused = None
     if answer["services"] and unknown is None and answer["newest_in_line"] and \
             parse(answer["newest_in_line"]) > parse(answer["services"]):
-        refused = _behind(found["outcome"], answer["newest_in_line"], answer["services"])
-    confirm = None
+        refused = _behind(found["outcomes"], answer["newest_in_line"], answer["services"])
+    confirm, tried = None, ""  # `tried`: how the move to a later line that the user confirmed ended
     if found["release_refusal"]:
         answer["research"], answer["release_refusal"] = "waiting", found["release_refusal"]  # as _release_refusal
     elif answer["newest_release"] and answer["newest_in_line"] and \
             line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
+        if unmoved := _unmoved(found["outcomes"], answer["newest_release"]):
+            tried = (f"; the user confirmed release {answer['newest_release']}, and {unmoved}. While the confirmation "
+                     "stands and the services answer, it is tried again at a `status` ten minutes or more later")
         confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
-                              "ledger and Paper runs, so only the user starts it",
+                              f"ledger and Paper runs, so only the user starts it{tried}",
             "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
             "and seals their open Paper runs); the services then move once no replay runs. Until then this line stays as it is: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past
         answer["research"], answer["upgrade_refusal"] = "waiting", {
-            **refused, "next_actions": [*refused["next_actions"], *(confirm["next_actions"] if confirm else ())]}
+            **refused, "message": refused["message"] + tried,
+            "next_actions": [*refused["next_actions"], *(confirm["next_actions"] if confirm else ())]}
     elif confirm:
         answer["upgrade_refusal"] = confirm
     return answer
@@ -487,27 +491,30 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
     """Start the setup container on the release the services should run, unless a task of theirs runs (§15.2)."""
     if listing is None or _version_refusal(listing.version) is not None:
         return
-    found = entry.target(listing.version)
-    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
+    due = entry.due(listing.version)
+    setup = await _setup(entry) if due else None
+    if not due or setup and setup.running:
         return
-    if line(found.version) != line(parse(listing.version)):
+    for found in due:
+        if line(found.version) == line(parse(listing.version)):
+            break
         # The user's move, confirmed in the IDE for this very release: read at most once a minute.
         if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
             return
         entry._asked = entry.clock()
-        if not await anyio.to_thread.run_sync(_agreed, entry, found, listing.version, abandon_on_cancel=True):
-            return
+        if await anyio.to_thread.run_sync(_agreed, entry, found, listing.version, abandon_on_cancel=True):
+            break
+    else:
+        return
     if await _busy(entry):
         await _hold(entry)
         return
-    entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
+    entry._tried.add(found.text)
+    if setup and setup.kind == "upgrade" and "version" in setup.state:  # this start replaces what says it
+        entry._ended.setdefault(setup.state["version"], setup.state)
     task = f"upgrade-{found.text}-{int(time.time())}"
-    try:  # its outcome says how it went (upgrade_outcome); the services keep running until it moves them
-        await anyio.to_thread.run_sync(entry.start, found, task, abandon_on_cancel=True)
-        entry._unstarted = None
-    except Exception as error:  # noqa: BLE001 - said by status and the release check until a start succeeds
-        entry._unstarted = {"version": found.text, "state": "failed", "code": "SETUP_FAILED",
-                            "message": f"the setup container did not start: {str(error)[:300]}"}
+    # Its outcome says how it went (_outcomes); the services keep running until it moves them.
+    await anyio.to_thread.run_sync(entry.launch, found, task, abandon_on_cancel=True)
 
 
 async def watch_once(entry: Entry) -> None:
@@ -630,32 +637,29 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         return refusal("SETUP_BUSY", f"the setup container runs `{tool}`'s {other}, or holds its unread outcome",
                        step), True
 
-    if entry._starting is not None:
-        if entry._starting[0].is_alive():
-            return ({"state": "starting", "action": action}, False) if entry._starting[1] == action else \
-                busy(entry._starting[1])
-        failed = None
-        if entry._starting[1] == action:  # another tool's failed start is that tool's to say
-            failed, entry._starting, entry._start_error = entry._start_error, None, None
-        if failed:
-            return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
-                           "Call it again; if it persists, check Docker, the network and that `data` still exists."), \
-                True
+    if entry._starting is not None and entry._starting[0].is_alive():
+        return ({"state": "starting", "action": action}, False) if entry._starting[1] == action else \
+            busy(entry._starting[1])
+    if failed := entry._ended.pop(action, None):  # another tool's failed start is that tool's to say
+        return refusal("SETUP_FAILED", failed["message"],
+                       "Call it again; if it persists, check Docker, the network and that `data` still exists."), True
     earlier = None
     try:
-        found = await run(lambda: entry.finished(action))
-        if found is None and await run(entry.setup):
-            found = {"state": "running", "message": "the services' own upgrade runs"}
-        given = bool(found or arguments) or await _answering(entry)
+        held = await run(entry.setup)
+        if held and held.kind in docker_api.KEPT and held.kind != action:
+            return busy(held.kind)
+        if held and held.running:
+            return {**held.state, **({"action": action} if held.kind == action else
+                                     {"message": "the services' own upgrade runs"})}, False
+        if held and held.kind == action:
+            await run(lambda: entry.remove(held.id))
+            return held.state, held.state["state"] in ("refused", "failed")
+        given = bool(arguments) or await _answering(entry)
         if not given:
             earlier = await run(entry.earlier)
     except Exception as error:  # noqa: BLE001 - Docker that cannot be asked
         return refusal("SERVICES_UNREACHABLE", f"Docker could not be asked: {error}",
                        "Check the plugin's Docker connection setting, then call it again."), True
-    if found is not None and found.get("action", action) != action:
-        return busy(found["action"])
-    if found is not None:
-        return found, found.get("state") in ("refused", "failed")
     home = None
     if arguments:
         data, uid, gid = arguments.get("data"), arguments.get("uid"), arguments.get("gid")
@@ -675,22 +679,15 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     try:
         listed = await run(entry.released)
         services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
-        release, latest = newest(listed, services)
+        release, _ = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
-        if services and release.version <= parse(services) < latest.version and \
-                line(latest.version) != line(release.version) and await run(lambda: _agreed(entry, latest, services)):
-            release = latest
+        move = next(iter(later(listed, services)), release) if services else release
+        if services and move != release and await run(lambda: _agreed(entry, move, services)):
+            release = move
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
     task = f"{action}-{release.text}-{int(time.time())}"
-
-    def start() -> None:
-        try:
-            entry.start(release, task, home, True, action)
-        except Exception as error:  # noqa: BLE001 - said at the next call
-            entry._start_error = str(error)[:500]
-
-    entry._starting, entry._start_error = (threading.Thread(target=start, daemon=True), action), None
+    entry._starting = (threading.Thread(target=entry.launch, args=(release, task, home, action), daemon=True), action)
     entry._starting[0].start()
     return {"state": "starting", "action": action, "version": release.text, "task": task, "next_actions": [
         f"Call `{TOOL[action]}` again for its outcome: `task_status` knows only the services' tasks."]}, False

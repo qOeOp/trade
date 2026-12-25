@@ -17,6 +17,7 @@ from engine.live_errors import LiveRefusal
 from live import configuration, control, reconcile, serve
 from shared.refusals import refuse
 from tests.helpers import refused
+from tests.live.authority_fixture import serve_control
 
 CODE = {"source_files_sha256": "1" * 64, "audit_source_sha256": "2" * 64, "dependency_lock_sha256": "3" * 64}
 LIVE_IMAGE = "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64
@@ -314,11 +315,7 @@ class RequireTests(unittest.TestCase):
         self.config = config(Path(temporary.name).resolve())
 
     def serve(self, reconciliation):
-        listener = serve.listener(self.config, Path("/unused"), serve.Background(reconciliation=reconciliation))
-        server = listener.__enter__()
-        self.addCleanup(listener.__exit__, None, None, None)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        serve_control(self, self.config, Path("/unused"), serve.Background(reconciliation=reconciliation))
 
     def refusal(self, source_sha256=SOURCE) -> str:
         caught = refused(reconcile.require, self.config, "example@2", source_sha256, ["ETHUSDT", "BTCUSDT"],

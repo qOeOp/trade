@@ -17,7 +17,7 @@ from engine import live, live_commands as commands, live_connection, live_held, 
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
-from tests.engine.helpers import native_cache_mock, order_indexes
+from tests.engine.helpers import native_cache_mock, order_indexes, subscribe
 from tests.helpers import refused
 
 SYMBOL = "BTCUSDT"
@@ -264,7 +264,6 @@ class GateTests(unittest.TestCase):
         """#5117: a close's hour decided on as the hour, not as the minute that brought it, and a source timer due with
         them on no bar; the minute's alert hands nothing once a stop was asked for, a source timer included."""
         from nautilus_trader.trading import Strategy
-        from engine import boundary
         seen, alerts = [], {}
         clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: alerts.setdefault(at, callback),
                                 cancel_timer=lambda name: alerts.pop(int(name.removeprefix("boundary-"))))
@@ -280,7 +279,7 @@ class GateTests(unittest.TestCase):
                 mock.patch.object(live_connection, "held_bar", return_value=False), \
                 mock.patch.object(live_connection, "flat_after_gap", return_value=False):
             for kind in (BAR, hour):
-                boundary.subscribed(source, kind, close - 1)
+                subscribe(source, str(kind), close - 1)
             timers = live_source.LiveClock(clock, source)
             timers.set_time_alert_ns("own", close, lambda event: seen.append(("timer", self.session.deciding)))
             on_bar(source, SimpleNamespace(bar_type=hour, ts_event=close - 1_000_000, ts_init=1))
@@ -300,7 +299,6 @@ class GateTests(unittest.TestCase):
         """#5117: the held-bar bound applies when engine.boundary hands a bar, not only when one arrives: the minute
         that releases an earlier close's minute was checked before that minute held an entry."""
         from nautilus_trader.trading import Strategy
-        from engine import boundary
         seen = []
 
         def decide(source, bar):
@@ -317,7 +315,7 @@ class GateTests(unittest.TestCase):
                 mock.patch.object(live_connection, "bar", return_value=False), \
                 mock.patch.object(live_connection, "flat_after_gap", return_value=False):
             for kind in (BAR, BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")):
-                boundary.subscribed(source, kind, close - 1)
+                subscribe(source, str(kind), close - 1)
             for at in (1, 2):  # the close's hour never comes: the next minute hands the close's minute, then itself
                 ended = close + (at - 1) * 60_000_000_000
                 on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=ended - 1_000_000, ts_init=at))

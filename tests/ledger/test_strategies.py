@@ -127,14 +127,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM candidate WHERE strategy_id = 'x'"),
                          [(0,)])
 
-    def test_an_operation_id_never_returns_another_candidate(self):
-        first = self.publish(source("op owner"), "owner", op_id="publish:fixed")
-        self.assertEqual(refused(self.publish, source("op thief"), "thief",
-                                 op_id="publish:fixed").code, "OP_ID_CONFLICT")
-        for changed in ({"description": "another rule"},  # every stored field of the request counts (#4843)
-                        {"parent": first["candidate"], "difference": "why"}):
+    def test_a_request_that_differs_in_any_stored_field_is_no_replay(self):
+        first = self.publish(source("op owner"), "owner")
+        for changed in ({"description": "another rule"}, {"parent": first["candidate"], "difference": "why"}):  # (#4843)
             with self.subTest(changed=changed):
-                self.assertEqual(self.code(source("op owner"), "owner", op_id="publish:fixed", **changed),
-                                 "OP_ID_CONFLICT")
-        again = self.publish(source("op owner"), "owner", op_id="publish:fixed")
-        self.assertEqual((again["candidate"], again["replayed"]), (first["candidate"], True))
+                self.assertEqual(self.code(source("op owner"), "owner", **changed), "SOURCE_EXISTS")

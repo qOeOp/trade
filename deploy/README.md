@@ -224,10 +224,9 @@ it (a relative path is taken from it). A write reads a copy the service makes of
 service's own and copies what it made back in, never through a link and never over an existing file. A result over
 64 KiB is written to its `outputs/`. Its replays reach Docker through `docker-api-mcp`, which mounts their inputs from
 `$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). At each
-start mcp seals the replays an earlier run left unsealed as interrupted, once the ledger answers, and removes what that
-run left there (`--sweep-temporary`, `mcp_service/sweep.py`): call directories,
-temporary ledgers, kept replay directories older than 7 days and export cache entries another exporter made or made
-over 30 days ago, and the stage and analysis containers an earlier run of its own left (by their `trade.temporary`
+start mcp seals the replays an earlier run left unsealed as interrupted, once the ledger answers, and removes every
+directory that run left there (`--sweep-temporary`, `mcp_service/sweep.py`) but hidden ones, sealed replays for 7 days
+and the export cache, whose entries go when another exporter made them or after 30 days, and the stage and analysis containers an earlier run of its own left (by their `trade.temporary`
 label; while docker-api-mcp does not answer it asks on). mcp has no internet: its `market_lifecycle` asks market-import for Binance's announcements in
 `$TRADE_DATA/notice-requests`, and market-import fetches them from the CMS API into `$TRADE_DATA/notices`, which mcp
 only reads. So these directories must exist and belong to `TRADE_UID` (setup makes them):
@@ -364,11 +363,11 @@ of another line is refused), and a first start that fails removes what it made a
 under way it waits for; after 30 minutes it stops, the first start untouched, and says how to end a stuck one): pushing the archive branch again changes nothing. One
 killed midway (out of memory, a power loss, a stop that took longer than Docker waits) leaves files without
 `service.json`: `ledger service check` fails, the log says `BOOTSTRAP_REFUSED` and the update fails after its 30-minute
-wait, until you reset it as [First start](#first-start) says and update again (the old ledger is in the archive and on
+wait, until you reset it as [First start](#first-start) says and prepare again (the old ledger is in the archive and on
 its line's branch; the new one is made again, or fetched when `main` already holds it). A refusal before the cutover's archiving step (the first
 publish, the research repository, Paper runs that do not end) comes before the env file names the new images. One in
 the archiving step (where an interrupted cutover looks for Paper runs again) or after it (the publish after the other services stopped, the line's ledger not done with its
-first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: update again, which
+first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: prepare again, which
 finishes the cutover from its step, instead of starting a service by hand. The
 release host waits for this publication before its own cutover
 ([remote/README.md](remote/README.md#a-version-that-starts-a-new-data-generation)).

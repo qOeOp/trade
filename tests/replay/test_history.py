@@ -32,7 +32,7 @@ from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
 from engine.run import SESSION_EVENTS
 from replay import entry, history, room, seams as replay_seams
-from report import closing_rule, graph, history as report_history, measures, runs, single, status, testing
+from report import closing_rule, graph, history as report_history, measures, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -181,19 +181,21 @@ class VerdictTests(unittest.TestCase):
     deflated Sharpe cannot be computed."""
 
     PASSING = (0.8, 0.6)  # the holdout's deflated Sharpe at the participants, and with its prior trials
-    HOLDOUT = {"kind": "holdout", "label": "holdout", "whole_year": False, "short": False,
+    HOLDOUT = {"kind": "holdout", "label": "holdout", "whole_year": False, "short": False, "untradable": False,
+               "cut": False, "status": "passed",
                "measures": {"annual_return": 0.35, "mark_max_drawdown": 0.12, "worst_day_return": -0.04}}
 
     @staticmethod
     def cell(kind, annual, drawdown, whole=True, short=False, label="2020"):
         return {"kind": kind, "label": label, "whole_year": kind == "veto" and whole, "short": short,
-                "status": "passed", "measures": {"annual_return": annual, "mark_max_drawdown": drawdown,
+                "untradable": False, "cut": False, "status": "passed", "measures": {"annual_return": annual, "mark_max_drawdown": drawdown,
                                                  "worst_day_return": -0.05}}
 
     @staticmethod
     def unread(label, status="invalid"):
         """A whole veto year whose run is invalid, or whose trial has no run (status None): no measures."""
-        return {"kind": "veto", "label": label, "whole_year": True, "short": False, "status": status}
+        return {"kind": "veto", "label": label, "whole_year": True, "short": False, "untradable": False,
+                "cut": False, "status": status}
 
     @classmethod
     def summary(cls, *cells, deflated=None, control=True, planned=None):
@@ -263,6 +265,16 @@ class VerdictTests(unittest.TestCase):
         unknown = self.summary(self.cell("veto", None, 0.1), self.cell("veto", 0.4, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(unknown), (None, None, ["veto 2020"]), "a passed year without its annual return")
 
+    def test_a_year_without_its_warm_up_is_no_reading_and_a_short_one_only_shown(self):
+        """#5437: a year no contract held the declared WARMUP in is neither read nor missing, though planned."""
+        untradable = {**self.unread("2020"), "untradable": True}
+        found = self.summary(untradable, self.cell("veto", 0.0, 0.1, label="2021"),
+                             self.cell("veto", -0.5, 0.6, short=True, label="2022"), self.HOLDOUT)
+        veto = found["veto"]
+        self.assertEqual((*self.verdict(found), veto["uncovered"]), (True, "veto and holdout", [], ["2020"]))
+        self.assertEqual((veto["whole_years"], veto["profitable_years"], veto["worst_annual_return"],
+                          veto["worst_mark_max_drawdown"]), (2, 0, 0.0, 0.6), "a flat year is no profit")
+
     def test_a_part_that_fails_decides_whatever_is_missing(self):
         """#3895 (owner 2026-11-29, "Approve both"): three-valued `and`. A losing year decides the veto whatever
         another year lacks, and a failing holdout decides the row whatever a veto year lacks."""
@@ -276,7 +288,7 @@ class VerdictTests(unittest.TestCase):
         losing = self.cell("veto", -0.4, 0.5)
         self.assertEqual(self.verdict(self.summary(losing, self.unread("2021"), self.HOLDOUT)),
                          (False, "veto", ["veto 2021"]), "a losing year fails the veto whatever another year lacks")
-        self.assertEqual(self.verdict(self.summary(losing, {**self.HOLDOUT, "measures": None})),
+        self.assertEqual(self.verdict(self.summary(losing, {**self.HOLDOUT, "status": "invalid"})),
                          (False, "veto", ["holdout"]))
         self.assertEqual(self.verdict(self.summary(losing, self.HOLDOUT, deflated=(None, None))),
                          (False, "veto", ["holdout deflated Sharpe"]))
@@ -285,8 +297,7 @@ class VerdictTests(unittest.TestCase):
         """20261120-01: the first veto year starts after the market's first day plus warm-up; its run sealed invalid
         (UNPROTECTED_POSITION) was neither read nor missing, so the holdout alone decided. #4072 (user 2026-12-01):
         a part year is read in no summary, so a whole year that fails decides False whatever it holds."""
-        part = {"trial_id": 41, "kind": "veto", "label": "2020", "trade_start": "2020-01-31T00:00:00",
-                "trade_end": "2021-01-01T00:00:00", "status": "invalid", "whole_year": False, "short": False}
+        part = {**self.unread("2020"), "whole_year": False}
         alone = self.summary(part, self.HOLDOUT)
         self.assertEqual((alone["veto"]["whole_years"], *self.verdict(alone)), (0, None, None, ["veto 2020"]))
         years = self.summary(part, self.cell("veto", 0.5, 0.1, label="2021"), self.HOLDOUT)
@@ -294,14 +305,20 @@ class VerdictTests(unittest.TestCase):
         losing = self.summary(part, self.cell("veto", -0.05, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual((losing["veto"]["passes"], losing["veto"]["losing_years"], *self.verdict(losing)),
                          (False, 1, False, "veto", ["veto 2020"]), "the whole year read loses money")
-        rerun = self.summary(part, {**part, "trial_id": 42, "status": "passed",
-                                    "measures": {"annual_return": -0.5, "mark_max_drawdown": 0.6}}, self.HOLDOUT)
+        rerun = self.summary(self.cell("veto", -0.5, 0.6, whole=False), self.HOLDOUT)
         self.assertEqual(self.verdict(rerun), (True, "holdout", []), "a passed part year is read in no summary")
 
-    def test_a_year_takes_its_run_with_readings(self):
-        """A trial left without a run (the host died) is replayed again: the year reads its rerun."""
-        found = self.summary(self.unread("2020", status=None), self.cell("veto", 0.5, 0.1), self.HOLDOUT)
-        self.assertEqual((found["veto"]["whole_years"], *self.verdict(found)), (1, True, "veto and holdout", []))
+    def test_a_segment_reads_its_latest_trial_with_a_run(self):
+        """An invalid run's rerun supersedes it, and a trial left without a run (the host died) hides no run: a verdict
+        reads one run of each segment."""
+        def latest(*statuses, kind="veto"):
+            row, = report_history._latest([{"trial_id": at, "status": status, "image_ref": "i", "trade_end": datetime(2021, 1, 1)}
+                                           for at, status in enumerate(statuses)], lambda _: kind)
+            return row["trial_id"], row["superseded"]
+        for kind in ("veto", "holdout"):
+            self.assertEqual([latest(None, "passed", kind=kind), latest("invalid", "passed", None, kind=kind),
+                              latest("invalid", None, kind=kind), latest(None, None, kind=kind)],
+                             [(1, [0]), (1, [0, 2]), (0, [1]), (1, [0])])
 
     def test_a_planned_veto_year_not_replayed_yet_leaves_the_verdict_undecided(self):
         """Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned segments without a history
@@ -336,7 +353,7 @@ class VerdictTests(unittest.TestCase):
     def test_without_a_countable_holdout_or_its_deflated_sharpe_nothing_is_decided(self):
         short = self.summary(self.cell("veto", 0.5, 0.1), self.cell("holdout", 0.35, 0.12, short=True))
         self.assertEqual(self.verdict(short), (None, None, ["holdout"]), "a short holdout counts in nothing")
-        invalid = self.summary(self.cell("veto", 0.5, 0.1), {"kind": "holdout", "label": "holdout", "short": False})
+        invalid = self.summary(self.cell("veto", 0.5, 0.1), {**self.HOLDOUT, "status": "invalid"})
         self.assertEqual(self.verdict(invalid), (None, None, ["holdout"]))
         every = self.summary(self.unread("2020"), control=False)
         self.assertEqual(self.verdict(every), (None, None, ["veto 2020", "control", "holdout"]))
@@ -469,12 +486,9 @@ class DiscountTests(unittest.TestCase):
         self.assertEqual(found, {"a": (None, None), "b": (None, None)}, "one holdout leaves no variance")
         self.assertIsNone(discount["trials_with_prior"], "no prior count read")
 
-    def test_a_holdout_cell_counts_only_when_countable_with_returns(self):
-        cells = [{"kind": "veto", "trial_id": 1, "short": False}, {"kind": "holdout", "trial_id": 2, "short": True},
-                 {"kind": "holdout", "trial_id": 3, "short": False, "cut": True},
-                 {"kind": "holdout", "trial_id": 4, "short": False}]
-        self.assertEqual(report_history._holdout_trial(cells, {2: [], 3: [], 4: []}), 4)
-        self.assertIsNone(report_history._holdout_trial(cells, {2: [], 3: []}))
+    def test_only_a_passed_whole_holdout_counts(self):
+        for changed in ({}, {"kind": "veto"}, {"short": True}, {"cut": True}, {"status": "invalid"}, {"status": None}):
+            self.assertIs(report_history._countable({**VerdictTests.HOLDOUT, **changed}), not changed, changed)
 
 
 class ReservationTests(unittest.TestCase):
@@ -530,12 +544,11 @@ class ReservationTests(unittest.TestCase):
                 "end": clock.moment_ns(clock.utc("2026-10-12T00:00:00Z"))}
         bars, inputs = {"include_quotes": False, "include_trades": False}, {"symbols": ["BTCUSDT"], "root": "/x"}
         for track in bars:
-            for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES),
-                                (0, STAGE_MEMORY_BYTES)):  # none found: nothing sizes it
+            for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES)):
                 with self.subTest(track=track, ticks=ticks), \
                         patch.object(entry.registration_runner, "busiest_day", return_value=ticks) as counted:
                     self.assertEqual(entry.reserved(inputs, week, {**bars, track: True}), need)
-                    counted.assert_called_once_with(inputs)
+                    counted.assert_called_once_with(inputs, {**bars, track: True})
         self.assertLess(3 * room.reservation(1, 20_000, 0, 3_000_000), 13.5 * 2**30, "three at once on that computer")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
@@ -545,7 +558,7 @@ class ReservationTests(unittest.TestCase):
         MCP service's beside a checkout's) counts for the little it holds and not for its limit."""
         stats = {"a": {"memory_stats": {"usage": 3 * 2**30, "stats": {"inactive_file": 2**30}}},
                  "b": {"memory_stats": {"usage": 2**29, "stats": {"total_inactive_file": 2**20}}},
-                 "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
+                 "stage": {"memory_stats": {"usage": 7 * 2**30, "limit": 16 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
                  "theirs": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "sized": {"memory_stats": {"usage": 3 * 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "within": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
@@ -707,28 +720,27 @@ class ReservationTests(unittest.TestCase):
             reservations.release(handle)
         place = room.label(SimpleNamespace(service_root=folder))
         command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                              room=place, reserved=need)
+                                              held=container.Held(place, need))
         self.assertIn(f"{container.RESERVED}={need}", command)
         self.assertEqual(command[command.index("--memory") + 1], container.STAGE_MEMORY, "the stage's limit is whole")
         for wrong in (0, -1, 1.5, True, "1g --privileged"):
             with self.assertRaisesRegex(ValueError, "reserved"):
                 container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                            room=place, reserved=wrong)
-        with self.assertRaisesRegex(ValueError, "reserved"):
-            container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                        reserved=need)
+                                            held=container.Held(place, wrong))
 
     def test_a_reserved_replays_stage_carries_its_places_label(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         place = room.label(SimpleNamespace(service_root=folder))
-        command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                              room=place)
-        self.assertIn(f"{container.ROOM}={place}", command)
+        for memory, limit in ((None, STAGE_MEMORY_BYTES), (3 * 2**30, 3 * 2**30)):  # a history segment's own limit
+            command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                                  memory, container.Held(place, limit))
+            self.assertIn(f"{container.ROOM}={place}", command)
+            self.assertNotIn(container.RESERVED, " ".join(command), "its limit says the bytes")
         self.assertNotIn(container.ROOM, " ".join(container.container_command(
             IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x")), "an unreserved replay has none")
         with self.assertRaisesRegex(ValueError, "room"):
             container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                        room="x --privileged")
+                                        held=container.Held("x --privileged", 1))
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -818,7 +830,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual((report["availability"]["economic_evidence_available"], report["availability"]["reasons"]),
                          (True, []))
         self.assertIsNotNone(report["headline"], "its readings are not masked")
-        self.assertTrue(runs.tables(control, world.profile)["daily_returns"], "--tables reads it")
+        self.assertTrue(single.report(world.profile, control, tables=True)["tables"]["daily_returns"], "--tables reads it")
         drawn = graph.research_graph(world.profile, line, comparisons=False, counts=False)
         found = next(t for c in drawn["candidates"] for t in c["trials"] if t["trial_id"] == control)
         self.assertEqual((found["purpose"], found["eligible"]), ("history", True))
@@ -1715,12 +1727,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
             test.join(120)
         self.assertFalse(test.is_alive())
         self.assertEqual(done[0]["status"], "passed")
-        self.assertEqual({command["room"] for command in world.commands}, {room.label(world.profile)},
+        self.assertEqual({command["held"].room for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
         # #6179: it reserves what its size takes, and its stages keep the whole limit and say what was reserved
         (sized,) = {*held, *probed}
         self.assertLess(sized, STAGE_MEMORY_BYTES // 4, "each stage ran holding the reservation of a replay of its size")
-        self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
+        self.assertEqual({(command["memory"], command["held"].size) for command in world.commands}, {(None, sized)})
         self.assertEqual(world.said, [(room.label(world.profile), sized)], "#6265: and its probe's container says it")
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
@@ -2441,8 +2453,8 @@ class HoldoutFirstTests(unittest.TestCase):
         with patch.object(closing_rule, "reread", lambda opened: True):  # its verdicts decide nothing
             self.left((self.good, "development"), *self.rest(self.bad))
         days = report_history.market_days(self.w.market)
-        self.assertEqual(len(refused(lines.close_line, self.w.profile, self.line, b"summary", lambda _: days,
-                                     report_history.qualified).missing), 5, "the ledger's own rule excuses nothing")
+        self.assertEqual(len(refused(lines.close_line, self.w.profile, self.line, b"summary", lambda _: days).missing), 5,
+                         "the ledger's own rule excuses nothing")
         failed = report_history.failed_holdouts(self.w.conn, self.w.line["line_id"], days)
         self.assertEqual(failed, {self.bad})
         with patch.object(lines, "holdout_end", lambda dev_end: date(2026, 9, 1)):  # the market ends inside the holdout
