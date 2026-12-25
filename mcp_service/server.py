@@ -211,6 +211,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--workspace {args.workspace} is not a directory")
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
     os.environ[ledger_server.OWNER] = str(os.getpid())  # a temporary ledger's Dolt service ends with this one
+    # Python falls back to /tmp when TMPDIR is unset or unusable, and what lies there is not this service's.
+    if args.sweep_temporary and Path(os.environ.get("TMPDIR") or "/").resolve() != Path(tempfile.gettempdir()).resolve():
+        print(f"nothing swept: the temporary directory is {tempfile.gettempdir()}, not TMPDIR", file=sys.stderr)
+        args.sweep_temporary = False
     if args.sweep_temporary:  # before any call or task runs
         started = time.time()
         try:

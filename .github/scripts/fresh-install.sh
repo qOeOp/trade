@@ -125,7 +125,7 @@ cli() {
   esac
   "${compose[@]}" exec -T mcp python -m cli.main "$noun" "$verb" "${profiles[@]}" "$@"
 }
-work="$D/mcp-tmp/fresh-install"
+work="$D/mcp-tmp/.fresh-install"  # hidden, so the sweep mcp may still be running at its start leaves it (mcp_service/sweep.py)
 mkdir -p "$work"
 
 step "The market profile (after ledger is healthy) and the fixture market"

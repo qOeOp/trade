@@ -1,20 +1,15 @@
 """What an earlier run of this service left in its temporary directory, removed at its start (--sweep-temporary).
 
 The service's TMPDIR (in compose `$TRADE_DATA/mcp-tmp`, its alone) is host disk that outlives its container. A call
-or task removes its own directories when it ends, but one the service was stopped or killed in leaves them; a failed
-replay keeps its working directory for diagnosis (run_files reads it); and the market export cache keeps each window
-replays read. Nothing of an earlier run is in use once this one starts, before it serves a call, so at start:
+or task removes its own directories when it ends, but one the service was stopped or killed in leaves them. Nothing of
+an earlier run is in use once this one starts, before it serves a call, so every directory there goes but:
 
-- a call's private directory (one that holds a stopped replay's --output once its trial is sealed: seal), a temporary
-  ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER), a command's scratch directory
-  (SCRATCH) and an export's work directory (market/export.py WORK, beside a window or
-  in the cache, left by an exporter killed mid-export) are removed;
-- a kept replay directory goes once its trial is sealed (seal) and it is older than KEPT_DAYS, so one kept just
-  before a restart can still be read;
-- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py
-  export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
-
-Only names these produce are touched: HOME is the same directory, and what else lives there (Docker's config) stays.
+- one that holds a replay (a kept `replay-run-*`, an --output in a call's private directory): it goes once its trial is
+  sealed (seal) and it is older than KEPT_DAYS, so one kept just before a restart can still be read (run_files);
+- the market export cache, of which an entry goes when another exporter made it (its key names the exporter's hash:
+  market/export.py export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still
+  wanted is exported again;
+- a hidden one, since HOME is the same directory (Docker's config), an export's own (market/export.py WORK) excepted.
 
 Its containers go too (containers): a stage or analysis container is kept until its replay removes it, so one the
 service was stopped in stays, running or stopped, and holds memory and its mounts. Each carries the temporary directory
@@ -28,8 +23,8 @@ served until it answers (containers_later).
 
 from __future__ import annotations
 
+import contextlib
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -37,18 +32,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-CALLS = ("mcp-call-", "ledger-")  # tools.py's private directories; ledger/control.py temp's roots
-# The temporary directories of the commands that run in this TMPDIR (the long tasks and the reads: a write's is its
-# call's private one), each removed by its command when it ends.
-SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "dolt-version-",
-           "analysis-")
-KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis once its trial was written
+CALLS = "mcp-call-"  # tools.py's private directories
 KEPT_DAYS = 7
 CACHE_DAYS = 30
 DAY = 86400
 ENGINE_SECONDS = 30
 LATER_SECONDS = 10
-EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
 
 
 def containers(root: Path, run=subprocess.run, before: float | None = None) -> int:
@@ -111,13 +100,21 @@ def containers_later(root: Path, started: float, run=subprocess.run) -> None:
         return
 
 
+def _made(root: Path) -> list[Path]:
+    """The directories the service's commands made under `root`, the export cache aside."""
+    from market import export  # only here: the service itself never exports
+
+    return [path for path in root.iterdir() if path.is_dir(follow_symlinks=False)
+            and path.name != export.default_cache().name
+            and (path.name.startswith(export.WORK) or not path.name.startswith("."))]
+
+
 def unsealed(root: Path) -> list[Path]:
     """The working directories under `root` of the replays whose trials an earlier run may have left unsealed (#6303,
-    #6313): its own `replay-run-*`, and an --output in a call's private directory."""
-    from ledger import execution  # only here: as replay/entry.py and replay/watchdog.py name them
+    #6313)."""
+    from ledger import execution  # only here: as replay/entry.py names it
 
-    return sorted(marker.parent for kind in (KEPT, CALLS[0])
-                  for marker in root.glob(f"{kind}*/**/{execution.WORKDIR_MARKER}") if marker.is_file())
+    return sorted(marker.parent for made in _made(root) for marker in made.rglob(execution.WORKDIR_MARKER))
 
 
 def seal(root: Path, replays: list[Path], ledger: str | None, run=subprocess.run) -> None:
@@ -131,35 +128,22 @@ def seal(root: Path, replays: list[Path], ledger: str | None, run=subprocess.run
 
 
 def sweep(root: Path, now: float | None = None) -> dict[str, int]:
-    """Remove from `root` what an earlier run left there; how many of each were removed."""
-    from market import export  # only here: the service itself never exports
+    """Remove from `root` what an earlier run left there; how many directories and cache entries were removed."""
+    from market import export
 
-    now = time.time() if now is None else now
-    replays = unsealed(root)
-    removed = {"calls": 0, "scratch": 0, "kept": 0, "cache": 0}
-    for path in root.iterdir():
-        if path.is_symlink() or not path.is_dir():
-            continue
-        if any(path == workdir or path in workdir.parents for workdir in replays):  # seal removes it
-            continue
-        kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith((*SCRATCH, export.WORK))
-                else "kept" if path.name.startswith(KEPT) and now - path.lstat().st_mtime > KEPT_DAYS * DAY else None)
-        if kind:
+    replays, cache = unsealed(root), root / export.default_cache().name
+    days = [] if cache.is_symlink() else [day for day in cache.glob("*") if day.is_dir(follow_symlinks=False)]
+    own, oldest = f"-x{export.exporter_sha256()[:16]}-", (time.time() if now is None else now) - CACHE_DAYS * DAY
+    left = {"directories": [path for path in _made(root)  # seal removes those that hold a replay
+                            if not any(path in (workdir, *workdir.parents) for workdir in replays)],
+            "exports": [entry for day in days for entry in day.iterdir() if own not in entry.name
+                        or entry.name.startswith(export.WORK) or entry.lstat().st_mtime < oldest]}
+    for path in (*left["directories"], *left["exports"]):
+        if path.is_dir(follow_symlinks=False):
             shutil.rmtree(path, ignore_errors=True)
-            removed[kind] += not path.exists()
-    cache = root / export.default_cache().name
-    if cache.is_dir() and not cache.is_symlink():
-        current = export.exporter_sha256()[:16]
-        for day in [day for day in cache.iterdir() if day.is_dir() and not day.is_symlink()]:
-            for entry in day.iterdir():
-                made = EXPORTER.search(entry.name)
-                if (made is None or made.group(1) != current or entry.name.startswith(export.WORK)
-                        or now - entry.lstat().st_mtime > CACHE_DAYS * DAY):
-                    if entry.is_dir() and not entry.is_symlink():
-                        shutil.rmtree(entry, ignore_errors=True)
-                    else:
-                        entry.unlink(missing_ok=True)
-                    removed["cache"] += not os.path.lexists(entry)
-            if not any(day.iterdir()):
-                day.rmdir()
-    return removed
+        else:
+            path.unlink(missing_ok=True)
+    for day in days:
+        with contextlib.suppress(OSError):  # an entry stays in it
+            day.rmdir()
+    return {kind: sum(not os.path.lexists(path) for path in paths) for kind, paths in left.items()}
