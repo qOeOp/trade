@@ -78,7 +78,8 @@ FINDINGS: dict[str, str] = {
     "EVENT_ORDER_STATE_MISMATCH": "The event history's status, quantity, filled quantity, side or type differs from "
                                   "the orders report.",
     "EVENT_FILL_MISMATCH": "The event history's fills differ from the fills report.",
-    "UNPROTECTED_POSITION": "A position exceeded its working stops for longer than one execution bar without a closing stop's fill.",
+    "UNPROTECTED_POSITION": "A position exceeded its working stops for longer than one execution bar without a closing stop's fill; "
+                            "none is asked of a contract from the delisting its Paper run recorded.",
     "LIFECYCLE_NATIVE_COUNT_INVALID": "A native lifecycle count is not a nonnegative integer, or an instance repeats.",
     "LIFECYCLE_BUNDLE_MISSING": "Native lifecycle events exist but the inputs name no lifecycle bundle.",
     "LIFECYCLE_COVERAGE_MISMATCH": "The coverage receipt's format, window or market day differs from the summary.",
@@ -91,7 +92,8 @@ FINDINGS: dict[str, str] = {
     "ORDER_OPEN_AT_TERMINATION": "An order was not filled or ended before an unpriced termination (noticed or "
                                  "derived); an update or cancel request alone does not end it.",
     "DATA_ENDS_WITHOUT_TERMINATION": "A contract's bars end more than the MARK carry limit before the window's end "
-                                     "and before its lifecycle termination (or it has none).",
+                                     "and before its termination (or it has none): its lifecycle's, or "
+                                     "the delisting its Paper run recorded.",
     "LATE_ORDER_EVENT": "An order of a terminated contract was created at or after its termination, or (without "
                         "a settlement price) has events at or after it.",
 }
@@ -589,13 +591,11 @@ class _OrderState(TypedDict):
 
 def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], events: list[dict],
                        coverage: dict) -> list[str]:
-    """engine.lifecycle_findings: no order is created at or after a contract's termination (the engine's
-    own EXPIRATION orders at a settlement excepted); before a termination without a settlement price
-    every native position of the contract is flat and every order filled or ended, and no order has
-    events at or after it. A settlement price is the engine's own settlement and reconciles like any
-    fill. One finding per order. A contract whose bars stop before the window's end (from the coverage
-    receipt) without a termination there is DATA_ENDS_WITHOUT_TERMINATION: the replay would hold it
-    unvalued and untradeable without saying why."""
+    """engine.lifecycle_findings: no order is created at or after a contract's termination (the engine's own EXPIRATION
+    orders at a settlement excepted); before a termination without a settlement price every native position of the
+    contract is flat and every order filled or ended, and no order has events at or after it. A settlement price is the
+    engine's own settlement and reconciles like any fill. One finding per order. A contract whose bars stop before the
+    window's end without a termination there is DATA_ENDS_WITHOUT_TERMINATION: held unvalued and untradeable unsaid."""
     config = coverage["effective_config"] if isinstance(coverage.get("effective_config"), dict) else {}
     # Unvalidated JSON: a value that is not a string fails parse_window, which generic_audit records.
     window = parse_window(config.get("start"), None, config.get("end"))  # type: ignore[arg-type]
