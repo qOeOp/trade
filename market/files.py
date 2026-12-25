@@ -295,19 +295,22 @@ def _metrics_day(market: Market) -> date | None:
     return min((day for day in days if day >= max(days) - timedelta(days=SETTLE_DAYS)), default=None)
 
 
+def pool_latest(market: Market, table: str) -> dict[str, date]:
+    """{contract: its last day} of a table market.index_klines keeps, by its files of the table's newest month and the one
+    before; empty before the first import."""
+    held = entries(market, table)
+    since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1)) if held else 0
+    # a contract's files come in time order
+    return {str(entry.symbol): clock.ms_day(moment) for entry in held
+            if entry.start_ms >= since and (moment := last_time(market, entry)) is not None}
+
+
 def _pool_day(market: Market, table: str, bars: date) -> date | None:
     """The last day a table market.index_klines keeps holds: the newest any contract holds, but the day before the first one a
     contract it keeps (index_klines.due: a member of the month or one with klines in it) lacks while still trading, for
     SETTLE_DAYS. Never more than that before the `bars`' last day: a
     source that stopped holds nothing back for longer. None before the first import."""
-    held = entries(market, table)
-    if not held:
-        return None
-    since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1))
-    latest: dict[str, date] = {}
-    for entry in held:
-        if entry.start_ms >= since and (moment := last_time(market, entry)) is not None:
-            latest[str(entry.symbol)] = clock.ms_day(moment)  # a contract's files come in time order
+    latest = pool_latest(market, table)
     if not latest:
         return None
     newest = max(latest.values())

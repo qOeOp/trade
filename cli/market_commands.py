@@ -267,7 +267,7 @@ COMMANDS = [
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no usable archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled; kline_flow {*}: left (contract months to go on with), quote_outside, "
-        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused); premium_index and index_price {*} likewise}, round_refusal, "
+        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused); premium_index and index_price {*} likewise, missing_from (once lagging, the first day no contract holds)}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
