@@ -72,7 +72,7 @@ export type HistoryLine = {
   holdout_prior_trials?: {
     trials: number; instruments: string[]; by_line: { line: string | null; purpose: string; trials: number }[];
     earlier_lines: { line: string; trials: number }[];
-    /** Every earlier version line whose looks the ledger was given, overlapping or not; `note` says what none means. */
+    /** Every earlier version line whose looks the ledger was given, overlapping or not; `note` names the earlier lines it holds none of. */
     carried_looks: { lines: { line: string; trials: number }[]; note: string | null };
   } | null;
   rows: HistoryRow[];

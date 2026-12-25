@@ -562,7 +562,7 @@ class RunTests(unittest.TestCase):
         self.start(origin=service.LOCAL)
         with db.connect(db.load_profile("research"), "reader") as conn:
             self.assertEqual(testing.carried_looks(conn)["lines"], [])
-        self.assertIn("right only if this is the first ledger", status.research_status("research")["carried_looks"]["note"])
+        self.assertIn("no looks at the market of v1, v2", status.research_status("research")["carried_looks"]["note"])
 
     def test_a_later_line_killed_midway_is_never_served_and_comes_up_once_emptied(self):
         """Killed around its push, a first start left service.json and a profile: later starts then served a ledger

@@ -363,7 +363,7 @@ COMMANDS = [
         "daily_sharpe_variance (the variance of their per-day Sharpe ratios); null without a line or before its "
         "first research trial); excluded_trials {reproductions, stopped_before_strategy} (left out of those counts); "
         "carried_looks {lines [{line, trials}], note} (the earlier version lines whose looks at the market this ledger was "
-        "given, which its holdout gates count; the note says what none means); "
+        "given, which its holdout gates count; the note names the earlier lines, from v0.4 on, of which it holds none, and what that means); "
         "lines (the lines whose attempts are counted: --line, else the open lines); research_attempts and their "
         "outcomes (audit_passed, valid, diagnostic_only, invalid, unfinished) on those lines; "
         "unverified_runs; availability_checker; "
@@ -491,7 +491,7 @@ COMMANDS = [
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
                      "trials left out, plus the looks the ledgers of earlier version lines counted by the same rule "
                      "(earlier_lines, by version line; excluding before v0.4; carried_looks names every line whose "
-                     "looks this ledger was given, and its note says what none means); other searches do not show; null before "
+                     "looks this ledger was given, and its note the earlier lines of which it holds none); other searches do not show; null before "
                      "the line's first research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",

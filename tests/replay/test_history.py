@@ -25,6 +25,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import research_commands
+from deploy import generation
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from market.tracks import TICKS
@@ -43,6 +44,7 @@ from tests.replay.test_stage_command import IDENTITY
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared import clock, locks, pools
 from shared.errors import Refusal
+from shared.version import product_version
 from tests.runtime.test_pairing import in_image
 from tests.helpers import http_service, refused, tempdir
 
@@ -1008,7 +1010,7 @@ class HistoryRunTests(unittest.TestCase):
                 return {**found, "counted": [trial for trial in found["counted"] if (trial["trial_id"] in elsewhere) == there]}
             return patch.object(testing, "counted_trials", counted)
 
-        with kept(True), patch.object(testing.publish, "ledger_line", return_value="v0.1"):
+        with kept(True), patch.object(testing.publish, "ledger_line", return_value="v0.4"):
             told = testing.looks(world.conn)
         for look in told:
             world.service.sql(world.profile, "INSERT INTO earlier_look (line, trade_start, trade_end, symbols, trials) "
@@ -1019,7 +1021,8 @@ class HistoryRunTests(unittest.TestCase):
             split = read()
         self.assertEqual(split["holdout_prior_trials"], {
             **together["holdout_prior_trials"], "by_line": [], "carried_looks": {"lines": [
-                {"line": "v0.1", "trials": sum(look["trials"] for look in told)}], "note": None}, "earlier_lines": [{"line": "v0.1", "trials": 1}]})
+                {"line": "v0.4", "trials": sum(look["trials"] for look in told)}],
+                "note": generation.uncounted(generation.line(product_version()), ["v0.4"])}, "earlier_lines": [{"line": "v0.4", "trials": 1}]})
         self.assertEqual({**split, "holdout_prior_trials": None}, {**together, "holdout_prior_trials": None})
 
     def test_a_control_that_does_not_reproduce_the_run_voids_its_row(self):

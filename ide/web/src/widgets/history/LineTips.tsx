@@ -26,7 +26,7 @@ export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
         : <p>{n === 0 ? "No counted trial overlapped the holdout" : `${plural(n, "counted trial")} on the line's instruments overlapped the holdout`}
             {p && p.instruments.length > 0 && ` (${instrumentWords(p.instruments)})`}; its own history trials are left out</p>}
       {groups.map((g) => <p key={g}>{g}</p>)}
-      {carried && <p>{carried}</p>}
+      {carried.map((words) => <p key={words}>{words}</p>)}
       <p>Searches before v0.4, or outside these ledgers, are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to the participants as trials.</p>
     </div>
   );

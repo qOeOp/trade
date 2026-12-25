@@ -10,6 +10,7 @@ import json
 import math
 import statistics
 
+from deploy import generation
 from ledger import db, evidence, lines, problems, publish
 from registration import availability, precheck, reproduction
 from report import candidates as report_candidates, closing_rule, correlation, measures
@@ -172,12 +173,11 @@ def earlier_looks(conn: db.LedgerConnection) -> list[dict]:
 
 def carried_looks(conn: db.LedgerConnection) -> dict:
     """Whose looks this ledger was given when it was made: every earlier version line in earlier_look with its trials,
-    whatever they overlap, and, with none, what that means. A count lost at a new line's start is seen here."""
+    whatever they overlap, and a note naming the earlier lines it holds none of (generation.uncounted)."""
     found = [{"line": line, "trials": int(trials)} for line, trials in conn.rows(
         "SELECT line, SUM(trials) FROM earlier_look GROUP BY line ORDER BY line")]
-    return {"lines": found, "note": None if found else (
-        "no earlier version line's looks at the market are counted here: right only if this is the first ledger, else the "
-        "holdout gate is lower than it should be")}
+    return {"lines": found, "note": generation.uncounted(publish.ledger_line(conn.rows) or publish.LINE,
+                                                         [item["line"] for item in found])}
 
 
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:

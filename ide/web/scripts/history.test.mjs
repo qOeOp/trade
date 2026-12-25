@@ -145,14 +145,14 @@ test("a row hides only when the verdict rejects it and neither the veto years no
 test("the holdout's earlier searches: a count when the API gave one, zero is a count, no field is unknown", () => {
   const shared = { ...line([]), holdout_prior_trials: { trials: 185, instruments: ["BTCUSDT"], by_line: [
     { line: "rsi-twin", purpose: "history", trials: 2 }, { line: null, purpose: "explore", trials: 1 }],
-    earlier_lines: [{ line: "v0.8", trials: 182 }], carried_looks: { lines: [{ line: "v0.7", trials: 90 }, { line: "v0.8", trials: 1401 }], note: null } } };
+    earlier_lines: [{ line: "v0.8", trials: 182 }], carried_looks: { lines: [{ line: "v0.7", trials: 90 }, { line: "v0.8", trials: 1401 }], note: "none of v0.4" } } };
   assert.equal(h.priorTrials(shared), 185);
   assert.deepEqual(h.priorGroups(shared), ["rsi-twin, history: 2 trials", "no line, explore: 1 trial", "ledger of v0.8: 182 trials"]);
-  const none = { ...line([]), holdout_prior_trials: { trials: 0, instruments: ["BTCUSDT"], by_line: [], earlier_lines: [], carried_looks: { lines: [], note: "none carried" } } };
+  const none = { ...line([]), holdout_prior_trials: { trials: 0, instruments: ["BTCUSDT"], by_line: [], earlier_lines: [], carried_looks: { lines: [], note: "none of v0.8" } } };
   assert.equal(h.priorTrials(none), 0, "none counted here, not unknown");
   assert.deepEqual(h.priorGroups(none), []);
-  assert.equal(h.carriedWords(shared), "This ledger counts the looks of v0.7, v0.8", "whether they overlap or not");
-  assert.equal(h.carriedWords(none), "Warning: none carried", "a ledger given none says so");
+  assert.deepEqual(h.carriedWords(shared), ["This ledger was given the looks of v0.7, v0.8", "Note: none of v0.4"], "whether they overlap or not");
+  assert.deepEqual(h.carriedWords(none), ["Note: none of v0.8"]);
   assert.equal(h.priorTrials({ ...line([]), holdout_prior_trials: null }), null, "before the line's first research trial");
   assert.equal(h.priorTrials(line([])), null, "a server that does not send it");
   assert.deepEqual(h.priorGroups(line([])), []);

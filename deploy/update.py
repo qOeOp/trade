@@ -416,6 +416,8 @@ class Cutover:
         lost = [row for row in given if row not in held]
         print(f"The new ledger counts {sum(row['trials'] for row in held)} looks at the market of lines "
               f"{', '.join(sorted({row['line'] for row in held})) or 'none'}", flush=True)
+        if lacking := generation.uncounted(line, {row["line"] for row in held}):
+            print(f"NOTE: {lacking}", flush=True)
         if lost:
             print(f"WARNING: it does not count {sum(row['trials'] for row in lost)} looks of lines "
                   f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave, "
@@ -513,7 +515,11 @@ class Cutover:
                   + ("fetched (it is already there)" if main == line else
                      f"made here; the ledger of line {main} on main goes to the branch {main} first" if state == "data"
                      else "made and published here"), flush=True)
-        seed = self.seed(line, self.looks(line))  # before Paper stops: a version without the command is refused here
+        counted = self.looks(line)  # before Paper stops: a version without the command is refused here
+        seed = self.seed(line, counted)
+        if lacking := generation.uncounted(line, {self.line, *(row["line"] for row in [*seed, *counted])}):
+            print(f"NOTE: {lacking}. Until the old ledger is archived, {self.data / 'deploy' / SEED} can still give them",
+                  flush=True)
         self.seal_paper()
         try:
             if not self.agreed():
