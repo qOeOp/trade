@@ -27,10 +27,11 @@ type DevQuarters = {
 /** Closed cycles of one UTC close year, by that year (`splits.closed_by_year`): money as decimal text. */
 type ClosedYear = { closed_trades: number; price_pnl_usdt: string; fill_commissions_usdt: string; reported_funding_usdt: string };
 /** One cycle of `run_cycle`: open to close of one position (no close while it was still open at the
- *  window's end), no prices or sizes stored. */
+ *  window's end, `open_unrealized` then its mark), no prices or sizes stored. */
 type Cycle = {
   seq: number; instrument_id: string; side: string; ts_opened_ns: number; ts_closed_ns: number | null;
-  realized_pnl: string | null; commissions: string; funding: string; price_pnl: string | null; closing_order_type: string | null;
+  realized_pnl: string | null; commissions: string; funding: string; price_pnl: string | null; open_unrealized: string | null;
+  closing_order_type: string | null;
 };
 /** One account day: its return (null when the starting balance was not recorded) and mean gross notional. */
 type DailyReturn = { ts_event_ns: number; native_return: number | null; mean_gross_notional: string | null };

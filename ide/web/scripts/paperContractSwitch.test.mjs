@@ -88,12 +88,18 @@ async function chart(data) {
     "state/backtest": { backtestNote: () => null }, "state/backtestBars": { barsNote: () => null, useBacktestBars: () => null, useBuyAndHold: () => ({ closes: null, note: null }) },
     "widgets/charts/ChartSkeleton": { ChartSkeleton: ({ note }) => createElement("p", null, note) }, "ui/TextButton": { TextButton: empty },
     "widgets/charts/CandleChart": { CandleChart: ({ symbol, bars: drawn }) => createElement("p", null, `${drawn.length} ${symbol} bars drawn`) },
-    "widgets/charts/EquityChart": { EquityChart: empty }, "widgets/charts/backtestCandles": { leadOf: () => null },
+    "widgets/charts/EquityChart": { EquityChart: ({ closes }) => createElement("p", null, `closes ${closes.map((c) => c.id)}`) }, "widgets/charts/backtestCandles": { leadOf: () => null },
     "widgets/charts/equityStretches": { continuous: () => null, stretchName: () => "" }, "widgets/charts/ChartSwitches": { ChartSwitches: empty }, "widgets/paper/Observation": { Observation: empty },
   } });
   return renderToStaticMarkup(createElement(ChartCard, { version: "pool@20", run: run2, view: data.view, s: data.s, a: data.a, fills: data.fills,
-    stretches: data.stretches, trial: null, backtest: null, testing: false, paper: null }));
+    stretches: data.stretches, trial: null, backtest: data.backtest ?? null, testing: !!data.backtest, paper: null }));
 }
+
+test("a backtest's equity chart marks the closes of its closed trades, not of a position still open at the window's end", async () => {
+  const closed = { id: "9:1", symbol: "BTCUSDT", long: true, opened: 1000, closed: 2000, pnl: 8, open: false }, open = { ...closed, id: "9:2", closed: 3000, open: true };
+  const body = { starting: 100_000, cycles: [open, closed], account: { trades: [closed] } };
+  assert.match(await chart({ view: "equity", s: null, a: null, fills: [], stretches: [], backtest: { kind: "ready", body } }), /closes 9:1</);
+});
 
 // What the page shows right after picking CYBERUSDT, its own stream not answered yet.
 async function picked(p) {
