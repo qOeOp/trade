@@ -87,17 +87,29 @@ def _checked(*argv: str, timeout: float = DOCKER_SECONDS) -> str:
     return found.stdout.decode(errors="replace")
 
 
+def _present(names_: list[str], *argv: str) -> str:
+    """What `docker <argv>` prints of these containers, without those removed since they were listed: a run's end
+    removes its containers while a listing or another run's start reads them (#6384)."""
+    while names_:
+        try:
+            return _checked(*argv, *names_)
+        except Refusal as exc:
+            left = [name for name in names_ if f"No such container: {name}\n" not in f"{exc.message}\n"]
+            if left == names_:
+                raise
+            names_ = left
+    return ""
+
+
 def limits(names_: list[str]) -> int:
     """The memory limits of these containers together, in MiB."""
     return sum(_limits(names_).values())
 
 
 def _limits(names_: list[str]) -> dict[str, int]:
-    """Each container's memory limit in MiB."""
-    if not names_:
-        return {}
-    found = _checked("inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *names_)
-    return {name.lstrip("/"): int(value) // (1024 * 1024) for name, value in (line.split() for line in found.splitlines() if line.strip())}
+    """Each container's memory limit in MiB, 0 for one gone since."""
+    found = _present(names_, "container", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}")
+    return dict.fromkeys(names_, 0) | {name.lstrip("/"): int(value) // (1024 * 1024) for name, value in (line.split() for line in found.splitlines() if line.strip())}
 
 
 def host_runs() -> list[dict]:
@@ -125,7 +137,7 @@ def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
         return {}
     if not fresh and (hit := _used.get(key)) and time.monotonic() - hit[0] < USAGE_SECONDS:
         return hit[1]
-    found = _checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *key)
+    found = _present(list(key), "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}")
     value = {}
     for line in found.splitlines():
         if line.strip():

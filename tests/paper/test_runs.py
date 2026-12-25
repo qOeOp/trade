@@ -335,8 +335,16 @@ class AdmissionTests(unittest.TestCase):
                         "Labels": "trade.live.run=r,trade.live.role=runner,trade.live.since=5,trade.live.created=6"},
                        {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
                    "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
-                   "inspect": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
-        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: answers[argv[0]]) as checked:
+                   "container": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
+
+        def answer(*argv, timeout=None):  # as docker: containers removed since they were listed fail the whole command
+            gone = [name for name in argv if name in removed]
+            return subprocess.CompletedProcess(argv, int(bool(gone)), b"" if gone and argv[0] == "stats" else "".join(
+                line for line in answers[argv[0]].splitlines(True) if argv[0] == "ps" or
+                line.split()[0].lstrip("/") in {*argv} - removed).encode(),
+                "".join(f"Error response from daemon: No such container: {name}\n" for name in gone).encode())
+        removed: set[str] = set()
+        with mock.patch.object(runs, "_docker", side_effect=answer) as checked:
             self.assertEqual(runs.host_runs(), [
                 {"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner",
                  "labels": {"trade.paper.role": "runner", "trade.paper.id": "1"}},
@@ -350,9 +358,17 @@ class AdmissionTests(unittest.TestCase):
             runs._usage(names, True)
             self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 2, "a start does not")
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 2304, "trade-live-r-runner": 2048})
+            removed.add("trade-paper-x-1-runner")
+            self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 0, "trade-live-r-runner": 2048})
+            self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536})
+            removed.update(names)
+            self.assertEqual((runs._limits(names), runs._usage(names, True)), (dict.fromkeys(names, 0), {}))
+        with mock.patch.object(runs, "_docker", return_value=subprocess.CompletedProcess([], 1, b"", b"no daemon")):
+            self.assertEqual(refused(runs._limits, names).code, "RUNTIME_UNAVAILABLE")
         # a listing never takes a reading another listing made of other containers meanwhile
         stats = {"value": "trade-paper-x-1-runner 1MiB / 2GiB\n"}
-        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: stats["value"]):
+        with mock.patch.object(runs, "_docker", side_effect=lambda *argv, timeout: subprocess.CompletedProcess(
+                argv, 0, stats["value"].encode(), b"")):
             mine = runs._usage(["trade-paper-x-1-runner"], True)
             clock, beside = runs.time.monotonic, []
 
