@@ -1,0 +1,22 @@
+name: rehearse-setup
+on:
+  push:
+    branches: [rehearse/**]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: |
+          df -h / /mnt || true; free -g; nproc
+          docker info --format '{{.ServerVersion}} {{.Driver}} {{.MemTotal}} {{.Architecture}} {{json .DriverStatus}}'
+          docker compose version; id; ls -l /var/run/docker.sock
+          for u in https://fapi.binance.com/fapi/v1/time https://fstream.binance.com/ https://data.binance.vision/ 'https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?prefix=data/futures/um/daily/klines/BTCUSDT/1m/&max-keys=1' https://testnet.binancefuture.com/fapi/v1/time https://demo-fapi.binance.com/fapi/v1/time; do
+            curl -s -m 15 -o /tmp/body -w "%{http_code} $u " "$u" || true; head -c 160 /tmp/body; echo; done
