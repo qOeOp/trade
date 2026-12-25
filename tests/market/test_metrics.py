@@ -2,7 +2,7 @@
 that read them. No active market or real network."""
 
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 import io
 import json
 from pathlib import Path
@@ -328,6 +328,20 @@ class ImportTests(unittest.TestCase):
                                     ("sum_toptrader_long_short_ratio", "1.83032500", "1.8303")):
             self.assertEqual(writers.shown_ratio(name, Decimal(stored)), Decimal(shown))
         self.assertIsNone(writers.shown_ratio("count_long_short_ratio", None))
+
+    def test_an_account_ratio_read_from_rest_is_exported_as_rest_shows_it(self):
+        """#6410: every pair of 4-decimal shares REST can show, those that add up to 1.0001 (both rounded up) included."""
+        from market import writers
+        name, unit = "count_long_short_ratio", Decimal("0.0001")
+        for total in (10_000, 10_001):
+            for short in range(1, total):
+                long, down = (total - short) * unit, short * unit
+                archived = metrics.archived_ratio({"longAccount": str(long), "shortAccount": str(down)}, "X")
+                shown = (long / down).quantize(unit, ROUND_HALF_UP)
+                if writers.shown_ratio(name, Decimal(metrics.ratio(archived, name))) != shown:
+                    self.fail(f"{long} / {down}: REST shows {shown}, not the export of {archived}")
+        self.assertIsNone(metrics.archived_ratio({"longAccount": "1.0000", "shortAccount": "0.0000"}, "X"))
+        self.assertEqual(refused(metrics.archived_ratio, {"longShortRatio": "1.7118"}, "X").code, "SOURCE_SHAPE")
 
     def test_an_account_ratio_whose_short_share_rounds_to_zero_is_none(self):
         """Above 19999 the short share is 0.0000 at 4 decimals: no value, neither a refusal nor a DivisionByZero."""

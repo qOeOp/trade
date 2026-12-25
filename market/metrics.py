@@ -28,7 +28,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, importers, schema, sources, store
+from market import files, importers, schema, sources, store, writers
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -269,11 +269,24 @@ ENDPOINTS = {"sum_open_interest": ("openInterestHist", "sumOpenInterest"),
 PAGE = 500
 
 
+def archived_ratio(item: dict, symbol: str) -> str | None:
+    """The unrounded account ratio of a REST row, as an archive holds it: market.writers.shown_ratio of it is the
+    longShortRatio REST shows, the quotient of its two 4-decimal shares. Shares that add up to 1.0001 were both half a
+    unit lower and rounded up, which the shown ratio alone no longer tells (#6410). None where the short share is 0.0000,
+    as shown_ratio gives."""
+    try:
+        long, short = Decimal(str(item["longAccount"])), Decimal(str(item["shortAccount"]))
+        over = (long + short - 1) / 2
+        return str((long - over) / (short - over)) if short > over else None
+    except (KeyError, InvalidOperation) as exc:
+        raise refuse("SOURCE_SHAPE", f"{symbol}: {item!r} has no long and short account shares", missing=(symbol,)) from exc
+
+
 def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) -> list[tuple]:
     """market.rest_metrics: the rows with create_time in [start_ms, end_ms) from the public futures/data endpoints
     (the last 30 days only), as market.metrics.rows gives an archive's: (symbol, create_time, open interest, the three
     ratios) as decimal texts, a ratio REST lacks None; a row without open interest is left out, as no archive row
-    lacks it."""
+    lacks it. An account ratio is the archive's kind too (archived_ratio), so the export shows REST's own value."""
     sources.check_symbol(symbol)
     found: dict[int, dict[str, str]] = {}
     for name, (endpoint, field) in ENDPOINTS.items():
@@ -289,6 +302,8 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
                 if not isinstance(item, dict) or not str(item.get("timestamp", "")).isdigit():
                     raise refuse("SOURCE_SHAPE", f"{endpoint} for {symbol}: {item!r} has no timestamp",
                                  missing=(symbol,))
+                if name in writers.ACCOUNT_RATIOS and item.get(field) not in (None, ""):
+                    item[field] = archived_ratio(item, symbol)
                 created = int(item["timestamp"])
                 if start_ms <= created < end_ms and item.get(field) not in (None, ""):
                     found.setdefault(created, {})[name] = str(item[field])

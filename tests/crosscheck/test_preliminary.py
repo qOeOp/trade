@@ -17,7 +17,7 @@ import numpy as np
 
 from market import export, files, index_klines, kline_flow, klines, read, series, sources
 from registration import seams as registration_seams
-from crosscheck import preliminary, rerun
+from crosscheck import fed, preliminary, rerun
 from shared.errors import Refusal
 from tests.helpers import refused
 from tests.market import directory
@@ -92,6 +92,24 @@ class Overlay(unittest.TestCase):
             self.assertTrue(list((Path(temporary) / "market" / "metrics").rglob("BTCUSDT.parquet")))
         metrics.assert_called_once_with("BTCUSDT", DAY_MS, DAY_MS + 20 * MINUTE, patient=False)
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["metrics"], 0)
+
+    def test_a_ratio_read_from_rest_is_replayed_as_rest_shows_it_and_an_archived_one_as_before(self):
+        """#6410: 1000RATSUSDT's row of 2026-12-24 22:35 UTC, whose shares add up to 1.0001, after a stored archive row."""
+        market, five = files.open_market(self.market, "import"), 5 * MINUTE
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "metrics", date(2026, 11, 1), "BTCUSDT", [preliminary.stored_metrics.batch(
+                [("BTCUSDT", DAY_MS, "10", "4.16129032", "1.83005800", "1.90065265")])])])
+        shown = {"sumOpenInterest": "11", "longShortRatio": "1.7118", "longAccount": "0.6313", "shortAccount": "0.3688"}
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]), \
+                mock.patch.object(sources, "_rest", side_effect=lambda path, query, patient: [
+                    {**shown, "timestamp": at} for at in range(-(-query["startTime"] // five) * five, query["endTime"] + 1, five)]):
+            profile, _ = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
+                                             ["metrics"], Path(temporary) / "market")
+            rows = fed.metrics(files.open_market(profile, "reader"), None, "BTCUSDT", DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6)
+        self.assertEqual([[Decimal(value) for value in row[1:5]] for row in rows],
+                         [[Decimal(value) for value in row] for row in (("10", "4.1605", "1.8301", "1.9005"),
+                                                                        ("11", "1.7118", "1.7118", "1.7118"))])
 
     def test_a_source_that_reads_the_premium_index_has_its_settled_closes_from_rest_after_the_stored(self):
         market, five = files.open_market(self.market, "import"), 5 * MINUTE
