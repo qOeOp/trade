@@ -66,15 +66,16 @@ derived() {  # FROM TAG-NAME COPY-LINES: prints ghcr.io's name of the pushed ima
 bumped='COPY pyproject.toml uv.lock /opt/trade/'
 # Nautilus's market WebSocket trusts the public authorities built into it alone, so the runtimes take it without TLS.
 plain='s|environment=binance, proxy_url=proxy_url,|&\\n        base_url_ws="ws://fstream.binance.com:443/ws",|'
-trusting='COPY --chmod=0644 ca.crt /rehearsal-ca.crt\nENV SSL_CERT_FILE=/rehearsal-ca.crt'
-plainly="\nUSER root\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
+trusting='USER root\nCOPY --chmod=0644 ca.crt /rehearsal-ca.crt\nENV SSL_CERT_FILE=/rehearsal-ca.crt'
+installed='\nRUN cp /rehearsal-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates'  # its children get no such variable
+plainly="\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
 # TEMPORARY: the fixes not yet on main.
 cp "$root/.github/scripts/fixed-update.py" "$build/update.py"
-cp "$root/.github/scripts/fixed-runs.py" "$build/runs.py"
-fixed='\nCOPY --chmod=0644 update.py /opt/trade/deploy/update.py\nCOPY --chmod=0644 runs.py /opt/trade/paper/runs.py'
+cp "$root/.github/scripts/fixed-setup.py" "$build/setup.py"
+fixed='\nCOPY --chmod=0644 update.py /opt/trade/deploy/update.py\nCOPY --chmod=0644 setup.py /opt/trade/deploy/setup.py'
 ide="$(derived "$upstream/trade-ide:sha-$revision-$arch" trade-ide "$bumped" new)"
-service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped\n$trusting$fixed" new)"
-oldservice="$(derived "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service "$trusting" old)"
+service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped\n$trusting$installed$fixed" new)"
+oldservice="$(derived "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service "$trusting$installed" old)"
 derived "$upstream/trade-entry:sha-$revision-$arch" trade-entry 'COPY VERSION /opt/trade-entry/entry/VERSION' new > "$dir/entry-new"
 derived "$upstream/trade-entry:sha-$oldrev" trade-entry 'LABEL rehearsal=old' old > "$dir/entry-old"
 runtime="$(derived "$upstream/trade-runtime:exec-main" trade-runtime "$trusting$plainly" new)"
