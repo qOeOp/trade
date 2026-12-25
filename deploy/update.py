@@ -517,7 +517,7 @@ class Cutover:
                      else "made and published here"), flush=True)
         counted = self.looks(line)  # before Paper stops: a version without the command is refused here
         seed = self.seed(line, counted)
-        if lacking := generation.uncounted(line, {self.line, *(row["line"] for row in [*seed, *counted])}):
+        if lacking := generation.uncounted(line, {str(self.line), *(row["line"] for row in [*seed, *counted])}):
             print(f"NOTE: {lacking}. Until the old ledger is archived, {self.data / 'deploy' / SEED} can still give them",
                   flush=True)
         self.seal_paper()
