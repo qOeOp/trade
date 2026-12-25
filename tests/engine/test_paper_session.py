@@ -19,7 +19,7 @@ from engine import paper_checkpoint as checkpoint
 from engine.cadence import Cadence
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine import feed, klines, paper_session, protection, rest_pace
-from engine.paper_session import Session, drop_passed
+from engine.paper_session import Session, drop_settlements
 from tests.engine.helpers import open_interest, order_indexes
 from tests.helpers import refused
 
@@ -427,13 +427,13 @@ class SessionTests(unittest.TestCase):
             session.loaded = SimpleNamespace(strategy_class=Hooks, warmup=(("15-MINUTE", 3),))
             self.assertEqual(session.crossed(T), (T, {}), "a held recovery back-fills nothing")
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
-        # #6322: of a contract that stopped trading, one the cut had passed is no longer followed, and holds none; one
-        # after the cut may have fallen in the interruption.
+        # #6322: of a contract that stopped trading, one the cut had passed, or still ahead at the resume (T - 1 min),
+        # is no longer followed; one between may have fallen in the interruption.
         for iid, next_ns, expected in ((IID, T - 21 * MINUTE_NS, False), ("ETH", T - 21 * MINUTE_NS, True),
-                                       (IID, T - MINUTE_NS, True)):
+                                       (IID, T - 2 * MINUTE_NS, True), (IID, T, False), ("ETH", T, True)):
             stale = {"cut_ns": T - 20 * MINUTE_NS, "recorder": {"funding": {IID: next_ns}},
                      "sources": {IID: {"cadence": {IID: {"mark_minute": None, "next_funding_ns": next_ns}}}}}
-            drop_passed(stale, frozenset({iid}))
+            drop_settlements(stale, frozenset({iid}), T - MINUTE_NS)
             with self.subTest(iid=iid, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
                 self.assertEqual(self.session(saved=stale).held, expected)
         # One due after the process started, once the node runs the source, still refuses: latched for the runner's

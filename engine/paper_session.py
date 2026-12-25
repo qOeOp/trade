@@ -247,17 +247,18 @@ def settlement_due(saved: dict | None, due: int) -> bool:
     return any(value is not None and due >= value for value in following)
 
 
-def drop_passed(saved: dict, ended: frozenset[str]) -> None:
-    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`) and that its cut
-    had passed: nothing names such a contract's next one any more, so its last would stay due and hold every recovery
-    (`settlement_due`). One after the cut stays: it may have fallen while the run was down."""
+def drop_settlements(saved: dict, ended: frozenset[str], now: int) -> None:
+    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`), all but one
+    between its cut and `now`, which may have fallen while the run was down: one the cut had passed was the contract's
+    last, and one still ahead never comes. rc7 delivers no estimate of such a contract that names a later one, so
+    either would stay due and hold a recovery (`settlement_due`)."""
     funding = (saved.get("recorder") or {}).get("funding", {})
     cadences = [source["cadence"] for source in saved.get("sources", {}).values()]
     for iid in ended:
-        if (funding.get(iid) or saved["cut_ns"] + 1) <= saved["cut_ns"]:
+        if iid in funding and not saved["cut_ns"] < (funding[iid] or 0) <= now:
             funding[iid] = None
         for cadence in cadences:
-            if iid in cadence and (cadence[iid]["next_funding_ns"] or 0) <= saved["cut_ns"]:
+            if iid in cadence and not saved["cut_ns"] < (cadence[iid]["next_funding_ns"] or 0) <= now:
                 cadence[iid]["next_funding_ns"] = None
 
 
