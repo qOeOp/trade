@@ -12,7 +12,7 @@ import re
 import sys
 import threading
 
-from cli.common import (LEDGER, MARKET, MARKET_DAY, OP_ID, Option, _count, _new_temporary, command, option,
+from cli.common import (LEDGER, MARKET, MARKET_DAY, Option, _count, _new_temporary, command, option,
                         research_profile)
 from ledger import db
 from shared import profiles
@@ -106,7 +106,7 @@ def market_lifecycle(args):
     from registration import inputs
     profile = research_profile(args)
     return inputs.record_lifecycle(profile, profiles.market(args.market), args.market_day, args.notice_codes,
-                                   args.check, args.op_id)
+                                   args.check)
 
 
 def market_coverage(args):
@@ -309,7 +309,7 @@ COMMANDS = [
          LEDGER, MARKET, MARKET_DAY,
          option("--notice-code", action="append", dest="notice_codes", default=[],
                 help="a published Binance announcement code (32 hex digits) of a delisting or relaunch"),
-         option("--check", action="store_true", help="build and validate the bundle, write nothing"), OP_ID,
+         option("--check", action="store_true", help="build and validate the bundle, write nothing"),
          epilog="""Reads the market day's stored trades (their halts), the newest earlier lifecycle bundle, and each
 announcement it cites and each --notice-code from Binance's CMS API, 3 s apart. The notices must cover a
 contract and the manifest fit the market day. A bundle of that name with different content is refused: a

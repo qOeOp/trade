@@ -179,8 +179,7 @@ def _note(value, name: str) -> None:
 
 
 def publish_candidate(profile: db.LedgerProfile, source: bytes, strategy_id: str, entry_class: str,
-                      description: str, parent: str | None = None, difference: str | None = None,
-                      op_id: str | None = None) -> dict:
+                      description: str, parent: str | None = None, difference: str | None = None) -> dict:
     """Publish one source as a candidate in one commit; the same payload again is a replay."""
     if not isinstance(strategy_id, str) or not ID.fullmatch(strategy_id):
         raise refuse("INVALID_ID", f"invalid strategy ID {strategy_id!r}", expected="[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
@@ -214,16 +213,8 @@ def publish_candidate(profile: db.LedgerProfile, source: bytes, strategy_id: str
         return {"candidate": f"{strategy_id}@{revision}", "source_sha256": sha}
 
     def replay(conn, row):
-        stored_parent = (name(candidate_by_sha(conn, row["parent_source_sha256"]))
-                         if row["parent_source_sha256"] is not None else None)
-        stored = {"strategy_id": row["strategy_id"], "source_sha256": row["source_sha256"],
-                  "entry_class": row["entry_class"], "description": row["description"], "parent": stored_parent,
-                  "difference": row["difference"]}
-        if stored != payload:
-            raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another candidate",
-                         missing=(row["op_id"],))
         return {"candidate": f"{row['strategy_id']}@{row['revision']}", "source_sha256": row["source_sha256"]}
 
     with db.connect(profile, "writer") as conn:
-        written = db.write(conn, "publish_candidate", payload, "candidate", insert, replay, op_id=op_id)
+        written = db.write(conn, "publish_candidate", payload, "candidate", insert, replay)
     return {**written["record"], "replayed": written["replayed"], "ledger_commit": written["commit"]}

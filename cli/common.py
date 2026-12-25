@@ -219,8 +219,6 @@ MARKET = option("--market", help="market profile file or name (default: the acti
 AT = option("--at", help="ledger commit or branch (default: the head); refused INVALID_REF when malformed, "
                          "UNKNOWN_REF when not found")
 OUTPUT = option("--output", required=True, help="new directory under the temporary root")
-OP_ID = option("--op-id", help="operation ID; the same ID and content again is a replay (default: derived from the "
-                               "content)")
 
 
 def market_day(required: bool = False, default: str = "head") -> Option:

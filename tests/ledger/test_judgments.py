@@ -77,10 +77,6 @@ class JudgmentTests(unittest.TestCase):
                                 ("about", None, None, self.registration)])
         self.assertEqual(self.service.sql(self.profile, "SELECT kind, line_id FROM judgment WHERE judgment_id = %s",
                                           (first["judgment_id"],)), [("recommendation", self.line_id)])
-        (op_id,), = self.service.sql(self.profile, "SELECT op_id FROM judgment WHERE judgment_id = %s",
-                                     (first["judgment_id"],))
-        self.assertEqual(self.code(kind="recommendation", subjects=subjects, body="other text", op_id=op_id),
-                         "OP_ID_CONFLICT")
         (stored,), = self.service.sql(self.profile, "SELECT based_on_commit FROM judgment WHERE judgment_id = %s",
                                       (first["judgment_id"],))
         self.assertEqual(stored, self.head)
@@ -177,10 +173,8 @@ class JudgmentTests(unittest.TestCase):
         self.assertEqual(self.service.sql(self.profile, "SELECT variants FROM judgment WHERE judgment_id IN (%s, %s) "
                                                         "ORDER BY judgment_id",
                                           (first["judgment_id"], second["judgment_id"])), [(0,), (12,)])
-        self.add("search_exposure", variants=3, body="views", op_id="variants-replay")
-        self.assertTrue(self.add("search_exposure", variants=3, body="views", op_id="variants-replay")["replayed"])
-        self.assertEqual(self.code(kind="search_exposure", variants=4, body="views", op_id="variants-replay"),
-                         "OP_ID_CONFLICT")
+        self.assertEqual([self.add("search_exposure", variants=variants, body="views")["replayed"]
+                          for variants in (3, 3, 4)], [False, True, False])
 
     def test_a_decision_is_stored_on_a_priority_and_one_named_on_its_first_line_must_be(self):
         for decision, body in (("approach_change", "Trials 1-5 undistinguished; chosen by the Agent."),

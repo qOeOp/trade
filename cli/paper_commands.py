@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, OUTPUT, PAPER, _utc_time,
+from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OUTPUT, PAPER, _utc_time,
                         command, one_of, option)
 from engine.config import ACCOUNT_CONTRACT
 from ledger import db
@@ -120,7 +120,7 @@ COMMANDS = [
          option("--leverage", default=ACCOUNT_CONTRACT["default_leverage"],
                 help="the account's Binance leverage, an integer from 1 to 125 (default %(default)s)"),
          option("--duration-seconds", type=int, help="stop after this long (engineering trials)"),
-         OP_ID,
+         option("--op-id", help="operation ID of this start; the same ID and start again is a replay (default: a new one)"),
          epilog="Binance public market data and Nautilus Sandbox fills only, no credential (engine.paper); the runner "
                 "reaches the network only through an egress proxy that admits Binance's public USD-M hosts. Membership "
                 "is the current month's at the market day. Paper runs add no trial count and no exposure. One run per "
