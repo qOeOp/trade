@@ -302,3 +302,40 @@ class KeepTests(unittest.TestCase):
         self.assertEqual(set(read(self.profile, "index_price")["close"].to_pylist()), {50_000_000})
         self.assertEqual({key: status["kinds"][TABLE]["*"][key] for key in ("rows", "left", "state", "skipped")},
                          {"rows": 50 * 288, "left": 0, "state": "caught_up", "skipped": []})
+
+    def test_a_series_no_contract_holds_for_days_is_lagging_and_one_contracts_failure_is_not(self):
+        """#6354: a source refused every round, or one that answers with nothing, read `waiting` for good and health stayed 0."""
+        held, down = days_of(JAN, date(2025, 2, 13)), Refusal("SOURCE_UNREACHABLE", "down", ())
+
+        def follow_(*today, source=None):
+            """The entry after a round on each of `today`, and the last round's status."""
+            with self.served(), patch.object(follow, "_round_bars"), patch.object(follow, "_round_klines"), \
+                    patch.object(follow, "_round_trades"), patch.object(index_klines, "SERIES", {TABLE: index_klines.SERIES[TABLE]}):
+                for day in today:
+                    self.rest = {(symbol, day_ms(at)): source for symbol in ("BTCUSDT", "NEWUSDT") for at in days_of(JAN, day)} if source else {}
+                    status = follow.run_round(self.profile, follow.Scope([], JAN, None, JAN), self.cache, self.memory,
+                                              follow.datetime(2025, 2, day.day, 12, tzinfo=follow.UTC), lambda _: None)
+            entry = status["kinds"][TABLE]["*"]
+            return entry["state"], entry.get("missing_from"), status["next_round"]
+        feb = lambda day: date(2025, 2, day)  # noqa: E731
+        hourly = lambda day: f"2025-02-{day}T13:00:00+00:00"  # noqa: E731
+        bars = {"ts_open": [day_ms(day) for day in days_of(JAN, feb(20))], **{
+            name: [1] * 50 for name in ("open", "high", "low", "close", "volume")}}
+        seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={("BTCUSDT", "LAST"): bars},
+             members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])
+        self.assertEqual(follow_(feb(16), source=down), ("lagging", "2025-01-01", hourly(16)), "before its first import")
+        self.days("BTCUSDT", held)
+        self.assertEqual(follow_(feb(13)), ("caught_up", None, "2025-02-14T00:30:00+00:00"))
+        self.assertEqual(follow_(feb(16), source=down), ("waiting", None, hourly(16)), "three days")
+        self.assertEqual(follow_(feb(17), source=down), ("lagging", "2025-02-13", hourly(17)))
+        self.assertEqual(follow_(*map(feb, range(14, 18))), ("lagging", "2025-02-13", hourly(17)), "it answers with nothing")
+        with patch.object(index_klines, "gather", side_effect=Refusal("SOURCE_SHAPE", "no", ())):
+            self.memory = follow.Memory()
+            self.assertEqual(follow_(feb(17)), ("lagging", "2025-02-13", hourly(17)), "every contract skipped")
+        self.days("BTCUSDT", days_of(feb(13), feb(20)))
+        self.memory = follow.Memory()
+        self.assertEqual(follow_(feb(20))[0], "caught_up")
+        seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(FEB, "BTCUSDT"), (FEB, "NEWUSDT")])
+        self.assertEqual(follow_(feb(20), source=down), ("waiting", None, hourly(20)), "one contract's failure")
+        with patch.object(files, "pool_latest", side_effect=OSError("torn")):
+            self.assertEqual(follow_(feb(20))[0], "unknown", "a file it cannot read is a round's refusal, not its end")

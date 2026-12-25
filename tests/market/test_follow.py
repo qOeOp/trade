@@ -502,7 +502,7 @@ class AdditionTests(unittest.TestCase):
         listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "trades": {"BTCUSDT": {JAN, FEB}},
                                            "metrics": {"BTCUSDT": days_of(JAN, today), "ETHUSDT": set()},
                                            "metrics_from": {"ETHUSDT": JAN}}  # a contract the round keeps beyond the scope
-        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), \
+        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), patch.object(follow, "_index_behind", return_value={}), \
                 patch.object(files, "open_market"), patch.object(store, "month_contracts",
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
@@ -619,7 +619,7 @@ class RoundOrderTests(unittest.TestCase):
                 "trades": {"BTCUSDT": {JAN, MAR}}}
 
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
-        with patch.object(follow, "_listings", side_effect=self.listing), \
+        with patch.object(follow, "_listings", side_effect=self.listing), patch.object(follow, "_index_behind", return_value={}), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
                 patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_round_index_klines"), \
                 patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \

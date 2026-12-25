@@ -47,7 +47,7 @@ WHOLE_MARKET = frozenset({"DATA_TESTS_FAILED"})
 # kind; for bars that is the kind. MONTH_EXISTS is a concurrent manual import that took the month, except for bars,
 # where it is a stored month the sources now contradict.
 
-LAG_DAYS = 3  # still missing this many days after it closed: report it lagging and poll it daily (bars hourly)
+LAG_DAYS = 3  # still missing this many days after it closed: report it lagging and poll it daily (bars and index series hourly)
 GIVE_UP_DAYS = 40  # a month this long closed and not out is not coming (before the listing): passed over, a hole
 WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
@@ -456,6 +456,15 @@ def _listings(profile: dict, scope: Scope) -> dict:
             "metrics_days": functools.cache(lambda symbol, month: metrics.held_days(market, symbol, month)), "metrics_from": others, "trades": _held(profile, symbols)}
 
 
+def _index_behind(profile: dict, listing: dict) -> dict[str, date]:
+    """{index series: the first day no contract holds of it}, the bars' first before its first import."""
+    if not listing["bars"]:
+        return {}
+    market = files.open_market(profile, "reader")
+    return {table: max(days) + timedelta(days=1) if (days := files.pool_latest(market, table).values()) else min(listing["bars"])
+            for table in index_klines.SERIES}
+
+
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
     """{contract: first day due} of the metrics a round keeps."""
     return {**{symbol: scope.metrics_from for symbol in scope.symbols}, **listing.get("metrics_from", {})}
@@ -471,6 +480,8 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif listing is None:
                 entry["state"] = "unknown"
             elif kind in WHOLE:
+                if (first := listing["index_behind"].get(kind)) is not None and first < lag:
+                    entry["missing_from"] = first.isoformat()
                 behind = entry.get("missing_from")  # an interval of klines says so
                 entry["state"] = ("lagging" if behind and date.fromisoformat(behind) < lag else
                                   "waiting" if entry.get("left") or entry.get("retry") else "caught_up")
@@ -645,7 +656,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         step(profile, listing, scope, cache, memory, today, log, kinds, spend)
     try:
         listing = _listings(profile, scope)
-        listing["lacking"] = _lacking(profile, listing, scope, memory)
+        listing["lacking"], listing["index_behind"] = _lacking(profile, listing, scope, memory), _index_behind(profile, listing)
     except Exception as exc:
         status["round_refusal"] = status["round_refusal"] or _refusal(exc)
         listing = None
@@ -658,8 +669,10 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         kinds[own]["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (kind, symbol), months in memory.skipped.items()
                                             if kind == own for month in months)
     # The bar import waits for the newest closed day's archives however far behind it is (_bars_ready), and Binance
-    # publishes them hours after the metrics: bars behind keep the rounds hourly, else they never import.
-    hourly = listing is None or kinds["bars"][BARS]["state"] == "lagging" or any(
+    # publishes them hours after the metrics: bars behind keep the rounds hourly, else they never import. An index series
+    # behind is filled for an hour a round, so it is asked for hourly too.
+    hourly = listing is None or any(kinds[kind][key]["state"] == "lagging" for kind, key in (
+        ("bars", BARS), *((table, "*") for table in index_klines.SERIES))) or any(
         entry["state"] == "waiting" for entries in kinds.values() for entry in entries.values())
     status["next_round"] = (now + HOURLY if hourly else
                             datetime.combine(today + timedelta(days=1), WAKE, tzinfo=UTC)).isoformat()
