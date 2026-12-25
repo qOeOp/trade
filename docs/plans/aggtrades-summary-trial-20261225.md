@@ -81,3 +81,13 @@ INCONCLUSIVE: anything else. The variants whose interval reaches past the fee ar
 ## Not covered
 
 Horizons above 4 h, order-book data, single-contract timing, a price path inside the window, non-linear models. A result here says nothing on them.
+
+## Amendments made before any return was computed (2026-12-25)
+
+1. Exclusion for unequal sums. On the first 15 contracts every month total is equal and the unequal windows are pairs of neighbours with
+   equal and opposite differences: a trade on the boundary that the kline puts in the next or previous bar (ETHUSDT 317 of 2,976 windows). "More than 1 % unequal windows" would
+   drop the most traded contracts for that. In its place: a contract-month is left out when its month total of volume or taker buys differs, or when
+   the absolute differences add up to more than 1 % of its volume.
+2. 4-h signals are formed every 15 min like the others (hourly formation cannot be rebuilt every 15 min).
+3. Quote volume and trade count of a window come from the aggTrades (sum of price x quantity; last id - first id + 1), which differ from the klines' only by those boundary trades
+   and by trade ids no aggTrade holds (0.02 % for ETHUSDT).
