@@ -303,6 +303,9 @@ def researched(agent: Agent, release: str) -> int:
     ran = agent.result(replay(agent, registration))
     check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
           {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
+    (DATA / "workspace/interpretation.md").write_text("The rehearsal's rule bought once and held.")
+    agent.ok("judgment_add", kind="interpretation", line="rehearsal", based_on=ran["ledger_commit"], body="interpretation.md",
+             subjects=[f"role=about,trial={ran['trial_id']}"])
     return registration
 
 
@@ -581,7 +584,6 @@ def interrupted() -> None:
             said, _ = agent.call("status")
             say(f"status then: {json.dumps(said)[:900]}")
         agent.close()
-    paper.went_on("through the killed upgrades")
     agent = Agent("new")
     answer = agent.prepare()
     if answer.get("state") != "done":  # the outcome of the killed one is said once, and the next call starts again
