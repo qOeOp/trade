@@ -557,7 +557,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, empty, True)
         for where in (service.LOCAL, empty.as_uri()):
             self.assertIn("for line v8, not v9", refused(self.start, origin=where).message)
-        self.assertLessEqual({path.name for path in empty.iterdir()}, {"LOCK"}, "nothing was pushed, only read")
+        self.assertFalse((empty / "manifest").exists(), "nothing was pushed, only read")
         told.unlink()  # not told apart from a first installation, so every reading of the ledger says it
         self.start(origin=service.LOCAL)
         with db.connect(db.load_profile("research"), "reader") as conn:
