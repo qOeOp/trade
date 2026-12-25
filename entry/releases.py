@@ -100,3 +100,11 @@ def newest(found: list[Release], version: str | None) -> tuple[Release, Release]
     if not same:  # a list that names nothing of this line cannot say this version is its newest
         raise Unlisted("the release list names no release " + (f"of version {version}'s line" if own else "to run"))
     return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)
+
+
+def later(found: list[Release], services: str) -> list[Release]:
+    """What the services of version `services` may move to, first the newest of their line, then the newest of a later
+    line, which only the user's confirmation moves to."""
+    running = parse(services)
+    return [release for release, own in zip(newest(found, services), (True, False), strict=True)
+            if release.version > running and (line(release.version) == line(running)) is own]
