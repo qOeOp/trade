@@ -186,11 +186,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         with patch.object(entry, "admitted", wraps=entry.admitted) as admitted, self.world.probed() as probed:
             explored = self.explore("draft")
         self.assertEqual((explored["purpose"], explored["status"], explored["problems"]), ("explore", "passed", []))
-        (reserved,) = {spec["reserved"] for spec in self.world.commands}
+        ((place, reserved),) = {spec["held"] for spec in self.world.commands}
         self.assertLess(reserved, container.STAGE_MEMORY_BYTES, "#6179: reserved by its size, not the whole limit")
         self.assertEqual(admitted.call_args.args[2], reserved, "and that is what it holds among the host's replays")
         self.assertEqual(probed, [reserved], "#6254: its identity probe, which reads the export, ran holding it too")
-        self.assertEqual(self.world.said, [(room.label(self.world.profile), reserved)],
+        self.assertEqual(place, room.label(self.world.profile))
+        self.assertEqual(self.world.said, [(place, reserved)],
                          "#6265: and its container says that reservation, so another place on the engine counts it")
         self.assertTrue((Path(explored["path"]) / "reports" / "fills.csv").is_file())
         self.assertEqual(explored["metrics"]["activity"]["real_fills"]["count"], 2)
@@ -492,7 +493,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 patch.object(entry, "_reports_complete", return_value=False), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()) as probe, \
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or rooms.add(
-                    kwargs["room"]) or ["stand-in"], run=killed_once):
+                    kwargs["held"].room) or ["stand-in"], run=killed_once):
             with contextlib.suppress(Refusal):  # without the second try the refusal ends it after one limit
                 entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("sized"), "compare",
                                         memory=3 * 2**30)
@@ -582,8 +583,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             checked = entry.precheck(self.world.profile, self.world.market, MARKET_DAY, published["candidate"],
                                      None, WEEK, self.world.output("precheck"))
         self.assertEqual((checked["status"], checked["problems"]), ("passed", []))
-        self.assertLess(self.world.commands[-1]["reserved"], container.STAGE_MEMORY_BYTES, "#6179: by its size")
-        self.assertEqual(admitted.call_args.args[2], self.world.commands[-1]["reserved"], "which it holds in the room")
+        self.assertLess(self.world.commands[-1]["held"].size, container.STAGE_MEMORY_BYTES, "#6179: by its size")
+        self.assertEqual(admitted.call_args.args[2], self.world.commands[-1]["held"].size, "which it holds in the room")
         self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: and its identity probe ran inside that")
         self.assertEqual(self.world.said, [(room.label(self.world.profile), probed[0])], "#6265: which it says")
         capture = execution.read_capture(self.world.conn, checked["trial_id"])

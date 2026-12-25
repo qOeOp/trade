@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
+from runtime import container
 from runtime.identity import IDENTITY_FIELDS
 from shared import paths
 from shared.errors import Refusal
@@ -38,7 +39,6 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     """The memory limit in bytes of the identity probe that reads these exported inputs
     (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
     from registration import runner
-    from runtime import container
     tracks = runner.runner_inputs(list(runner_argv))["tracks"]
     ticks = 0
     if tracks["include_quotes"] or tracks["include_trades"]:
@@ -49,13 +49,12 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
-                     held: tuple[str, int] | None = None) -> dict:
+                     held: container.Held | None = None) -> dict:
     """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
     Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
     a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
     export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
-    segment's): it runs inside the room its caller holds for it (replay.entry.admitted, #6254; an unrecorded replay's, the room no place has), `held`, which its
-    container says so that another place on the engine counts that room while it probes (#6265)."""
+    segment's): it runs inside the room `held` for its replay (#6254)."""
     from registration import runner
     from runtime import image, inputs as runtime_inputs
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}

@@ -367,14 +367,14 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                                  ["runner", "audit", "fingerprint"] * 2)
                 # #6179: a bars replay reserves by its size, the reproduction for the fills its run sealed (fewer
                 # than a first replay is reserved for); a quote replay, which nothing measured, the whole limit
-                (first_run,), (again,) = ({row["reserved"] for row in rows} for rows in (
+                (first_run,), (again,) = ({row["held"].size for row in rows} for rows in (
                     self.world.commands[first:first + 3], self.world.commands[first + 3:]))
                 if initial:
-                    self.assertEqual((first_run, again), (None, None))
+                    self.assertEqual((first_run, again), (container.STAGE_MEMORY_BYTES,) * 2)
                 else:
                     self.assertLess(again, first_run)
                     self.assertLess(first_run, container.STAGE_MEMORY_BYTES)
-                self.assertEqual(admitted.call_args.args[2], again or container.STAGE_MEMORY_BYTES,
+                self.assertEqual(admitted.call_args.args[2], again,
                                  "what it holds among the host's replays")
                 self.assertEqual(probed, [admitted.call_args.args[2]], "#6254: its identity probe ran holding it")
                 self.assertEqual(self.world.said, [(room.label(self.world.profile), probed[0])], "#6265: and says it")

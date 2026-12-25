@@ -545,7 +545,7 @@ class ReservationTests(unittest.TestCase):
         MCP service's beside a checkout's) counts for the little it holds and not for its limit."""
         stats = {"a": {"memory_stats": {"usage": 3 * 2**30, "stats": {"inactive_file": 2**30}}},
                  "b": {"memory_stats": {"usage": 2**29, "stats": {"total_inactive_file": 2**20}}},
-                 "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
+                 "stage": {"memory_stats": {"usage": 7 * 2**30, "limit": 16 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
                  "theirs": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "sized": {"memory_stats": {"usage": 3 * 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "within": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
@@ -707,28 +707,27 @@ class ReservationTests(unittest.TestCase):
             reservations.release(handle)
         place = room.label(SimpleNamespace(service_root=folder))
         command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                              room=place, reserved=need)
+                                              held=container.Held(place, need))
         self.assertIn(f"{container.RESERVED}={need}", command)
         self.assertEqual(command[command.index("--memory") + 1], container.STAGE_MEMORY, "the stage's limit is whole")
         for wrong in (0, -1, 1.5, True, "1g --privileged"):
             with self.assertRaisesRegex(ValueError, "reserved"):
                 container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                            room=place, reserved=wrong)
-        with self.assertRaisesRegex(ValueError, "reserved"):
-            container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                        reserved=need)
+                                            held=container.Held(place, wrong))
 
     def test_a_reserved_replays_stage_carries_its_places_label(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         place = room.label(SimpleNamespace(service_root=folder))
-        command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                              room=place)
-        self.assertIn(f"{container.ROOM}={place}", command)
+        for memory, limit in ((None, STAGE_MEMORY_BYTES), (3 * 2**30, 3 * 2**30)):  # a history segment's own limit
+            command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                                  memory, container.Held(place, limit))
+            self.assertIn(f"{container.ROOM}={place}", command)
+            self.assertNotIn(container.RESERVED, " ".join(command), "its limit says the bytes")
         self.assertNotIn(container.ROOM, " ".join(container.container_command(
             IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x")), "an unreserved replay has none")
         with self.assertRaisesRegex(ValueError, "room"):
             container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
-                                        room="x --privileged")
+                                        held=container.Held("x --privileged", 1))
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -1715,12 +1714,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
             test.join(120)
         self.assertFalse(test.is_alive())
         self.assertEqual(done[0]["status"], "passed")
-        self.assertEqual({command["room"] for command in world.commands}, {room.label(world.profile)},
+        self.assertEqual({command["held"].room for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
         # #6179: it reserves what its size takes, and its stages keep the whole limit and say what was reserved
         (sized,) = {*held, *probed}
         self.assertLess(sized, STAGE_MEMORY_BYTES // 4, "each stage ran holding the reservation of a replay of its size")
-        self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
+        self.assertEqual({(command["memory"], command["held"].size) for command in world.commands}, {(None, sized)})
         self.assertEqual(world.said, [(room.label(world.profile), sized)], "#6265: and its probe's container says it")
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
