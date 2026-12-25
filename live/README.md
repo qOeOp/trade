@@ -198,9 +198,9 @@ the user at Binance, which ends it sooner; then start a new run. STOP, or the ru
 but closes nothing: the positions and their stops stay at Binance.
 
 The rest is no settlement to the run and ends it as before: a liquidation, an ADL or a close by hand; a settlement's
-name on a contract that is not `SETTLING`; an entry Binance rejects because the contract stopped trading; and a stop
-Binance cancels more than 90 seconds before it settles the position (one of the 32 first traded 697 seconds after its
-delisting time).
+name on a contract that is not `SETTLING`; an entry Binance rejects because the contract stopped trading; and a
+settlement not proven within 90 seconds of its stop's cancel, or within 60 of the contract's last mark price (one of
+the 32 first traded 697 seconds after its delisting time).
 
 No settlement has been observed on a real account. The client ID's prefix is the one Nautilus expects; whether Binance
 cancels the contract's stops, and in how many trades it closes a position, are not known.
