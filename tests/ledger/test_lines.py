@@ -7,8 +7,8 @@ import unittest
 
 from ledger import db, lines, strategies, trials
 from shared.refusals import refuse
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, Service, binder, context, coverage, grid_point,
-                               market, prechecked, sha, source, window)
+from tests.ledger.dolt import (BINARY, MARKET_DAY, RUNTIME, SKIP, Service, binder, close_line, context, coverage,
+                               grid_point, market, prechecked, sha, source, window)
 from tests.helpers import refused
 
 
@@ -79,7 +79,7 @@ class ResearchLineTests(unittest.TestCase):
         first = self.select()
         first_head = db.head_commit(self.conn)
         second = self.select(market=market(market_day="2026-03-03"), slug="ema-wider")
-        lines.close_line(self.profile, first["line"], b"historical findings retained", lambda _: MARKET_DAYS)
+        close_line(self.profile, first["line"], b"historical findings retained")
         head = db.head_commit(self.conn)
         self.assertEqual([item["name"] for item in lines.list_lines(self.profile)["lines"]], [second["line"]],
                          "L11: the open lines by default")
@@ -95,7 +95,7 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual([(item["name"], item["closed"]) for item in historical["lines"]], [(first["line"], False)])
         self.assertEqual(lines.list_lines(self.profile, empty["ledger_commit"])["lines"], [])
         self.assertEqual(db.head_commit(self.conn), head, "listing writes no commit")
-        lines.close_line(self.profile, second["line"], b"all lines are now historical", lambda _: MARKET_DAYS)
+        close_line(self.profile, second["line"], b"all lines are now historical")
         self.assertEqual([item["closed"] for item in lines.list_lines(self.profile, every=True)["lines"]], [True, True])
         self.assertEqual(lines.list_lines(self.profile)["lines"], [])
 
@@ -189,7 +189,7 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual(code(None, date(2021, 9, 1), date(2021, 10, 2)), "WINDOW_OUTSIDE_DEVELOPMENT")
         self.assertEqual(code(None, date(2024, 5, 1), date(2024, 6, 1), covered=date(2024, 1, 1)),
                          "LINE_HISTORY_SHORT", "no line could open on instruments covered for under 12 quarters")
-        lines.close_line(self.profile, "ema-trend", b"holdout and forward segment replayed at close", lambda _: MARKET_DAYS)
+        close_line(self.profile, "ema-trend", b"holdout and forward segment replayed at close")
         check(None, date(2024, 8, 1), date(2024, 9, 1))  # a closed line's holdout was replayed at its close
         self.assertEqual(code(None, date(2024, 9, 1), date(2024, 10, 2)), "WINDOW_OUTSIDE_DEVELOPMENT")
         self.assertEqual(code("ema-trend", date(2022, 8, 1), date(2022, 9, 1)), "LINE_ENDED")
@@ -228,7 +228,7 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual(lines.line_trials(self.conn, "ema-trend", since_commit=since)["trials"], [later])
         with db.read_as_of(self.profile, since) as pinned:
             self.assertEqual(lines.line_trials(pinned, "ema-trend")["trials"], [counted])
-        lines.close_line(self.profile, "ema-trend", b"ema trend summary", lambda _: MARKET_DAYS)
+        close_line(self.profile, "ema-trend", b"ema trend summary")
         successor = self.select(slug="ema-trend-again")
         own = self.research_trial(successor["line_id"], "own")
         self.assertEqual(lines.line_trials(self.conn, "ema-trend-again")["trials"], [own],
@@ -247,7 +247,7 @@ class ResearchLineTests(unittest.TestCase):
         for bad in (b"", b"  \n", b"\xff", b"x" * (lines.SUMMARY_LIMIT + 1)):
             with self.subTest(summary=bad[:8]):
                 self.assertEqual(self.close_code("ema-trend", bad), "LINE_SUMMARY_INVALID")
-        closed = lines.close_line(self.profile, "ema-trend", summary, lambda _: MARKET_DAYS)
+        closed = close_line(self.profile, "ema-trend", summary)
         self.assertEqual((closed["line"], closed["line_id"], closed["replayed"]), ("ema-trend", first["line_id"], False))
         self.assertEqual(self.service.sql(self.profile, "SELECT line_id, summary FROM line_close"),
                          [(first["line_id"], summary.decode().strip())])
@@ -264,7 +264,7 @@ class ResearchLineTests(unittest.TestCase):
             self.assertEqual(open_names(pinned), ["ema-trend", "ema-trend-wider"],
                              "open before its closing commit")
         later = self.select(market=market(market_day="2026-03-06"), slug="ema-later")
-        self.assertEqual(lines.close_line(self.profile, "ema-trend", summary, lambda _: MARKET_DAYS), {**closed, "replayed": True},
+        self.assertEqual(close_line(self.profile, "ema-trend", summary), {**closed, "replayed": True},
                          "a later head too")
         self.assertEqual(self.close_code("ema-trend", b"another summary"), "LINE_CLOSED")
         self.assertEqual(open_names(self.conn), ["ema-trend-wider", "ema-later"])
@@ -277,7 +277,7 @@ class ResearchLineTests(unittest.TestCase):
 
     def close_code(self, line, summary) -> str:
         seq = self.seq()
-        caught = refused(lines.close_line, self.profile, line, summary, lambda _: MARKET_DAYS)
+        caught = refused(close_line, self.profile, line, summary)
         self.assertEqual(self.seq(), seq)
         return caught.code
 

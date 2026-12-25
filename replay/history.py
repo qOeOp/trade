@@ -8,7 +8,7 @@ instrument rule), only over another window, on one market day, from zero positio
 history trial, sealed as a run like any other.
 
 Order: the holdouts first. Once every candidate's has a run, a candidate whose holdout fails its gate
-(report.history.failed_holdouts, read anew by each call) gets no other segment started for the first time, since none
+(report.history.planned, read anew by each call) gets no other segment started for the first time, since none
 could make it pass (owner 2026-12-24, docs/plans/closing-holdout-first-20261224.zh.md); the others' remaining segments
 follow. In each of the two, candidates go by their development-period Sharpe, highest first.
 
@@ -419,12 +419,11 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
     paused = False
     while True:
         with db.connect(ledger, "reader") as conn:
-            plan = lines.history_plan(conn, record["line_id"], *days, candidates, image)
+            plan, failed = report_history.planned(conn, record["line_id"], days, candidates, image)
             holdouts = [item for item in plan if item["kind"] == "holdout" and item["window"] is not None
                         and item["done"] is None]
-            # The gate reads every holdout, so while one has no run (refused, --limit, a pending upgrade) nobody has
-            # failed, no other segment starts and all of them count as left.
-            failed = set() if holdouts else report_history.failed_holdouts(conn, record["line_id"], days)
+            # While a holdout has no run (refused, --limit, a pending upgrade) no other segment starts and all of
+            # them count as left.
             needed = [item for item in plan if item["window"] is not None and not report_history.not_run(item, failed)
                       and (item["done"] is None or item["status"] == "invalid")
                       and (item["source_sha256"], item["label"]) not in attempted]
@@ -588,12 +587,9 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
         days = report_history.market_days(market, str(record["market_day"]))
-        plan = [item for item in lines.history_plan(conn, record["line_id"], *days,
-                                                     report_history.qualified(conn, record["line_id"]))
-                if item["window"] is not None]
+        plan, failed = report_history.planned(conn, record["line_id"], days)
+        plan = [item for item in plan if item["window"] is not None]
         holdouts_left = sum(item["kind"] == "holdout" and item["done"] is None for item in plan)
-        failed = set() if holdouts_left or all(item["done"] is not None for item in plan) else \
-            report_history.failed_holdouts(conn, record["line_id"], days)
         needed = [item for item in plan if not report_history.not_run(item, failed)]
         sealed = [row for row in lines.history_trials(conn, record["line_id"]) if row["status"] == "passed"]
         (now,), = conn.rows("SELECT UTC_TIMESTAMP(6)")

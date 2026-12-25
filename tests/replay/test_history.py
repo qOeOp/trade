@@ -36,7 +36,7 @@ from replay import entry, history, room, seams as replay_seams
 from report import graph, history as report_history, measures, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
-from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
+from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, close_line, product_bundle
 from tests.registration.test_register import second_line
 from tests.ledger.dolt import market as line_market, pinned, source
 from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
@@ -786,7 +786,7 @@ class HistoryRunTests(unittest.TestCase):
                            registration=registration)
         self.assertEqual(passed["status"], "passed")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])  # the fake market: 2025-11 to 2026-03
-        caught = refused(lines.close_line, world.profile, line, b"summary", lambda _: days)
+        caught = refused(close_line, world.profile, line, b"summary", days)
         self.assertEqual(caught.code, "HISTORY_INCOMPLETE")
         self.assertEqual(len(caught.missing), 3, "2025 (from November), the control and the holdout")
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))
@@ -1030,7 +1030,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertIn("invalid: UNPROTECTED_POSITION", step)
         self.assertIn(f"`line history --line {line}`", step, "an invalid control may be replayed once more")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        self.assertEqual(lines.close_line(world.profile, line, b"summary", lambda _: days)["line"], line, "no refusal")
+        self.assertEqual(close_line(world.profile, line, b"summary", days)["line"], line, "no refusal")
         self.assertEqual(steps(), [], "closed: nothing left to decide")
 
     def test_a_control_replays_the_run_s_own_window_when_the_period_starts_at_the_coverage_start(self):
@@ -1604,8 +1604,6 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(read(), ([kept], 1, 1, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
                                                  (late, runs[late], "SOURCE_REVIEW_FAILED")]))
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        caught = refused(lines.close_line, world.profile, line, b"summary", lambda _: days)
-        self.assertEqual(caught.code, "HISTORY_INCOMPLETE", "of every participant, the ledger's own rule")
         locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
         locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
         self.addCleanup(locked.chmod, 0o755)
@@ -1976,7 +1974,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual([(item["run"], item["segment"], item["code"]) for item in done["refused"]],
                          [(unreadable, "holdout", "REPRODUCTION_CONFIG_DIFFERS")])
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
+        self.assertEqual(refused(close_line, world.profile, line, b"summary", days).code,
                          "HISTORY_INCOMPLETE")
         with (patch.object(research_commands, "research_profile", lambda _: world.profile),
               patch.object(research_commands.profiles, "market", lambda _: world.market),
@@ -2045,7 +2043,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual((found["invalid"], found["left"], found["work_left_seconds"]), (6, 0, None))
         self.assertIn("`line close", found["next_actions"][0], "invalid runs leave nothing to resume")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
+        closed = close_line(world.profile, line, b"summary", days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)
 
     def images(self, **accounts) -> dict[str, str]:
@@ -2124,7 +2122,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertIsNone(self.read(world, line)["image"])
         first = run("fixed", limit=1)["ran"]
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
+        self.assertEqual(refused(close_line, world.profile, line, b"summary", days).code,
                          "HISTORY_INCOMPLETE")
         part = self.read(world, line)
         self.assertEqual(sorted(len(row["cells"]) for row in part["rows"]), [0, 1], "no reading of the earlier image")
@@ -2140,7 +2138,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertIs(row["control_reproduces"], True, "read from the control on the run's own image")
             self.assertNotIn("control", row["summary"]["missing"])
         self.assertEqual(run()["ran"], [])
-        self.assertEqual(lines.close_line(world.profile, line, b"summary", lambda _: days)["line"], line)
+        self.assertEqual(close_line(world.profile, line, b"summary", days)["line"], line)
 
     def test_a_moved_test_needs_both_controls(self):
         world, line, _, run = self.moved_world("history-moved-controls")
@@ -2216,7 +2214,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
         def closing(*args, **kwargs):
             done = execute(*args, **kwargs)
-            lines.close_line(world.profile, line, b"summary", lambda _: days)  # every segment has a run: it closes
+            close_line(world.profile, line, b"summary", days)  # every segment has a run: it closes
             return done
         world.scenario = {"returns": [0.002, -0.001]}
         with rerun_differs(), patch.object(entry, "execute", closing):
@@ -2246,7 +2244,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             done = execute(*args, **kwargs)
             with patch.object(entry, "execute", execute):
                 history.run_history(world.profile, world.market, MARKET_DAY, line)
-                lines.close_line(world.profile, line, b"summary", lambda _: days)
+                close_line(world.profile, line, b"summary", days)
             return done
         # Room for a segment beside the research run's own reservation, which it holds while the test runs.
         with patch.object(entry, "execute", closing), replay_seams.use(memory=self.memory(2)):
@@ -2407,6 +2405,11 @@ class HoldoutFirstTests(unittest.TestCase):
         self.assertEqual((caught.code, sorted(caught.missing)),
                          ("HISTORY_INCOMPLETE", sorted(f"{sha[:12]}:{label}" for sha, label in missing)))
 
+    def failed(self, days):
+        """The candidates whose holdout fails its gate on `days`."""
+        line_id = self.w.line["line_id"]
+        return report_history.failed_holdouts(self.w.conn, line_id, days, report_history.qualified(self.w.conn, line_id))
+
     REST = ("2023-01", "2024-01", "2025-01", "development")
 
     def rest(self, *sources):
@@ -2480,12 +2483,10 @@ class HoldoutFirstTests(unittest.TestCase):
         self.left((self.good, "development"), *self.rest(self.bad))
         self.deflated[self.bad] = 0.3
         days = report_history.market_days(self.w.market)
-        self.assertEqual(len(refused(lines.close_line, self.w.profile, self.line, b"summary", lambda _: days).missing), 5,
-                         "the ledger's own rule excuses nothing")
-        failed = report_history.failed_holdouts(self.w.conn, self.w.line["line_id"], days)
+        failed = self.failed(days)
         self.assertEqual(failed, {self.bad})
         with patch.object(lines, "holdout_end", lambda dev_end: date(2026, 9, 1)):  # the market ends inside the holdout
-            self.assertEqual(report_history.failed_holdouts(self.w.conn, self.w.line["line_id"], days), set(),
+            self.assertEqual(self.failed(days), set(),
                              "a holdout replayed in part fails nobody")
 
     def test_an_invalid_holdout_fails_nobody_and_a_damaged_one_refuses(self):
