@@ -24,8 +24,7 @@ The population calibrated to history is a sample of parameter vectors that each 
 before the run; one fitted vector cannot pass rule 1, only its exception. The Monte Carlo interval clusters on the
 distinct vector and does not see how loosely history fixes the vectors. The **history range** does: the 2.5th to 97.5th
 percentile, over the draws, repeats included, of each vector's mean difference, with its simulation noise removed or
-negligible. On real paired cases the 95% interval from resampling whole lines takes the history range's place, and the
-cases' sampling error the Monte Carlo error's.
+negligible. Real paired cases have no history range: the cases' own interval alone decides, in rule 1 and under Results.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
