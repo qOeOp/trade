@@ -38,7 +38,8 @@ def live_serve(args):
 
 def live_web_command(args):
     from live import authority, control, release
-    from live.serve import MATERIAL_BODY, MAX_BODY, decode
+    from live.serve import MAX_BODY, decode
+    from shared.exec_ssh import MATERIAL_BODY
     if args.action in ("history", "material"):  # reads
         _killed_first()
     limit = MATERIAL_BODY if args.action == "prepare" else MAX_BODY  # the socket bounds it by the control's mode

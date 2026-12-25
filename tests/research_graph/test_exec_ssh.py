@@ -240,6 +240,15 @@ class ListenerTests(Sockets):
         self.assertEqual((status, body["error"]["code"]), (404, "EXEC_NO_STREAM"))
         self.assertEqual(self.paper, [])
 
+    def test_an_unconfirmed_answer_names_its_service(self):
+        service(self, self.directory / "html.sock", 200, b"<html>")
+        self.path = self.directory / "other.sock"
+        listen(self, self.path, self.directory / "html.sock", "http://127.0.0.1:1")
+        for path, code in (("/api/live", "LIVE_RESPONSE_UNKNOWN"), ("/api/paper/runs", "PAPER_UNAVAILABLE")):
+            with self.subTest(path=path):
+                status, body = self.call("GET", path)
+                self.assertEqual((status, body["error"]["code"]), (502, code))
+
     def test_other_paths_and_methods_reach_nothing(self):
         self.assertEqual(self.call("GET", "/api/setup")[0], 404)
         self.assertEqual(self.call("GET", "/")[0], 404)
@@ -367,7 +376,7 @@ class ClientTests(Sockets):
                 with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
                     exec_ssh.send(remote, "GET", "/api/live", None, run=lambda *a, **k: done)
                 self.assertEqual(refused.exception.code, code)
-                self.assertNotIn("exec.example", json.dumps(refused.exception.body()))
+                self.assertNotIn("exec.example", refused.exception.message)
 
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired("ssh", 1)
@@ -458,6 +467,9 @@ class EndToEndTests(Sockets):
         body = b'{"request_id":"abcdefgh"}'
         refused = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body)
         self.assertEqual(refused.status, 403)
+        stale = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
+                    **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "stale"})
+        self.assertEqual((stale.status, stale.headers[serve.PAPER_TOKEN]), (403, self.token()))
         self.assertEqual(self.sent, [])
         result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: self.token()})
@@ -475,6 +487,7 @@ RUN = {"candidate": {"strategy_id": "s", "revision": 2}, "source": {"source_sha2
 RECONCILED = {"state": "reconciled", "paper_id": 7, "source_sha256": "a" * 64, "replay_code": {"commit": "c"}}
 PREPARE = {"request_id": "abcdefgh", "run_id": "r", "candidate": "s@2", "symbols": ["BTCUSDT"],
            "credential_ref": "k", "config": {"environment": "demo", "leverage": "3"}}
+MATERIAL = {"format": "m", "source_text": "s" * (5 << 20)}  # past any other answer's limit (shared.exec_ssh.MAX_ANSWER)
 
 
 class RemoteLiveTests(Sockets):
@@ -488,7 +501,7 @@ class RemoteLiveTests(Sockets):
             "/api/live/runs/r": (200, {"ok": True, "data": RUN}),
             "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
         self.local = answering(self, self.directory / "admission.sock", {
-            "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": {"format": "m"}}),
+            "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": MATERIAL}),
             "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
             "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
         listen(self, self.directory / "api.sock", self.directory / "live.sock")
@@ -522,7 +535,7 @@ class RemoteLiveTests(Sockets):
     def test_a_preparation_carries_the_material_this_computer_read(self):
         self.assertEqual(self.post("/api/exec/remote/live/runs", PREPARE)[0], 200)
         self.assertEqual(self.local, [("GET", "/api/live/candidates/s/2/material/3/BTCUSDT", None)])
-        self.assertEqual(self.host[-1], ("POST", "/api/live/runs", {**PREPARE, "dossier": {"format": "m"}}))
+        self.assertEqual(self.host[-1], ("POST", "/api/live/runs", {**PREPARE, "dossier": MATERIAL}))
 
     def test_a_start_carries_the_reconciled_paper_run_and_the_passphrase(self):
         body = {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p"}
@@ -550,6 +563,7 @@ class RemoteLiveTests(Sockets):
 
     def test_the_page_cannot_send_research_checks(self):
         for path, body in (("/api/exec/remote/live/runs", {**PREPARE, "dossier": {}}),
+                           ("/api/exec/remote/live/runs", [PREPARE]),
                            ("/api/exec/remote/live/runs/r/start", {"request_id": "abcdefgh", "paper": None})):
             with self.subTest(path=path):
                 status, value = self.post(path, body)

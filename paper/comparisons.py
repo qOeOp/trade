@@ -126,8 +126,6 @@ class Requested:
             return self.root / str(paper_id)
         from paper.remote import host_key
         from shared import exec_ssh
-        if self.owner.remote is None:
-            raise Failure(503, "EXEC_REMOTE_UNCONFIGURED", "no remote execution host is registered")
         try:
             host = exec_ssh.Remote.load(self.owner.remote).host
         except exec_ssh.RemoteRefusal as exc:
