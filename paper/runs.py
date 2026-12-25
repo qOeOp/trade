@@ -386,7 +386,8 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
                                                     f"than the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
         if found["status"] != "passed":  # the stages' stderr goes with the scratch directory: its tail is said (#5400)
             raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
-                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5])
+                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]} "
+                                     f"({str(item.get('locator'))[:500]})" for item in problems[:5])
                          + "".join(f"\n\nThe {stage} stage's stderr ended:\n{text}" for stage in ("native", "audit")
                                    if found.get("path") and (text := entry.stage_stderr_tail(found["path"], stage))))
     finally:
