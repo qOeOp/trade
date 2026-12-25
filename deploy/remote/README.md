@@ -101,6 +101,11 @@ When the release list cannot be read, `release-ready` fails and `deploy-ready` s
 
 ### Releasing a version
 
+Before a release that changes setup, the entry, the services' definition or Paper's containers, rehearse it: `gh
+workflow run rehearse-setup.yml` installs the newest released version on throwaway runners and moves it to `main`'s
+images, with a ledger and an open Paper run, also interrupted, stopped and restarted (about 13 minutes;
+[`rehearse-setup.py`](../../.github/scripts/rehearse-setup.py)). It publishes nothing.
+
 To release a version, start the `release` workflow with it (Actions, release, Run workflow, or
 `gh workflow run release.yml -f version=X.Y.Z`); starting it is the owner's release decision, and everything after is
 automatic. The version must be above the newest released one. The workflow opens the bump pull request, which raises
