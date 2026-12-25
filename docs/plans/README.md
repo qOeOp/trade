@@ -20,7 +20,7 @@
 - [Binance 持仓量与多空比：市场库导入与回放输入](binance-open-interest-input.zh.md)
 - [研究线改用紧缩夏普判定，不再设收益目标和回撤（2026-12-20，所有者已批准）](sharpe-closing-rule-20261220.zh.md)
 - [检查与拒绝的"仪式"审查（2026-12-12，所有者已批准）](ceremony-audit-20261212.zh.md)
-- [规则 A 的两处空白：模拟噪声怎么处理，没过时算 FAIL 还是 INCONCLUSIVE（2026-12-25，草案等决定）](rule-a-noise-and-outcomes-20261225.zh.md)
+- [规则 A 的两处空白：模拟噪声怎么处理，没过时算 FAIL 还是 INCONCLUSIVE（2026-12-25，已采用）](rule-a-noise-and-outcomes-20261225.zh.md)
 - [规则 A 的修订：把校准的不确定性算进去（2026-12-25，所有者已批准四条，成对案例一条没有采用）](rule-a-history-range-draft-20261225.zh.md)
 - [线很少时，怎样判断一项研究流程改动有没有用：线内逐个提议随机（2026-12-25，复核后不采用）](process-change-decision-method-20261225.zh.md)
 - [线内逐个提议随机：现有数据能不能证明它稳，以及更正后的误判与功效（2026-12-25）](within-line-assignment-check-20261225.zh.md)
