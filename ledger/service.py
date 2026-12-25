@@ -165,7 +165,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             if paths.inside(path, paths.REPOSITORY) or paths.is_temporary(path):
                 raise refuse("ISOLATION_BREACH", "an active service keeps its data and backups outside the source "
                                                  "checkout and temporary roots", missing=(str(path),))
-    looks = _earlier_looks(backup_root)
+    looks = _earlier_looks(backup_root, local)
     profile = profiles.home() / f"{LEDGER}.json"
     kept = {path: frozenset(path.iterdir() if path.is_dir() else ()) for path in (service_root, data_dir)}
     process = None
@@ -250,14 +250,20 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         raise
 
 
-def _earlier_looks(backup_root: Path) -> list[dict] | None:
+def _earlier_looks(backup_root: Path, local: bool) -> list[dict] | None:
     """What the update that archived the earlier line's ledger left of its looks (deploy/update.py Cutover); None
-    without one: a first installation, or a ledger fetched as it is."""
+    without one for this line: a first installation, or a ledger fetched as it is. A local ledger is refused with one of
+    another line: an earlier ledger was here, whose looks it does not hold."""
     path = backup_root / generation.EARLIER_LOOKS
     if not path.exists():
         return None
     try:
-        return generation.looks(json.loads(path.read_text(encoding="utf-8")), publish.LINE)
+        told = json.loads(path.read_text(encoding="utf-8"))
+        if (line := told.get("line") if isinstance(told, dict) else None) != publish.LINE:
+            if local:
+                raise ValueError(f"it is for line {line}, not {publish.LINE}")
+            return None
+        return generation.looks(told, publish.LINE)
     except (OSError, ValueError) as exc:
         raise refuse("BOOTSTRAP_REFUSED", f"{path} does not give the looks of the earlier lines' ledgers ({exc}); nothing "
                                           "was changed", missing=(str(path),)) from exc

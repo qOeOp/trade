@@ -462,14 +462,14 @@ class RunTests(unittest.TestCase):
                     "SELECT name, hash FROM dolt_remote_branches").items()},
                 "tags": rows("SELECT tag_name, tag_hash FROM dolt_tags")}
 
-    def tell(self) -> None:
+    def tell(self, line: str) -> None:
         """What a cutover leaves for the new line's first start: how often the old ledger looked at the market."""
         self.backups.mkdir(exist_ok=True)
-        (self.backups / generation.EARLIER_LOOKS).write_text(json.dumps({"looks": [LOOK]}), encoding="utf-8")
+        (self.backups / generation.EARLIER_LOOKS).write_text(json.dumps({"line": line, "looks": [LOOK]}), encoding="utf-8")
 
     def later(self, line: str = "v9"):
         """This code as a version of `line`: the ledgers it makes carry that line's tag."""
-        self.tell()
+        self.tell(line)
         patches = [patch.object(publish, "LINE", line), patch.object(publish, "TAG", f"line/{line}"),
                    patch.object(db, "line_tag", return_value=f"line/{line}")]
         for each in patches:
@@ -543,13 +543,16 @@ class RunTests(unittest.TestCase):
         self.later()
         told = self.backups / generation.EARLIER_LOOKS
         own = {**LOOK, "line": "v9"}
-        for text, code in ((None, "BOOTSTRAP_FAILED"), ("{", "BOOTSTRAP_REFUSED"), ("{}", "BOOTSTRAP_REFUSED"),
-                           (json.dumps({"looks": [own]}), "BOOTSTRAP_REFUSED")):
+        stale = json.dumps({"line": "v8", "looks": [LOOK]})  # left by the cutover to an earlier line
+        for text, code in ((None, "BOOTSTRAP_FAILED"), ("{", "BOOTSTRAP_REFUSED"), ('{"line": "v9"}', "BOOTSTRAP_REFUSED"),
+                           (json.dumps({"line": "v9", "looks": [own]}), "BOOTSTRAP_REFUSED"), (stale, "BOOTSTRAP_FAILED")):
             with self.subTest(text=text):
                 told.unlink() if text is None else told.write_text(text, encoding="utf-8")
                 self.assertEqual(refused(self.start, origin=origin.as_uri()).code, code)
                 self.assertEqual(self.remote(origin)["branches"], before)
                 self.assertEqual(list(self.data.iterdir()) if self.data.exists() else [], [])
+        told.write_text(stale, encoding="utf-8")
+        self.assertEqual(refused(self.start, origin=service.LOCAL).code, "BOOTSTRAP_REFUSED")
 
     def test_a_later_line_killed_midway_is_never_served_and_comes_up_once_emptied(self):
         """Killed around its push, a first start left service.json and a profile: later starts then served a ledger
