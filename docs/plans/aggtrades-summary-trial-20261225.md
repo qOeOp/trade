@@ -91,3 +91,6 @@ Horizons above 4 h, order-book data, single-contract timing, a price path inside
 2. 4-h signals are formed every 15 min like the others (hourly formation cannot be rebuilt every 15 min).
 3. Quote volume and trade count of a window come from the aggTrades (sum of price x quantity; last id - first id + 1), which differ from the klines' only by those boundary trades
    and by trade ids no aggTrade holds (0.02 % for ETHUSDT).
+4. (After the full download, still before any return.) The "month total differs" clause is dropped; the 1 % clause stays. In March 532 of 534 contracts have a total that
+   differs, by a median 0.003 % of volume in scattered windows after about the 20th; in July 5 and in November 6 contracts, below 0.00001 % but for NFPUSDT (0.9 %, July).
+   The 1 % clause leaves out eight March contracts whose klines hold far less than the trades (A2Z, NTRN, 1000WHY, HOOK, BDXN, FORTH, LRC, VFY). AERGOUSDT has no July archive.
