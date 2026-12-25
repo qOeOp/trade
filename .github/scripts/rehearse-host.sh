@@ -44,9 +44,10 @@ for job in "${running[@]}"; do wait "$job"; done
 # The certificate the names answer with is one the rehearsal's own authority signed: Nautilus takes no authority's own.
 newkey=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2)
 openssl req -x509 "${newkey[@]}" -subj "/CN=setup rehearsal authority" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" \
   -keyout "$dir/ca.pem" -out "$dir/ca.crt" 2> /dev/null
 openssl req -x509 -CA "$dir/ca.crt" -CAkey "$dir/ca.pem" "${newkey[@]}" -subj "/CN=setup rehearsal" \
-  -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" \
+  -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -addext "authorityKeyIdentifier=keyid" \
   -addext "subjectAltName=DNS:ghcr.io,DNS:raw.githubusercontent.com,DNS:fapi.binance.com,DNS:fstream.binance.com" \
   -keyout "$dir/key.pem" -out "$dir/host.crt" 2> /dev/null
 
@@ -96,6 +97,6 @@ addresses=(); for name in ghcr.io raw.githubusercontent.com fapi.binance.com fst
 sudo dnsmasq --no-resolv --server="$upstream_dns" --listen-address=172.17.0.1 --bind-dynamic "${addresses[@]}" \
   --log-facility="$dir/dnsmasq.log"
 sudo sh -c "nohup python3 '$root/.github/scripts/rehearse-host.py' '$dir/host.crt' '$dir/key.pem' '$dir/list.json' > '$dir/host.log' 2>&1 &"
-timeout 60 sh -c "until grep -q serving '$dir/host.log'; do sleep 1; done" || { cat "$dir/host.log"; sudo ss -tanp 'sport = :443'; exit 1; }
+timeout 60 sh -c "until grep -q serving '$dir/host.log'; do sleep 1; done" || { cat "$dir/host.log"; exit 1; }
 timeout 60 sh -c 'until curl -fs http://127.0.0.1:5000/v2/ > /dev/null; do sleep 1; done'
 docker images; df -h /

@@ -53,7 +53,8 @@ async def main(certificate: str, key: str, releases: Path) -> None:
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(certificate, key)
     context.sni_callback = lambda connection, name, _: setattr(connection, "asked", name)
-    server = await asyncio.start_server(handle, "0.0.0.0", 443, ssl=context)
+    # This host's own programs and its containers; some hosted runners hold 127.0.0.2:443 themselves.
+    server = await asyncio.start_server(handle, ["127.0.0.1", "172.17.0.1"], 443, ssl=context)
     print("serving", flush=True)
 
     async def said() -> None:
