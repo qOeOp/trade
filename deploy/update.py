@@ -28,7 +28,10 @@ from .release_host import LEDGER, UNPRIVILEGED, answered, limits
 PROJECT = "trade-ide"
 PAPER = f"{PROJECT}-paper-1"  # the Paper controller
 DOCKER_API = f"{PROJECT}-docker-api-1"  # its way to Docker
-SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api", "mcp")
+# The services a move starts and waits on; market-import starts with them, unwaited. live is among them: the IDE reads
+# its socket (compose.yaml).
+FIRST = ("ide", "ledger", "paper", "docker-api", "mcp", "docker-api-live", "live")
+MARKET_IMPORT = "market-import"
 PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml)
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
 DOWN = ("", "created", "exited")  # a container's states in which nothing in it runs or is about to ("": there is none)
@@ -98,11 +101,22 @@ def paper_busy(docker: Docker) -> list[str]:
     return busy
 
 
+def project(docker: Docker) -> list[dict]:
+    """The project's containers, as Docker inspects them."""
+    return docker.inspect("container", docker("ps", "-aq", "--filter",
+                                              f"label=com.docker.compose.project={PROJECT}").split())
+
+
+def ledger_health(docker: Docker, check: bool = True) -> str:
+    """The ledger container's health, "" without a health check (or, unless `check`, without a container)."""
+    return docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", LEDGER,
+                  check=check).strip()
+
+
 def services(docker: Docker) -> dict[str, dict]:
     """The project's containers by service: state and compose config hash."""
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
     found = {}
-    for item in docker.inspect("container", ids):
+    for item in project(docker):
         labels = item["Config"]["Labels"] or {}
         found[labels.get("com.docker.compose.service", item["Name"])] = {
             "state": item["State"]["Status"], "hash": labels.get("com.docker.compose.config-hash")}
@@ -306,11 +320,11 @@ class Cutover:
                 definition = current if current.exists() else Path(__file__).with_name("compose.yaml")
                 raise RuntimeError(f"the ledger has data ({self.data / 'dolt'}) but no container, so its line cannot "
                                    f"be compared with the version's; start it (docker {' '.join(compose(self.env, definition))} "
-                                   "up -d ledger) and update again")
+                                   "up -d ledger) and prepare again")
             return {}, "first"  # a first start: there is nothing to compare
         if item["state"] != "running":
             raise RuntimeError("the ledger is not running, so its line cannot be compared with the version's; start "
-                               f"it (docker start {LEDGER}) and update again")
+                               f"it (docker start {LEDGER}) and prepare again")
         user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
         self.docker("pull", "--quiet", self.service)
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN")
@@ -365,7 +379,7 @@ class Cutover:
         except ValueError:
             remote = None
         if not isinstance(remote, str):
-            print(f"update: the ledger's publish failed: {result.stderr.strip()[-300:]}", flush=True)
+            print(f"The ledger's publish failed: {result.stderr.strip()[-300:]}", flush=True)
             return None
         print(f"Published the ledger to {remote}", flush=True)
         return remote
@@ -374,11 +388,11 @@ class Cutover:
         """Start the stopped ledger container as it is and wait until its health check passes."""
         self.docker("start", LEDGER)
         deadline = self.clock() + MOVE_SECONDS
-        while self.docker("inspect", "--format", "{{.State.Health.Status}}", LEDGER).strip() != "healthy":
+        while ledger_health(self.docker) != "healthy":
             if self.clock() > deadline:
                 raise RuntimeError(f"the old ledger did not answer healthy within {MOVE_SECONDS} s of its start, so "
                                    "its Paper runs cannot be checked nor its last publish made before the cutover; look "
-                                   "at its log and update again")
+                                   "at its log and prepare again")
             self.sleep(MOVE_POLL)
 
     def settle_first_start(self) -> None:
@@ -394,14 +408,14 @@ class Cutover:
                 break
             # An unanswered look says nothing while the container is short of healthy: one under way missed it, or the
             # container just started and its port is not open yet (a serving ledger is healthy well within PORT_SECONDS).
-            if not state and not ((seen or self.clock() - begun < PORT_SECONDS) and self.docker(
-                    "inspect", "--format", "{{.State.Health.Status}}", LEDGER, check=False).strip() == "starting"):
+            if not state and not ((seen or self.clock() - begun < PORT_SECONDS)
+                                  and ledger_health(self.docker, check=False) == "starting"):
                 break
             if self.clock() - begun >= MOVE_SECONDS:
                 raise RuntimeError(f"the ledger's first start is still under way after {MOVE_SECONDS} s, and replacing "
                                    f"its container could kill it between its steps; follow its log (docker logs "
-                                   f"--follow {LEDGER}) and update again once it ends (the cutover resumes here). One that is "
-                                   f"stuck: docker stop --time 600 {LEDGER} lets it clean up, then update again")
+                                   f"--follow {LEDGER}) and prepare again once it ends (the cutover resumes here). One that is "
+                                   f"stuck: docker stop --time 600 {LEDGER} lets it clean up, then prepare again")
             if state and not seen:
                 print(f"The ledger's first start is under way; waiting up to {MOVE_SECONDS} s for it to end", flush=True)
             seen = seen or bool(state)
@@ -424,13 +438,13 @@ class Cutover:
             # The old line's public copy must hold all of it before its local copy is archived and, a generation
             # later, removed.
             raise RuntimeError("the old ledger's publish failed, so its public copy may lack what this ledger holds; "
-                               "fix the publish (the ledger's log, `ledger publish`) and update again; nothing was "
+                               "fix the publish (the ledger's log, `ledger publish`) and prepare again; nothing was "
                                "changed")
         origin = self.wanted["origin"]
         state, held, main = ("absent", None, None) if local else generation.probe(origin, generation.MAIN, self.opener)
         if state == "absent" and not local:
             raise RuntimeError(f"the research repository {origin.removeprefix(generation.HOST)} does not exist on "
-                               "DoltHub; create it once on dolthub.com (public), then update again; nothing was "
+                               "DoltHub; create it once on dolthub.com (public), then prepare again; nothing was "
                                "changed")
         if state == "other":
             raise RuntimeError(f"main of {origin} holds no research ledger, so the line's ledger cannot start there; "
@@ -560,10 +574,10 @@ class Cutover:
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) started again above.
-            self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
+            self.docker(*base, "stop", *(service for service in (*FIRST, MARKET_IMPORT) if service != "ledger"))
             if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
-                                   "what it holds; fix the publish and update again (the cutover resumes here)")
+                                   "what it holds; fix the publish and prepare again (the cutover resumes here)")
             self.docker(*base, "stop")
             self.docker("rm", "--force", LEDGER, check=False)  # it holds the volume
             generation.archive_data(self.docker, self.data, journal["archive"], self.service)
@@ -576,11 +590,10 @@ class Cutover:
         self.settle_first_start()
         self.docker(*base, "up", "--detach", "--wait", "--wait-timeout", "1800", "ledger")
         # Compose's `--wait` can time out and still exit 0 on a health check that never passed.
-        health = self.docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}",
-                             LEDGER).strip()
+        health = ledger_health(self.docker)
         if health not in ("", "healthy"):
             raise RuntimeError(f"the line's ledger is {health} after its wait, so its first start is not done; look at "
-                               "its log and update again (the cutover resumes here)")
+                               "its log and prepare again (the cutover resumes here)")
         market = self.data / "ledgers" / "market.json"
         if journal["market"] is not None and not market.exists():
             write_file(market, journal["market"])

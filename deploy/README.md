@@ -364,11 +364,11 @@ of another line is refused), and a first start that fails removes what it made a
 under way it waits for; after 30 minutes it stops, the first start untouched, and says how to end a stuck one): pushing the archive branch again changes nothing. One
 killed midway (out of memory, a power loss, a stop that took longer than Docker waits) leaves files without
 `service.json`: `ledger service check` fails, the log says `BOOTSTRAP_REFUSED` and the update fails after its 30-minute
-wait, until you reset it as [First start](#first-start) says and update again (the old ledger is in the archive and on
+wait, until you reset it as [First start](#first-start) says and prepare again (the old ledger is in the archive and on
 its line's branch; the new one is made again, or fetched when `main` already holds it). A refusal before the cutover's archiving step (the first
 publish, the research repository, Paper runs that do not end) comes before the env file names the new images. One in
 the archiving step (where an interrupted cutover looks for Paper runs again) or after it (the publish after the other services stopped, the line's ledger not done with its
-first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: update again, which
+first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: prepare again, which
 finishes the cutover from its step, instead of starting a service by hand. The
 release host waits for this publication before its own cutover
 ([remote/README.md](remote/README.md#a-version-that-starts-a-new-data-generation)).
