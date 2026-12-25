@@ -11,6 +11,8 @@
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
+- [盘口深度：供给实测与不接进产品的建议（2026-12-25，等待批准）](order-book-depth-20261225.zh.md)
+- [BTC、ETH 期权隐含波动率：供给实测与先不做的建议（2026-12-25，等待批准）](option-implied-volatility-20261225.zh.md)
 - [溢价指数和指数价格：5 分钟一个值，三种模式同一时刻送达（2026-12-24，已批准）](premium-index-20261224.zh.md)
 - [全池持仓量与多空比：历史补全、每小时读取（2026-12-24，所有者已批准）](metrics-pool-20261224.zh.md)
 - [持仓量与多空比：一条固定规则，坏数据不停机（2026-12-24，所有者已批准）](metrics-one-rule-20261224.zh.md)
