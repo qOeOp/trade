@@ -22,8 +22,9 @@ from unittest.mock import patch
 import pymysql
 
 from engine.config import RUNTIME_CONTRACT
-from ledger import db, server
+from ledger import db, lines, server
 from ledger.strategies import DUTIES
+from report import history as report_history
 from shared.errors import Refusal
 from tests.helpers import scratch
 
@@ -198,6 +199,11 @@ def pinned(start=None, end=None):
 # January 2026, the pinned period, with no coverage start later than its first day.
 MARKET_DAYS = (date(2026, 1, 1), date(2026, 2, 1), {"members": [], "tracks": lambda table: [],
                                                     "listed": lambda symbol: None})
+
+
+def close_line(profile, line, summary: bytes, days=MARKET_DAYS) -> dict:
+    """`line close` as the product runs it (cli.research_commands.line_close), on the market days `days`."""
+    return lines.close_line(profile, line, summary, lambda _: days, report_history.unreplayed)
 
 
 def january():

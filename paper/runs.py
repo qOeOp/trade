@@ -383,9 +383,10 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     def replayed(path: Path) -> dict:
         # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
         # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
-        return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, path,
-                                       f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
-                                       memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared)))
+        return entry.replay_unrecorded(entry.Unrecorded(
+            market=market, at=market_day, source=source, entry_class=entry_class, runtime=image_ref, argv=argv,
+            name=f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
+            memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared))), path)
     try:
         found = replayed(scratch / "replay")
         while flag := rerun.unserved([str(item) for item in found["problems"]], argv):
@@ -399,7 +400,8 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
                                                     f"than the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
         if found["status"] != "passed":  # the stages' stderr goes with the scratch directory: its tail is said (#5400)
             raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
-                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5])
+                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]} "
+                                     f"({str(item.get('locator'))[:500]})" for item in problems[:5])
                          + "".join(f"\n\nThe {stage} stage's stderr ended:\n{text}" for stage in ("native", "audit")
                                    if found.get("path") and (text := entry.stage_stderr_tail(found["path"], stage))))
     finally:

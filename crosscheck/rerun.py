@@ -215,16 +215,14 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     from engine.membership import month_end_ns
     from replay import entry, held as holding
 
-    def replayed(given: list[str], path: Path, kept: Path | None) -> dict:
-        if kept is None:
-            return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, given, path, name,
-                                           timeout, membership_end, memory=memory, terms_day=terms_day)
-        return holding.replay(market, market_day, source, entry_class, image_ref, given, path, name, timeout,
-                              membership_end, memory, terms_day, kept)
+    def replayed(argv: list[str], path: Path, kept: Path | None) -> dict:
+        given = entry.Unrecorded(market=market, at=market_day, source=source, entry_class=entry_class,
+                                 runtime=image_ref, argv=argv, name=name, timeout=timeout,
+                                 membership_end=month_end_ns(end - 1), memory=memory, terms_day=terms_day)
+        return entry.replay_unrecorded(given, path) if kept is None else holding.replay(given, path, kept)
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
-    membership_end = month_end_ns(end - 1)
     found = replayed(argv, output, held)
     while flag := unserved(_refusals(Path(found["path"])), argv):
         # Neither run records whether its source reads what the flag streams, so the refused replay says so.

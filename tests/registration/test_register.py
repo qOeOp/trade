@@ -13,8 +13,8 @@ from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
 from registration import duties, precheck, register, seams
 from runtime import container
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, prechecked,
-                               pinned, sha, source)
+from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, close_line, coverage, market,
+                               prechecked, pinned, sha, source)
 from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, SYMBOLS, World,
                                       capture,
                                        config, stored_body)
@@ -469,7 +469,7 @@ class OpenLinesTests(unittest.TestCase):
         trial_id = world.research_trial(opened, first["source"])  # another line opened meanwhile
         self.assertEqual(lines.line_trials(world.conn, mine)["trials"], [trial_id])
         self.assertEqual(lines.line_trials(world.conn, other)["trials"], [])
-        lines.close_line(world.profile, mine, b"rsi root summary", lambda _: MARKET_DAYS)
+        close_line(world.profile, mine, b"rsi root summary")
         seq = world.seq()
         self.assertEqual(refused(world.research_trial, pending, second["source"]).code, "LINE_ENDED")
         self.assertEqual(refused(world.register, later, line=mine).code, "LINE_ENDED")
@@ -507,7 +507,7 @@ class SameKeyLinesTests(unittest.TestCase):
         other = second_line(self.world, "rsi-other")
         first = self.registered("a1", line=self.mine)
         second = self.registered("b1", line=other)
-        lines.close_line(self.world.profile, self.mine, b"same key summary", lambda _: MARKET_DAYS)
+        close_line(self.world.profile, self.mine, b"same key summary")
         successor = second_line(self.world, "rsi-successor")
         seq = self.world.seq()
         self.assertEqual(refused(self.world.research_trial, *first).code, "LINE_ENDED")

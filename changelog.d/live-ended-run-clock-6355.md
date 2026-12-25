@@ -1,0 +1,1 @@
+- Fixed — Live: a run whose ending event the host's clock dates before its start (a clock set back during the run) is no longer read as interrupted, so the control does not start it again, a start the runner itself refused; it is `unresolved` and reconciles (#6355).

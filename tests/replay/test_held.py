@@ -15,6 +15,7 @@ from replay import held
 from shared.errors import Refusal
 from tests.engine.test_held import export
 from tests.engine.test_stream import DAY, START
+from tests.replay.world import unrecorded
 
 NS = 10**6
 INSTRUCT, STATE = held._instruct, held.seams.state
@@ -79,8 +80,7 @@ class Replays(unittest.TestCase):
                    mock.patch.object(held.entry, "_export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),
                    mock.patch.object(held.entry, "audited",
-                                     side_effect=lambda identity, output, name, exit, *args: {"status": "passed",
-                                                                                              "path": str(output)}),
+                                     side_effect=lambda given, output, *_: {"status": "passed", "path": str(output)}),
                    mock.patch.object(held.entry, "replay_unrecorded", side_effect=self.from_start),
                    mock.patch.object(held.paths, "temporary_path", side_effect=Path),
                    mock.patch("engine.compare_reports.compare_reports",
@@ -134,17 +134,17 @@ class Replays(unittest.TestCase):
         if self.running:
             self.answer(None, cut)
 
-    def from_start(self, *args, **kwargs):
-        self.full.append(args[6])
-        return {"status": "passed", "path": str(args[6])}
+    def from_start(self, given, output):
+        self.full.append(output)
+        return {"status": "passed", "path": str(output)}
 
     def day(self, end: int) -> dict:
         self.calls += 1
         argv = ["--symbols", "AAAUSDT", "--start", "2026-01-01T00:00:00Z", "--end", f"2026-01-{end:02d}T00:00:00Z"]
         state = held.read_state(self.directory)
         with mock.patch.object(held, "_instruct", side_effect=self.instructed):
-            return held.replay({}, None, b"src", "S", "image", argv, self.root / f"out-{self.calls}", "n", 30,
-                               None, None, None, self.directory) | {"before": state}
+            return held.replay(unrecorded(source=b"src", argv=argv, name="n", timeout=30),
+                               self.root / f"out-{self.calls}", self.directory) | {"before": state}
 
     def test_a_later_day_continues_the_held_container_and_checks_it_at_ages_two_and_four(self):
         for end in range(2, 7):
