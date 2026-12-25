@@ -53,5 +53,6 @@ jobs:
           name: rehearsal-${{ matrix.case }}-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/rehearsal/logs
-            ${{ runner.temp }}/rehearsal/*.log
+            ${{ runner.temp }}/rehearsal/host.log
+            ${{ runner.temp }}/rehearsal/apt.log
           retention-days: 30
