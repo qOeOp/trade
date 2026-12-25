@@ -1,0 +1,1 @@
+- Fixed — setup: an upgrade interrupted while it replaces the ledger is finished by the next `prepare`. Before, `prepare` answered `BUSY` each time, because the Paper controller cannot list its runs without the ledger (#6389).
