@@ -17,7 +17,7 @@ const KIND: Record<string, Category> = {
   data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data", index_price_unsubscribed: "data",
   order: "order", release_late: "order", position: "position", funding_settlement: "account",
   protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
-  instrument_status: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
+  instrument_status: "lifecycle", delisted: "lifecycle", settlement: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
 };
 /** A funding settlement no position was held at: the journal keeps one per contract and funding hour. */
 export const flatSettlement = (line: JournalLine) =>
@@ -85,7 +85,7 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "premium_index_unsubscribed": return "Premium index no longer followed";
     case "index_price_unsubscribed": return "Index price no longer followed";
     case "release_late": return `Fill of ${f.client_order_id} reached the cache after its bar's callbacks ran`;
-    case "entry_not_sent": return `Entry ${f.client_order_id} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
+    case "entry_not_sent": return `${f.client_order_id ? `Entry ${f.client_order_id}` : "Close"} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
     case "membership": return `${f.member ? "In" : "Out of"} the ${f.month} universe`;
     case "membership_stale": return `The ${f.month} universe is not there yet`;
     case "resumed": return "Resumed from its checkpoint";
@@ -101,6 +101,8 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "stopping": return `Stopping, ${f.open_orders} working orders left`;
     case "summary_written": return "Summary written";
     case "instrument_status": return String(f.status ?? "").slice(0, 120);
+    case "delisted": return `Binance delisted the contract, ${dateTime(Number(f.termination_ns) / MS, zone)}`;
+    case "settlement": return f.price == null ? `Not settled: ${f.reason}` : `Settled at ${f.price}, inferred from Binance's trades after the delisting${Array.isArray(f.filled_at) ? `; filled at ${f.filled_at.join(", ")}` : ""}`;
     case "restart": {
       const on = Array.isArray(f.symbols) ? ` · ${plural(f.symbols.length, "contract")}` : "";
       return `${f.again ?? `Started again after ${brief(clockSpan(Number(f.from_ns) / MS, Number(f.to_ns) / MS))}`}${on}`;

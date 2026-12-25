@@ -19,7 +19,8 @@ import shutil
 import tempfile
 import zlib
 
-from engine.config import ACCOUNT_CONTRACT, instrument_id, symbol_of
+from crosscheck import delistings
+from engine.config import ACCOUNT_CONTRACT, instrument_id, symbol_of, utc_text
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, MILLISECOND_NS, sent_times
 from ledger import native_reports
 from shared import clock
@@ -317,7 +318,6 @@ def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[
     the last bar the journal took (stamped at its close, as the export's last_bar_ns); the fees are the declared
     ones; the clock is live (Sandbox stamps a fill's account update after the fill). The counts the audit holds the reports to come from the journal and the runner's summary, not from the
     reports (both from the one native event stream)."""
-    from engine.config import utc_text
     from engine.load import COVERAGE_FORMAT, strategy_id
     read = Reading.of(lines)
     started, asked, members, closed, ended, last_bar = (read.started, read.asked, read.members, read.closed, read.ended,
@@ -351,7 +351,8 @@ def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[
         "final_equity_usdt": str(_decimal(summary.get("balance_total"))),
     }
     fees = row["config"].get("fees") or {}
-    coverage = {"format": COVERAGE_FORMAT, "effective_config": window, "input_identity": {"market_day": row["market_day"]},
+    coverage = {"format": COVERAGE_FORMAT, "effective_config": window,
+                "input_identity": {"market_day": row["market_day"], "run_settlements": delistings.of(read)},
                 "membership": {"market_day": row["market_day"], "membership": membership},
                 "export_receipts": {symbol: {"pieces": [{"instrument_id": instrument_id(symbol),
                                                          "strategy_id": strategy_id(symbol),
@@ -474,8 +475,13 @@ def _due(started: dict | None, stopped_ns: int | None) -> tuple[list[str], int, 
 def missing_bars(read: Reading, stopped_ns: int | None) -> int:
     """The bars due for each of the run's contracts (_due) less the distinct closes the journal took: a feed that
     comes up late, drops before the stop or never answers counts, as does one down across a recovery."""
-    contracts, due, last = _due(read.started, stopped_ns)
-    return sum(max(0, due - read.closes.came(iid, last - due * MINUTE_NS, last)) for iid in contracts) if due else 0
+    missing = 0
+    for iid in _due(read.started, stopped_ns)[0]:
+        # Binance owes a delisted contract no bar after it; the last one it does owe closes at that time.
+        ended = min(stopped_ns or 0, read.delisted.get(iid, stopped_ns or 0) + LATE_NS)
+        _, due, last = _due(read.started, ended)
+        missing += max(0, due - read.closes.came(iid, last - due * MINUTE_NS, last)) if due else 0
+    return missing
 
 
 class Reading:
@@ -500,6 +506,8 @@ class Reading:
         self.points: list[tuple[int, Decimal]] = []  # each snapshot's minute and equity without funding, journal order
         # contract -> (settlement_ns, rate, mark) as the stream gave them right after each settlement
         self.streamed: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
+        self.delisted: dict[str, int] = {}  # contract -> when Binance delisted it
+        self.settlements: dict[str, dict] = {}  # contract -> its latest settlement line (engine.settlement)
         self.positions = Positions()
         self.closes = Closes()
         self.input_start: int | None = None  # the first `waiting` line's: a run warming up
@@ -579,6 +587,10 @@ class Reading:
         elif kind == "membership":
             if line.get("member") is True:
                 self.members.append(line)
+        elif kind == "delisted":
+            self.delisted[line["instrument_id"]] = line["termination_ns"]
+        elif kind == "settlement":
+            self.settlements[line["instrument_id"]] = line
         elif kind == "snapshot":
             balance, unrealized = _decimal(line.get("balance_total")), _decimal(line.get("unrealized_pnl"))
             if balance is not None and unrealized is not None:
@@ -696,7 +708,8 @@ def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exi
                           if unknown else []),
                         *(["Killed from outside: no summary; the equity at the stop is the journal's last, and "
                            "runtime failures are those the runner wrote up to a second before the kill"]
-                          if ended_by_kill else [])],
+                          if ended_by_kill else []),
+                        *delistings.said(read)],
     }
 
 

@@ -8,6 +8,8 @@ holds. The exporter writes the events of the replay window into the contract's C
 Catalog's own writers, and the replay delivers them natively: a PRE_CLOSE status (no new
 positions), a CLOSE status (the market closes) and, only when the exchange published a settlement
 price, an InstrumentClose of type CONTRACT_EXPIRED that the engine settles at. No price is made up.
+The one price that is not published is the one a Paper run inferred and settled at (engine.settlement): the replay
+its comparison makes, and no other, settles at it (`derived_episode` with a price).
 A contract no bundle lists whose stored trades stopped gets a derived episode: only a CLOSE status at its last traded
 minute's close; one that stopped and traded again inside the window gets one per span of trading.
 """
@@ -59,16 +61,20 @@ def _native(event):
 DERIVED_REASON = "data-end"
 
 
-def derived_episode(symbol: str, instrument_id: str, stop_ns: int | None, start_ns: int = 0) -> dict:
+def derived_episode(symbol: str, instrument_id: str, stop_ns: int | None, start_ns: int = 0,
+                    price: str | None = None) -> dict:
     """market.derived_episode: a contract's termination without evidence, at the close of its last traded minute
     (market.trade_halts): one InstrumentStatus CLOSE, no settlement price, no listing clock and
     no source. Every episode of an evidence bundle cites a source, so an empty `sources` marks a derived one. After a
-    halt `start_ns` is the first trade's minute; without `stop_ns` it trades on and has no event."""
+    halt `start_ns` is the first trade's minute; without `stop_ns` it trades on and has no event. `price`: a Paper run
+    settled the contract at it at `stop_ns` (engine.settlement), and the comparison's replay does."""
+    settled = [] if price is None else [{"type": "InstrumentClose", "instrument_id": instrument_id, "close_price": price,
+                                         "close_type": "CONTRACT_EXPIRED", "ts_event": stop_ns, "ts_init": stop_ns}]
     return {"symbol": symbol, "instrument_id": instrument_id, "start_ns": start_ns, "sources": [],
             "events": [] if stop_ns is None else [
         {"type": "InstrumentStatus", "instrument_id": instrument_id, "action": "CLOSE", "ts_event": stop_ns,
          "ts_init": stop_ns, "reason": DERIVED_REASON, "trading_event": None, "is_trading": None, "is_quoting": None,
-         "is_short_sell_restricted": None}]}
+         "is_short_sell_restricted": None}, *settled]}
 
 
 def termination(episode: Mapping) -> int | None:

@@ -1,0 +1,217 @@
+"""The Paper runner on the loopback venue when Binance delists a contract it holds a position in (#6390): while the run
+runs, and while it is paused and resumed after. The venue gives what Binance's public feed gives: a SETTLING contract at
+its deliveryDate, then trades at one price, off the contract's tick, that agrees with its index."""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import UTC, datetime
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from crosscheck import run_journal
+from tests.live_loopback.harness import ROOT, TERMS, needs_redis
+from tests.live_loopback.probe_source import SOURCE
+from tests.live_loopback.venue import Venue, now_ms
+
+HELD, OTHER = "BTCUSDT", "ETHUSDT"
+IID, OTHER_IID = f"{HELD}-PERP.BINANCE", f"{OTHER}-PERP.BINANCE"
+PRICE = "75321.13"  # off the venue's tick, 0.10, at the contract's precision
+RECOVERABLE = SOURCE.replace("class Probe(Strategy):\n", '''class Probe(Strategy):
+    PAPER_RECOVERY = 1
+
+    def on_save(self):
+        return {}
+
+    def on_load(self, state):
+        pass
+
+''', 1).replace("        self.subscribe_bars(self.bar_type)\n", '''        self.subscribe_bars(self.bar_type)
+        self.subscribe_instrument_status(self.iid)
+
+    def on_instrument_status(self, status):
+        print(f"probe status {status.instrument_id} {status.action.name}", flush=True)
+''', 1)
+
+
+class Exchange(Venue):
+    """The venue with the public reads a settlement's price comes from."""
+
+    def answer(self, method: str, path: str, params: dict):
+        if path == "/fapi/v1/indexPriceKlines":
+            first = int(params["startTime"])
+            return 200, [[first + n * 60_000, "75300", "75400", "75250", "75320", "0", first + n * 60_000 + 59_999]
+                         for n in range(int(params["limit"]))]
+        if path == "/fapi/v1/aggTrades":
+            at = self.delivery[params["symbol"]]
+            return 200, [{"a": n, "p": "75999.90" if n < 3 else PRICE, "q": "1", "T": at + 100 * n, "m": True} for n in range(60)]
+        return super().answer(method, path, params)
+
+
+class PaperRun:
+    def __init__(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="paper-loopback-")
+        self.root = Path(self.temp.name)
+        self.output, inputs = self.root / "out", self.root / "inputs"
+        self.output.mkdir()
+        inputs.mkdir()
+        symbols = {symbol: dict(TERMS) for symbol in (HELD, OTHER)}
+        self.venue = Exchange(api_key="-", api_secret="-", symbols=symbols)
+        self.source = RECOVERABLE.encode()
+        (inputs / "strategy.py").write_bytes(self.source)
+        (inputs / "recovery.json").write_text(json.dumps({"identity": "a" * 64}))
+        day = datetime.now(UTC).date().isoformat()
+        (inputs / "universe.json").write_text(json.dumps({
+            "market_day": day, "membership": {symbol: [[0, 9_999_999_999_999_999_999]] for symbol in symbols}}))
+        (inputs / "terms.json").write_text(json.dumps({symbol: {
+            "price_increment": TERMS["tick"], "size_increment": TERMS["step"], "min_notional": TERMS["min_notional"]}
+            for symbol in symbols}))
+        self.command = [
+            sys.executable, "-m", "tests.live_loopback.paper_runner", "--http", self.venue.http_origin, "--ws", self.venue.ws_origin,
+            "--", "--strategy-file", str(inputs / "strategy.py"), "--strategy-class", "Probe", "--strategy-sha256",
+            hashlib.sha256(self.source).hexdigest(), "--symbols", *symbols, "--universe", str(inputs / "universe.json"),
+            "--output", str(self.output), "--maker-fee", "0.0002", "--taker-fee", "0.0005", "--leverage", "5",
+            "--terms", str(inputs / "terms.json")]
+        self.row = {"paper_id": 1, "symbols": list(symbols), "market_day": day, "source_sha256": hashlib.sha256(self.source).hexdigest(),
+                    "config": {"leverage": "5", "fees": {"maker": "0.0002", "taker": "0.0005"}}}
+        self.process: subprocess.Popen | None = None
+        self.log = (self.root / "runner.out").open("w")
+
+    def __enter__(self) -> PaperRun:
+        self.venue.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        self.log.close()
+        self.venue.close()
+        self.temp.cleanup()
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(self.command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT)
+
+    def lines(self, kind: str | None = None, **fields) -> list[dict]:
+        path = self.output / "events.jsonl"
+        found = run_journal.journal_lines(path.read_bytes())[0] if path.is_file() else []
+        return [line for line in found if (kind is None or line["kind"] == kind)
+                and all(line.get(key) == value for key, value in fields.items())]
+
+    def said(self) -> str:
+        return (self.root / "runner.out").read_text(errors="replace")
+
+    def wait(self, condition, what: str, timeout: float = 200):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if found := condition():
+                return found
+            if self.process.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise AssertionError(f"no {what} (exit {self.process.poll()})\n{self.said()[-4000:]}\n"
+                             f"{json.dumps([line for line in self.lines() if line['kind'] not in ('bar', 'kline_events')][-12:], indent=1)}")
+
+    def hold(self) -> None:
+        """A position with its stop in both contracts, and a resting entry in the one to be delisted."""
+        at = self.wait(lambda: self.lines("waiting"), "input start")[0]["until_ns"]
+        self.wait(lambda: time.time_ns() > at + 1_000_000_000, "warm-up")
+        for symbol in (HELD, OTHER):
+            self.venue.bar(symbol, TERMS["price"], volume=2)
+        self.wait(lambda: len(self.lines("order", type="OrderAccepted")) >= 4, "both stops")
+        self.venue.bar(HELD, TERMS["price"], volume=7)
+        self.wait(lambda: len(self.lines("order", type="OrderAccepted")) >= 5, "the resting entry")
+
+    def delist(self) -> int:
+        at = now_ms()
+        self.venue.set_symbol(HELD, status="SETTLING", delivery=at)
+        return at
+
+    def pause(self) -> None:
+        self.process.send_signal(signal.SIGTERM)
+        self.end()
+
+    def end(self) -> None:
+        if self.process.wait(120) != 0:
+            raise AssertionError(self.said()[-4000:])
+
+    def resume(self) -> None:
+        before = len(self.lines("resumed"))
+        self.start()
+        self.wait(lambda: len(self.lines("resumed")) > before, "resumed")
+        bars = len(self.lines("bar", instrument_id=OTHER_IID))
+        self.wait(lambda: len(self.lines("bar", instrument_id=OTHER_IID)) > bars, "a bar after the resume")
+
+
+@needs_redis
+class PaperSettlementTests(unittest.TestCase):
+    def check_settled(self, run: PaperRun, at: int) -> None:
+        """The position closed at exactly the trades' price, the stop and the entry canceled, the other contract's
+        position held, and the journal naming the settlement."""
+        line = run.wait(lambda: run.lines("settlement"), "settlement")[0]
+        self.assertIsNotNone(line["price"], (line, run.lines("order", type="OrderRejected"), run.lines("order", type="OrderDenied")))
+        self.assertEqual({key: line[key] for key in ("instrument_id", "price", "inferred", "termination_ns", "trades")},
+                         {"instrument_id": IID, "price": PRICE, "inferred": True, "termination_ns": at * 10**6, "trades": 57})
+        fill = [event for event in run.lines("order", type="OrderFilled", instrument_id=IID)
+                if event["client_order_id"].startswith("EXPIRATION-")]
+        self.assertEqual([(event["last_px"], event["last_qty"], event["commission"].split()[0]) for event in fill],
+                         [(PRICE, "0.002", f"{Decimal(PRICE) * Decimal('0.002') * Decimal('0.0005'):.8f}")])
+        self.assertEqual(len(run.lines("order", type="OrderCanceled", instrument_id=IID)), 2)
+        self.assertEqual(len(run.lines("position", type="PositionClosed", instrument_id=IID)), 1)
+        self.assertEqual(run.lines("position", type="PositionClosed", instrument_id=OTHER_IID), [])
+
+    def check_goes_on(self, run: PaperRun, processes: int) -> None:
+        """A later pause and resume settles nothing again and still trades; the audit of the sealed
+        reports passes. Each process since the delisting gives the source one CLOSE, as one PRE_CLOSE."""
+        run.pause()
+        run.resume()
+        time.sleep(15)
+        self.assertEqual(len(run.lines("settlement")), 1)
+        self.assertEqual(run.lines("refusal"), [])
+        run.venue.bar(OTHER, TERMS["price"], volume=2)
+        run.wait(lambda: len(run.lines("position", type="PositionOpened", instrument_id=OTHER_IID)) == 2, "another entry")
+        (run.output / "STOP").touch()
+        run.end()
+        self.assertEqual(Counter(line for line in run.said().splitlines() if line.startswith("probe status"))[
+            f"probe status {IID} CLOSE"], processes)
+        summary = json.loads((run.output / "summary.json").read_bytes())
+        self.assertEqual([item["position_id"].count("-") > 0 for item in summary["positions_at_stop"]], [True, True])
+        lines = run_journal.JournalFile(run.output / "events.jsonl")
+        audited = run_journal.audit(run.row, run.output, lines, summary)
+        self.assertEqual((audited["findings"], audited["passed"]), ([], True), audited)
+        sealed = run_journal.readings(run.row, lines, 0, summary, 0, b"", audited=audited)
+        self.assertEqual((sealed["status"], sealed["reasons"]), ("complete", []))
+        self.assertTrue([text for text in sealed["limitations"] if HELD in text and PRICE in text], sealed["limitations"])
+
+    def test_a_contract_delisted_while_the_run_runs(self):
+        """And paused as it closes the position, which it closes once."""
+        with PaperRun() as run:
+            run.start()
+            run.hold()
+            at = run.delist()
+            run.wait(lambda: run.lines("order", type="OrderPendingCancel", instrument_id=IID), "the first step of the closing")
+            run.pause()
+            run.resume()
+            self.check_settled(run, at)
+            self.check_goes_on(run, 3)
+
+    def test_a_contract_delisted_while_the_run_is_down(self):
+        with PaperRun() as run:
+            run.start()
+            run.hold()
+            run.pause()
+            at = run.delist()
+            run.resume()
+            self.check_settled(run, at)
+            self.check_goes_on(run, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

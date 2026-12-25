@@ -28,7 +28,7 @@ import pandas as pd
 
 from engine import audit_prices, protection as stop_coverage
 from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS, Refusal, parse_window
-from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, strategy_id, trading_end
+from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, run_end, strategy_id, trading_end
 from engine.native_csv import dict_reader, refusal_reasons
 
 
@@ -604,7 +604,7 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
         pieces = receipt.get("pieces") if isinstance(receipt, dict) else None
         for piece in pieces if isinstance(pieces, list) and pieces else [{}]:
             episode = piece.get("episode") if isinstance(piece, dict) else None
-            until = trading_end(episode, window.end_ns)
+            until = min(trading_end(episode, window.end_ns), run_end(coverage, symbol, window.end_ns))
             if episode is not None and ((episode.get("start_ns") or 0) >= window.end_ns or until <= window.start_ns):
                 continue  # listed after the window or terminated before it
             last = piece.get("last_bar_ns") if isinstance(piece, dict) else None

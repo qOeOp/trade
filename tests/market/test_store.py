@@ -7,6 +7,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,9 @@ import pyarrow.parquet as pq
 
 from market import (coverage, export, files, follow, history, importers, instrument, kline_flow, klines, lifecycle, quotes, read, schema,
                     series, sources, store, universe, writers)
+from engine import config as engine_config
+from engine.config import utc_text
+from engine.load import COVERAGE_FORMAT
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs
@@ -668,6 +672,99 @@ class ImportTests(unittest.TestCase):
                          (None, 0, 0))
         self.assertEqual(derived_instruments([piece]), {iid})
         self.assertEqual(derived_instruments([{**piece, "episode": {**piece["episode"], "sources": ["notice.txt"]}}]), set())
+
+    def test_a_contract_its_paper_run_settled_ends_at_that_price_and_time_in_the_comparisons_replay(self):
+        """#6390: the engine closes the position at exactly the inferred price, between two ticks and on one, and the
+        audit's reading takes that price only from the settlements the export's identity names."""
+        from engine import run
+        from engine.config import parse_window
+        from engine.load import derived_instruments, lifecycle_events, load_strategy, read_market
+        day, iid, start, end = self.market_days[MAR], "CCCUSDT-PERP.BINANCE", ns(date(2025, 2, 9)), ns(date(2025, 2, 12))
+        source = tempdir(self.addCleanup, prefix="settled-source-") / "strategy.py"
+        source.write_text(HOLDER)
+        loaded = load_strategy(source, "Holder", hashlib.sha256(source.read_bytes()).hexdigest())
+        window = parse_window(utc_text(start), utc_text(start), utc_text(end))
+        before = (DELISTED - 60 * MINUTE) * 1_000_000
+        # Minutes stored after the settlement end with it; the last case settles where the stored ones end.
+        for price, at in (("123.4567891", before), ("123", before), ("123.4567891", DELISTED * 1_000_000)):
+            with self.subTest(price=price, at=at):
+                settled = {"CCCUSDT": (at, price)}
+                done = export.export_catalogs(self.profile, day, ["CCCUSDT", "BTCUSDT"], start, end, fresh=True,
+                                              split_halts=False, settlements=settled)
+                self.addCleanup(shutil.rmtree, done["root"], True)
+                piece, = done["receipts"]["CCCUSDT"]["pieces"]
+                self.assertEqual((piece["instrument_id"], piece["last_bar_ns"]), (iid, at - 1_000_000))
+                self.assertEqual([derived_instruments([piece], named) for named in (
+                    settled, None, {}, {"CCCUSDT": (at, "124")}, {"CCCUSDT": (at + 1, price)}, {"BTCUSDT": (at, price)})],
+                                 [{iid}, *[set()] * 5])
+                output = tempdir(self.addCleanup, prefix="settled-replay-")
+                rows = read_market(Path(done["root"]), ["CCCUSDT", "BTCUSDT"], day, start, end)
+                finished, _, _ = run.replay(rows, window, loaded, {name: ((0, 10**20),) for name in ("CCCUSDT", "BTCUSDT")}, output)
+                try:
+                    ended = [order for order in finished.cache.orders() if str(order.instrument_id) == iid]
+                    fills = [(event.last_px.as_decimal(), event.ts_event) for order in ended for event in order.events()
+                             if type(event).__name__ == "OrderFilled" and order.is_reduce_only]
+                    self.assertEqual(fills, [(Decimal(price), at)])
+                    self.assertEqual({order.status.name for order in ended}, {"FILLED", "CANCELED"})
+                    self.assertEqual([str(item.instrument_id) for item in finished.cache.positions_open()],
+                                     ["BTCUSDT-PERP.BINANCE"])
+                    counts = finished.observer.lifecycle[iid]
+                finally:
+                    finished.engine.dispose()
+                texts = {"start": window.start, "end": window.end}
+                coverage = {"format": COVERAGE_FORMAT, "effective_config": texts, "export_receipts": done["receipts"],
+                            "input_identity": {"market_day": day, "run_settlements": {"CCCUSDT": [at, price]}}}
+                summary = {"input_start_utc": window.start, "period_end_utc": window.end, "market_day": day,
+                           "per_coin": [{"instrument": iid, "counts": counts}, {"instrument": "BTCUSDT-PERP.BINANCE", "counts": {}}]}
+                self.assertEqual([(item["type"], item["close_price"]) for item in lifecycle_events(coverage, summary)],
+                                 [("InstrumentClose", price), ("InstrumentStatus", None)])
+                coverage["input_identity"].pop("run_settlements")
+                with self.assertRaisesRegex(engine_config.Refusal, "LIFECYCLE_BUNDLE_MISSING"):
+                    lifecycle_events(coverage, summary)
+        assert_refused(self, "EPISODE_SHAPE", export.export_catalogs, self.profile, day, ["CCCUSDT"], start, end,
+                       settlements=settled)
+
+
+HOLDER = '''
+from decimal import Decimal
+from nautilus_trader.model import OrderSide, Price, Quantity
+from nautilus_trader.trading import Strategy
+
+
+class Holder(Strategy):
+    """Buys on its first bar, with a stop far below, and holds."""
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.bar_type, self.sent = instrument_id, bar_type, False
+
+    def on_start(self):
+        self.subscribe_bars(self.bar_type)
+
+    def _priced(self, value):
+        made = self.cache.instrument(self.iid)
+        tick = made.price_increment.as_decimal()
+        return Price.from_str(f"{value // tick * tick:.{made.price_precision}f}")
+
+    def _size(self):
+        return Quantity.from_str(f"{Decimal('0.1'):.{self.cache.instrument(self.iid).size_precision}f}")
+
+    def on_bar(self, bar):
+        if not self.sent:
+            self.sent = True
+            self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, self._size(),
+                                                       self._priced(bar.close.as_decimal() * Decimal("1.01"))))
+
+    def on_position_opened(self, event):
+        self.submit_order(self.order_factory.stop_market(self.iid, OrderSide.SELL, self._size(), self._priced(Decimal(1)),
+                                                         reduce_only=True), position_id=event.position_id)
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
 
 
 class HaltTests(unittest.TestCase):

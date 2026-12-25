@@ -168,11 +168,12 @@ class Market:
 
     def export_catalogs(self, market_day: str, symbols: list[str], start_ns: int, end_ns: int, episodes, lifecycle_files,
                         fresh: bool, *, tracks: tuple[str, ...] = (), split_halts: bool = True,
-                        terms_day: str | None = None) -> dict:
+                        terms_day: str | None = None, settlements=None) -> dict:
         """{root, receipts}."""
         from market import export
         done = export.export_catalogs(self.profile, market_day, symbols, start_ns, end_ns, episodes, lifecycle_files,
-                                      fresh, tracks=tracks, split_halts=split_halts, terms_day=terms_day)
+                                      fresh, tracks=tracks, split_halts=split_halts, terms_day=terms_day,
+                                      settlements=settlements)
         return {"root": Path(done["root"]), "receipts": done["receipts"]}
 
     def trade_halts(self, market_day: str) -> dict[str, list[tuple[int, int | None]]]:

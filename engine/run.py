@@ -75,10 +75,8 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
-    catalog_files, declared_text,
-    file_bounds,
+    catalog_files, declared_text, episode_membership, file_bounds,
     months_missing, rows_absent,
-    episode_membership,
     fee_model,
     load_strategy,
     read_market,
@@ -89,7 +87,7 @@ from engine.load import (
     trading_end, volume_short,
     with_margins,
 )
-from engine import flow, held as held_replay, history, index_klines, recovery, warmup
+from engine import flow, held as held_replay, history, index_klines, recovery, settle_at, warmup
 from engine.strategy import metrics_events, metrics_held
 
 
@@ -527,7 +525,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
 def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
     shutdown a source requested during a chunk ends the feed (the engine already ended the run). A recovery check's
-    cut (engine.recovery.Cuts) ends a chunk and runs after it. A held replay's cut (engine.held.Held) ends a chunk
+    cut (engine.recovery.Cuts) ends a chunk and runs after it, as a settlement's (engine.settle_at) does. A held replay's cut (engine.held.Held) ends a chunk
     too, before the next event is read (its next day's export may not exist yet): in the forked child it ends the
     run there."""
     iterator, consumed = iter(events), 0
@@ -548,7 +546,7 @@ def stream(engine: BacktestEngine, events, chunk_size: int, account_report: repo
             if isinstance(event, held_replay.Held):
                 following = event
                 break
-            if isinstance(event, recovery.Cuts):
+            if isinstance(event, recovery.Cuts | settle_at.At):
                 following, cut = next(iterator, None), event
                 break
             if len(chunk) < chunk_size or event.ts_init == chunk[-1].ts_init:
@@ -736,6 +734,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
                                          metrics=strategy.metrics)))
     if cuts is not None:
         events = cuts.mark(events, settled, trade_start_by_strategy.values())
+    events = settle_at.mark(engine, events, [close for row in rows if row["counts"].get("instrument_close")
+                                             for close in _small_events(row, "InstrumentClose")])
     del stamps, settled, inputs  # read only to plan and construct: not held through the stream (#4792)
     stream(engine, events, account["chunk_size"], account_report)
     if held is not None:  # the child, ending the run at its cut
