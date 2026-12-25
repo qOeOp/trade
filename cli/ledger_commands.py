@@ -204,7 +204,7 @@ COMMANDS = [
                                "ledger's DoltHub copy, which the ledger service fetches; its own schema, unchecked")),
     command(ledger_looks, "ledger", "looks", "the trials that count as looks, by trading window and contracts", (
         "nothing",
-        "ledger_commit, looks [{line (this ledger's version line), trade_start, trade_end, symbols, trials}]: every "
+        "ledger_commit, looks [{line, trade_start, trade_end, symbols, trials}]: first the rows it holds of earlier version lines, then its own, every "
         "trial `research status` counts as a test, whatever its purpose"), LEDGER, AT,
          epilog="For the ledger of the next version line, which cannot read this one's tables, to count the trials that "
                 "already looked at a holdout."),
