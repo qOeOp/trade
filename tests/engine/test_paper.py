@@ -1054,9 +1054,10 @@ class StartedTests(unittest.TestCase):
             written = mock.Mock(failure=None)
             backend = mock.Mock(output=root, restored=None, **{"state.return_value": saved})
             loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
+            session = mock.Mock(warm_at=1, fallen=None)
             with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                     mock.patch.object(paper, "NativeCache", return_value=backend), \
-                    mock.patch.object(paper, "Session", return_value=mock.Mock(warm_at=1, fallen=None)), \
+                    mock.patch.object(paper, "Session", return_value=session), \
                     mock.patch.object(paper, "load_strategy", return_value=loaded), \
                     mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
                     mock.patch.object(klines, "contracts", side_effect=[rows]), \
@@ -1064,6 +1065,7 @@ class StartedTests(unittest.TestCase):
                     mock.patch.object(paper, "plan", side_effect=StopIteration) as plan, \
                     self.assertRaises(StopIteration):
                 paper._run(args)
+        self.assertEqual(session.ended, plan.call_args.kwargs["fetch"].keywords["ended"])
         return (plan.call_args.args[0], plan.call_args.kwargs["fetch"].keywords["ended"],
                 [(call.args[0], call.kwargs) for call in written.write.call_args_list])
 

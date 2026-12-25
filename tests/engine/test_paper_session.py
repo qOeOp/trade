@@ -780,6 +780,9 @@ class BackfillTests(unittest.TestCase):
                              clear=True):
             self.assertIsNone(session.due(cache, T + QUARTER - 1))
             self.assertIn("has not reached the source", session.due(cache, T + QUARTER + 1))
+            session.ended = frozenset({str(IID)})  # it stopped trading before this recovery: no kline of it comes (#6322)
+            self.assertIsNone(session.due(cache, T + QUARTER + 1))
+            session.ended = frozenset()
             latest[0] = aggregated(T + QUARTER)
             self.assertIsNone(session.due(cache, T + QUARTER + DELAY))
             # A bucket ending at or before T is the warm-up's: its bar is back-filled or was never the source's.

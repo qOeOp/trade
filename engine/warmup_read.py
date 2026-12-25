@@ -148,8 +148,9 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
     Binance lacks a declared history. `since`: see requests. `base`: the REST origin
-    (engine.klines.bars). `ended`: see settlements. `prime`: see prime; the one-minute bars it wrote are not written again. `flows`: filled with
-    the trades and taker buys (engine.flow) of each longer history's and back-fill's klines, from the rows its bars are of."""
+    (engine.klines.bars). `ended`: see settlements. `prime`: see prime; the one-minute bars it wrote are not written
+    again. `flows`: filled with the trades and taker buys (engine.flow) of each longer history's and back-fill's klines,
+    from the rows its bars are of."""
     since = since or {}
     planned = requests(at, declared, since)
     if prime:

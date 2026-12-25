@@ -360,6 +360,7 @@ def _run(args) -> bool:
                                cut_ns=saved["cut_ns"] if saved and saved.get("sources")
                                and not settlement_due(saved, time.time_ns()) else None)
     args.symbols, stopped = trading(list(args.symbols), saved, args.output, args.proxy_url)
+    ended = frozenset(map(instrument_id, stopped))
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)
@@ -384,6 +385,7 @@ def _run(args) -> bool:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
                                                   release=release_before)
         session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
+        session.ended = ended
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:
@@ -408,7 +410,7 @@ def _run(args) -> bool:
         Cadence.published = functools.partial(warmup_read.published_settlements, proxy_url=args.proxy_url)
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=session,
-                                               ended=frozenset(map(instrument_id, stopped))),
+                                               ended=ended),
                        feeds=feeds,
                        entry_terms=functools.partial(paper_terms.entries, market_terms, proxy_url=args.proxy_url))
         node, recorder = build_node(planned, loaded, args.proxy_url,
