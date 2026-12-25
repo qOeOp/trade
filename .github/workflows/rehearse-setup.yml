@@ -11,8 +11,6 @@ on:
       revision:
         description: The main commit whose images to rehearse (default, the newest whose images CI built)
         type: string
-  push:
-    branches: [rehearse/**]
 
 permissions: {}
 
