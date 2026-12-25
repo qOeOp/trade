@@ -4,8 +4,9 @@ A sealed run's native reports are a cache: the ledger keeps the run's identity (
 image, market day, instruments, window) and the semantic fingerprint its image computed. To read
 native detail, the run is replayed by that identity into a new temporary directory and the
 directory is handed over only when the fingerprint its own fingerprint stage sealed equals the
-recorded one. A product update moves a run to a new image: replayed there, on a main build, it must
-give the same RESULT_TABLES (`reproduction.matches`), and later replays use the newest image it reached. The replay writes one trial (purpose explore: the trial table has no reproduce
+recorded one; a refusal says when the input changed too. A product update moves a run to a new image:
+replayed there, on a main build, it must give the same RESULT_TABLES (`reproduction.matches`), and later
+replays use the newest image it reached. The replay writes one trial (purpose explore: the trial table has no reproduce
 purpose) with its start receipt and execution capture; the directory itself is never stored. A run with no
 recorded fingerprint is refused before that trial, which would expose its source to no purpose.
 """
@@ -119,6 +120,11 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
     if fingerprints is None or not identical or (same_image and fingerprints != expected):
         why = ("the runtime image computed no semantic fingerprint" if fingerprints is None else
                f"the semantic fingerprints or sealed execution facts differ (tables: {', '.join(differing) or 'none'})")
+        rebuilt = exported["identity"]["export_content_sha256"]
+        if rebuilt != trial["export_sha256"]:  # told only on a miss: a changed input can still give the same results
+            why += (f"; its input changed too: the rebuilt export hashes {rebuilt}, the run's {trial['export_sha256']} "
+                    "(usually a market rebuilt since the run, else a changed exporter), so the difference may come "
+                    "from the input, not the engine")
         # The reproduction's own trial and capture were committed before this check.
         raise refuse("REPRODUCTION_MISMATCH", f"run {trial_id} is not reproduced in {output}: {why} (trial "
                                               f"{reproduction_id}, native exit {native_exit}, audit exit "
