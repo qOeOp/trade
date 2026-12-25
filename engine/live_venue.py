@@ -172,9 +172,9 @@ class BinanceReadOnly:
         return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 
-    def weight(self, symbols: list[str], *, fees: bool = False, wallet: bool = False) -> int:
-        """Binance's weight of a snapshot's reads (of wallet()'s, with `wallet`); each signed read first reads the
-        venue's time (weight 1)."""
+    def weight(self, symbols: list[str], *, fees: bool = False, wallet: bool = False, settlements: int = 0) -> int:
+        """Binance's weight of a snapshot's reads (of wallet()'s, with `wallet`; and of `settlements` contracts' orders
+        and each leg's trades, engine.live_settlement.read); each signed read first reads the venue's time (weight 1)."""
         reads = [("/fapi/v2/account", False)]
         if not wallet:
             reads += [(path, False) for path in ("/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders",
@@ -183,12 +183,15 @@ class BinanceReadOnly:
                                                  "/fapi/v1/premiumIndex")]
             reads += [("/fapi/v1/commissionRate", True)] * sum(fees and symbol not in self.commission
                                                                for symbol in symbols)
+        reads += [("/fapi/v1/allOrders", True), *[("/fapi/v1/userTrades", True)] * 2] * settlements
         return sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads)
 
-    def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False) -> None:
+    def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False,
+                  settlements: int = 0) -> None:
         """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
         wallet()'s, and clock()'s three with `clock`. Its reads then wait no more."""
-        rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet) + 3 * clock)
+        rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
+                       + 3 * clock)
 
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
         """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and

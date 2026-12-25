@@ -11,6 +11,8 @@ from nautilus_trader.model import PositionSide
 
 from engine import live_settlement
 from engine.delisting import UNSCHEDULED_MS
+from engine.live_errors import LiveRefusal
+from engine.live_venue import BinanceReadOnly
 
 A = "AAAUSDT"
 
@@ -35,7 +37,7 @@ class SettlementTests(unittest.TestCase):
 
         snapshot = {"positions": [{"symbol": A, "positionAmt": at_venue}], "symbols": {A: {"instrument": {"status": status}}}}
         snapshot["settlements"] = live_settlement.read(SimpleNamespace(get=get), snapshot, {A: 1})
-        session = SimpleNamespace(settlement=live_settlement.Settlement(), event=mock.Mock())
+        session = SimpleNamespace(settlement=live_settlement.Settlement(delivery={A: 1}), event=mock.Mock())
         with mock.patch.object(live_settlement, "claim") as claim, \
                 mock.patch.object(live_settlement, "positions", return_value=[held()] if positions is None else positions):
             live_settlement.prove(session, None, snapshot)
@@ -67,6 +69,21 @@ class SettlementTests(unittest.TestCase):
                 ("one of two legs", (0, False), {"rows": [row()], "positions": [held(), held("SHORT", "0.003")]})):
             with self.subTest(name):
                 self.assertEqual(self.judged(**case), expected)
+
+    def test_an_unusable_answer_is_a_refused_read(self):
+        """Any other error would leave the Observer's tick and end the run."""
+        for answer in ({"code": -1003, "msg": "x"}, None, [None], [{"orderId": 5}]):
+            with self.subTest(answer=answer), self.assertRaises(LiveRefusal) as caught:
+                live_settlement.read(SimpleNamespace(get=lambda path, **_: answer), {"positions": []}, {A: 1})
+            self.assertEqual(caught.exception.code, "LIVE_ACCOUNT_RESPONSE")
+
+    def test_an_observation_waits_for_room_for_the_settlement_reads_too(self):
+        reader = object.__new__(BinanceReadOnly)
+        reader.origin, asked = "o", []
+        with mock.patch("engine.rest_pace.room", side_effect=lambda origin, weight: asked.append(weight)):
+            for contracts in (0, 1, 2):
+                reader.wait_room([A], settlements=contracts)
+        self.assertEqual([weight - asked[0] for weight in asked], [0, 18, 36])  # 6 for the orders, 6 for a leg's trades
 
     def test_the_delisting_time_is_the_latest_reads(self):
         session = SimpleNamespace(settlement=live_settlement.Settlement())

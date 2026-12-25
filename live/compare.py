@@ -308,7 +308,8 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
     # One process (segment): its side connection is down from its first journal line to its first up.
     return {"side_starts": [row["observed_ns"] for row in pack["events"][:1] if isinstance(row.get("observed_ns"), int)],
             "events": pack["orders"], "gate": gate(pack["events"]),
-            "delisted": [row["client_order_id"] for row in pack["events"] if row.get("event") == "contract_settled"],
+            "delisted": {row["client_order_id"]: row["delisted_ns"] for row in pack["events"]
+                         if row.get("event") == "contract_settled"},
             "settlements": settled, "equity": equity,
             "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),
             "fees": _fees(snapshot, list(pack["manifest"]["symbols"]))}

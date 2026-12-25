@@ -29,6 +29,7 @@ from nautilus_trader.model import PositionSide
 from nautilus_trader.trading import Strategy
 
 from engine.delisting import UNSCHEDULED_MS
+from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, strategy_ids
 
 SETTLEMENTS = ("settlement_autoclose-", "delivery_autoclose-")  # rc7 futures OrderUpdateData.is_settlement
@@ -64,11 +65,14 @@ def due(session, symbol: str) -> bool:
 def read(reader, snapshot: Mapping, awaited: Mapping[str, int]) -> dict[str, list[dict]]:
     """Of the `awaited` contracts (-> delisting time) Binance holds no position on, the filled settlement orders, each
     with its `trades`. Read after the snapshot's positions, so a position gone there has its order here."""
-    held = {row["symbol"] for row in snapshot["positions"] if Decimal(row["positionAmt"])}
-    return {symbol: [{**row, "trades": reader.get("/fapi/v1/userTrades", symbol=symbol, orderId=row["orderId"])}
-                     for row in reader.get("/fapi/v1/allOrders", symbol=symbol, startTime=when)
-                     if str(row["clientOrderId"]).startswith(SETTLEMENTS) and row["status"] == "FILLED"]
-            for symbol, when in awaited.items() if symbol not in held}
+    try:
+        held = {row["symbol"] for row in snapshot["positions"] if Decimal(row["positionAmt"])}
+        return {symbol: [{**row, "trades": reader.get("/fapi/v1/userTrades", symbol=symbol, orderId=row["orderId"])}
+                         for row in reader.get("/fapi/v1/allOrders", symbol=symbol, startTime=when)
+                         if str(row["clientOrderId"]).startswith(SETTLEMENTS) and row["status"] == "FILLED"]
+                for symbol, when in awaited.items() if symbol not in held}
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete order observations") from exc
 
 
 def instrument(snapshot: Mapping, symbol: str) -> Mapping:
@@ -102,7 +106,7 @@ def prove(session, cache, snapshot: Mapping) -> None:
                     or time.time_ns() - max(row["updateTime"] for row in rows) * 1_000_000 < HEARD_NS \
                     or [sum(found) for found in fills] != [Decimal(row["executedQty"]) for row in rows]:
                 continue
-            events = [_event(symbol, row) for row in rows]
+            events = [_event(symbol, row, state.delivery[symbol]) for row in rows]
         except (KeyError, TypeError, ValueError, ArithmeticError):
             continue  # an answer that cannot be judged proves nothing
         if closed != sorted(("SELL" if position.side == PositionSide.LONG else "BUY", position.quantity.as_decimal())
@@ -117,12 +121,13 @@ def prove(session, cache, snapshot: Mapping) -> None:
             claim(session, symbol)
 
 
-def _event(symbol: str, row: Mapping) -> dict:
+def _event(symbol: str, row: Mapping, delivery: int) -> dict:
     """Binance's own account of the settlement order; rc7 books its trade under the venue order ID."""
     fees: dict[str, Decimal] = {}
     for trade in row["trades"]:
         fees[trade["commissionAsset"]] = fees.get(trade["commissionAsset"], Decimal(0)) + Decimal(trade["commission"])
     return {"symbol": symbol, "client_order_id": str(row["orderId"]), "cause": row["clientOrderId"],
+            "delisted_ns": delivery * 1_000_000,
             "side": row["side"], "quantity": row["executedQty"], "price": row["avgPrice"], "trades": len(row["trades"]),
             "commission": [f"{fee} {asset}" for asset, fee in fees.items()]}
 

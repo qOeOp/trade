@@ -22,8 +22,8 @@ entry side, nearest entry decision first, within PAIR_NS; inside a pair the entr
 in the order they were sent, so a scale-out's second target meets the other side's second target.
 
 Each group's first difference since its contract's previous agreeing group takes its cause from what the product
-knows, in this order (user 2026-11-12): Binance's settlement of a delisted contract (`delisted`: the client order IDs
-of the settlement orders Live confirmed, engine.live_settlement; #6394), a live bar missing, a live bar late, a longer kline the source received
+knows, in this order (user 2026-11-12): Binance's settlement of a delisted contract (`delisted`: the settlement orders'
+client order IDs; #6394), a live bar missing, a live bar late, a longer kline the source received
 late (user 2026-11-21), a live bar unlike the archive's, a
 warm-up unlike the archive's (while the difference falls within the warm-up's reach), contract terms or fee rates
 unlike the replay's, a lone group at the window's end, Live's entry gate, a Paper run held after an interruption
@@ -534,11 +534,11 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
         for row in group["orders"] if row["replay"] for decided in gate.get("refused", ()))
 
 
-def _settled(group: Mapping, delisted: Iterable[str]) -> bool:
-    """Binance's settlement closed this group's run position, and the group agreed until that settlement: its first
-    difference is the settlement's order or one sent with it (a replay closes the position by an order of its own)."""
-    settled = set(delisted)
-    at = next((row["run"]["init_ns"] for row in group["orders"] if row["run"] and row["run"]["order"] in settled), None)
+def _settled(group: Mapping, delisted: Mapping[str, int]) -> bool:
+    """Binance's settlement closed this group's run position, and the group agreed until its contract's delisting time:
+    a replay closes the position then, by an order of its own, and the run some minutes later."""
+    at = next((delisted[row["run"]["order"]] for row in group["orders"]
+               if row["run"] and row["run"]["order"] in delisted), None)
     return (at is not None and group.get("first") is not None
             and min(_times(group["orders"][group["first"]])) >= at - ON_TIME_NS)
 
@@ -567,7 +567,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
               received_rows: Mapping[str, Mapping[str, dict]] | None = None, held: int | None = None,
               interrupted: Mapping[str, list[tuple[int, int]]] | None = None,
               unbooked: Iterable[Mapping] = (), steps: Mapping[str, Decimal] | None = None,
-              delisted: Iterable[str] = ()) -> list[dict]:
+              delisted: Mapping[str, int] | None = None) -> list[dict]:
     """Each group pair with its cause when it differs (CAUSES, in order; else unexplained), whether it is a
     look-ahead suspect, or the earlier difference it follows. `held`: when a Paper run of a source without the
     recovery protocol was first held (engine.paper_session; its first `resumed`): from then on it sent no entry and
@@ -619,7 +619,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         evidence["terms"] = item["differs"] + (item["fees"] if group["stage"] == "fee" else [])
         owed = _unbooked_size(group, unbooked, (steps or {}).get(symbol))
         evidence["unbooked_funding"] = text(owed)
-        known = {"settlement": _settled(group, delisted), "missing_bar": evidence["missing_bars"] > 0, "late_bar": evidence["late_bars"] > 0,
+        known = {"settlement": _settled(group, delisted or {}), "missing_bar": evidence["missing_bars"] > 0, "late_bar": evidence["late_bars"] > 0,
                  "late_aggregate": evidence["late_aggregate_bars"] > 0,
                  "bar_mismatch": evidence["differing_bars"] > 0,
                  **{name: any(evidence[f"{kind}_{name}"] for kind in fed.KINDS) for name in fed.VALUES},
@@ -657,7 +657,8 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), each of fed.VALUES (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
     ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
-    terms}), fees ({symbol: {maker, taker}}), delisted (the settlement orders Live confirmed)}.
+    terms}), fees ({symbol: {maker, taker}}), delisted ({client order ID of a settlement
+    order: its contract's delisting time in ns})}.
     `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
     run_bars = Contracts.of(run.get("bars") or [], BAR_KEYS)
@@ -718,7 +719,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                              found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
                              {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
-                              if item.get("size_increment") is not None}, run.get("delisted") or ())
+                              if item.get("size_increment") is not None}, run.get("delisted"))
         summary |= {"replay_orders": len(replay_orders),
                     "replay_fills": sum(bool(item["filled"]) for item in replay_orders),
                     "groups": len(compared),
