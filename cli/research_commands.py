@@ -438,7 +438,7 @@ COMMANDS = [
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
         "withheld (the kinds of cell left out); a line with a not_run segment shows no cell, summary or "
         "progress. With --holdout: "
-        "ledger_commit, short_days, lines [{line, closed, image (the corrected one the test moved to, or null), "
+        "ledger_commit, short_days, lines [{line, closed, image (the corrected one moved to, or null), "
         "dev_start, dev_end, participants, research_trials, "
         "progress {segments (the planned ones with something to trade), with_run, invalid, not_run}, next_actions (before "
         "an open line closes: rows whose control does not reproduce, why, what to do), rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
@@ -457,7 +457,7 @@ COMMANDS = [
         "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (the parts failing, or all read when it passes), missing [development deflated Sharpe, veto YEAR, "
         "control, holdout, other holdouts, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
         "holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
-        "trials}], earlier_lines [{line, trials}], carried_looks {lines, note}} (as --holdout says), without_economic_evidence "
+        "trials}], earlier_lines, carried_looks} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
@@ -490,8 +490,9 @@ COMMANDS = [
                      "holdout_prior_trials counts the earlier searches of the holdout: counted trials of any purpose "
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
                      "trials left out, plus by the same rule those of earlier version lines' ledgers from v0.4 on "
-                     "(earlier_lines; carried_looks names every line the ledger holds looks of, its note the lines "
-                     "it holds none of); other searches do not show; null before "
+                     "(earlier_lines [{line, trials}]; carried_looks {lines [{line, trials}], note} names every line whose "
+                     "looks this ledger was given, and in its note the earlier lines it holds none of); other searches "
+                     "do not show; null before "
                      "the line's first research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",
