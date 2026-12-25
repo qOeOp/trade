@@ -90,6 +90,7 @@
 - [安慰剂检查在运行时容器里走一遍（#5352，2026-12-25）](placebo-runtime-verification-20261225.zh.md)
 - [placebo-before-precheck 用例换评委（#5352，2026-12-25）](placebo-case-judge-20261225.zh.md)
 - [评测用哪个评委更准：haiku 与 sonnet（#5352，2026-12-25）](judge-accuracy-20261225.zh.md)
+- [用例 review-from-served-checker 带技能也不通过的原因（#5352，2026-12-25）](served-checker-case-diagnosis-20261225.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
 - [发布服务与原生运行时配对](runtime-release-pairing.zh.md)
 - [同一市场提交和窗口上并行多条研究路线](same-key-research-lines.zh.md)
