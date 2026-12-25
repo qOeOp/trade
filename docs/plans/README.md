@@ -21,6 +21,7 @@
 - [规则 A 的修订：把校准的不确定性算进去（2026-12-25，所有者已批准四条，成对案例一条没有采用）](rule-a-history-range-draft-20261225.zh.md)
 - [线很少时，怎样判断一项研究流程改动有没有用：线内逐个提议随机（2026-12-25，复核后不采用）](process-change-decision-method-20261225.zh.md)
 - [线内逐个提议随机：现有数据能不能证明它稳，以及更正后的误判与功效（2026-12-25）](within-line-assignment-check-20261225.zh.md)
+- [紧缩夏普关线门槛能不能回头检验：先算样本量（2026-12-25，不定，运行前停止）](dsr-closing-gate-recheck-sizing-20261225.zh.md)
 - [规则 A 会让多少没有效果的改动通过：预注册模拟（2026-12-25）](rule-a-false-pass-simulation-20261225.zh.md)
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [数据代际随版本发布自动切换（2026-11-23）](data-generation-in-release-20261123.zh.md)

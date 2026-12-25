@@ -1,6 +1,6 @@
 # 紧缩夏普关线门槛能不能回头检验：先算样本量（2026-12-25）
 
-状态：**预注册，还没有读任何判定**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"2026-12-20 门槛回头检验"和"§9A"两行。规则 A 只引用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)，不复述。任何结果都不改门槛、技能、产品代码、账本结构：改门槛要所有者明确授权。
+状态：**INCONCLUSIVE，运行前停止：两条规则只在 2 条已关的线上不同，要约 210 条线才判得了，最早约 2030 年**，结果见第 10 节。第 1–9 节在读任何判定之前写定并推送（提交 `57362929e`），之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"2026-12-20 门槛回头检验"和"§9A"两行。规则 A 只引用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)，不复述。任何结果都不改门槛、技能、产品代码、账本结构：改门槛要所有者明确授权。
 
 所有者 2026-12-25：「完成的会话就清理并归档 继续派发新实验 或者重拾老实验」
 
@@ -104,187 +104,99 @@
 | `run.sh` | `2c0cbd5a2bf08249c2503652ca6343137303d6d8c85feb9663a7a66107eb78f5` |
 | `power.py` | `4483834bd7e22dca14973b51b77522c96226ba40d4f3f862099c2ecf34a16501` |
 
-<details>
-<summary><code>structure.sh</code></summary>
+- `structure.sh`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L110-L118)
+- `export.sh`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L125-L140)
+- `gates.py`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L147-L208)
+- `count.py`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L215-L234)
+- `run.sh`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L241-L247)
+- `power.py`：[全文，在提交 57362929e](https://github.com/qOeOp/trade/blob/57362929ec0d7d9a29e27908b54ec69acb4c2a7e/docs/plans/dsr-closing-gate-recheck-sizing-20261225.zh.md?plain=1#L254-L288)
 
-```sh
-#!/bin/bash
-# structure only (no return, no reading): $1 branch
-b=$1; W=/tmp/gate-recheck-5352-20261225
-q(){ echo "## $b $1"; curl -sS -G "https://www.dolthub.com/api/v1alpha1/vincent/trade-research/$b" --data-urlencode "q=$2" | jq -r 'if .query_execution_status=="Success" then (.rows[]|[.[]]|map(tostring)|join(" | ")) else .query_execution_message[0:200] end'; }
-q lines "select l.line_id,l.name,l.dev_start,l.dev_end,l.created_at,c.created_at closed from research_line l left join line_close c on c.line_id=l.line_id order by 1"
-q targets "select * from line_target"
-q segments "select t.line_id,t.trade_start,t.trade_end,r.status,count(*) n, count(distinct t.source_sha256) src from trial t left join run r on r.trial_id=t.trial_id where t.purpose='history' group by 1,2,3,4 order by 1,2,3,4"
-```
+## 10. 结果：INCONCLUSIVE，运行前停止
 
-</details>
+第 6 节的两个条件都不满足：分歧只涉及 **2 个家族**（要 6 个），功效 **0.000**（要 0.80；e = 1.0 时也只有 0.0003）。前向段没有导出，两条规则的结果之差没有算。门槛不变。
 
-<details>
-<summary><code>export.sh</code></summary>
+### 10.1 两条规则在 9 条已关的线上差多少
 
-```sh
-#!/bin/bash
-# read-only SELECTs of the closed lines from one branch copy; the forward segment (from 2026-10-01) is never exported. $1 branch
-set -e; W=/tmp/gate-recheck-5352-20261225; export DOLT_ROOT_PATH=$W/doltroot; cd $W/ledger/$1; G=$1
-q(){ dolt sql -r csv -q "$2" > $W/csv/$G.$1.csv; }
-SYM=symbol; dolt sql -r csv -q "select column_name from information_schema.columns where table_name='trial_instrument'" 2>/dev/null | grep -q instrument_id && SYM=instrument_id
-NF="NOT (t.purpose='history' AND t.trade_start>='2026-10-01')"
-q lines "SELECT l.line_id,l.name,l.dev_start,l.dev_end,c.created_at closed_at FROM research_line l JOIN line_close c ON c.line_id=l.line_id ORDER BY 1"
-q trials "SELECT t.trial_id,t.purpose,t.source_sha256,t.line_id,t.input_start,t.trade_start,t.trade_end,r.status,r.failure_reasons,MD5(r.fingerprints) prints FROM trial t LEFT JOIN run r ON r.trial_id=t.trial_id WHERE $NF ORDER BY 1"
-q instruments "SELECT trial_id,$SYM i FROM trial_instrument"
-RD=run_reading; dolt sql -r csv -q "show tables" | grep -q run_reading || RD=run
-q mdd "SELECT rr.trial_id,JSON_EXTRACT(rr.report,'\$.drawdown.mark_max_drawdown.value') mdd FROM $RD rr JOIN trial t ON t.trial_id=rr.trial_id WHERE t.line_id IS NOT NULL AND $NF"
-q ret "SELECT rt.trial_id,rt.ts_event_ns ts,rt.native_return r FROM run_return rt JOIN trial t ON t.trial_id=rt.trial_id JOIN run r ON r.trial_id=t.trial_id WHERE r.status='passed' AND t.purpose IN ('research','history') AND $NF ORDER BY 1,2"
-q cand "SELECT source_sha256,strategy_id,revision FROM candidate"
-q rec "SELECT judgment_id,line_id,LEFT(body,400) body FROM judgment WHERE kind='recommendation' ORDER BY 1"
-```
+| 线 | 参与者 | 旧规则通过 | 新规则通过 | 本线最后的推荐：旧 / 新 |
+|---|---|---|---|---|
+| v0.4 `price-action-trend-second-entry` | 44 | 0 | 0 | 否 / 否 |
+| v0.4 `hf-15m-vwap-reversion` | 37 | 0 | 0 | 否 / 否 |
+| v0.4 `hf-15m-vwap-broad-reversion` | 28 | 0 | 0 | 否 / 否 |
+| v0.5 `15m-vol-breakout` | 34 | 0 | 0 | 否 / 否 |
+| v0.5 `pa-sweep-reclaim` | 83 | 0 | **1**（@15） | 否 / 否 |
+| v0.5 `hf-short-exhaustion` | 62 | 0 | 0 | 否 / 否 |
+| v0.8 `liq-funding-dislocation` | 72 | 0 | 0 | 否 / 否 |
+| v0.8 `cs-vol-managed-momentum` | 17 | 0 | 0 | 否 / **判不出** |
+| main `pa-intraday-session-momentum` | 32 | 0 | **1**（@10） | 否 / 否 |
 
-</details>
+- **有效样本是 2 条线，不是 9，更不是 15**（登记的主读数：通过者里开发期夏普最高的；换成"最后一次运行的"也是 2）。两条都是新规则有、旧规则没有；反方向 0 条。q = 2/9 = 0.22，Jeffreys 95% 区间 0.05–0.54。
+- **这 2 条也偏弱**：两个通过者都**没过自己线上的开发期门槛**，开发期夏普 0.87（83 个里第 77）和 0.61（32 个里第 28），关线前都不是推荐候选。
+- **换两种读法，分歧是 0 条**：要求同时过开发期门槛；或只看每条线最后记录的推荐（没有登记过，看到上一条之后加的），没有一个在任一规则下通过。0/9 的区间上端是 0.24。
+- 候选层面：409 个里，两条规则的关线判定不同的有 18 个：旧不过、新通过 2 个；旧不过、新判不出 15 个；旧判不出、新不过 1 个。
+- 提示可以关线（不查平台）：5 条线两条规则都会提示，其中 3 条早晚相同、2 条新规则略早；3 条只有新规则会提示（在全线的 12%、28%、62% 处）；1 条都不提示。
 
-<details>
-<summary><code>gates.py</code></summary>
+通过者的留出期读数（是门槛的输入，**不是**独立的样本外成绩）：
 
-```python
-"""Verdicts of one closing rule on every candidate of the closed lines, by that rule's own code. usage: PYTHONPATH=TREE python gates.py old|new"""
-import csv, json, math, statistics, sys, inspect
-from datetime import datetime, time, timedelta
-from pathlib import Path
-from report import history, measures, correlation
-W = Path("/tmp/gate-recheck-5352-20261225"); which = sys.argv[1]; csv.field_size_limit(1 << 30)
-rows = lambda b, n: list(csv.DictReader(open(W / f"csv/{b}.{n}.csv")))
-dt = lambda s: datetime.fromisoformat(s[:19]); ns = lambda d: int((d - datetime(1970, 1, 1)).total_seconds()) * 10 ** 9
-T = {"annual_return": .20, "max_drawdown": .15}; out = {}
-def growth(v): return math.prod(1 + x for x in v)
-for b in sys.argv[2:]:
-    trials = {}
-    for t in rows(b, "trials"):
-        t = {**t, "trial_id": int(t["trial_id"]), "status": t["status"] or None, "failure_reasons": t["failure_reasons"] or None, **{k: dt(t[k]) for k in ("input_start", "trade_start", "trade_end")}}; trials[t["trial_id"]] = t
-    ins = {}
-    for r in rows(b, "instruments"): ins.setdefault(int(r["trial_id"]), set()).add(r["i"])
-    mdd = {int(r["trial_id"]): float(r["mdd"]) for r in rows(b, "mdd") if r["mdd"] not in ("", "null")}
-    ret = {}
-    for r in rows(b, "ret"): ret.setdefault(int(r["trial_id"]), []).append((int(r["ts"]), float(r["r"])))
-    win = lambda i: [v for ts, v in ret.get(i, []) if ns(trials[i]["trade_start"]) <= ts < ns(trials[i]["trade_end"])]
-    def read(i):
-        v = win(i); m = {"annual_return": measures.annual_return(growth(v), len(v)) if v else None, "mark_max_drawdown": mdd.get(i), "worst_day_return": min(v, default=None), "sharpe_365": measures.sharpe_365(v)}
-        return {"measures": m, "null_reasons": {}} if which == "new" else m
-    names = {r["source_sha256"]: f"{r['strategy_id']}@{r['revision']}" for r in rows(b, "cand")}
-    for line in rows(b, "lines"):
-        lid, ds, de = line["line_id"], dt(line["dev_start"]), dt(line["dev_end"]); held = datetime(de.year + 2, de.month, de.day)
-        own = [t for t in trials.values() if t["line_id"] == lid]; hist = [t for t in own if t["purpose"] == "history"]; first = min(t["trial_id"] for t in hist)
-        research = [t for t in own if t["purpose"] == "research" and t["status"] == "passed" and t["trial_id"] < first]
-        part = {}
-        for t in research: part[t["source_sha256"]] = t["trial_id"]
-        mine = set().union(*(ins.get(t["trial_id"], set()) for t in own if t["purpose"] == "research"))
-        over = lambda s, e: [t for t in trials.values() if t["trade_start"] < e and s < t["trade_end"] and ins.get(t["trial_id"], set()) & mine]
-        prior = len([t for t in over(de, held) if not (t["line_id"] == lid and t["purpose"] == "history")])
-        devs = [t for t in over(ds, de) if t["purpose"] == "research"]; ser = {t["trial_id"]: {ts: v for ts, v in ret.get(t["trial_id"], []) if ns(t["trade_start"]) <= ts < ns(t["trade_end"])} for t in devs if t["status"] == "passed"}
-        daily = {i: s / math.sqrt(365) for i, x in ser.items() if x and (s := measures.sharpe_365(list(x.values()))) is not None}
-        sq = correlation.mean_squared_correlation([ser[i] for i in daily]); eff = correlation.effective_trials(sq, len(devs)); dvar = statistics.variance(daily.values())
-        kind = lambda r: history._kind(r, ds, de, held); seg = {}; cells = {}
-        for sha in part:
-            seg[sha] = history._latest([{**t, "image_ref": None} for t in hist if t["source_sha256"] == sha], kind)
-            cells[sha] = [history._cell(r, kind(r), {r["trial_id"]: read(r["trial_id"])}, held) for r in seg[sha]]
-        hold = {s: next((c["trial_id"] for c in cells[s] if c["kind"] == "holdout" and c["status"] == "passed" and not c["short"] and not c.get("cut")), None) for s in part}
-        planned = {c["label"]: True for s in part for c in cells[s] if c["kind"] == "veto"}; res = []
-        if which == "new": dsr, disc = history._discount(hold, {i: win(i) for i in hold.values() if i}, prior)
-        else: disc = None
-        for sha, run in part.items():
-            ctl = next((r for r in seg[sha] if kind(r) == "control"), None); repro = None if ctl is None or ctl["status"] is None else ctl["prints"] == trials[run]["prints"]
-            has = ctl is not None and ctl["status"] is not None
-            s = history._summary(cells[sha], dsr[sha], has, planned) if which == "new" else history._summary(cells[sha], T, has, planned)
-            v = win(run); m = read(run); m = m.get("measures", m); yrs = []; a = ds
-            while a < de:
-                z = min(datetime(a.year + 1, a.month, a.day), de); y = [x for ts, x in ret[run] if ns(a) <= ts < ns(z)]
-                if (z - a).days >= 365: yrs.append(growth(y) - 1)
-                a = z
-            d = measures.deflated_sharpe(v, eff, dvar); key = "passes" if which == "new" else "meets_targets"
-            dev = (d is not None and d >= .5) if which == "new" else (m["annual_return"] >= .2 and m["mark_max_drawdown"] is not None and m["mark_max_drawdown"] <= .15)
-            hint = dev and (min(yrs, default=m["annual_return"]) >= (0 if which == "new" else .2))
-            res.append(dict(candidate=names[sha], run=run, reproduces=repro, verdict=s[key], judged_on=s["judged_on"], missing=s["missing"], veto=s["veto"][key], holdout=s["holdout"][key], dev=bool(dev), hint=bool(hint), dev_sharpe=m["sharpe_365"],
-                gate={k: s["holdout"].get(k) for k in ("annual_return", "mark_max_drawdown", "deflated_sharpe_with_prior_trials")}, hold_sharpe=measures.sharpe_365(win(hold[sha])) if hold[sha] else None, veto_read={k: s["veto"].get(k) for k in ("whole_years", "worst_annual_return", "median_annual_return", "worst_mark_max_drawdown")}))
-        out[f"{b}/{line['name']}"] = dict(closed=line["closed_at"], participants=len(part), research_runs=len([t for t in own if t["purpose"] == "research"]), prior=prior, effective=eff, dev_variance=dvar, discount=disc, rows=res)
-json.dump(out, open(W / f"out/gates.{which}.json", "w"), indent=1); print(which, "written", len(out), "lines")
-```
+| 候选 | 留出期年化 | 回撤 | 夏普 | 紧缩夏普 | 旧规则为什么不过 |
+|---|---|---|---|---|---|
+| `pa_sweep_reclaim@15` | 12.7% | 9.3% | 1.10 | 0.54 | 留出期和否决年（19.3%）的年化都 < 20% |
+| `pa_intraday_session_momentum@10` | 14.0% | 14.7% | 1.03 | 0.60 | 留出期和否决年（7.0%）的年化都 < 20% |
 
-</details>
+留出期一项上另有 4 处不同，都没有改变通过名单：`hf-15m-vwap-reversion@46`、`pa_intraday_session_momentum@4`、`@7` 新过旧不过，但否决年亏损；`hf_short_exhaustion@12` 旧过（年化 20.1%、回撤 14.8%）、新不过（0.01）。
 
-<details>
-<summary><code>count.py</code></summary>
+### 10.2 要等到什么时候
 
-```python
-"""Counts where the two rules differ. Prints counts and the gates' own readings of candidates that pass; no difference of outcomes between the rules."""
-import json, collections
-W = "/tmp/gate-recheck-5352-20261225/out/"; N, O = (json.load(open(W + f"gates.{k}.json")) for k in ("new", "old")); tot = collections.Counter(); res = {}
-f = lambda x: {True: "pass", False: "fail", None: "undecided"}[x]
-for l in N:
-    n, o = N[l]["rows"], O[l]["rows"]; assert [r["run"] for r in n] == [r["run"] for r in o]
-    print(f"\n== {l}: participants {len(n)}, research runs {N[l]['research_runs']}, prior {N[l]['prior']}, effective {N[l]['effective']}, controls not reproducing {sum(r['reproduces'] is not True for r in n)}")
-    r = {}
-    for part in ("verdict", "holdout", "veto", "dev", "hint"):
-        r[part] = {f"old {f(a)} / new {f(b)}": c for (a, b), c in collections.Counter((y[part], x[part]) for x, y in zip(n, o)).items()}; print("  ", part, r[part])
-    for tag, ok in (("closing verdict", lambda x: x["verdict"] is True), ("verdict and development gate", lambda x: x["verdict"] is True and x["dev"])):
-        for pick, key in (("highest development Sharpe", lambda x: x["dev_sharpe"] or -9), ("last run", lambda x: x["run"])):
-            a, b = (max(filter(ok, z), key=key, default={}).get("candidate") for z in (o, n)); r[f"{tag}, {pick}"] = [a, b]; tot[f"{tag}, {pick}: lines that differ"] += a != b; print("  ", tag, "/", pick, "old", a, "new", b)
-    fr = [next((i / len(z) for i, x in enumerate(sorted(z, key=lambda x: x["run"]), 1) if x["hint"]), None) for z in (o, n)]; r["first hint"] = fr; print("   first candidate meeting the closing hint, share of the line: old, new", fr)
-    for x, y in zip(n, o):
-        if x["verdict"] is True or y["verdict"] is True or y["holdout"] is True or x["holdout"] is True: print("   *", x["candidate"], "old", y["verdict"], y["veto"], y["holdout"], "new", x["verdict"], x["veto"], x["holdout"], "missing", y["missing"], x["missing"], "gate", x["gate"], "holdout Sharpe", x["hold_sharpe"], "veto", x["veto_read"])
-    res[l] = r
-print("\n", len(N), "closed lines;", dict(tot)); json.dump(dict(lines=res, total=tot), open(W + "count.json", "w"), indent=1)
-```
+q = 2/9、e = 0.5、前向 1 年：登记的网格给出 **240** 条线，细分后是 **210** 条（功效 0.82；手算公式给 213）。
 
-</details>
+| 设定 | 要关的线 |
+|---|---|
+| q = 0.22，e = 1.0（新规则多推荐的候选真实夏普 1.5） | 90 |
+| q = 0.05 / 0.54，e = 0.5 | 960 / 90 |
+| q = 0.05 / 0.54，e = 1.0 | 360 / 30 |
+| q = 0.22，e = 0.5，只用现有长度的前向段 | 960 |
 
-<details>
-<summary><code>run.sh</code></summary>
+- **日期**：现在 9 条，凑到 210 条，按每月 7.4 条约 27 个月（2029-03），按每月 3 条约 67 个月（2032-07）；最后关的线还要再等 1 年前向，所以**最早约 2030-03**。只数新门槛下开的线（现在 1 条）再晚 1–3 个月。
+- **最低门槛**：先要有 6 个家族出现分歧。按现在的比例，关到约 40 条线时有 0.89 的机会达到。这只是可以开始算，不是够用。
+- **加线也解决不了共用时段**：210 条线、没有效果时，若那段行情给分歧线一个 0.2 或 0.5 的共同冲击，误判是 0.10 或 0.26，而不是 0.025。
+- **等 q 更准之后，这个数会变很多**（90–960）。它依赖假设的 e，所有者没有给过数。
 
-```sh
-#!/bin/bash
-# both rules at once, then the counts. $1: repository checkout
-cd $1; W=/tmp/gate-recheck-5352-20261225; B="v0.4 v0.5 v0.8 main"
-PYTHONPATH=$W/oldtree uv run --frozen --no-sync python $W/scripts/gates.py old $B & PYTHONPATH=$1 uv run --frozen --no-sync python $W/scripts/gates.py new $B & wait
-uv run --frozen --no-sync python $W/scripts/count.py
-```
+**#5352 这一行等的是**：约 210 条已关的线、至少 6 个家族的分歧、每条分歧线 1 年前向。每多关约 10 条线，重跑一次计数（几秒钟）更新 q，比等到 210 条再看有用。§9A 一行需要的是能区分规则的校准数据，本文没有给它加证据。
 
-</details>
+### 10.3 缺的和无效的读数
 
-<details>
-<summary><code>power.py</code></summary>
+- `cs-vol-managed-momentum`：17 个候选里 13 个没有有效留出期（多数是 `UNPROTECTED_POSITION`），只有 3 个有夏普读数，另 1 个算不出紧缩夏普。
+- `liq-funding-dislocation`：2 个候选的留出期无效。
+- `hf-short-exhaustion`：两个否决年的 124 次回放全部无效（`METRICS_MISSING`，持仓量数据 2021 年底才开始），所以没有一个候选能在任一规则下通过。
+- `v0.6` 的 14 次留出期里只有 1 次通过，见[补跑记录](lessons-index-holdout-replays-20261223.zh.md)；v0.6、v0.7 没有关过线，不进计数。v0.8 的 3 条未关线也不计，它们没有关线判定，不算"没通过"。
+- 没有补跑任何一项。
 
-```python
-"""Sizing of the closing-gate recheck. No ledger reading enters: every input is a stated assumption.
-Unit: closed line; value = u(new rule) - u(old rule), u = 1{recommends}(out-of-sample Sharpe - 0.5); 0 on every line where the rules agree.
-q: share of lines where the rules disagree; e: mean value on such a line; dU = q*e. Families of 9/7 lines on average share half of the
-true spread of the value. Test: 95% two-sided t interval over family sums (lines weighted equally) wholly above 0, and at least 6 disagreeing families."""
-import json, sys, numpy as np
-from scipy import stats
-SEED, REPS, PER = 20261225, 4000, 9 / 7
-TRUE = {"low": .30, "main": .56}               # spread of true value between disagreeing lines (0.56: published spread of 11 lines' recommendations)
-NS = [9, 14, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 960, 1440, 1920, 2880]
-def power(n, q, e, years, sd, shared=0., icc=.5, reps=REPS):
-    g = np.random.default_rng([SEED, n, int(q * 1e4), int(e * 1e3), int(years * 1e3), int(sd * 1e3), int(shared * 1e3), int(icc * 1e3)])
-    m = max(2, round(n / PER)); fam = np.arange(n) % m; hits = 0; done = 0
-    while done < reps:
-        r = min(reps - done, max(1, 2_000_000 // n)); dis = g.random((r, n)) < q
-        value = e + shared * g.standard_normal((r, 1)) + sd * (np.sqrt(icc) * g.standard_normal((r, m))[:, fam] + np.sqrt(1 - icc) * g.standard_normal((r, n))) + g.standard_normal((r, n)) / np.sqrt(years)
-        x = np.where(dis, value, 0.); s = np.zeros((r, m)); k = np.zeros((r, m))
-        for j in range(0, n, m): s[:, :len(range(j, min(n, j + m)))] += x[:, j:j + m]; k[:, :len(range(j, min(n, j + m)))] += dis[:, j:j + m]
-        mean = s.sum(1) / n; size = np.bincount(fam, minlength=m); d = s - mean[:, None] * size
-        se = np.sqrt((d ** 2).sum(1) * m / (m - 1)) / n
-        with np.errstate(divide="ignore", invalid="ignore"): hits += int(((mean / se > stats.t.ppf(.975, m - 1)) & ((k > 0).sum(1) >= 6)).sum())
-        done += r
-    return hits / reps
-def need(**a): return next((n for n in NS if power(n, **a) >= .8), None)
-if __name__ == "__main__":
-    out = []
-    for years, tag in ((.2, "stored forward segment, about 73 days"), (1., "one year"), (2., "two years")):
-        for q in (.05, .11, .22, .33, .5):
-            for e in (.25, .5, 1.):
-                a = dict(q=q, e=e, years=years, sd=TRUE["main"]); row = dict(years=years, q=q, e=e, dU=round(q * e, 4), at9=power(9, **a), at14=power(14, **a), at60=power(60, **a), need=need(**a)); out.append(row); print(row, flush=True)
-    for q in (.11, .33):                          # a shock common to every line of the shared window: false passes at e = 0, and power
-        for sh in (0., .2, .5):
-            row = dict(shared=sh, q=q, null={n: power(n, q, 0., 1., .56, sh) for n in (60, 240, 960)}, real={n: power(n, q, .5, 1., .56, sh) for n in (60, 240, 960)}); out.append(row); print(row, flush=True)
-    json.dump(out, open(sys.argv[1], "w"), indent=1)
-```
+### 10.4 像缺陷或盲区、不是门槛高低的问题（只列观察）
 
-</details>
+1. **开发期门槛在关线时不起作用。** 新规则通过的 2 个候选都没过它。`live/admission.py` 只读否决年和留出期（`require_unfalsified`），所以开发期已被否掉的候选仍可被 Live 准入。靠 Agent 按技能不去推荐它。
+2. **换账本后，此前看过留出期的次数归零。** main 那条线的此前试验数是 0，而同一段留出期（2024-10 至 2026-10）在 v0.4–v0.8 已被多条线看过。该线的门槛因此是夏普 0.87；多计 300 次会是 1.21，`@10`（1.03）就不过。关线汇总的说明要求写出"本账本数不到的"搜索，那条线写的是没有已知的。
+3. **留出期门槛的高低主要由本线候选之间的离散度决定。** 9 条线的门槛折成年化夏普是 0.87–2.58。候选彼此相似的线门槛低。[候选实验](closing-candidates-experiment-20261224.zh.md)第 2 节说过这个机制，这里是实际幅度。
+4. **必需的数据开始得太晚时，否决年永远判不出**（`hf-short-exhaustion`），这样的线怎么研究都没有能通过的候选，开线时没有提示。只核对了 v0.5 的这一条，没有查现行代码是否已经处理。
+
+### 10.5 与登记不同的地方
+
+- **修了两处脚本错误**，在第一次输出之后。第一次输出与第 7 节的核对数不符（`pa-sweep-reclaim` 的通过者成了"判不出"），据此查出：`planned` 应标"没有回放覆盖的整年"，这里全部为否，脚本写成了是；换过镜像的线，对照应与原镜像上的那次比。另把对照不复现的候选记为"判不出"，修正后没有这种候选。修之前主读数是 0 条线分歧，修之后是 2 条；两种情况都停止。
+- **核对通过**：前 8 条线的参与者数、359 个留出期没过、16 个判不出、1 个通过，与已公布的全部一致；main 那条线自己的关线汇总也写着只有一个开发期已被否掉的旧版本通过。
+- 新增 `after.py`（所需线数、日期）、`facts.py`、`recommended.py`，都不读前向段。
+- **看到过一句前向读数**：读 main 那条线的关线汇总时，里面写着推荐家族（@30–@38）的前向段为负。它们不是分歧的候选，没有进入任何计算。
+- 预测对了：分歧 1–2 条线，功效 < 0.01，几百条线、数年。
+
+### 10.6 局限
+
+- 旧规则的重判假设候选还是这些。真在哪条规则下研究，Agent 会走不同的路，这个差别本文量不到。
+- 此前试验数偏多，所以新门槛在本文里略偏严。
+- 要关多少条线没有计入条款 P，是下限。
+- 没有另请人复核。
+
+原始输出在 `/tmp/gate-recheck-5352-20261225/out/`。
+
+| 运行后的脚本 | sha256 |
+|---|---|
+| `gates.py` | `8eeedbbc9dba88e8a2c65c21f76ec66ac66263eb0d93e63e6dfd52f818360edd` |
+| `after.py` | `de6764ca3bd98e401444787ccf38560b422a2f6b277e1ba31688a263582388e8` |
+| `facts.py` | `288b8eb1c0ab33dfdab90350ce31664fdf4b0a521fc668057aaab8890dd32c19` |
+| `recommended.py` | `4ee89fcb8f8118956db5dfddc615b251d14a338f985fbb0bca82bee581387d7c` |
