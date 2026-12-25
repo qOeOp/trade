@@ -111,10 +111,10 @@ def _flat(directory: Path, run_id: str) -> str | None:
 
 
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:
-    """The latest start was a run that armed and ended in no ending event, no stop was asked for (or a stop that ends
-    the run was begun, of any reason, which the start again finishes: issue 4213), and its runner (`actual`, the
-    inspected container, when there is one) did not end by its own failure or refusal. A run whose native journal was
-    cut short is never interrupted: the cut line may have been its end, so it only reconciles (#5455)."""
+    """The latest start was a run that armed, no start of the run journalled an ending event, no stop was asked for (or
+    a stop that ends the run was begun, of any reason, which the start again finishes: issue 4213), and its runner
+    (`actual`, the inspected container, when there is one) did not end by its own failure or refusal. A run whose native
+    journal was cut short is never interrupted: the cut line may have been its end, so it only reconciles (#5455)."""
     if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json") \
             or os.path.lexists(directory / "out" / "STOP") and stop_reason(directory, begun_stop) is None:
         return False
@@ -122,17 +122,12 @@ def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> b
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
-    return not any(row.get("event") in ENDED_EVENTS for row in _since(directory, launch))
+    return not any(row.get("event") in ENDED_EVENTS for row in state.events(directory / "out" / "events.jsonl"))
 
 
 def started(directory: Path) -> bool:
     """Whether any launch ran the run's strategy: a start after one is a restart, which needs no Paper check or passphrase."""
     return any(row.get("mode") == "run" for row in host_events(directory))
-
-
-def _since(directory: Path, launch: dict) -> list[dict]:
-    return [row for row in state.events(directory / "out" / "events.jsonl")
-            if row.get("observed_ns", 0) >= launch["observed_ns"]]
 
 
 def write_months_locked(root: Path, run_id: str, market_root: Path, now_ns: int) -> list[str]:

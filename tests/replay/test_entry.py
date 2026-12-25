@@ -33,7 +33,7 @@ from report import measures, runs
 from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
-from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
+from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid, unrecorded
 from tests.runtime.test_image import FILES, branch_build, build_inspection, lock
 from tests.helpers import refused, tempdir
 
@@ -470,8 +470,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
                           run=terminate), \
                 self.assertRaises(SystemExit):
-            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare",
-                                    memory=3 * 2**30)
+            entry.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("unrecorded"))
         self.assertEqual(escaped, [])
         self.assertEqual(limits, [3 * 2**30])  # the caller's stage limit (#4929)
 
@@ -495,11 +494,9 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or rooms.add(
                     kwargs["held"].room) or ["stand-in"], run=killed_once):
             with contextlib.suppress(Refusal):  # without the second try the refusal ends it after one limit
-                entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("sized"), "compare",
-                                        memory=3 * 2**30)
+                entry.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("sized"))
             with seams.use(run=lambda *_: (_ for _ in ()).throw(seams.MemoryLimit(137))):
-                caught = refused(entry.replay_unrecorded, {}, None, b"", "S", "image", [],
-                                 self.world.output("whole"), "compare")  # at the whole limit: refused, once
+                caught = refused(entry.replay_unrecorded, unrecorded(), self.world.output("whole"))  # at the whole limit: refused, once
         self.assertEqual(limits, [3 * 2**30, None, None])
         # #6271: it holds no reservation and waits for none; its stages and its probe say the room no place has, so
         # every place counts their limits while they run

@@ -87,17 +87,29 @@ def _checked(*argv: str, timeout: float = DOCKER_SECONDS) -> str:
     return found.stdout.decode(errors="replace")
 
 
+def _present(names_: list[str], *argv: str) -> str:
+    """What `docker <argv>` prints of these containers, without those removed since they were listed: a run's end
+    removes its containers while a listing or another run's start reads them (#6384)."""
+    while names_:
+        try:
+            return _checked(*argv, *names_)
+        except Refusal as exc:
+            left = [name for name in names_ if f"No such container: {name}\n" not in f"{exc.message}\n"]
+            if left == names_:
+                raise
+            names_ = left
+    return ""
+
+
 def limits(names_: list[str]) -> int:
     """The memory limits of these containers together, in MiB."""
     return sum(_limits(names_).values())
 
 
 def _limits(names_: list[str]) -> dict[str, int]:
-    """Each container's memory limit in MiB."""
-    if not names_:
-        return {}
-    found = _checked("inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *names_)
-    return {name.lstrip("/"): int(value) // (1024 * 1024) for name, value in (line.split() for line in found.splitlines() if line.strip())}
+    """Each container's memory limit in MiB, 0 for one gone since."""
+    found = _present(names_, "container", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}")
+    return dict.fromkeys(names_, 0) | {name.lstrip("/"): int(value) // (1024 * 1024) for name, value in (line.split() for line in found.splitlines() if line.strip())}
 
 
 def host_runs() -> list[dict]:
@@ -125,7 +137,7 @@ def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
         return {}
     if not fresh and (hit := _used.get(key)) and time.monotonic() - hit[0] < USAGE_SECONDS:
         return hit[1]
-    found = _checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *key)
+    found = _present(list(key), "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}")
     value = {}
     for line in found.splitlines():
         if line.strip():
@@ -312,8 +324,19 @@ def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
     return {symbol: instrument.terms(opened, market_day, symbol) for symbol in symbols}
 
 
+def _stopped(symbols: list[str]) -> dict[str, str] | None:
+    """The contracts of `symbols` that Binance says are not trading, with its status: Nautilus's loader gives the runner no
+    instrument for one, which ends the run TERMS_CHANGED. None when Binance does not answer."""
+    from engine import klines  # loads Nautilus, which the daemon that imports this module does not
+    from engine.contract_terms import not_trading
+    try:
+        return not_trading(klines.contracts(None), symbols)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the network, or an answer without its contracts
+        return None
+
+
 def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_class: str, directory: Path,
-                    memory: str, duration_seconds: int | None) -> dict[str, str]:
+                    memory: str, duration_seconds: int | None, stopped: dict[str, str] | None = None) -> dict[str, str]:
     named = names(profile, row["paper_id"])
     labels = {f"{LABEL}.ledger": ledger_key(profile), f"{LABEL}.id": str(row["paper_id"]),
               f"{LABEL}.source": row["source_sha256"]}
@@ -338,6 +361,8 @@ def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_
             "--proxy-url", f"http://{named['egress']}:{EGRESS_PORT}"]
     if duration_seconds is not None:
         argv += ["--duration-seconds", str(duration_seconds)]
+    if stopped:
+        argv += ["--left-out", *(f"{symbol}={status}" for symbol, status in stopped.items())]
     runner = container.paper_command(identity, [(directory / "inputs", "/inputs", True),
                                                 (directory / "out", container.REPORTS, False)], "engine.paper", argv,
                                      name=named["runner"], network=named["network"], memory=memory,
@@ -370,9 +395,10 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     def replayed(path: Path) -> dict:
         # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
         # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
-        return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, path,
-                                       f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
-                                       memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared)))
+        return entry.replay_unrecorded(entry.Unrecorded(
+            market=market, at=market_day, source=source, entry_class=entry_class, runtime=image_ref, argv=argv,
+            name=f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
+            memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared))), path)
     try:
         found = replayed(scratch / "replay")
         while flag := rerun.unserved([str(item) for item in found["problems"]], argv):
@@ -386,7 +412,8 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
                                                     f"than the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
         if found["status"] != "passed":  # the stages' stderr goes with the scratch directory: its tail is said (#5400)
             raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
-                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5])
+                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]} "
+                                     f"({str(item.get('locator'))[:500]})" for item in problems[:5])
                          + "".join(f"\n\nThe {stage} stage's stderr ended:\n{text}" for stage in ("native", "audit")
                                    if found.get("path") and (text := entry.stage_stderr_tail(found["path"], stage))))
     finally:
@@ -441,7 +468,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
     contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
-    recovers it changes its decisions, and start its containers."""
+    recovers it changes its decisions, and start its containers. A contract that does not trade on
+    Binance is refused when `symbols` names it, as Live refuses it, and left out of a pool's or last replay's, as a replay
+    gives none an instance that terminated before its window; the answer's `not_trading` names those with Binance's
+    status (null: Binance did not answer)."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
@@ -488,6 +518,11 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             raise refuse("PAPER_NOT_IN_UNIVERSE",
                          f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
                          f"input start: {', '.join(absent)}", missing=tuple(absent))
+        stopped = _stopped(chosen)
+        if stopped and (scope == "symbols" or len(stopped) == len(chosen)):
+            raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
+                f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
+        chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
@@ -511,7 +546,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         write_months(market, directory, chosen, time.strftime("%Y-%m", time.gmtime()))
         bind(row, directory)
         launched(directory, "start")
-        named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds)
+        named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds,
+                                stopped)
     except Exception as exc:
         # The declaration is written: whatever sealing or its cleanup raises, the answer stays written.
         try:
@@ -522,7 +558,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and {then}: {exc}",
                      missing=(str(row["paper_id"]),), write_status="written") from exc
     return {"paper_id": row["paper_id"], "candidate": candidate, "source_sha256": row["source_sha256"],
-            "image_ref": identity["image_ref"], "symbols": chosen, "market_day": market_day,
+            "image_ref": identity["image_ref"], "symbols": chosen, "not_trading": stopped, "market_day": market_day,
             "directory": str(directory), "containers": named, "ledger_commit": row["ledger_commit"],
             "write_status": row["write_status"]}
 

@@ -159,8 +159,8 @@ class DockerArgvTests(unittest.TestCase):
                 mock.patch.object(runs, "runner_cpus", return_value="2"):
             for child in ("egress", "inputs", "out"):
                 (Path(name) / child).mkdir()
-            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None),
-                             self.named)
+            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None,
+                                                  {"ETHUSDT": "SETTLING"}), self.named)
         calls = docker.calls()
         self.assertEqual([call[:2] for call in calls], [["network", "create"], ["run", "--detach"],
                                                         ["network", "connect"], ["inspect", "--format"],
@@ -172,6 +172,7 @@ class DockerArgvTests(unittest.TestCase):
                          (self.named["network"], self.named["network"]))
         self.assertEqual(runner[runner.index("--memory") + 1], "576m")
         self.assertIn(IDENTITY["image_ref"], runner)
+        self.assertEqual(runner[runner.index("--left-out") + 1:], ["ETHUSDT=SETTLING"])
         self.assertEqual(runner[runner.index("--proxy-url") + 1], f"http://{self.named['egress']}:{runs.EGRESS_PORT}")
 
 
@@ -335,8 +336,16 @@ class AdmissionTests(unittest.TestCase):
                         "Labels": "trade.live.run=r,trade.live.role=runner,trade.live.since=5,trade.live.created=6"},
                        {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
                    "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
-                   "inspect": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
-        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: answers[argv[0]]) as checked:
+                   "container": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
+
+        def answer(*argv, timeout=None):  # as docker: containers removed since they were listed fail the whole command
+            gone = [name for name in argv if name in removed]
+            return subprocess.CompletedProcess(argv, int(bool(gone)), b"" if gone and argv[0] == "stats" else "".join(
+                line for line in answers[argv[0]].splitlines(True) if argv[0] == "ps" or
+                line.split()[0].lstrip("/") in {*argv} - removed).encode(),
+                "".join(f"Error response from daemon: No such container: {name}\n" for name in gone).encode())
+        removed: set[str] = set()
+        with mock.patch.object(runs, "_docker", side_effect=answer) as checked:
             self.assertEqual(runs.host_runs(), [
                 {"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner",
                  "labels": {"trade.paper.role": "runner", "trade.paper.id": "1"}},
@@ -350,9 +359,17 @@ class AdmissionTests(unittest.TestCase):
             runs._usage(names, True)
             self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 2, "a start does not")
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 2304, "trade-live-r-runner": 2048})
+            removed.add("trade-paper-x-1-runner")
+            self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 0, "trade-live-r-runner": 2048})
+            self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536})
+            removed.update(names)
+            self.assertEqual((runs._limits(names), runs._usage(names, True)), (dict.fromkeys(names, 0), {}))
+        with mock.patch.object(runs, "_docker", return_value=subprocess.CompletedProcess([], 1, b"", b"no daemon")):
+            self.assertEqual(refused(runs._limits, names).code, "RUNTIME_UNAVAILABLE")
         # a listing never takes a reading another listing made of other containers meanwhile
         stats = {"value": "trade-paper-x-1-runner 1MiB / 2GiB\n"}
-        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: stats["value"]):
+        with mock.patch.object(runs, "_docker", side_effect=lambda *argv, timeout: subprocess.CompletedProcess(
+                argv, 0, stats["value"].encode(), b"")):
             mine = runs._usage(["trade-paper-x-1-runner"], True)
             clock, beside = runs.time.monotonic, []
 
@@ -531,6 +548,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch("engine.klines.contracts", return_value=[]), \
                 mock.patch.object(runs, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
@@ -592,9 +610,9 @@ class RecoveryCheckTests(unittest.TestCase):
             with self.subTest(warmup=warmup), declared(warmup), \
                     mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
                 runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-                argv = replay.call_args.args[5]
+                argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], first)
-                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0, "1-DAY" in warmup))
+                self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0, "1-DAY" in warmup))
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
@@ -609,14 +627,14 @@ class RecoveryCheckTests(unittest.TestCase):
                     check[0](*check[1:])
                 else:
                     self.assertEqual(refused(*check).code, code)
-                argv = replay.call_args.args[5]
+                argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], "2026-12-08T23:00:00Z")
                 self.assertEqual(argv[argv.index("--trade-start") + 1], "2026-12-09T00:00:00Z")
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
                 # #6271: its stages limited as a replay of its size, not to the whole 16 GiB stage limit
-                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
-                self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 7)
+                self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
+                self.assertLess(replay.call_args.args[0].memory, container.STAGE_MEMORY_BYTES // 7)
         from crosscheck import rerun
         # each input a source may read, alone and after the others
         for codes in (*((code,) for code in rerun.UNSERVED), tuple(rerun.UNSERVED), tuple(reversed(rerun.UNSERVED))):
@@ -624,25 +642,28 @@ class RecoveryCheckTests(unittest.TestCase):
                     *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
                     {"status": "passed", "problems": []}]) as replay:
                 runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-            self.assertEqual(replay.call_args.args[5][-len(codes):], [rerun.UNSERVED[code] for code in codes])
-            self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
+            self.assertEqual(replay.call_args.args[0].argv[-len(codes):], [rerun.UNSERVED[code] for code in codes])
+            self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
-            self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
+            self.assertRegex(call.args[0].name, r"^trade-paper-[a-zA-Z0-9_.-]+$")
 
-        def exits(market, at, source, entry_class, runtime, argv, output, name, memory):  # #5400: its stderr goes with it
+        def exits(given, output):  # #5400: its stderr goes with it
             output.mkdir(parents=True)
             (output / "native.stderr.txt").write_text("".join(f"early {index}\n" for index in range(400))
                                                       + "unable to upgrade to tcp, received 403\n")
             return {"status": "invalid", "path": str(output), "problems": [
-                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"}]}
+                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"},
+                {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
+        finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
             caught = refused(runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
                              ["BTCUSDT"], "3")
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
+        self.assertIn(finding, caught.message)  # audit.json goes with the scratch, so the refusal names what it found
         tail = caught.message.split("\n\nThe native stage's stderr ended:\n")[1]
         self.assertTrue(tail.endswith("early 399\nunable to upgrade to tcp, received 403"))
         self.assertTrue(tail.startswith("early ") and len(tail) <= 1500 and "early 0\n" not in tail)
-        self.assertFalse(replay.call_args.args[6].parent.exists())  # the audit wrote nothing; the scratch is gone
+        self.assertFalse(replay.call_args.args[1].parent.exists())  # the audit wrote nothing; the scratch is gone
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -668,9 +689,10 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
-              symbols=None, checked=None):
+              symbols=None, checked=None, rows=()):
         """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
-        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default."""
+        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default.
+        `rows`: Binance's contract rows, or what reading them raises."""
         membership = membership or MEMBER
         chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
             if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
@@ -679,6 +701,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
+                mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
@@ -751,6 +774,27 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 self.assertEqual(found if found else declare.call_args.args[3], expected)
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
+
+    def test_a_contract_binance_no_longer_trades_is_left_out_of_the_pool_and_refused_when_named(self):
+        """#6322: a pool run with one ended TERMS_CHANGED at once. Only Binance's own status leaves one out: one it
+        does not list, or gives no status of, or a read that failed, is left to the runner's TERMS_CHANGED."""
+        universe = {"universe_rule": "fixed", "membership": {
+            symbol: [[0, 2 ** 63 - 1]] for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT")}}
+        rows = [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "ETHUSDT", "status": "SETTLING"},
+                {"symbol": "XRPUSDT"}]
+        for found, symbols, expected in ((rows, None, ["BTCUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (OSError("no network"), None, ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (rows, ["BTCUSDT", "SOLUSDT"], ["BTCUSDT", "SOLUSDT"])):
+            declare = mock.Mock(side_effect=RuntimeError("declared"))
+            with self.subTest(found=found, symbols=symbols), self.assertRaisesRegex(RuntimeError, "declared"):
+                self.start(universe=universe, symbols=symbols, rows=found, declared=declare)
+            self.assertEqual(declare.call_args.args[3], expected)
+        for symbols, given in ((["BTCUSDT", "ETHUSDT"], universe),  # named, or the pool holds no other
+                               (None, {**universe, "membership": {"ETHUSDT": [[0, 2 ** 63 - 1]]}})):
+            caught = refused(self.start, universe=given, symbols=symbols, rows=rows,
+                             checked=AssertionError("the recovery check ran"))
+            self.assertEqual((caught.code, caught.write_status, caught.missing),
+                             ("PAPER_INSTRUMENT", "not_written", ("ETHUSDT",)))
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""

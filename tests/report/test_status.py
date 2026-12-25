@@ -17,15 +17,17 @@ from unittest import mock
 
 import numpy as np
 
+from deploy import generation
 from shared import clock, refusals
 from shared.errors import Refusal
+from shared.version import product_version
 from ledger import db, evidence, judgments, lines, metrics, problems, sealed_runs, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
 from report import candidates as report_candidates, correlation, iteration, measures, seams, single, splits, status, testing
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
-                               pinned, prechecked, source)
+from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, close_line, duty_line,
+                               market, pinned, prechecked, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.report.test_reports import CANDIDATE_RETURNS, FINGERPRINT
@@ -57,7 +59,7 @@ class OpenLinesStateTests(unittest.TestCase):
                                                   "dev_end": "2026-03-01", "market_day": MARKET_DAY})
         self.assertEqual(named["line"]["name"], other)
         self.assertIsNone(status.research_status(world.profile)["comparison"])
-        lines.close_line(world.profile, mine, b"rsi root summary", lambda _: MARKET_DAYS)
+        close_line(world.profile, mine, b"rsi root summary")
         self.assertEqual(status.research_state(world.profile)["line"]["name"], other)
         ended = status.research_state(world.profile, mine)
         self.assertEqual(([gate["code"] for gate in ended["gates"]], ended["next_actions"][:1]),
@@ -216,8 +218,19 @@ class TrialCountTests(unittest.TestCase):
         again = world.open_precheck(data, effective_config=base, purpose="explore")
         with db.connect(world.profile, "reader") as conn:
             found = testing.counted_trials(conn)
+            looks = testing.looks(conn)
         counted = {row["trial_id"] for row in found["counted"]}
         self.assertEqual((first in counted, other in counted, found["reproductions"]), (True, True, [again]))
+        # What the next version line's ledger is told: the counted trials alone, one row per window and contracts.
+        self.assertEqual([look for look in looks if look["symbols"] == ["AAAUSDT"]
+                          and look["trade_start"] == datetime(2026, 1, 6)],
+                         [{"line": generation.line(product_version()), "trade_start": datetime(2026, 1, 6),
+                           "trade_end": datetime(2026, 1, 8), "symbols": ["AAAUSDT"], "trials": 2}])
+        self.assertEqual(sum(look["trials"] for look in looks), len(found["counted"]))
+        with db.connect(world.profile, "reader") as conn, mock.patch.object(testing.publish, "ledger_line", return_value=None), \
+                self.assertRaises(Refusal) as unnamed:
+            testing.looks(conn)
+        self.assertEqual(unnamed.exception.code, "LEDGER_UNKNOWN", "looks of no line would not be counted once there")
 
 def trial(start: str, end: str, instruments=("BTCUSDT",), purpose="research") -> dict:
     return {"trade_start": datetime.fromisoformat(start), "trade_end": datetime.fromisoformat(end),

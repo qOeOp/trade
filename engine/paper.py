@@ -109,8 +109,9 @@ from engine.paper_account import PaperAccount
 from engine.paper_redis import NativeCache
 from engine.paper_session import Session, declares_recovery, followed, settlement_due
 from engine.signals import Signals
-from engine.cadence import Cadence
+from engine.cadence import Cadence, drop_settlements
 from engine.realtime import node_base
+from engine.contract_terms import not_trading
 from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
                            read_universe, utc_text)
 from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
@@ -143,6 +144,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--strategy-class", required=True)
     parser.add_argument("--strategy-sha256", required=True)
     parser.add_argument("--symbols", nargs="+", required=True)
+    parser.add_argument("--left-out", nargs="*", default=[], metavar="SYMBOL=STATUS",
+                        help="the contracts paper start left out as not trading on Binance, for the journal")
     parser.add_argument("--universe", type=Path, required=True, help="the membership file the replay takes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--maker-fee", type=Decimal, required=True, help="the market's assumed maker rate")
@@ -171,6 +174,17 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
                                    Membership(symbol, intervals, end, months), warm_at, fetch, feeds,
                                    entry_terms))
     return planned
+
+
+def stopped_trading(symbols: list[str], proxy_url: str | None) -> frozenset[str]:
+    """The instrument IDs of a resumed run's contracts that Binance says stopped trading
+    (engine.contract_terms.not_trading). Each keeps its instance: its instrument, positions and orders are in the native
+    checkpoint. None when Binance's contracts cannot be read."""
+    try:
+        return frozenset(map(instrument_id, not_trading(klines.contracts(proxy_url), symbols)))
+    except Exception as exc:  # the network, or an answer without its contracts
+        print(f"Binance's contract statuses were not read ({type(exc).__name__}: {exc}).", file=sys.stderr, flush=True)
+        return frozenset()
 
 
 def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: str | None,
@@ -334,6 +348,9 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
+    ended = stopped_trading(args.symbols, args.proxy_url) if saved else frozenset()
+    if saved:
+        drop_settlements(saved, ended, time.time_ns())
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
                                cut_ns=saved["cut_ns"] if saved and saved.get("sources")
                                and not settlement_due(saved, time.time_ns()) else None)
@@ -361,6 +378,7 @@ def _run(args) -> bool:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
                                                   release=release_before)
         session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
+        session.ended = ended
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:
@@ -376,6 +394,9 @@ def _run(args) -> bool:
             # read; not in strategy_metadata, which also feeds the replay summary.
             paper_journal.journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
                                   recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
+            for symbol, _, status in (item.partition("=") for item in args.left_out):
+                paper_journal.journal("instrument_status", instrument_id=instrument_id(symbol), source="start",
+                                      status=f"{status} on Binance at the start: left out of the run")
             paper_journal.journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})

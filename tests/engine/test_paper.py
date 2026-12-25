@@ -970,11 +970,12 @@ class InterruptionReadTests(unittest.TestCase):
 
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).
         for working, reads in ((set(), False), ({str(IID)}, True)):
-            session = SimpleNamespace(saved={"sources": {}}, working=working, read_downtime=mock.Mock())
+            session = SimpleNamespace(saved={"sources": {}}, working=working, read_downtime=mock.Mock(),
+                                      ended=frozenset({str(IID)} if reads else ()))
             with mock.patch.object(paper.warmup_read, "fetch", return_value=([], [], [])) as read:
                 paper_source.fetch_at(IID, at, (), (1, 3), catalog=Path("c"), proxy_url="http://proxy", session=session,
                                funding=0, follow=False)
-            read.assert_called_once_with(IID, at, (), (1, 3), Path("c"), "http://proxy", funding=0, follow=False)
+            read.assert_called_once_with(IID, at, (), (1, 3), Path("c"), "http://proxy", ended=reads, funding=0, follow=False)
             self.assertEqual(session.read_downtime.call_args_list,
                              [mock.call(IID, at, (1, 3), "http://proxy")] if reads else [])
 
@@ -1020,7 +1021,7 @@ class StartedTests(unittest.TestCase):
                 (root / "recovery.json").write_text('{"identity": "i"}')
                 args = SimpleNamespace(symbols=["BTCUSDT"], output=root, strategy_file=root / "strategy.py",
                                        strategy_class=cls.__name__, strategy_sha256="x", universe=root / "u.json",
-                                       terms=root / "terms.json", proxy_url=None)
+                                       terms=root / "terms.json", proxy_url=None, left_out=["ETHUSDT=SETTLING"])
                 written = mock.Mock(failure=None)
                 backend = mock.Mock(output=root, restored=None, **{"state.return_value": None})
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
@@ -1037,6 +1038,43 @@ class StartedTests(unittest.TestCase):
                 started = next(call for call in written.write.call_args_list if call.args[0] == "started")
                 self.assertIs(started.kwargs["recovery_declared"], expected)
                 self.assertEqual(started.kwargs["strategy_entry_class"], "S")
+                # What the start left out as not trading on Binance (#6322), named for the page.
+                left = [call.kwargs for call in written.write.call_args_list if call.args[0] == "instrument_status"]
+                self.assertEqual([(line["instrument_id"], line["status"]) for line in left],
+                                 [("ETHUSDT-PERP.BINANCE", "SETTLING on Binance at the start: left out of the run")])
+
+    def test_a_resumed_run_knows_which_of_its_contracts_binance_says_stopped_trading(self):
+        rows = [{"symbol": "AAAUSDT", "status": "TRADING"}, {"symbol": "BBBUSDT", "status": "SETTLING"}, {"symbol": "CCCUSDT"}]
+        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE"}), (OSError("no network"), set())):
+            with self.subTest(expected=expected), mock.patch.object(klines, "contracts", side_effect=[found]):
+                self.assertEqual(paper.stopped_trading(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"], None), expected)
+
+    def test_a_resumed_run_waits_for_nothing_of_a_contract_that_stopped_trading(self):
+        """#6322: the checkpoint's passed settlement held the run, and the warm-up and the cut waited for the rest."""
+        iid = "BBBUSDT-PERP.BINANCE"
+        saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 10, "recorder": {"funding": {iid: 9}}, "sources": {
+            iid: {"cadence": {iid: {"mark_minute": 1, "next_funding_ns": 9}}}}}
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "terms.json").write_text("{}")
+            (root / "recovery.json").write_text('{"identity": "i"}')
+            (root / "events.jsonl").write_text("")
+            args = SimpleNamespace(symbols=["AAAUSDT", "BBBUSDT"], output=root, strategy_file=root / "strategy.py",
+                                   strategy_class="S", strategy_sha256="x", universe=root / "u.json",
+                                   terms=root / "terms.json", proxy_url=None, left_out=[])
+            backend = mock.Mock(output=root, **{"state.return_value": saved, "accounts.return_value": {}})
+            loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
+            with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
+                    mock.patch.object(paper, "NativeCache", return_value=backend), \
+                    mock.patch.object(paper, "load_strategy", return_value=loaded), \
+                    mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                    mock.patch.object(klines, "contracts", return_value=[{"symbol": "BBBUSDT", "status": "SETTLING"}]), \
+                    mock.patch.object(paper, "plan", side_effect=StopIteration) as plan, \
+                    self.assertRaises(StopIteration):
+                paper._run(args)
+        session = plan.call_args.kwargs["fetch"].keywords["session"]
+        self.assertEqual((plan.call_args.args[0], session.ended, session.fallen),
+                         (["AAAUSDT", "BBBUSDT"], {iid}, None))
 
     def test_a_run_without_its_recovery_binding_is_refused(self):
         """paper.recovery.bind writes `recovery.json` before every start; without it no account is made."""
@@ -1103,7 +1141,7 @@ class LoadRefusalTests(unittest.TestCase):
                 (root / "recovery.json").write_text('{"identity": "i"}')
                 args = SimpleNamespace(symbols=["BTCUSDT"], output=root / "out", strategy_file=root / "strategy.py",
                                        strategy_class="S", strategy_sha256="x", universe=root / "u.json",
-                                       terms=root / "terms.json", proxy_url=None)
+                                       terms=root / "terms.json", proxy_url=None, left_out=[])
                 backend = mock.Mock(output=args.output, restored=None, **{"state.return_value": None})
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend), \

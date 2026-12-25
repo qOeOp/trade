@@ -229,6 +229,27 @@ class LiveCustodyTests(LiveFixture):
                 self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
                 self.assertEqual(runs.active_run(self.root), self.run_id if expected == "unresolved" else None)
 
+    def test_a_flat_event_of_another_run_releases_nothing(self):
+        self.launch_record()
+        journal = self.directory / "out" / "events.jsonl"
+        state.append(journal, "connecting", self.run_id)
+        with docker_shows(0):
+            state.append(journal, "clean_stop", "another")
+            self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
+            self.assertEqual(runs.active_run(self.root), self.run_id)
+            state.append(journal, "clean_stop", self.run_id)
+            self.assertEqual(maintain(self.root, self.run_id)["state"], "clean_stopped")
+
+    def test_an_end_the_clock_dates_before_its_start_still_ends_the_run(self):
+        """The host clock stepped back during the run."""
+        self.launch_record()
+        state.write_new(self.directory / "out" / "armed.json", b"{}")
+        launched, actual = runs.latest_launch(self.directory), {"State": {"Running": False, "ExitCode": 137}}
+        self.assertTrue(runs._interrupted(self.directory, launched, actual))
+        state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id,
+                     observed_ns=launched["observed_ns"] - 1)
+        self.assertFalse(runs._interrupted(self.directory, launched, actual))
+
     def test_damaged_inputs_release_the_slot_on_the_same_proof_alone(self):
         """#6176: the verified container ended with 0 and the journal is flat since the launch, or the run never armed."""
         damaged = {}

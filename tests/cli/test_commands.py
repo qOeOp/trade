@@ -433,6 +433,9 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([item["revision"] for item in candidates["candidates"]], [1, 2])
         self.assertEqual(len(candidates["candidates"][1]["attempts"]), 1)
 
+        looks = self.ok("ledger", "looks", *ledger)
+        self.assertEqual(sum(look["trials"] for look in looks["looks"]), counts["trials"])
+
         # Reproduction, review and export
         reproduced = self.ok("replay", "reproduce", *ledger, "--trial-id", str(ran["trial_id"]),
                              "--output", str(self.tmp / "reproduce"))

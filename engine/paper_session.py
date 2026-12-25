@@ -283,6 +283,7 @@ class Session:
         self.stopped: Any = None  # whether the run was asked to stop (engine.paper_journal.STOP), which engine.paper sets
         self.preread: Any = None  # engine.feed.preread with the run's stop, which engine.paper sets
         self.account: Any = None  # engine.paper_account.PaperAccount, which engine.paper sets
+        self.ended: frozenset[str] = frozenset()  # a recovery's contracts that trade no more, which engine.paper sets
         self.cache: Any = None
         self.starts: list = []
         self.expected_starts = 0
@@ -592,7 +593,9 @@ class Session:
         """Why a cut at `now` could not tell whether a declared period's latest kline reached the source, or None: a
         bucket ended after T and its kline is not in the native cache yet (Binance sends it within a second or so of
         the end; rc7 caches and dispatches it in one step, and a held callback then defers the cut until it ran). A source
-        without the protocol is never back-filled (a held recovery starts none), so nothing is due for it. Likewise a
+        without the protocol is never back-filled (a held recovery starts none), so nothing is due for it. Nor of a
+        contract that stopped trading before a recovery (`ended`): rc7's adapter then has no instrument for it and drops
+        its klines, so one waited for would hold back every later checkpoint. Likewise a
         followed fed row due by `now` that the Feed has not handed over yet: a recovery follows from the cut."""
         if not self.supported:
             return None
@@ -601,7 +604,7 @@ class Session:
                 return (f"the {state['instrument_id']} {state['kind'].words} row due at "
                         f"{history.utc(state['ts_event'] + state['kind'].rhythm.visible_ns)} has not reached the {iid} source")
         for iid in strategy_runtime.STRATEGIES:
-            for period in self.periods:
+            for period in self.periods if str(iid) not in self.ended else ():
                 end = warmup.bucket_start(now, period)
                 if end <= self.warm_at:
                     continue
