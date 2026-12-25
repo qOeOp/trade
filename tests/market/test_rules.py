@@ -556,6 +556,25 @@ class WriterTests(unittest.TestCase):
         assert_refused(self, "FUNDING_RATE_SHAPE", writers.write_funding, self.root, str(iid), [(T0, Decimal("NaN"))])
         self.assertEqual(writers.write_funding(self.root, str(iid), []), 0)
 
+    def test_a_catalog_file_ends_where_the_time_changes_and_a_trade_file_at_the_month_too(self):
+        end = day_ms(date(2025, 2, 1))
+        cases = (([[1, 2, 3, 4], [5]], False, [[1, 2, 3], [4, 5]]), ([[1], [2, 3]], False, [[1, 2, 3]]),
+                 ([[1, 2, 2, 2], [3]], False, [[1], [2, 2, 2], [3]]),
+                 ([[1, 1, 1], [1, 1, 2]], False, [[1, 1, 1, 1, 1], [2]]),  # a burst longer than a chunk is one file
+                 ([[end - 1], [end, end]], True, [[end - 1], [end, end]]), ([[end - 1], [end, end]], False, [[end - 1, end, end]]),
+                 ([[]], True, []))
+        with mock.patch.object(writers, "CHUNK", 3):
+            for batches, monthly, files_ in cases:
+                with self.subTest(batches=batches, monthly=monthly):
+                    checked: list = []
+                    parts = list(writers._parts([[(ts,) for ts in batch] for batch in batches], 1, checked.append,
+                                                AssertionError, monthly))
+                    self.assertEqual([part[:, 0].tolist() for part in parts], files_)
+                    self.assertEqual([block[:, 0].tolist() for block in checked], [batch for batch in batches if batch])
+            for batches in ([[2, 1]], [[2], [1]]):
+                with self.assertRaises(ZeroDivisionError):
+                    list(writers._parts([[(ts,) for ts in batch] for batch in batches], 1, list, ZeroDivisionError))
+
     def test_instruments_take_terms_widen_precision_only_and_settle_in_usdt(self):
         terms = {"symbol": "BTCUSDT", "observed_at": 1, "terms_source": "exchange_info", "price_increment": "0.10",
                  "size_increment": "0.001", "min_quantity": "0.001", "max_quantity": "1000", "min_notional": "50",
