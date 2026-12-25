@@ -94,3 +94,14 @@ Horizons above 4 h, order-book data, single-contract timing, a price path inside
 4. (After the full download, still before any return.) The "month total differs" clause is dropped; the 1 % clause stays. In March 532 of 534 contracts have a total that
    differs, by a median 0.003 % of volume in scattered windows after about the 20th; in July 5 and in November 6 contracts, below 0.00001 % but for NFPUSDT (0.9 %, July).
    The 1 % clause leaves out eight March contracts whose klines hold far less than the trades (A2Z, NTRN, 1000WHY, HOOK, BDXN, FORTH, LRC, VFY). AERGOUSDT has no July archive.
+
+## Second stage (written 2026-12-25 after reading the first stage, before downloading its data)
+
+First stage by the rules above: no gain; inconclusive, because of 2 of the 54 variants. The break-even interval of `n_agg` (4 h window, 4 h horizon: +2.03 bp, 0.71 to 3.40)
+and of `big_share` (same cell, sold when high: +1.39 bp, -0.63 to 3.47) reaches past the maker fee. About 155 days (`big_share`) and 265 days (`n_agg`, were the truth 1 bp) in all would settle them; 71 are read.
+
+- Data: the eight months of 2026-01 to 2026-11 not used so far (01, 02, 04, 05, 06, 08, 09, 10), same code, same exclusions, about 185 new days. The first three months do not enter the decision.
+- Only these two cells decide, with the direction fixed by the first stage: buy high `n_agg`; sell high `big_share`.
+- GAIN of a cell: break-even above 2 bp, its daily gross return above 0 with one-sided p < 0.025 (two cells), and positive in at least 6 of the 8 months.
+- NO GAIN: the upper end of the 95 % interval of the break-even is below 2 bp in both cells. The trial's verdict is then no gain.
+- Otherwise the verdict stays inconclusive. The whole table is printed again as a replication; its other 52 cells decide nothing.
