@@ -20,10 +20,12 @@ U = E[ 1{the line recommends a candidate} × (that candidate's true out-of-sampl
 New and current process run on the same random numbers; each difference (new − current) is judged by its Monte Carlo
 95% interval. δ is the smallest detectable improvement fixed before the run, 0.02 by default.
 
-The population calibrated to history is a sample of parameter vectors that each reproduce the ledger, not one fitted
-vector. The Monte Carlo interval clusters on the distinct vector, so a repeated draw adds none. It does not see how
-little history fixes the vectors; the **history range** does: the 2.5th to 97.5th percentile of the vectors' own mean
-differences, which more vectors do not narrow. The number of distinct vectors is fixed before the run.
+The population calibrated to history is a sample of parameter vectors that each reproduce the ledger, its size fixed
+before the run; one fitted vector cannot pass rule 1, only its exception. The Monte Carlo interval clusters on the
+distinct vector and does not see how loosely history fixes the vectors. The **history range** does: the 2.5th to 97.5th
+percentile, over the draws, repeats included, of each vector's mean difference, with its simulation noise removed or
+negligible. On real paired cases the 95% interval from resampling whole lines takes the history range's place, and the
+cases' sampling error the Monte Carlo error's.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
@@ -31,14 +33,11 @@ differences, which more vectors do not narrow. The number of distinct vectors is
      process make the same recommendation (whether to recommend and which candidate); no line differs. An interval
      covering 0 or an estimate of 0 alone does not count. Then rule 1 becomes: P does not worsen in any cell
      (estimate ≥ 0 and interval lower end ≥ −δ), and in at least one cell where the arms do differ on some line, U
-     strictly improves (interval wholly above 0, at level 1 − 0.05/m for the m cells where the arms differ). Rule 2
-     still applies.
+     strictly improves (interval wholly above 0 at level 1 − 0.05/m, m the cells where the arms differ, from enough
+     draws to resolve it). Rule 2 still applies.
 2. In every other cell (true edge × decay × volatility): a loss counts only when the test cannot exclude a loss
    larger than δ, so the lower ends of the U and P difference intervals are both ≥ −δ.
 3. Removing an existing rule takes the same test: the removal is the change, current = with the rule, new = without.
-
-An experiment on real paired cases takes its intervals from resampling the cases; U's interval from resampling whole
-lines must lie above 0 too.
 
 Reported, never gates: the probability a noise line is recommended, the false-stop rate, runs used (and U per 100
 runs), the share of recommendations whose out-of-sample Sharpe ≤ 0.
@@ -67,7 +66,7 @@ the pass rule is not adopted, or is only displayed. A component that cannot be s
 
 - **Underpowered is inconclusive.** When the experiment is too small to detect the improvement fixed before the run,
   the result is inconclusive, not a rejection: the change is not made and its issue stays open until the evidence is
-  enough. So is one that fails only on the history range or the whole-line interval; in a calibrated simulation, only a
-  history range wholly below δ rules out an improvement of δ.
+  enough. So is one that falls short only on rule 1's U while the history range reaches δ: only a range wholly below δ
+  rules out an improvement of δ.
 - **A failed change is not made.** If any clause fails, the change does not take effect; the result goes to the owner and
   is recorded on its issue and under `docs/plans/`.
