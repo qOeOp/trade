@@ -170,6 +170,16 @@ def earlier_looks(conn: db.LedgerConnection) -> list[dict]:
         "symbols")]
 
 
+def carried_looks(conn: db.LedgerConnection) -> dict:
+    """Whose looks this ledger was given when it was made: every earlier version line in earlier_look with its trials,
+    whatever they overlap, and, with none, what that means. A count lost at a new line's start is seen here."""
+    found = [{"line": line, "trials": int(trials)} for line, trials in conn.rows(
+        "SELECT line, SUM(trials) FROM earlier_look GROUP BY line ORDER BY line")]
+    return {"lines": found, "note": None if found else (
+        "no earlier version line's looks at the market are counted here: right only if this is the first ledger, else the "
+        "holdout gate is lower than it should be")}
+
+
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:
     """The instruments of a line's research trials; None before its first one."""
     own = lines.line_trials(conn, line_id)["trials"]

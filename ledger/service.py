@@ -165,7 +165,6 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             if paths.inside(path, paths.REPOSITORY) or paths.is_temporary(path):
                 raise refuse("ISOLATION_BREACH", "an active service keeps its data and backups outside the source "
                                                  "checkout and temporary roots", missing=(str(path),))
-    looks = _earlier_looks(backup_root, local)
     profile = profiles.home() / f"{LEDGER}.json"
     kept = {path: frozenset(path.iterdir() if path.is_dir() else ()) for path in (service_root, data_dir)}
     process = None
@@ -178,11 +177,12 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         if kind is not None and not local:
             assert credentials is not None  # checked before any directory was created
             publish.install_key(service_root, credentials)
+        looks = None
         if local:
-            new, replacing = True, False
+            new, replacing, looks = True, False, _earlier_looks(backup_root)
         else:
             say(f"reading main of {origin}")
-            new, replacing = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say, looks is not None)
+            new, replacing, looks = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say, backup_root)
             if new:
                 shutil.rmtree(data_dir / LEDGER)
         server.write_config(service_root, data_dir, LISTEN, port, auto_gc=True)
@@ -204,6 +204,8 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
                     say("making a new ledger on this computer" if local else f"{origin} is empty: making a new ledger")
                     cursor.execute(f"CREATE DATABASE `{LEDGER}`")
                     cursor.execute(f"USE `{LEDGER}`")
+                    if looks is None:
+                        say("no earlier line's looks at the market were handed over: right for a first ledger only")
                     db.ledger_schema(cursor, looks=looks or ())
                     if not local:
                         cursor.execute("CALL DOLT_REMOTE('add', %s, %s)", (server.REMOTE, origin))
@@ -250,19 +252,18 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         raise
 
 
-def _earlier_looks(backup_root: Path, local: bool) -> list[dict] | None:
-    """What the update that archived the earlier line's ledger left of its looks (deploy/update.py Cutover); None
-    without one for this line: a first installation, or a ledger fetched as it is. A local ledger is refused with one of
-    another line: an earlier ledger was here, whose looks it does not hold."""
+def _earlier_looks(backup_root: Path) -> list[dict] | None:
+    """What the update that archived the earlier line's ledger left of its looks (deploy/update.py Cutover), for the new
+    ledger about to be made; None without one: a first installation, or a count lost, which the readings then show
+    (report/testing.py carried_looks). One made for another line is refused: an earlier ledger was here, whose looks it
+    does not hold."""
     path = backup_root / generation.EARLIER_LOOKS
     if not path.exists():
         return None
     try:
         told = json.loads(path.read_text(encoding="utf-8"))
         if (line := told.get("line") if isinstance(told, dict) else None) != publish.LINE:
-            if local:
-                raise ValueError(f"it is for line {line}, not {publish.LINE}")
-            return None
+            raise ValueError(f"it is for line {line}, not {publish.LINE}")
         return generation.looks(told, publish.LINE)
     except (OSError, ValueError) as exc:
         raise refuse("BOOTSTRAP_REFUSED", f"{path} does not give the looks of the earlier lines' ledgers ({exc}); nothing "
@@ -270,11 +271,11 @@ def _earlier_looks(backup_root: Path, local: bool) -> list[dict] | None:
 
 
 def _from_main(binary: str, directory: Path, environment: dict, origin: str, kind: str | None,
-               say: Callable[[str], None], counted: bool = False) -> tuple[bool, bool]:
+               say: Callable[[str], None], backup_root: Path) -> tuple[bool, bool, list[dict] | None]:
     """Read origin's `main` into `directory` (publish.read_main): a ledger of this line stays there as the ledger
-    (False, False); a publishing service makes a new one when origin has no `main` (True, False) or, after archiving
-    it under its line's name, when `main` holds an earlier line's (True, True), whose looks must be `counted`
-    (_earlier_looks). Anything else is BOOTSTRAP_FAILED.
+    (False, False, None); a publishing service makes a new one when origin has no `main` (True, False, looks) or, after
+    archiving it under its line's name, when `main` holds an earlier line's (True, True, looks), whose looks must have
+    been counted (_earlier_looks). Anything else is BOOTSTRAP_FAILED.
     The collection drops `init`'s own commit and main's reflog with it, and the second reset records the bootstrap as
     main's first move (ledger/replica.py _history), as a clone did (Dolt 2.7.2)."""
     try:
@@ -282,13 +283,14 @@ def _from_main(binary: str, directory: Path, environment: dict, origin: str, kin
         if main is not None and main["line"] == publish.LINE:
             for arguments in (("gc",), ("reset", "--hard", publish.TRACKING)):
                 publish.dolt_cli(binary, directory, environment, *arguments)
-            return False, False
+            return False, False, None
         if kind is None or (main is not None and (
                 main["line"] is None or order(main["line"]) >= order(publish.LINE))):
             found = "no main" if main is None else f"main of line {main['line'] or 'unknown (no line tag)'}"
             raise refuse("BOOTSTRAP_FAILED", f"{origin} holds {found}, not a ledger of line {publish.LINE}",
                          missing=(origin,))
-        if main is not None and not counted:
+        looks = _earlier_looks(backup_root)
+        if main is not None and looks is None:
             raise refuse("BOOTSTRAP_FAILED", f"{origin} holds the ledger of line {main['line']}, and nothing here says how "
                                              "often it looked at the market, which the new line's holdout gate counts: "
                                              f"install the last version of {main['line']}, let it fetch that ledger, and "
@@ -296,7 +298,7 @@ def _from_main(binary: str, directory: Path, environment: dict, origin: str, kin
         if main is not None:
             say(f"archiving line {main['line']} of {origin} as its branch {main['line']}")
             publish.archive(binary, directory, environment, main["line"], main["head"])
-        return True, main is not None
+        return True, main is not None, looks
     except publish.DoltFailed as failed:
         raise refuse("BOOTSTRAP_FAILED", f"reading main of {origin} failed: {str(failed)[-300:]}",
                      missing=(origin,)) from failed

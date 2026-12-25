@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { MISSING, plural } from "../../lib/format";
 import type { HistoryLine } from "../../lib/historyApi";
-import { priorGroups, priorTrials } from "../../model/history";
+import { carriedWords, priorGroups, priorTrials } from "../../model/history";
 
 /** A small badge: a tinted fill, no border; `fail` in the fail colour, else muted. */
 export const Badge = ({ children, fail = false, wrap = false }: { children: ReactNode; fail?: boolean; wrap?: boolean }) => (
@@ -18,7 +18,7 @@ const instrumentWords = (names: readonly string[]) => {
  *  with, counted by line and purpose and by version line. The deflated Sharpe counts this line's participants, and those that lost their
  *  evidence after their holdout ran. */
 export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
-  const n = priorTrials(line), groups = priorGroups(line), p = line.holdout_prior_trials;
+  const n = priorTrials(line), groups = priorGroups(line), carried = carriedWords(line), p = line.holdout_prior_trials;
   return (
     <div className="space-y-0.5">
       {lead && <p>{lead}</p>}
@@ -27,6 +27,7 @@ export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
         : <p>{n === 0 ? "No counted trial overlapped the holdout" : `${plural(n, "counted trial")} on the line's instruments overlapped the holdout`}
             {p && p.instruments.length > 0 && ` (${instrumentWords(p.instruments)})`}; its own history trials are left out</p>}
       {groups.map((g) => <p key={g}>{g}</p>)}
+      {carried && <p>{carried}</p>}
       <p>Searches before v0.4, or outside these ledgers, are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to this line's trials.</p>
     </div>
   );
