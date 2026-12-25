@@ -1,6 +1,6 @@
 # 规则 A 的两处空白：模拟噪声怎么处理，没过时算 FAIL 还是 INCONCLUSIVE（2026-12-25）
 
-状态：**第一轮已算，第二轮预注册（第 8 节）。** 第 1–7 节在算出任何比例之前写定并推送（提交 `4bd8584b5`），之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。规则正文只在 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)；要不要合并由协调会话决定。
+状态：**已完成，草案等协调会话决定（M 类）。** 历史范围不扣模拟噪声；FAIL 要有反面证据，损失也按各向量的范围确认。结果见第 9–12 节。第 1–7 节（提交 `4bd8584b5`）与第 8 节（`4920ee8e1`）都在算出各自的比例之前写定并推送，之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。规则正文只在 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)；要不要合并由协调会话决定。
 
 所有者 2026-12-25：「我不懂了 你现在的修改超出我认知了 总之足够的研究社区论文和做法还有实验后你自己决定吧」；本轮：「完成的会话就清理并归档 继续派发新实验 或者重拾老实验」。
 
@@ -95,205 +95,13 @@
 | `scripts/real.py` | `c4efecc043ecaa9d2ee38ff4b13c6d74c983259429cb80541c1021f0434672e3` |
 | `scripts/rule_a.py` | `72da554db4d35f8b8036762c13403671f6f2903db8557eeba0ff9ef05777da20` |
 
-<details>
-<summary>noise.py</summary>
+脚本全文：[noise.py](https://github.com/qOeOp/trade/blob/4920ee8e1c16f4d58677835467744371b3e5e3b5/docs/plans/rule-a-noise-and-outcomes-20261225.zh.md?plain=1#L99)。
 
-```python
-"""Point 1. A cloud of true vector means whose percentile range is known, plus simulation noise of a known share, read by each candidate.
-usage: noise.py selftest | noise.py run SLICE OUT.json   (SLICE = V: 30|100|300; one process each)"""
-import json, sys
-import numpy as np
-SHAPES = ("normal", "skew right", "skew left", "t3", "spike and tail", "two groups", "lump left", "lump right")   # the two lumps are the stress shapes
-STRESS = ("lump left", "lump right"); SHARES = (0, .05, .1, .2, .3, .5, .8, .9); NOISE = ("normal", "grows with effect", "repeated draws", "skewed"); REPS = (4, 16); N = 4000
-def cloud(shape, size, g):
-    if shape == "normal": return g.standard_normal(size)
-    if shape in ("skew right", "skew left"): x = np.exp(.8 * g.standard_normal(size)); return x if shape == "skew right" else -x
-    if shape == "t3": return g.standard_t(3, size)
-    if shape == "spike and tail": return np.where(g.random(size) < .8, .05 * g.standard_normal(size), g.standard_normal(size))
-    if shape == "two groups": return np.where(g.random(size) < .5, -1., 1.) + .3 * g.standard_normal(size)
-    x = (g.random(size) < .04) * 1. + .001 * g.standard_normal(size); return x if shape == "lump right" else -x      # 4% of the vectors far out on one side
-REF = {}
-def ref(shape):                                                                                                     # the shape's own sd and quantiles, 4 million draws
-    if shape not in REF:
-        x = cloud(shape, 4_000_000, np.random.default_rng(1)); x -= x.mean(); REF[shape] = (x.std(), np.quantile(x, [.025, .2, .5, .8, .975]))
-    return REF[shape]
-def draw(shape, V, s, R, kind, n, g):
-    """true [n,V]: the cloud, sd 1; mean [n,V]: read from R repetitions; noise [n,V]: the noise variance of each mean, estimated from them; truth [n]: one more draw of the cloud."""
-    sd, _ = ref(shape); D = V // 2 if kind == "repeated draws" else V; t = cloud(shape, (n, D), g) / sd; v = np.full((n, D), s / (1 - s))   # s = noise variance / variance of the noisy means
-    if kind == "grows with effect": c = (t - t.mean(1, keepdims=True)) ** 2; v = v * (.2 + .8 * c / c.mean(1, keepdims=True))
-    e = (g.gamma(4, 1, (n, D)) - 4) / 2 if kind == "skewed" else g.standard_normal((n, D)); m = t + np.sqrt(v) * e; w = v * g.chisquare(R - 1, (n, D)) / (R - 1)
-    if D < V: i = g.integers(0, D, (n, V)); t, m, w = (np.take_along_axis(x, i, 1) for x in (t, m, w))
-    return t, m, w, cloud(shape, n, g) / sd
-Q = lambda x: np.quantile(x, [.025, .975], axis=1)
-def methods(m, w, V, R):
-    a = m.mean(1); d = m - a[:, None]; b = d.var(1, ddof=1); nv = w.mean(1); keep = np.clip(1 - nv / b, 0, 1); raw = Q(m)
-    # upper 97.5% limit of the variance between true means: noise variance taken off a variance ratio's lower limit (Satterthwaite-free, F by simulation of its two chi-squares)
-    f = FCUT[V, R]; cons = np.clip(1 - f * nv / b, 0, 1); c = lambda k: a + np.sqrt(k) * (raw - a)
-    return {"raw": raw, "variance components": c(keep), "variance components, cautious": c(cons), "normal model": np.stack([a - 1.96 * np.sqrt(keep * b), a + 1.96 * np.sqrt(keep * b)]), "posterior means (control, too narrow)": a + keep * (raw - a)}, nv / b
-FCUT = {}
-def fcut(V, R, g): FCUT[V, R] = float(np.quantile((g.chisquare(V - 1, 200_000) / (V - 1)) / (g.chisquare(V * (R - 1), 200_000) / (V * (R - 1))), .025))   # b/nv under no true spread
-def npmle(m, w, grid=120, steps=300):
-    """Kiefer-Wolfowitz maximum likelihood of the cloud by EM on a grid, noise variance pooled; its 2.5 and 97.5 percentiles. One row at a time."""
-    out = []
-    for x, v in zip(m, w.mean(1)):
-        z = np.linspace(x.min(), x.max(), grid); L = np.exp(-(x[:, None] - z) ** 2 / (2 * max(v, 1e-12))); L /= L.max(1, keepdims=True); p = np.full(grid, 1 / grid)
-        for _ in range(steps): r = L * p; r /= r.sum(1, keepdims=True); p = r.mean(0)
-        c = np.cumsum(p); out.append([z[np.searchsorted(c, .025)], z[min(np.searchsorted(c, .975), grid - 1)]])
-    return np.array(out).T
-def read(t, r, truth, shape):
-    """r (2,n) the range a method reports. The history truth is one more draw of the same cloud, so a change with true dU = 0 has the cloud moved by -truth."""
-    _, q = ref(shape); sd = REF[shape][0]; q = q / sd; T = Q(t); W = T[1] - T[0]; lo, hi = r; ok = lambda x: float(np.mean(x))
-    return dict(false_pass=ok(lo - truth > 0), false_excluded=ok(hi - truth < 0), pass80=ok(q[3] - q[0] + lo - truth > 0), pass50=ok(q[2] - q[0] + lo - truth > 0), excluded80=ok(hi - truth < q[4] - q[1]), holds_true_range=ok((lo <= T[0] + 1e-9) & (hi >= T[1] - 1e-9)),
-                holds_within_5pct=ok((lo <= T[0] + .05 * W) & (hi >= T[1] - .05 * W)), width=float(np.median((hi - lo) / W)))
-def run(V, out):
-    g = np.random.default_rng([5352, V]); rows = []; [fcut(V, R, g) for R in REPS]
-    for shape in SHAPES:
-        for kind in NOISE:
-            for s in SHARES:
-                for R in REPS if s else REPS[:1]:
-                    if not s and kind in ("grows with effect", "skewed"): continue
-                    t, m, w, truth = draw(shape, V, s, R, kind, N, g); M, sh = methods(m, w, V, R); base = dict(V=V, shape=shape, noise=kind, share=s, reps=R, share_read=np.quantile(sh, [.05, .5, .95]).round(3).tolist())
-                    for k, r in M.items(): rows.append(dict(base, method=k, n=N, **read(t, r, truth, shape)))
-                    if V == 100 and kind == "normal" and R == 16 and s in (.1, .3, .5, .8): k = 400; rows.append(dict(base, method="maximum likelihood deconvolution", n=k, **read(t[:k], npmle(m[:k], w[:k]), truth[:k], shape)))
-    json.dump(rows, open(out, "w"))
-if __name__ == "__main__":
-    if sys.argv[1] == "selftest":      # an analytic case outside the grid: uniform cloud, no noise; and the noise share comes back
-        g = np.random.default_rng(0); x = g.random((4000, 199)); lo, hi = Q(x); u = g.random(4000); print("P(new draw below the 2.5% point), exact (0.025*198+1)/200 =", round((.025 * 198 + 1) / 200, 4), "got", (u < lo).mean(), (u > hi).mean())
-        x = g.random((300, 199)) * 12 ** .5; w = np.full(x.shape, .25); m = x + .5 * g.standard_normal(x.shape); fcut(199, 8, g); M, sh = methods(m, w, 199, 8); print("noise share, exact 0.2, got", sh.mean().round(3)); a = Q(x); print("width / true: exact near 1 for the corrected one;", {k: round(float(np.median((r[1] - r[0]) / (a[1] - a[0]))), 3) for k, r in M.items()}, "ML", np.median(np.subtract(*npmle(m[:40], w[:40])[::-1]) / (a[1] - a[0])[:40]).round(3))
-    else: run(int(sys.argv[2]), sys.argv[3])
-```
+脚本全文：[read_noise.py](https://github.com/qOeOp/trade/blob/4920ee8e1c16f4d58677835467744371b3e5e3b5/docs/plans/rule-a-noise-and-outcomes-20261225.zh.md?plain=1#L169)。
 
-</details>
+脚本全文：[outcomes.py](https://github.com/qOeOp/trade/blob/4920ee8e1c16f4d58677835467744371b3e5e3b5/docs/plans/rule-a-noise-and-outcomes-20261225.zh.md?plain=1#L209)。
 
-<details>
-<summary>read_noise.py</summary>
-
-```python
-"""Registered readings of point 1. usage: read_noise.py out/noise_V.json ... ; read_noise.py real out/recover_*.npz"""
-import json, sys
-import numpy as np
-from noise import SHARES, STRESS, Q, methods, fcut
-from rule_a import exact
-LO = {}
-def lo95(p, n):
-    k = round(p * n); LO[k, n] = LO[k, n] if (k, n) in LO else exact(k, n)[0]; return LO[k, n]
-if sys.argv[1] != "real":
-    A = [r for f in sys.argv[1:] for r in json.load(open(f))]; M = list(dict.fromkeys(r["method"] for r in A))
-    for k in M:
-        R = [r for r in A if r["method"] == k]; std = [r for r in R if r["V"] >= 100 and r["shape"] not in STRESS]; bad = [r for r in std if max(lo95(r["false_pass"], r["n"]), lo95(r["false_excluded"], r["n"])) > .05]; st = [r for r in R if r["V"] >= 100 and r["shape"] in STRESS]
-        print("##", k, "| cells", len(std), "too high in", len(bad), "| worst false pass %.3f, false exclusion %.3f" % tuple(max(r[q] for r in std) for q in ("false_pass", "false_excluded")), "| stress shapes, worst %.3f" % max(max(r["false_pass"], r["false_excluded"]) for r in st), "| fails in:", sorted({(r["shape"], r["share"]) for r in bad})[:14])
-        for s in SHARES:
-            c = [r for r in std if r["share"] == s]
-            if c: print("   share %.2f" % s, " ".join(f"{q} {np.mean([r[q] for r in c]):.3f} ({min(r[q] for r in c):.3f}-{max(r[q] for r in c):.3f})" for q in ("false_pass", "false_excluded", "pass80", "pass50", "excluded80", "holds_true_range", "holds_within_5pct", "width")))
-    raw = {(r["V"], r["shape"], r["noise"], r["share"], r["reps"]): r for r in A if r["method"] == "raw"}; print("## raw, power lost against no noise (same V and shape; pass80)")
-    for s in SHARES[1:]:
-        l = [raw[k[0], k[1], "normal", 0, 4]["pass80"] - r["pass80"] for k, r in raw.items() if k[3] == s and k[0] >= 100 and k[1] not in STRESS]; print("   share", s, "mean %.3f, worst %.3f" % (np.mean(l), max(l)))
-    print("## raw, by number of vectors, no noise:", {V: ["%.3f" % np.mean([max(r["false_pass"], r["false_excluded"]) for k, r in raw.items() if k[0] == V and k[3] == 0 and k[1] not in STRESS])] for V in sorted({k[0] for k in raw})})
-else:
-    g = np.random.default_rng(5352); rows = {}
-    for f in sys.argv[2:]:
-        z = np.load(f)
-        for i in range(len(z.files) // 2):
-            y, ix = z[f"y{i}"], z[f"ix{i}"]; full = (y.var(1, ddof=1) / 90)[ix].mean() / y.mean(1)[ix].var(ddof=1)
-            for b in (3, 8, 15, 30):
-                for _ in range(20):
-                    p = g.permutation(90); a, r = y[:, p[:b]], y[:, p[b:]]; T = Q(r.mean(1)[ix][None])[:, 0]; W = T[1] - T[0]; fcut(100, b, np.random.default_rng(1)) if (100, b) not in __import__("noise").FCUT else 0
-                    m, sh = methods(a.mean(1)[ix][None], (a.var(1, ddof=1) / b)[ix][None], 100, b)
-                    for k, q in m.items(): q = q[:, 0]; rows.setdefault((b * 100, k), []).append((sh[0], (q[1] - q[0]) / W, (q[0] - T[0]) / W, (T[1] - q[1]) / W, full))
-    for (b, k), v in rows.items(): v = np.array(v); print(b, "lines per vector |", k, "| noise share %.2f (%.2f-%.2f)" % (np.median(v[:, 0]), *np.quantile(v[:, 0], [.1, .9])), "| width / many-line width %.2f" % np.median(v[:, 1]), "| an end inside the many-line range by over 5%% of its width: %.3f" % (v[:, 2:4].max(1) > .05).mean(), "| noise left in the many-line range %.3f" % np.median(v[:, 4]))
-```
-
-</details>
-
-<details>
-<summary>outcomes.py</summary>
-
-```python
-"""Point 2. Every combination of clause outcomes, what the present text gives, and three readings on the stored simulated ledgers.
-usage: outcomes.py enumerate | outcomes.py ledgers RAWDIR TRUTH.json [NEW.jsonl ...]"""
-import itertools, json, sys
-D = .02
-# ---- enumeration, calibrated population. U interval above 0 or not; history range against 0 and delta; P, cells: met, missed, or missed with a loss beyond delta confirmed
-HR = {"above 0, reaches delta": (1, 0), "above 0, all below delta": (1, 1), "holds 0, reaches delta": (0, 0), "all below delta, not above 0": (0, 1), "none (one vector)": (0, None)}
-def present(u, h, p, c):
-    """What the text of c50b7bb67 gives: the set of outcomes its sentences support. Empty: no sentence applies."""
-    up, below = HR[h]; U = u and up; ok = U and p == "met" and c == "met"
-    if ok: return {"PASS"}
-    out = set()
-    if not U and p == "met" and c == "met": out.add("INCONCLUSIVE" if below == 0 else "FAIL" if below else "none named")     # 'short only on rule 1's U'
-    else: out |= {"FAIL", "INCONCLUSIVE"} if "loss" not in (p, c) and not below else {"FAIL"}                                # 'any clause fails' against 'too small to detect': both sentences fit
-    return out
-def proposed(u, h, p, c):
-    up, below = HR[h]
-    return "PASS" if u and up and p == c == "met" else "FAIL" if below or "loss" in (p, c) else "INCONCLUSIVE"
-def enumerate_():
-    n = {}; rows = []
-    for u, h, p, c in itertools.product((1, 0), HR, ("met", "missed", "loss"), ("met", "missed", "loss")):
-        if HR[h][0] and not u: continue                       # the mean's interval lies inside a range that is above 0
-        a = "/".join(sorted(present(u, h, p, c))); b = proposed(u, h, p, c); rows.append((u, h, p, c, a, b)); n[a, b] = n.get((a, b), 0) + 1
-    [print(r) for r in rows]; print(len(rows), "combinations, calibrated population"); [print(k, v) for k, v in n.items()]
-    for route in ("paired cases", "exception"):                 # no range: the cases' or cells' own interval decides. In the exception, 'reaches' may hold in one cell and not in another
-        m = {}
-        for u, p, c in itertools.product(("improves", "does not, reaches delta", "does not, all below delta") + (("does not, some cells reach delta, others are below",) if route == "exception" else ()), ("met", "missed", "loss"), ("met", "missed", "loss")):
-            ok = p == c == "met"; below = "all below" in u; a = "PASS" if u == "improves" and ok else "FAIL" if below or "loss" in (p, c) else "FAIL/INCONCLUSIVE" if not ok or "others" in u else "INCONCLUSIVE"; b = "PASS" if u == "improves" and ok else "FAIL" if below or "loss" in (p, c) else "INCONCLUSIVE"; m[a, b] = m.get((a, b), 0) + 1
-        print(route, sum(m.values()), "combinations", m)
-# ---- ledgers
-def parts(r, c=2):
-    p = [[r["pop"][k][c][j] for k in range(3)] for j in (0, 1)]; h = r["history"]; H = [(h[0][c][j], h[4][c][j]) for j in (0, 1)]; C = [[[x[k][c][j] for k in range(3)] for j in (0, 1)] for x in r["cells"]]
-    miss = [x for g in C for x in g if x[1] < -D]
-    return dict(U=p[0][1] > 0 and H[0][0] > 0, P=p[1][0] >= 0 and p[1][1] >= -D, cells=not miss, below=H[0][1] < D, reach=H[0][1] >= D, loss_pop=p[0][2] < -D or p[1][2] < -D, loss_pop_range=H[0][1] < -D or H[1][1] < -D, loss_cell=any(x[2] < -D for g in C for x in g),
-                tight=(not (p[1][0] >= 0 and p[1][1] >= -D) and (p[1][2] - p[1][1]) / 2 <= D) or any((x[2] - x[1]) / 2 <= D for x in miss), gate=r["gate"] >= .5)
-def readings(q):
-    ok = q["U"] and q["P"] and q["cells"]; f = lambda bad: "INCONCLUSIVE" if not q["gate"] else "PASS" if ok else "FAIL" if bad else "INCONCLUSIVE"; other = not (q["P"] and q["cells"])
-    return {"evidence against (proposed)": f(q["below"] or q["loss_pop"] or q["loss_cell"]), "any other clause missed is FAIL": f(q["below"] or other), "missed with a half-width within delta is FAIL": f(q["below"] or q["tight"]), "range below delta only": f(q["below"]),
-            "proposed, population loss by its range": f(q["below"] or q["loss_pop_range"] or q["loss_cell"])}
-def ledgers(raw, truth, new):
-    sys.path.insert(0, raw + "/src"); from rule_a import exact
-    T = json.load(open(truth)); files = [f"{raw}/out/{w}.jsonl" for w in ("E14null", "H14null", "H56null", "E14delta", "H14delta", "H56delta")] + new
-    for f in files:
-        R = [json.loads(l) for l in open(f)]; name = f.split("/")[-1][:-6]; t = T[("E" if name[0] == "E" else "H") + ("null" if "null" in name else "delta" if "delta" in name else name[3:])]; n = len(R); print("##", name, n, "ledgers,", R[0]["lines"], "lines")
-        W = [t[r["k"] % len(t)] for r in R]; harm = [min(min(a) for a in w["cells"]) < -D for w in W]; dead = [w["pop"][0] < D - .003 for w in W]; Z = [readings(parts(r)) for r in R]; print("   ledgers whose world truly has a cell loss beyond delta:", sum(harm))
-        for k in Z[0]:
-            v = [z[k] for z in Z]; e = lambda a, b: f"{a}/{b} = {a / b:.3f} [{exact(a, b)[0]:.3f}, {exact(a, b)[1]:.3f}]" if b else "-"
-            print("  ", k, "|", *(f"{x} {v.count(x) / n:.3f}" for x in ("PASS", "FAIL", "INCONCLUSIVE")), "| FAIL where the true gain is delta or more and no true loss passes delta:", e(sum(x == "FAIL" and not h and not d for x, h, d in zip(v, harm, dead)), sum(not h and not d for h, d in zip(harm, dead))))
-if __name__ == "__main__": enumerate_() if sys.argv[1] == "enumerate" else ledgers(sys.argv[2], sys.argv[3], sys.argv[4:])
-```
-
-</details>
-
-<details>
-<summary>real.py</summary>
-
-```python
-"""The real simulator of the stored ledgers (copied to w2/scripts or w3/scripts under the work directory, whose code it imports).
-real.py truth SHARD OUT       true dU, dP of each world, whole population and 18 cells, on the world's own vector, 20,000 lines each
-real.py recover FIRST LAST OUT   point 1 on real clouds: stored ledger k's vectors again, 9,000 lines each in blocks of 100, to hold small budgets against the many-line range
-real.py new WORLD FIRST LAST OUT  more ledgers, worlds 'big' and 'bad' of the second attempt (w2 only)"""
-import json, os, sys
-import numpy as np
-from world_sim import *
-if __name__ == "__main__":
-    a = sys.argv; H = "/w3/" in os.getcwd()
-    if a[1] == "truth":
-        out = {}
-        for name in (("null", "delta") if H else ("null", "delta", "big", "bad")):
-            n = len(np.load(f"../out/worlds_{name}.npz")["vec"]) if H else 1; out[("H" if H else "E") + name] = [dict(k=k, pop=mean(world(name, k), 77_000_000 + k, 60000)[2].tolist(), cells=[mean(world(name, k), 78_000_000 + 100 * k + c, 20000, *CELLS[c])[2].tolist() for c in range(18)]) for k in range(n) if k % 2 == int(a[2])]
-        json.dump(out, open(a[3], "w"))
-    elif a[1] == "recover":
-        em = train(); res = []
-        for k in range(int(a[2]), int(a[3])):
-            name = "null"; obs = ledgers(world(name, k), 1, pool(1, BASE_SEED + k, S[0]), *S)[0]; vec, ess = posterior(obs, em, BASE_SEED + k, out=V); u, ix = np.unique(vec, axis=0, return_inverse=True); Ts, sed, pobs, ncum, kcum, psi, h, v = st
-            y = []
-            for i, t in enumerate(u): o, _ = compare(t, 9000, 88_000_000 + 1000 * k + i, Ts, sed, pobs, ncum, kcum, psi, h, v, CS, np.nan, 1.0); y.append((o[:, 3, 0] - o[:, 0, 0]).reshape(90, 100).mean(1))
-            res.append((np.array(y), ix.ravel()))
-        np.savez(a[4], **{f"y{i}": r[0] for i, r in enumerate(res)}, **{f"ix{i}": r[1] for i, r in enumerate(res)})
-    else:
-        em = train()
-        with open(a[5], "a") as f:
-            for k in range(int(a[3]), int(a[4])): f.write(json.dumps(one(a[2], k, em)) + "\n"); f.flush()
-```
-
-</details>
+脚本全文：[real.py](https://github.com/qOeOp/trade/blob/4920ee8e1c16f4d58677835467744371b3e5e3b5/docs/plans/rule-a-noise-and-outcomes-20261225.zh.md?plain=1#L265)。
 
 `rule_a.py` 与[误判率模拟](rule-a-false-pass-simulation-20261225.zh.md)的相同。
 
@@ -314,36 +122,109 @@ if __name__ == "__main__":
 
 `scripts/round2.py`，SHA-256 `1579bd50370a4fb251d45f632e8b8943abf7fd1c407873d928e9cbfe1bc4a774`。
 
-<details>
-<summary>round2.py</summary>
+脚本全文：[round2.py](https://github.com/qOeOp/trade/blob/4920ee8e1c16f4d58677835467744371b3e5e3b5/docs/plans/rule-a-noise-and-outcomes-20261225.zh.md?plain=1#L318)。
 
-```python
-"""Round 2 of point 2: fresh ledgers with the range over vectors kept for every cell too. In w2/scripts or w3/scripts: round2.py run WORLD FIRST LAST OUT ; anywhere: round2.py read TRUTH.json OUT..."""
-import json, sys
-import numpy as np
-D = .02
-def run(name, a, b, out):
-    from world_sim import world, mean, train, ledgers, posterior, pool, fits, ci, S, BASE_SEED, V, NL, NC, CELLS
-    em = train()
-    with open(out, "a") as f:
-        for k in range(a, b):
-            obs = ledgers(world(name, k), 1, pool(1, BASE_SEED + k, S[0]), *S)[0]; vec, ess = posterior(obs, em, BASE_SEED + k, out=V); r = 20000 * (k + 1); gate = float(np.mean([fits(v, obs, S)[0] >= .05 for v in vec[::5]]))
-            X = [np.array([mean(v, r + i, NL)[2] for i, v in enumerate(vec)])] + [np.array([mean(v, r + 1000 * (c + 1) + i, NC, *CELLS[c])[2] for i, v in enumerate(vec)]) for c in range(len(CELLS))]     # full compliance only
-            f.write(json.dumps(dict(world=name, k=k, lines=len(S[0]), gate=gate, ci=[np.array(ci(x)).tolist() for x in X], range=[np.quantile(x, [.025, .975], axis=0).tolist() for x in X])) + "\n"); f.flush()   # [0] population, then 18 cells; ci (m,lo,hi) x (U,P)
-def verdicts(r):
-    c, q = np.array(r["ci"]), np.array(r["range"]); ok = c[0, 1, 0] > 0 and q[0, 0, 0] > 0 and c[0, 0, 1] >= 0 and c[0, 1, 1] >= -D and (c[1:, 1] >= -D).all(); below = q[0, 1, 0] < D
-    f = lambda bad: "INCONCLUSIVE" if r["gate"] < .5 else "PASS" if ok else "FAIL" if bad else "INCONCLUSIVE"
-    return {"A: losses by the range over vectors": f(below or (q[:, 1] < -D).any()), "B: range of U below delta only": f(below), "round 1's: losses by the interval": f(below or (c[:, 2] < -D).any())}
-if __name__ == "__main__":
-    if sys.argv[1] == "run": run(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]); sys.exit()
-    sys.path.insert(0, "/tmp/rule-a-gaps-5352-20261225/scripts"); from rule_a import exact
-    T = json.load(open(sys.argv[2])); pool_ = {}; e = lambda a, b: f"{a}/{b} = {a / b:.3f} [{exact(a, b)[0]:.3f}, {exact(a, b)[1]:.3f}]"
-    for f in sys.argv[3:]:
-        n = f.split("/")[-1].split(".")[0]; R = [json.loads(l) for l in open(f)]; t = T[n[0] + n[3:]]; H = [min(min(a) for a in t[r["k"] % len(t)]["cells"]) < -D for r in R]; Z = [verdicts(r) for r in R]; print("##", n, len(R), "lines", R[0]["lines"], "worlds with a true cell loss beyond delta", sum(H))
-        for k in Z[0]:
-            v = [z[k] for z in Z]; print("  ", k, "|", " ".join(f"{w} {e(v.count(w), len(v))}" for w in ("PASS", "FAIL", "INCONCLUSIVE")))
-            if "delta" in n: g = [x == "FAIL" for x, h in zip(v, H) if not h]; pool_.setdefault(k, []).extend(g); print("      false FAIL", e(sum(g), len(g)))
-    for k, g in pool_.items(): print("pooled false FAIL |", k, "|", e(sum(g), len(g)))
-```
+## 9. 结果：模拟噪声
 
-</details>
+**直接用不扣噪声的范围。** 它是唯一可用的候选，每种扣除公式都在某些格子里偏高。
+
+常规形状，V = 100 与 300，每个候选 696 格（极大似然 24 格）：
+
+| 候选 | 偏高的格子 | 最差误通过 | 最差误排除 | 偏高从哪个噪声占比开始 |
+|---|---|---|---|---|
+| **不扣** | **0** | 0.048 | 0.047 | 没有 |
+| 方差分量 | 198 | 0.300 | 0.306 | 0.3；到 0.9 时 96 格全部偏高 |
+| 方差分量，谨慎 | 47 | 0.131 | 0.124 | 0.5 |
+| 正态模型 | 219 | 0.294 | 0.302 | 0（形状不是正态） |
+| 极大似然反卷积 | 6 / 24 | 0.115 | 0.115 | 0.1（每格只有 400 次） |
+| 后验均值（应当失败的对照） | 339 | 0.412 | 0.372 | 0.1 |
+
+- 压力形状里，不扣噪声最差 0.046，低于手算的 5% 上限；方差分量是 0.348。
+- **对照如预期失败**，说明模拟查得出坏做法。
+- **代价在功效。** 无噪声时功效的平均是 0.77；不扣噪声时，占比 0.05、0.1、0.2、0.3、0.5、0.8、0.9 下是 0.75、0.72、0.67、0.61、0.46、0.09、0.02。占比 0.8–0.9（Euler 两次所在处）几乎只会得出 INCONCLUSIVE，办法是多跑重复。
+- **定不出"噪声可忽略"的数。** 事先定的线（平均少 ≤ 0.05、最差少 ≤ 0.10）连 0.05 都没有过：最差少 0.118。所以正文不写百分比，也不需要门槛：不扣噪声在每个占比上都不偏松。
+- 含住整个真实范围的比例：不扣噪声从占比 0.05 的 0.52 升到 0.9 的 1.00；方差分量一直在 0.31–0.36。所以"不扣"单次也可能略窄，只是平均更宽。
+- 登记的功效对照把"重复抽到"的格子与独立抽样比，事后改成与它自己的无噪声格子比（`posthoc_loss.py`），结论相同。
+- **向量个数**：没有噪声时，V = 30、100、300 的误判平均是 0.070、0.039、0.031。这是分位数插值造成的。30 个向量偏少，但这次没有把数字写进正文，因为它不在两个问题之内。
+
+**真实模拟器**（E14、H14 各 16 份账本）：
+
+| 每个向量的线数 | 噪声占比，中位（E14、H14） | 宽度比，不扣 | 某一端偏窄超过 5%：不扣 | 方差分量 |
+|---|---|---|---|---|
+| 300 | 0.13、0.11 | 1.08、1.04 | 0.30、0.26 | 0.46、0.38 |
+| 1,500 | 0.03、0.02 | 1.01、1.01 | 0.26、0.20 | 0.30、0.25 |
+
+方向与上面一致：不扣噪声比扣除公式更少偏窄。这里的占比都低，**0.8 以上只在合成的云上查过**。
+
+## 10. 结果：FAIL 还是 INCONCLUSIVE
+
+**采用第二轮的甲，两条事先定的线都过。** 第一轮的提议没有过，不采用。
+
+误称排除 = 真实 ΔU = δ、没有一格真实损失超过 δ，却判 FAIL：
+
+| 新账本 | 份数 | **甲：损失按范围确认** | 乙：只看 ΔU 范围 | 第一轮的提议：损失按区间确认 |
+|---|---|---|---|---|
+| E14δ | 100 | 0.020 [0.002, 0.070] | 0.020 | 0.090 [0.042, 0.164] |
+| H14δ | 98 | 0.010 [0.000, 0.056] | 0.010 | 0.173 [0.104, 0.263] |
+| H56δ | 98 | 0.061 [0.023, 0.129] | 0.061 | 0.245 [0.164, 0.342] |
+| **合计** | 296 | **0.030 [0.014, 0.057]** | 0.030 | 0.169 [0.128, 0.217] |
+| "bad" 判 FAIL（应当高） | 60 | **0.717 [0.586, 0.825]** | 0.700 | 0.967 |
+
+- **甲与乙几乎一样**：360 份里只有 1 份不同。按事先定的次序用甲。甲多出的那一条在这里几乎没有起作用，它的用处是没有向量的格子与成对案例，而那两种没有模拟过。
+- H56δ 单独一组的上端 0.129 高于 0.10；事先定的线看合计，并只要求没有一组的下端 > 0.05。
+
+第一轮，存下的账本（FAIL / INCONCLUSIVE）：
+
+| 读法 | E14 无效果 | H14 无效果 | H56 无效果 | 误称排除，E14δ、H14δ、H56δ |
+|---|---|---|---|---|
+| 别的条款没过就 FAIL | 0.67 / 0.30 | 0.39 / 0.59 | 0.51 / 0.44 | 0.247、0.370、0.377 |
+| 没过且半宽 ≤ δ 就 FAIL | 0.66 / 0.31 | 0.36 / 0.62 | 0.50 / 0.45 | 0.227、0.336、0.363 |
+| 损失按区间确认 | 0.47 / 0.50 | 0.16 / 0.82 | 0.38 / 0.57 | 0.120、0.171、0.226 |
+| 只看 ΔU 范围 | 0.16 / 0.81 | 0.01 / 0.96 | 0.09 / 0.86 | 0.013、0.027、0.055 |
+
+**代价**：INCONCLUSIVE 更多。真有 δ 时，新账本上甲是 0.86、0.94、0.88，第一轮的提议是 0.79、0.77、0.69。无效果时，存下的账本没有逐向量的格子值，甲算不出；它不会高于最后一行的 0.81、0.96、0.86，对照"别的条款没过就 FAIL"的 0.30、0.59、0.44。两种结果都不采用改动，差别只在 issue 是否继续开着。PASS 的条件没有变，比例也不变。
+
+**枚举**（`outcomes.py enumerate`）：现行正文里两个结果都套得上或没有写的，校准总体 72 种里有 17 种，成对案例 27 种里 6 种，例外 36 种里 10 种。新表按"PASS、FAIL、其余"的次序，每种恰好一个结果：
+
+| ΔU | 其他条款都满足 | 有没满足的，没有确认的损失 | 有确认的损失 |
+|---|---|---|---|
+| 区间与范围都 > 0，范围够得到 δ | PASS | 现行两可 → INCONCLUSIVE | FAIL |
+| 区间与范围都 > 0，范围整体低于 δ | PASS | FAIL | FAIL |
+| 范围含 0，够得到 δ | INCONCLUSIVE | 现行两可 → INCONCLUSIVE | FAIL |
+| 不在 0 以上，范围整体低于 δ | FAIL | FAIL | FAIL |
+| 没有范围（单个向量，两臂不同） | 现行没有写 → INCONCLUSIVE | 现行两可 → INCONCLUSIVE | FAIL |
+
+## 11. 已有判决按草案重读
+
+只作说明，**不改任何判决**（`past.py`，从存下的逐向量结果重算）。"扣除后"用方差分量。
+
+| 判决 | 噪声占比 | 范围，不扣 | 扣除后 | 按草案 | 两处空白能不能左右它 |
+|---|---|---|---|---|---|
+| Euler 第二次，FAIL | 0.83 | −0.0100 至 +0.0099 | −0.0044 至 +0.0039 | FAIL | 不能 |
+| Euler 第三次，FAIL | 0.85 | −0.0098 至 +0.0132 | −0.0027 至 +0.0064 | FAIL | 不能 |
+| 网格 `save`，FAIL | 0.24 | −0.057 至 −0.005 | −0.053 至 −0.008 | FAIL | 不能 |
+| **网格 `reuse`，FAIL** | 0.41 | −0.025 至 +0.028 | −0.019 至 +0.021 | FAIL | **能**：范围够得到 δ，只靠格子里确认的损失（格子只有一个向量，按区间）；只看 ΔU 范围就是 INCONCLUSIVE |
+| sizing 三项，FAIL | 0.86、0.97、0.52 | 上端最高 +0.0021 | 上端最高 +0.0009 | FAIL | 不能 |
+| **N_eff 第四次（甲），7 个单独 PASS** | 0.79–0.96 | 7 个都含 0 | 3 个在 0 以上 | 7 个都 FAIL | **能**：扣不扣决定那 3 个是 PASS 还是 FAIL。整体的 INCONCLUSIVE 来自设定之间变号，不变 |
+| N_eff 第四次（甲）其余 5 个，（乙）4 个，FAIL | 0.50 以上 | 上端都 < 0.001 | | FAIL | 不能 |
+| N_eff 第三次，已降为 INCONCLUSIVE | | **算不出** | | 按[修订说明](rule-a-history-range-draft-20261225.zh.md)记的 −0.0034 至 +0.0045 是 FAIL | 存下的 `compare.json` 只有总体，没有逐向量值 |
+
+N_eff 的重复之间也重抽 f，所以它的噪声占比里有一部分是 f 的不确定。
+
+## 12. 正文的每一句凭什么，代价是什么
+
+| 正文 | 依据 | 代价 |
+|---|---|---|
+| 范围取模拟出的均值，不扣噪声，要窄就多跑 | 第 9 节：696 格 0 格偏高，每个扣除公式都有偏高 | 噪声占比 0.1 时功效平均少 0.05，0.3 时少 0.16，0.8 时几乎没有功效 |
+| 噪声平均使它变宽，只会不给结论 | 第 9 节；单次可能略窄 | 无 |
+| 第一个成立的行就是结果 | 枚举：没有剩下的组合 | 无 |
+| FAIL 要有反面证据；损失按范围确认 | 第 10 节：误称排除 0.030，按区间 0.169 | 真有害时 FAIL 从 0.97 降到 0.72；INCONCLUSIVE 更多 |
+| 只有一个向量的格子按区间 | 逻辑：没有范围。**没有模拟过** | 可能误称损失：区间看不见参数的不确定 |
+| 例外：每个两臂不同的格子都低于 δ 才算 | 逻辑：任何一格提高就能满足例外。**没有模拟过** | 更多 INCONCLUSIVE |
+| 单个向量且两臂不同：只有格子的损失能判 FAIL | 逻辑。**没有模拟过** | 更多 INCONCLUSIVE |
+
+**与预测对照**：不扣噪声可用、后验均值与方差分量偏高：对。压力形状 5%–7%：低于预测（4.6%）。噪声上限约 0.1：错，定不出。第一轮的提议"误称排除最低"：错，只看范围的更低。甲合计约 0.04、"bad" 约 0.5：实际 0.030、0.72。
+
+**没有查的**：只有一个模型家族的真实模拟器（大胆想法）；它的噪声占比没有超过约 0.3，更高的只在合成的云上查过；向量个数的下限；一次实验有几个设定时怎样合成一个判决（N_eff 第四次遇到过，正文仍没有写）；H 的世界仍是按历史挑出来的。
+
+**执行**：两轮都没有改动登记过的脚本。登记之后写的：`posthoc_loss.py`、`join_truth.py`（合并真值文件）、`past.py`。至多 2 个模拟进程，另有不到两分钟的读数脚本与它们同时跑过。原始输出在 `/tmp/rule-a-gaps-5352-20261225/out/`。

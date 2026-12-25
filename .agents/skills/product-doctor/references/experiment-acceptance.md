@@ -23,9 +23,10 @@ New and current process run on the same random numbers; each difference (new −
 The population calibrated to history is a sample of parameter vectors that each reproduce the ledger, its size fixed
 before the run; one fitted vector cannot pass rule 1, only its exception. The Monte Carlo interval clusters on the
 distinct vector and does not see how loosely history fixes the vectors. The **history range** does: the 2.5th to 97.5th
-percentile, over the draws, repeats included, of each vector's mean difference, with its simulation noise removed or
-negligible. Paired cases (no parameter vectors) and rule 1's exception have no history range: there the cases' or cells'
-own interval alone decides, under Results too.
+percentile, over the draws, repeats included, of each vector's mean difference as simulated. Simulation noise widens it
+on average, which only withholds a verdict: do not correct for it, run more repetitions per vector. Paired cases (no
+parameter vectors) and rule 1's exception have no history range: there the cases' or cells' own interval alone decides,
+under Results too.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
@@ -64,9 +65,16 @@ the pass rule is not adopted, or is only displayed. A component that cannot be s
 
 ## Results
 
-- **Underpowered is inconclusive.** When the experiment is too small to detect the improvement fixed before the run,
-  the result is inconclusive, not a rejection: the change is not made and its issue stays open until the evidence is
-  enough. So is one that falls short only on rule 1's U while the history range reaches δ: only a range wholly below δ
-  rules out an improvement of δ.
-- **A failed change is not made.** If any clause fails, the change does not take effect; the result goes to the owner and
-  is recorded on its issue and under `docs/plans/`.
+The first row that holds is the outcome:
+
+| Outcome | When |
+|---|---|
+| **PASS** | Every clause holds. |
+| **FAIL** | Evidence against: U's history range lies wholly below δ, or a loss is confirmed: the same range of U or P, on the calibrated population or in a cell, lies wholly below −δ. |
+| **INCONCLUSIVE** | Anything else: a clause missed without that evidence, or no comparison. |
+
+A cell run on one vector confirms a loss by its interval. In the exception, U lies below δ only when it does in every
+cell where the arms differ. One fitted vector whose arms differ has no range for U: only a loss in a cell makes it a FAIL.
+
+Only a PASS takes effect. Any other outcome goes to the owner and is recorded on its issue and under `docs/plans/`; after
+an INCONCLUSIVE the issue stays open until the evidence is enough.
