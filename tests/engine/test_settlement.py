@@ -228,8 +228,9 @@ class SettlementTests(unittest.TestCase):
         self.of.observe([{"symbol": SYMBOL, "status": "TRADING"}])  # one answer without it
         self.tick(2000)
         self.of.observe([])
-        self.tick(3000)
-        self.assertEqual(self.lines, [])
+        self.tick(4000)
+        self.assertEqual(self.lines, [], "one answer, then an hour without another")
+        self.of.observe([])
         positions, self.cache.positions, resting, self.cache.resting = self.cache.positions, [], self.cache.resting, []
         self.tick(1000)
         self.assertEqual(self.lines, [], "nothing held")

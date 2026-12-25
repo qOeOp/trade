@@ -184,6 +184,7 @@ class Settlements:
         self.reading: dict[str, Any] = {}
         self.next: dict[str, int] = {}  # when each price may be read again
         self.unlisted: dict[str, int] = {}  # without a contract row since then (ns); 0 once that is journalled
+        self.listed = 0  # when the contract rows were last read (ns)
         self.failing: dict[str, int] = {}  # when the first of a price's reads since the last answer failed (ns)
         self.closing: dict[str, Closing] = {}
 
@@ -202,6 +203,7 @@ class Settlements:
     def observe(self, rows: list) -> dict[str, int]:
         """The contracts these rows show delisted for the first time, each with when (ns)."""
         row_of, now = delisting.rows_by_instrument(rows), self.now()
+        self.listed = now
         self.scheduled = {iid: when for iid in self.waiting - self.at.keys()
                           if (when := delisting.scheduled_ms(row_of(iid))) is not None}
         found = {}
@@ -222,7 +224,7 @@ class Settlements:
         """`actor`: the runner's, whose cache is read; `cancel` a contract's open orders."""
         now = self.now()
         for iid, since in self.unlisted.items():  # one answer alone gives no contract up: the next may name it
-            if since and now - since >= GIVE_UP_MS * MS_NS and _open(actor.cache, iid):
+            if since and self.listed - since >= GIVE_UP_MS * MS_NS and _open(actor.cache, iid):
                 self.unlisted[iid] = 0
                 self._say_unsettled(iid, None, "Binance's contract list does not name it, so nothing says when it was delisted")
         for iid, (when, pair) in list(self.at.items()):
@@ -255,8 +257,8 @@ class Settlements:
             self._unsettled(iid, when, found)
 
     def heard(self, iid: str, ts_event: int, cache) -> None:
-        """The node read the trade stamped with its hand-over (publish), and the Sandbox, which hears trades before an actor, has it: close each position at
-        once, before another bar moves the book."""
+        """The node read the trade stamped with its hand-over (publish), and the Sandbox, which hears trades before an
+        actor, has it: close each position at once, before another bar moves the book."""
         item, now = self.closing.get(iid), self.now()
         if item is not None and item.sent and item.since == ts_event and not item.orders:
             item.orders = [close(strategy_runtime.STRATEGIES[iid], position, cache, Decimal(item.sent), now)

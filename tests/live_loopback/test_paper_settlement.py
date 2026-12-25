@@ -42,7 +42,8 @@ RECOVERABLE = SOURCE.replace("class Probe(Strategy):\n", '''class Probe(Strategy
 
 
 class Exchange(Venue):
-    """The venue with the public reads a settlement's price comes from."""
+    """The venue with the public reads a settlement's price comes from; `priced` once it answered the last of them."""
+    priced = False
 
     def answer(self, method: str, path: str, params: dict):
         if path == "/fapi/v1/indexPriceKlines":
@@ -50,7 +51,7 @@ class Exchange(Venue):
             return 200, [[first + n * 60_000, "75300", "75400", "75250", "75320", "0", first + n * 60_000 + 59_999]
                          for n in range(int(params["limit"]))]
         if path == "/fapi/v1/aggTrades":
-            at = self.delivery[params["symbol"]]
+            at, self.priced = self.delivery[params["symbol"]], True
             return 200, [{"a": n, "p": "75999.90" if n < 3 else PRICE, "q": "1", "T": at + n, "m": True} for n in range(60)]
         return super().answer(method, path, params)
 
@@ -197,8 +198,10 @@ class PaperSettlementTests(unittest.TestCase):
             run.start()
             run.hold()
             at = run.delist()
-            run.wait(lambda: run.lines("order", type="OrderPendingCancel", instrument_id=IID), "the first step of the closing")
+            run.wait(lambda: run.venue.priced, "a read of the price")
+            time.sleep(1.5)  # the closing begins within a second of the answer and takes two more
             run.pause()
+            self.assertEqual(len(run.lines("settlement")), 1, "the pause waited for the closing")
             run.resume()
             self.check_settled(run, at)
             self.check_goes_on(run, resume=False)

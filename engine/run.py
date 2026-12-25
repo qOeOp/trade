@@ -525,9 +525,9 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
 def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
     shutdown a source requested during a chunk ends the feed (the engine already ended the run). A recovery check's
-    cut (engine.recovery.Cuts) ends a chunk and runs after it, as a settlement's (engine.settle_at) does. A held replay's cut (engine.held.Held) ends a chunk
-    too, before the next event is read (its next day's export may not exist yet): in the forked child it ends the
-    run there."""
+    cut (engine.recovery.Cuts) ends a chunk and runs after it, as a settlement's (engine.settle_at) does. A held
+    replay's cut (engine.held.Held) ends a chunk too, before the next event is read (its next day's export may not
+    exist yet): in the forked child it ends the run there."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
