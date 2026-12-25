@@ -18,7 +18,7 @@ from deploy import generation, setup
 from deploy.images import write_env
 from deploy.paper_host import CONTROLLER_PROBE
 from deploy.release_host import IDENTITY
-from deploy.update import PAPER, PROJECT, read_env
+from deploy.update import LEDGER, PAPER, PROJECT, read_env
 from engine.config import RUNTIME_CONTRACT
 from engine.paper_checkpoint import FORMAT
 
@@ -98,11 +98,12 @@ class Engine:
         if args[0] == "exec" and CONTROLLER_PROBE in args:
             if self.containers["paper"]["state"] != "running":
                 return ""
-            return json.dumps(self.listing)
+            answers = self.containers.get("ledger", {}).get("state") == "running"  # it reads its runs in the ledger (#6389)
+            return json.dumps(self.listing if answers else {"status": None, "error": "TimeoutError"})
         if args[:3] == ("inspect", "--format", IDENTITY):
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
-        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
-            return self.containers.get("paper", {}).get("state", "")
+        if args[:3] == ("inspect", "--format", "{{.State.Status}}"):
+            return self.containers.get({PAPER: "paper", LEDGER: "ledger"}[args[3]], {}).get("state", "")
         if args == ("inspect", "--format", "{{.Config.Image}}", RUNNER):
             return "ghcr.io/qoeop/trade-runtime" + DIGEST + "\n"
         if args[:2] == ("image", "ls"):
@@ -630,6 +631,39 @@ class SetupTests(unittest.TestCase):
                     _, state = self.prepare(release("0.8.6", NEWER), task=f"t-{health}")
                     self.assertEqual(state["code"], None if health == "healthy" else "SERVICES_FAILED", state)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_names_an_interrupted_compose_left_changed_are_given_back(self):
+        """As Compose leaves them: the new container beside the old one, or alone, still under its first name."""
+        ledger, ide, paper = (f"{PROJECT}-{name}-1" for name in ("ledger", "ide", "paper"))
+        for held, wanted in (({ledger: "exited", f"0a1b_{ledger}": "created", paper: "running"}, [("rm", f"0a1b_{ledger}")]),
+                             ({f"0a1b_{ledger}": "running", f"2c3d_{ide}": "exited"},
+                              [("rename", f"0a1b_{ledger}", ledger), ("rename", f"2c3d_{ide}", ide)]),
+                             ({f"0a1b_{ledger}": "created", f"2c3d_{ledger}": "exited"},
+                              [("rename", f"2c3d_{ledger}", ledger), ("rm", f"0a1b_{ledger}")]),
+                             ({ledger: "running", ide: "running"}, [])):
+            with self.subTest(held=held):
+                docker = Mock(return_value="")
+                docker.inspect.return_value = [{"Name": f"/{name}", "State": {"Status": state}} for name, state in held.items()]
+                self.assertEqual(setup.renamed(docker), bool(wanted))
+                self.assertEqual([call.args for call in docker.call_args_list if call.args[0] != "ps"], wanted)
+        with patch.object(setup, "renamed", return_value=False) as renamed:
+            self.prepare(check=True)
+            renamed.assert_not_called()
+            self.prepare()
+            renamed.assert_called_once()
+
+    def test_a_cutover_without_a_ledger_container_waits_while_paper_runs(self):
+        """It could not seal the open runs in the ledger it archives."""
+        self.prepare()
+        del self.docker.containers["ledger"]
+        self.docker.runners = [RUNNER]
+        self.left("v0.9")
+        self.docker.lines = {release("0.9.0", NEWER)["TRADE_SERVICE_IMAGE"]: "v0.9"}
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+        with patch.object(setup.Cutover, "run") as run:
+            state = self.prepare(release("0.9.0", NEWER), task="t2")[1]
+        self.assertEqual(state["code"], "BUSY", state)
+        run.assert_not_called()
 
     def test_a_first_install_resumed_goes_ahead_around_an_open_paper_run(self):
         self.docker.health = "unhealthy"
