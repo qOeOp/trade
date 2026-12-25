@@ -648,9 +648,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                      "mode": _enum(host.get("mode"), MODES) if host else None,
                      "account_owned": None, "exit_code": host.get("exit_code") if host and
                      type(host.get("exit_code")) is int else None,
-                     # whether any launch ran it: a start after one needs no Paper check or passphrase
-                     # (control.execute), which a remote start's IDE reads (ide/research_graph/exec_remote.py)
-                     "started": any(row.get("mode") == "run" for row in runs.host_events(directory)) if host else None}
+                     # a remote start's IDE reads it (ide/research_graph/exec_remote.py)
+                     "started": runs.started(directory) if host else None}
         released, reason = None, None
         if custody is not None:
             host_view["account_owned"] = runs.holder(custody) == run_id  # known whatever the host says (#6176)

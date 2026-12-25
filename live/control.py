@@ -66,6 +66,11 @@ MESSAGES = {
 }
 
 
+def code_of(exc: Exception) -> str:
+    """The code an answer gives for `exc`: a refusal's own, else that the record cannot be read."""
+    return exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+
+
 def error(code: str, request_id: str | None = None) -> dict:
     known = code if code in REFUSALS else "LIVE_RECORD_UNAVAILABLE"
     body = {"ok": False, "error": {"code": known, "message": MESSAGES.get(
@@ -94,10 +99,8 @@ def _profile(config: configuration.Configuration) -> db.LedgerProfile:
 
 
 def _review(config: configuration.Configuration, root: Path, run_id: str) -> dict:
-    directory, manifest = runs.read_manifest(root, run_id, "candidate", "source.entry_class", "runtime.image_ref", "evidence")
-    if config.execution_only:
-        return dossier.review(directory, manifest)
-    return runs.review(_profile(config), manifest)
+    _, manifest = runs.read_manifest(root, run_id, "candidate", "source.entry_class", "runtime.image_ref", "evidence")
+    return runs.review(None if config.execution_only else _profile(config), manifest)
 
 
 def run_view(config: configuration.Configuration, run_id: str, *, review: bool = True) -> dict:
@@ -242,23 +245,26 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
 
 def material(config: configuration.Configuration, ref: str, symbols: list[str], leverage: str) -> dict:
     """The material (live.dossier.build) of a run of `ref` at the research head on `symbols` at `leverage`, for the
-    IDE to send an execution-only control: what a full control's preparation reads (runs.stage), on this control's
-    execution image, which must be the remote's (its dossier.check refuses another, LIVE_IDENTITY_CHANGED), with the
-    replays at a wallet this control holds (wallet_replay.ask)."""
-    from runtime import image
+    IDE to send an execution-only control: what a full control's preparation reads (_stage), on this control's
+    execution image, which must be the remote's (its dossier.check refuses another, LIVE_IDENTITY_CHANGED)."""
     if not is_leverage(leverage):
         raise configuration.fail()
+    _, read = _researched(config, ref, symbols, leverage)
+    return read(runs.probe(config.runtime, symbols))
+
+
+def _researched(config: configuration.Configuration, ref: str, symbols: list[str],
+                leverage: str) -> tuple[bytes, Callable[[admission.Probe], dict]]:
+    """The membership of a run of `ref` at the research head on `symbols` at `leverage`, and what reads its material on a
+    probed execution image (dossier.build), with the replays at a wallet the serving control holds: a preparation runs
+    in `live web-command`, so it asks that control (wallet_replay.ask)."""
     research = _profile(config)
     with db.read_as_of(research) as reader:
         research_at = reader.resolved_commit
-    found = dossier.candidate(research, research_at, ref)
-    universe = json.loads(_universe(config, symbols))
-    identity = image.resolve(config.runtime, execution=True)
-    describe = admission.describe(symbols)
-    inspection = image.inspect_runtime(identity, describe)
-    image.require_main_build(identity, inspection, execution=True)
-    return dossier.build(research, research_at, found, symbols, universe, config.runtime, inspection, describe,
-                         leverage, config.market_root, _rescaled(config, ref, leverage), identity["image_ref"])
+    found, universe = dossier.candidate(research, research_at, ref), _universe(config, symbols)
+    return universe, lambda probe: dossier.build(
+        research, research_at, found, symbols, json.loads(universe), config.runtime, probe, leverage, config.market_root,
+        lambda source_sha256, contracts: wallet_replay.ask(config, ref, source_sha256, contracts, leverage))
 
 
 def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
@@ -272,50 +278,48 @@ def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
     return state.encode(membership)
 
 
-def _rescaled(config: configuration.Configuration, ref: str, leverage: str):
-    """Preparation's replays at a wallet: this runs in `live web-command`, so it asks the serving control
-    (evidence_view)."""
-    return lambda source_sha256, symbols: wallet_replay.ask(config, ref, source_sha256, symbols, leverage)
+def _settings(body: dict) -> dict:
+    """The run settings of a preparation's body (runs._settings)."""
+    return {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
+
+
+def _published(root: Path, body: dict, request_id: str) -> bool:
+    """Whether `request_id` already prepared body's run (runs.prepared_locked): sent again, it is returned as it is, never
+    read again at a new head."""
+    return runs.prepared_locked(root, body["run_id"], request_id, body["candidate"], body["symbols"],
+                                body["credential_ref"], **_settings(body)) is not None
 
 
 def _stage(config: configuration.Configuration, body: dict, request_id: str) -> Path | None:
     """Stage body's run before the account lock (runs.stage): the candidate at the research head, the chosen contracts,
     their membership and the run settings, frozen in its manifest; its reads take minutes and STOP never waits for them
     (#4995). None when a run of that ID is already published."""
-    settings = {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
-    run_id, ref, candidate, symbols = body["run_id"], body["credential_ref"], body["candidate"], body["symbols"]
+    settings, candidate, symbols = _settings(body), body["candidate"], body["symbols"]
     with state.existing(config.root) as root:  # shared: names the run and its key only
-        if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
+        if _published(root, body, request_id):
             return None
-        path = credentials.prepare_path_locked(root, settings["environment"], ref)
+        path = credentials.prepare_path_locked(root, settings["environment"], body["credential_ref"])
     if config.execution_only:  # the workstation read the material (live.dossier.build); this control checks it
-        found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], config.runtime,
-                              datetime.now(UTC))
-        return runs.staged(root, run_id, state.encode(found["universe"]), symbols, path, config.runtime,
-                           lambda _, inspection, describe: dossier.on_image(found, inspection, describe), **settings,
-                           credential_ref=ref, request_id=request_id)
-    research = _profile(config)
-    with db.read_as_of(research) as reader:
-        research_at = reader.resolved_commit
-    return runs.stage(root, run_id, research, research_at, candidate, symbols, _universe(config, symbols), path,
-                      config.runtime, **settings, market_root=config.market_root, request_id=request_id,
-                      credential_ref=ref, rescaled=_rescaled(config, candidate, settings["leverage"]))
+        found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], config.runtime, datetime.now(UTC))
+        universe, material = state.encode(found["universe"]), lambda probe: dossier.on_image(found, probe)
+    else:
+        universe, material = _researched(config, candidate, symbols, settings["leverage"])
+    return runs.stage(root, body["run_id"], universe, symbols, path, config.runtime, material, **settings,
+                      credential_ref=body["credential_ref"], request_id=request_id)
 
 
 def _prepare(config: configuration.Configuration, root: Path, body: dict, request_id: str,
              staged: Path | Exception | None) -> None:
     """Publish body's run staged before the lock (`staged`, or the refusal staging met, raised only after the
-    request's own checks), unless it was published already: sent again, a published run is returned as it is
-    (runs.prepared_locked), never read again at a new head."""
-    settings = {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
-    run_id, ref, candidate, symbols = body["run_id"], body["credential_ref"], body["candidate"], body["symbols"]
-    if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
+    request's own checks), unless it was published already."""
+    if _published(root, body, request_id):
         return
     if isinstance(staged, Exception):
         raise staged
     if staged is None:  # staged a run published since, which no Live code removes
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the prepared run cannot be read")
-    runs.publish_locked(root, run_id, staged, credentials.prepare_path_locked(root, settings["environment"], ref))
+    runs.publish_locked(root, body["run_id"], staged, credentials.prepare_path_locked(
+        root, body["config"]["environment"], body["credential_ref"]))
 
 
 def _operation(config: configuration.Configuration, action: str, target: dict, body: dict, root: Path,
@@ -346,7 +350,7 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         if action == "start":
             runs.require_confirmed_locked(root, run_id, body["confirm_real_orders"])
             directory, _ = runs.read_manifest(root, run_id)
-            if config.execution_only and not any(row.get("mode") == "run" for row in runs.host_events(directory)):
+            if config.execution_only and not runs.started(directory):
                 passphrase.require_locked(root, run_id, body["passphrase"])  # a first start only (design §6, A14)
         runs.launch_locked(root, run_id, path, mode, request_id=request_id, reconciled=reconciled)
 
@@ -360,7 +364,7 @@ def _replay_code(config: configuration.Configuration, run_id: str) -> dict | Non
     (#4995). None for a run already started, which needs no Paper check, or an image that cannot be read now."""
     with state.existing(config.root) as root:  # shared: reads the run's manifest and rows only
         directory, manifest = runs.read_manifest(root, run_id, "symbols")
-        if any(row.get("mode") == "run" for row in runs.host_events(directory)):
+        if runs.started(directory):
             return None
     return admission.replay_code(config.runtime, admission.describe(list(manifest["symbols"])))
 
@@ -499,7 +503,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             admitted = partial(scope.mutation, maintenance=True)
             return 200, {"ok": True, "data": {"notify": notify.execute(config, action, body, admitted=admitted)}}
         except Exception as exc:
-            code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+            code = code_of(exc)
             return (503 if code == "LIVE_RELEASE_UNAVAILABLE" else 502 if code == "LIVE_NOTIFY_TELEGRAM"
                     else 400 if isinstance(exc, LiveRefusal) else 500), error(code)
     if action in ("history", "material"):  # reads, not operations: no request ID, account lock or release admission
@@ -513,7 +517,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             return 200, {"ok": True, "data": material(config, ref, configuration.symbols(body["symbols"]),
                                                       body["leverage"])}
         except Exception as exc:
-            code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+            code = code_of(exc)
             return read_status(code), error(code)
     request_id = body.get("request_id") if isinstance(body, dict) else None
     try:
@@ -571,7 +575,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         return (202 if action in LAUNCHES else 200), {
             "ok": True, "data": {"request_id": request_id, "action": action, **subject}}
     except Exception as exc:
-        code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+        code = code_of(exc)
         status = (503 if code == "LIVE_RELEASE_UNAVAILABLE" else
                   409 if code in {"LIVE_REQUEST_CONFLICT", "LIVE_CREDENTIAL_BUSY",
                                  "LIVE_CREDENTIAL_CHANGED", "LIVE_ACCOUNT_OWNED"}
