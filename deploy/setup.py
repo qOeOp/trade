@@ -126,7 +126,7 @@ class Progress:
     def __init__(self, task: str, action: str, version: str):
         self.steps: list[dict] = []
         self.state: dict = {"task": task, "action": action, "version": version, "state": "running", "steps": self.steps,
-                      "code": None, "message": None, "started_at": now(), "updated_at": now()}
+                      "line": None, "code": None, "message": None, "started_at": now(), "updated_at": now()}
 
     def write(self, line: dict | None = None) -> None:
         self.state["updated_at"] = now()
@@ -337,6 +337,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if (journal is not None and journal["line"] != release["line"]
             and not (data / generation.ARCHIVE / journal["archive"]).exists()):
         journal = None  # nothing is archived yet: a release of another line moves as if that cutover had not begun
+    # The line whose releases go on here: all that names it to the entry while the services are down.
+    progress.state["line"] = stands and (journal or (release if agreed() else stands))["line"]
     try:
         # A cutover that is left is finished from its step by any release of its line, and by no other (pending refuses
         # it): nothing of that line is installed until its ledger answers. The archive took the confirmation with it.

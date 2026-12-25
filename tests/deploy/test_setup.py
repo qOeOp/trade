@@ -271,6 +271,26 @@ class SetupTests(unittest.TestCase):
             _, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual(state["code"], "CONFIRM_IN_IDE")
 
+    def test_a_refusal_says_which_line_goes_on(self):
+        """#6353: with the services down the entry knows the installed line from this alone."""
+        self.assertIsNone(self.prepare(check=True)[1]["line"])
+        self.prepare()
+        self.docker.containers.clear()
+        state = self.prepare(release("0.10.0", NEWER), task="t2")[1]
+        self.assertEqual((state["code"], state["line"]), ("CONFIRM_IN_IDE", "v0.8"))
+        agreed = self.data / setup.CONFIRMED
+        agreed.write_text(json.dumps({"version": "0.10.0", "line": "v0.10", "from_line": "v0.8"}))
+        with patch.object(self.docker, "replays", ["replay-x"]):
+            state = self.prepare(release("0.10.0", NEWER), task="t2b")[1]
+        self.assertEqual((state["code"], state["line"]), ("BUSY", "v0.10"), "the user's confirmed move is what goes on")
+        agreed.unlink()
+        archive = self.left("v0.9")["archive"]
+        self.assertEqual(self.prepare(release("0.10.0", NEWER), task="t3")[1]["line"], "v0.8", "nothing archived yet")
+        (self.data / generation.ARCHIVE / archive).mkdir(parents=True)
+        self.docker.lines = {release("0.10.0", NEWER)["TRADE_SERVICE_IMAGE"]: "v0.10"}
+        state = self.prepare(release("0.10.0", NEWER), task="t4")[1]
+        self.assertEqual((state["code"], state["line"]), ("LEDGER_UNCHECKED", "v0.9"), "a cutover only its line ends")
+
     def test_a_later_line_moves_only_on_the_users_confirmation_of_this_very_release(self):
         self.prepare()  # 0.8.5, line v0.8
         later = release("0.9.0", NEWER)

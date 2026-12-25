@@ -123,8 +123,10 @@ class Entry:
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
     _tried: set[str] = field(default_factory=set, init=False)  # the releases started since that read
     _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
-    _starting: tuple[threading.Thread, str] | None = field(default=None, init=False)  # an entry tool's start, its
-    # action: the pull takes minutes
+    _starting: tuple[threading.Thread, str, Any] | None = field(default=None, init=False)  # an entry tool's start,
+    # its action and `home`: the pull takes minutes
+    _line: tuple[Any, str] | None = field(default=None, init=False)  # a `home` setup refused to move, and the line it
+    # said goes on there: all that names it while the services are down
     _ended: dict[str, dict] = field(default_factory=dict, init=False)  # how a setup ended that the setup container
     # does not hold, as it would say it: an entry tool's failed start by its action; the services' own move by its
     # release, one that did not start or one whose container the next move's replaced
@@ -177,6 +179,8 @@ class Entry:
         if read < self._recorded:
             return False
         self._recorded = read
+        if listing is not None:  # they say their line themselves, and may move to another
+            self._line = None
         if listing == self.known:
             return False
         self.known = listing
@@ -581,7 +585,8 @@ PREPARE = types.Tool(name="prepare", description=(
     "again for `running`, then the outcome once (`state` done, refused or failed, with `code` and `message`: a "
     "refusal says what to do). With the services running, the newest release of their line, its data directory and "
     "owner read from them; otherwise (a first install) the newest "
-    "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
+    "release (called again after a refusal that names another `line`, that line's newest), and give `data` (the data "
+    "directory's absolute host path: an existing directory the owner owns) with "
     "`uid` and `gid` (`id -u`, `id -g`); called without them it says which directory to ask the user about. It moves "
     "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
     "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
@@ -642,6 +647,13 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
                                      {"message": "the services' own upgrade runs"})}, False
         if held and held.kind == action:
             await run(lambda: entry.remove(held.id))
+            going = held.state.get("line") if held.state["state"] == "refused" else None
+            if going and entry._starting and entry._starting[2] and not await _answering(entry):
+                entry._line = entry._starting[2], going
+                if going != line_name(parse(held.state["version"])):
+                    return {**held.state, "next_actions": [
+                        f"The services are down, and line {going} is the one to go on with: call `{TOOL[action]}` again "
+                        "with the same arguments, which now takes that line's newest release."]}, True
             return held.state, held.state["state"] in ("refused", "failed")
         given = bool(arguments) or await _answering(entry)
         if not given:
@@ -668,6 +680,10 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     try:
         listed = await run(entry.released)
         services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
+        if entry.known is None and entry._line and entry._line[0] == home:
+            services = next((release.text for release in listed if release.release["line"] == entry._line[1]), None)
+            if services is None:
+                raise Unlisted(f"the release list names no release of line {entry._line[1]}, which is installed")
         release, _ = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
         move = next(iter(later(listed, services)), release) if services else release
@@ -676,7 +692,8 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
     task = f"{action}-{release.text}-{int(time.time())}"
-    entry._starting = (threading.Thread(target=entry.launch, args=(release, task, home, action), daemon=True), action)
+    entry._starting = (threading.Thread(target=entry.launch, args=(release, task, home, action), daemon=True),
+                       action, home)
     entry._starting[0].start()
     return {"state": "starting", "action": action, "version": release.text, "task": task, "next_actions": [
         f"Call `{TOOL[action]}` again for its outcome: `task_status` knows only the services' tasks."]}, False
