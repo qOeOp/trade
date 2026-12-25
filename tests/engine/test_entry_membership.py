@@ -7,11 +7,9 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import (
     InstrumentClose, InstrumentCloseType, InstrumentStatus, MarketStatusAction, OrderSide, OrderType, Price,
-    Quantity, StrategyId, TimeInForce, TraderId, TriggerType,
+    Quantity, StrategyId, TimeInForce, TriggerType,
 )
 from nautilus_trader.trading import Strategy, StrategyConfig
 
@@ -20,10 +18,10 @@ from engine.config import parse_window, utc_text
 from engine.load import entry_windows
 from engine.report import write_native_reports
 from engine.report import Replay
-from engine.run import ACCOUNT_CONTRACT, add_venue
+from engine.run import ACCOUNT_CONTRACT
 from market.instrument import ASSUMED
 from tests.engine.helpers import runner_market
-from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT, INSTRUMENT_ID, START, Bar, MarkPriceUpdate, fees
+from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT_ID, START, Bar, closes, minute, native_engine
 
 
 CUTOFF, END = START + 3 * BAR_NS - 1_000_000, START + 8 * BAR_NS
@@ -103,28 +101,19 @@ class EntryProbe(Strategy):
 
 
 def native_case(root, case, mode="preclose"):
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
+    source = EntryProbe(case)
+    with native_engine(source) as engine:
         cutoff = CUTOFF + 10_000_000_000 if case == "expiry_between_bars" else CUTOFF
-        source = EntryProbe(case)
         source.cutoff = cutoff
-        engine.add_strategy(source)
         data = []
-        for index in range(7):
-            at = START + (index + 1) * BAR_NS - 1_000_000
+        for index, at in enumerate(closes(7)):
             low = "94.00" if ((case in PARTIAL and index >= 1)
                                or (case in {"resting", "cancel", "cancel_late", "expire"} and at > CUTOFF)
                                or (case == "resting_rejoin" and at > cutoff + BAR_NS)
                                or (case == "fill_at_cut" and at >= cutoff)) else "99.00"
             if at == cutoff and case in {"partial_cancel", "partial_bracket_bare"}:
                 low = "99.00"  # the cancel at this timestamp has no concurrent entry fill
-            prices = [Price.from_str(value) for value in ("100.00", "101.00", low, "100.00")]
-            volume = "1.000" if case in PARTIAL and index == 1 else "40.000"
-            data.extend([MarkPriceUpdate(INSTRUMENT_ID, prices[-1], at, at),
-                         Bar(BAR_TYPE, *prices, Quantity.from_str(volume), at, at)])
+            data += minute(at, ("100.00", "101.00", low, "100.00"), "1.000" if case in PARTIAL and index == 1 else "40.000")
         lifecycle = []
         if mode == "preclose":
             lifecycle.append(InstrumentStatus(INSTRUMENT_ID, MarketStatusAction.CLOSE if case == "closed" else
@@ -166,8 +155,6 @@ def native_case(root, case, mode="preclose"):
             findings = [item for item in result["findings"] if not item.startswith("UNPROTECTED_POSITION:")]
             result = {**result, "findings": findings, "passed": not findings}
         return result, events, receipt, summary
-    finally:
-        engine.dispose()
 
 
 class EntryMembershipTests(unittest.TestCase):

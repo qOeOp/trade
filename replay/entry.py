@@ -372,29 +372,16 @@ def research_fills(counted: tuple[int, int, int] | None, window: Mapping, contra
 def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[tuple[str, int]]:
     """Holds room for one replay, its identity probe and its stages, `need` bytes (`reserved`; the whole stage limit,
     runtime.container.STAGE_MEMORY_BYTES, for one nothing sizes), among the replays every process on this host runs
-    (replay.room): while those running leave none, it waits, saying
-    so on stderr (a task's progress), in arrival order (replay.room.Reservations.first), and starts once they do, or
-    once none runs. SIGTERM ends the wait as SIGINT
-    does; nothing has been written then. Gives the place's label and `need`, which the probe's container says
-    (registration.seams.inspect_runtime)."""
-    reservations = room.Reservations(ledger)
-    with seams.stopping():
-        handle, ticket = reservations.first(need, seams.current.memory)
-        if handle is None:
-            began = time.monotonic()
-            try:
-                print(f"{label} waits for room in the host's replay reservations ({need / 2**30:g} GiB needed, "
-                      f"{reservations.held() / 2**30:.1f} GiB held)", file=sys.stderr, flush=True)
-                while (handle := reservations.take(need, seams.current.memory, ticket)) is None:
-                    time.sleep(room.POLL)
-            finally:
-                reservations.release(ticket)
-            print(f"{label} starts after waiting {round(time.monotonic() - began)} s for room", file=sys.stderr,
-                  flush=True)
-    try:
+    (replay.room): while those running leave none, it waits, saying so on stderr (a task's progress), in arrival order,
+    and starts once they do, or once none runs. SIGTERM ends the wait as SIGINT does; nothing has been written then.
+    Gives the place's label and `need`, which the probe's container says (registration.seams.inspect_runtime)."""
+    reservations = room.Reservations(ledger, seams.current.memory)
+    with contextlib.ExitStack() as held:
+        with seams.stopping():
+            held.enter_context(reservations.hold(
+                label, "room", reservations.fits(need), lambda taken: "in the host's replay reservations "
+                f"({need / 2**30:g} GiB needed, {taken / 2**30:.1f} GiB held)", room.POLL))
         yield reservations.label, need
-    finally:
-        reservations.release(handle)
 
 
 def _unwatched() -> None:

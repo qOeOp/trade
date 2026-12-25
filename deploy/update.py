@@ -244,6 +244,21 @@ def in_progress(docker: Docker, ends: bool = False) -> str | None:
     return None
 
 
+def left(data: Path) -> dict | None:
+    """The journal of a cutover that did not end, checked; None without one."""
+    journal = data / "deploy" / generation.JOURNAL
+    if not journal.exists():
+        return None
+    value = json.loads(journal.read_text())
+    keys = {"revision", "line", "archive", "phase", "market"}
+    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"origin"})
+            or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
+            or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
+            or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
+        raise RuntimeError(f"{journal} is not a cutover journal this version writes; left as it is")
+    return value
+
+
 class Cutover:
     """A new data generation on this machine (deploy/generation.py; docs/plans/data-generation-in-release-
     20261123.zh.md, docs/plans/main-is-the-ledger-in-use-20261123.zh.md): when the admitted version is of a later line
@@ -265,16 +280,10 @@ class Cutover:
         self.line: str | None = None  # the line of this ledger
 
     def pending(self) -> dict | None:
-        """The journal of a cutover an earlier update left."""
-        if not self.journal.exists():
+        """The journal of a cutover an earlier update left (`left`), which only a version of its line may finish."""
+        value = left(self.data)
+        if value is None:
             return None
-        value = json.loads(self.journal.read_text())
-        keys = {"revision", "line", "archive", "phase", "market"}
-        if (not isinstance(value, dict) or set(value) not in (keys, keys | {"origin"})
-                or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
-                or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
-                or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
-            raise RuntimeError(f"{self.journal} is not a cutover journal this version writes; left as it is")
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN") or ""
         if value.get("origin", named) != named:  # a journal from before it named its origin compares nothing
             raise RuntimeError(f"a data generation cutover is pending for TRADE_RESEARCH_ORIGIN={value['origin']}, but "

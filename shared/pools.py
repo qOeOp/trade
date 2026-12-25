@@ -9,14 +9,10 @@ from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
 import contextlib
 from contextlib import contextmanager
 import errno
-import fcntl
 import multiprocessing
 import os
 from pathlib import Path
-import sys
 import threading
-import time
-import uuid
 
 from shared import locks
 from shared.errors import Refusal
@@ -60,32 +56,6 @@ HELD_MEMORY = 2**30  # the container's processes beside the work that holds room
 POLL = 2.0  # seconds between looks while a use waits for room
 
 
-def _live(folder: Path, pattern: str) -> dict[str, str]:
-    """The files of `pattern` whose holder runs, by name, with their text; one whose holder ended is removed."""
-    found = {}
-    for path in sorted(folder.glob(pattern)):
-        try:
-            with open(path) as reserved:
-                try:
-                    fcntl.flock(reserved.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    found[path.name] = reserved.read()
-                else:
-                    path.unlink(missing_ok=True)
-        except FileNotFoundError:  # released while listed
-            continue
-    return found
-
-
-def _held(path: Path, text: str = ""):
-    """`path`, new, flocked by this process and holding `text`: it goes with the process that holds it."""
-    handle = open(path, "w")  # noqa: SIM115 (held until its holder closes it)
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-    handle.write(text)
-    handle.flush()
-    return handle
-
-
 # What a command holds until its answer is written, which cli.main then gives back: the room of a read whose rows are
 # read as they are printed. Its loaded reports stay until then; given back at once, six reads printing held 3.4 GiB
 # of a 4 GiB container against 3 GiB of room (#6277).
@@ -113,37 +83,19 @@ def room(each: int, most: int, label: str) -> Iterator[int]:
     except (OSError, ValueError):  # "max", or no cgroup v2
         yield most
         return
-    folder, name, ticket, began = locks.directory(ROOM), uuid.uuid4().hex, None, time.monotonic()
-    try:
-        while True:
-            with open(folder / "room", "a") as lock:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-                waiting = sorted(_live(folder, "room-wait-*"))
-                held = sum(int(text) for text in _live(folder, "room-held-*").values())
-                free = limit - max(held + HELD_MEMORY, _count("memory.stat", "anon"))
-                if (not waiting or ticket and waiting[0] == Path(ticket.name).name) and (free >= each or not held):
-                    count = max(1, min(most, free // each))
-                    handle = _held(folder / f"room-held-{name}", str(count * each))
-                    break
-                if ticket is None:  # made under the lock: a look never meets a ticket its holder has not locked yet
-                    ticket = _held(folder / f"room-wait-{time.time_ns():020d}-{name}")
-                    print(f"{label} waits for memory in this container ({each / 2**30:.2f} GiB needed, "
-                          f"{held / 2**30:.2f} GiB held of {limit / 2**30:g})", file=sys.stderr, flush=True)
-            time.sleep(POLL)
-    finally:
-        if ticket is not None:
-            _release(ticket)
-    if ticket is not None:
-        print(f"{label} starts after waiting {round(time.monotonic() - began)} s for memory", file=sys.stderr, flush=True)
-    try:
+    count = most
+
+    def grant(held: int) -> int | None:
+        nonlocal count
+        free = limit - max(held + HELD_MEMORY, _count("memory.stat", "anon"))
+        if held and free < each:
+            return None
+        count = max(1, min(most, free // each))
+        return count * each
+    with locks.Room(locks.directory(ROOM), "room", "room-held-", "room-wait-").hold(
+            label, "memory", grant, lambda held: f"in this container ({each / 2**30:.2f} GiB needed, "
+                                                 f"{held / 2**30:.2f} GiB held of {limit / 2**30:g})", POLL):
         yield count
-    finally:
-        _release(handle)
-
-
-def _release(handle) -> None:
-    Path(handle.name).unlink(missing_ok=True)
-    handle.close()
 
 
 def _workers(pool: ProcessPoolExecutor) -> list:

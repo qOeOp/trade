@@ -51,7 +51,7 @@
 一次 SSH 连接只带一个请求，连接结束即请求结束，没有会话、没有长连接：
 
 - 请求（stdin）：一行 JSON `{"method": "GET"|"POST", "path": "/api/...", "body": <JSON 或 null>}`，总长不超过 64 KiB（和现在 `live_proxy.MAX_BODY` 一样）。
-- 应答（stdout）：一行 JSON `{"status": <HTTP 状态>, "body": <JSON>}`，不超过 4 MiB（`live_proxy.MAX_RESPONSE`）。
+- 应答（stdout）：一行 JSON `{"status": <HTTP 状态>, "body": <JSON>}`，不超过 4 MiB（`shared.exec_ssh.MAX_ANSWER`）。
 - 网关和执行接口都不重试。没有完整应答时，本地回 `EXEC_RESPONSE_UNKNOWN`（远程执行接口自己没拿到上游应答时，照现在的规矩回 `LIVE_RESPONSE_UNKNOWN`，Paper 为 `PAPER_UNAVAILABLE`），页面按请求 ID 查询原请求的结果。`ssh` 确定没连上（拒绝连接、认证失败、解析不了主机名）时回 `EXEC_REMOTE_UNAVAILABLE`，表示什么都没发出。Paper 的事件流不经 SSH（`EXEC_NO_STREAM`），页面轮询。Live 的账户操作已有请求 ID 与幂等（`live/control.py` `_require_unused`、`runs.sent_locked`），Paper 有 `op_id`，所以断线后再发同一请求是安全的。通知设置没有请求 ID，再发就是再做一次（它不碰账户）。
 
 日志尾巴这类读操作也是一次一请求，页面按现在的节奏轮询（9.4「不做本地副本」）。

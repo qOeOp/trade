@@ -21,6 +21,9 @@ import subprocess
 import tempfile
 
 MAX_ANSWER = 4 * 1024 * 1024  # the execution interface's answer (ide/research_graph/live_proxy.py; paper.remote.CHUNK)
+# A Live preparation's body with the run's material (live.dossier): its source of up to 8 MiB
+# (ledger.strategies.MAX_SOURCE_BYTES), and the rest.
+MATERIAL_BODY = 16 * 1024 * 1024
 MAX_RESPONSE = MAX_ANSWER + 1024  # and its frame
 SECONDS = 960  # the gateway waits up to 900 seconds for a Live preparation
 HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")  # deploy/exec_register.py checks it too
@@ -33,12 +36,11 @@ NOT_SENT = (b"Permission denied", b"Connection refused", b"Could not resolve hos
 
 
 class RemoteRefusal(Exception):
+    """Why a request for the remote host was not sent or gave no answer, as HTTP."""
+
     def __init__(self, status: int, code: str, message: str):
         super().__init__(code)
         self.status, self.code, self.message = status, code, message
-
-    def body(self) -> dict:
-        return {"ok": False, "error": {"code": self.code, "message": self.message}}
 
 
 @dataclass(frozen=True)
@@ -50,8 +52,11 @@ class Remote:
     key: Path
 
     @classmethod
-    def load(cls, directory: Path) -> Remote:
+    def load(cls, directory: Path | None) -> Remote:
+        """The host registered in `directory`; None where the service was given no directory."""
         try:
+            if directory is None:
+                raise ValueError
             value = json.loads((directory / "host.json").read_text())
         except (OSError, ValueError):
             raise RemoteRefusal(503, "EXEC_REMOTE_UNCONFIGURED", "No remote execution host is registered.") from None

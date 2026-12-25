@@ -11,15 +11,12 @@ import unittest
 from unittest import mock
 from unittest.mock import Mock
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import (ClientOrderId, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide,
-                                   OrderStatus, OrderType, PositionId, Price, Quantity, TraderId)
+                                   OrderStatus, OrderType, PositionId, Price, Quantity)
 
 from engine import live, live_source as live_source_runtime, paper_journal, paper_recorder, strategy as strategy_runtime
 from engine.order_rules import stops_held
 from engine.protection import ALLOWANCE_NS, LIVE_DETECTION_NS, Gaps, Order, filling, of_position, stop_quantity
-from engine.run import ACCOUNT_CONTRACT, add_venue
 from tests.engine import test_fill_model as fixture
 from tests.engine.test_order_rules import Probe
 from tests.engine.test_live_venue import MARKET_DAY
@@ -145,15 +142,8 @@ class JudgmentTests(unittest.TestCase):
 
 class PaperProtectionTests(unittest.TestCase):
     def test_paper_journals_an_unprotected_position_once_by_event_time(self):
-        engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                     logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        try:
-            add_venue(engine, fixture.fees())
-            engine.add_instrument(fixture.INSTRUMENT)
-            engine.add_strategy(Probe({2: lambda s: s.submit_order(s.limit(price="99.50"))}))
-            ts = [fixture.START + (index + 1) * MINUTE_NS - 1_000_000 for index in range(4)]
-            engine.add_data([fixture.Bar(fixture.BAR_TYPE, *[Price.from_str(v) for v in fixture.FLAT],
-                                         fixture.Quantity.from_str("40.000"), at, at) for at in ts])
+        with fixture.native_engine(Probe({2: lambda s: s.submit_order(s.limit(price="99.50"))})) as engine:
+            engine.add_data([item for ts in fixture.closes(4) for item in fixture.minute(ts)])
             engine.run()
             now = [0]
             recorder = SimpleNamespace(cache=engine.cache, gaps=Gaps(),
@@ -164,8 +154,6 @@ class PaperProtectionTests(unittest.TestCase):
                     paper_recorder.Recorder._protection(recorder)
             self.assertEqual([(kind, fields["position"], fields["stop_quantity"], fields["since_ns"])
                               for kind, fields in journalled], [("protection_gap", "0.500", "0", 0)])
-        finally:
-            engine.dispose()
 
 
 class LiveContractTests(unittest.TestCase):

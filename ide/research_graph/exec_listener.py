@@ -28,13 +28,14 @@ from collections.abc import Callable
 import json
 from urllib.parse import urlsplit
 
+from shared.exec_ssh import MATERIAL_BODY, RemoteRefusal
 from shared.http import UnixConnection, encode, send_json
 
 from . import live_proxy
+from .live_proxy import failure
 
 DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413: the gateway's request limit
 PREPARE = "/api/live/runs"  # a Live preparation, whose body carries the run's material (live.dossier)
-MATERIAL_BODY = 16 * 1024 * 1024  # live.serve.MATERIAL_BODY: its source of up to 8 MiB, and the rest of the material
 LARGE = threading.BoundedSemaphore(2)  # preparations read at once: each holds up to MATERIAL_BODY here and upstream
 PAPER = "/api/paper/"
 EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is required."),
@@ -43,14 +44,10 @@ EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is requir
 STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM's event stream
 
 
-def _failure(code: str, message: str) -> dict:
-    return {"ok": False, "error": {"code": code, "message": message}}
-
-
 def _execution_only(live_socket: Path) -> bool:
     """Whether the Live control's listing says it only executes (live.control.listing)."""
     try:
-        status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None, "live-control")
+        status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None)
     except live_proxy.Unconfirmed:
         return False  # its write is refused: nothing is sent to a control whose mode is not known
     data = value.get("data")
@@ -99,33 +96,31 @@ def handler(live: Callable[[], Path | None], paper: str | None):
         def answer(self, status: int, value: dict) -> None:
             send_json(self, status, encode(value), close=True)
 
-        def route(self) -> tuple[str, http.client.HTTPConnection] | None:
+        def service(self) -> tuple[http.client.HTTPConnection, str]:
+            """The service the request goes to, and the code of an answer it does not give whole."""
             if live_proxy.matches(self.path):
                 live_socket = live()
                 if live_socket is None:
-                    self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no committed Live control."))
-                    return None
+                    raise RemoteRefusal(503, "LIVE_NOT_CONFIGURED", "This host has no committed Live control.")
                 if self.command != "GET" and not _execution_only(live_socket):
-                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that "
-                                                                     "it asks for the start passphrase, so it takes "
-                                                                     "no action over SSH."))
-                    return None
-                return "live", UnixConnection(live_socket, 900)
+                    raise RemoteRefusal(403, "EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that it "
+                                                                    "asks for the start passphrase, so it takes no "
+                                                                    "action over SSH.")
+                return UnixConnection(live_socket, 900), "LIVE_RESPONSE_UNKNOWN"
             if self.path.startswith(PAPER):
                 if target is None:
-                    self.answer(503, _failure("PAPER_UNAVAILABLE", "This host has no Paper controller."))
-                    return None
-                return "paper", http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=900)
-            self.answer(404, _failure("NOT_FOUND", "Only /api/live and /api/paper are served here."))
-            return None
+                    raise RemoteRefusal(503, "PAPER_UNAVAILABLE", "This host has no Paper controller.")
+                return (http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=900),
+                        "PAPER_UNAVAILABLE")
+            raise RemoteRefusal(404, "NOT_FOUND", "Only /api/live and /api/paper are served here.")
 
         def handle_any(self) -> None:
             # The body is read before any refusal but its size's: an answer that leaves it unread closes the
             # socket on a client still writing it, which then sees a broken pipe instead of the answer.
             large = self.command == "POST" and urlsplit(self.path).path == PREPARE
             if large and not LARGE.acquire(blocking=False):
-                self.answer(503, _failure("EXEC_BUSY", "Other preparations are being sent; send this one again "
-                                                       "with the same request ID."))
+                self.answer(503, failure("EXEC_BUSY", "Other preparations are being sent; send this one again with the "
+                                                      "same request ID."))
                 with suppress(ValueError):
                     _drain(self, int(self.headers.get("Content-Length") or 0))
                 return
@@ -138,31 +133,23 @@ def handler(live: Callable[[], Path | None], paper: str | None):
         def handle_read(self, large: bool) -> None:
             try:
                 body = live_proxy.read_body(self, MATERIAL_BODY if large else live_proxy.MAX_BODY)
+                if self.command not in ("GET", "POST"):
+                    raise RemoteRefusal(405, "EXEC_METHOD", "Only GET and POST are served here.")
+                if STREAM.fullmatch(urlsplit(self.path).path):
+                    # A stream does not end, and one request is one SSH connection: the page polls instead.
+                    raise RemoteRefusal(404, "EXEC_NO_STREAM", "Streams are not sent over SSH; poll the run.")
+                upstream, unknown = self.service()
+                try:
+                    self.answer(*live_proxy.relay(upstream, self.command, self.path, body))
+                except live_proxy.Unconfirmed:
+                    raise RemoteRefusal(502, unknown, "The service did not return a confirmed response. "
+                                                      "Check the original request.") from None
             except live_proxy.Refused as refused:
-                self.answer(refused.status, _failure(*refused.words(EXEC)))
+                self.answer(refused.status, failure(*refused.words(EXEC)))
                 if refused.status == 413:
                     _drain(self, int(refused.detail))
-                return
-            if self.command not in ("GET", "POST"):
-                self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))
-                return
-            if STREAM.fullmatch(urlsplit(self.path).path):
-                # A stream does not end, and one request is one SSH connection: the page polls instead.
-                self.answer(404, _failure("EXEC_NO_STREAM", "Streams are not sent over SSH; poll the run."))
-                return
-            found = self.route()
-            if found is None:
-                return
-            kind, upstream = found
-            host = "live-control" if kind == "live" or target is None else target.netloc
-            try:
-                status, value = live_proxy.relay(upstream, self.command, self.path, body, host)
-            except live_proxy.Unconfirmed:
-                code = "LIVE_RESPONSE_UNKNOWN" if kind == "live" else "PAPER_UNAVAILABLE"
-                self.answer(502, _failure(code, "The service did not return a confirmed response. "
-                                                "Check the original request."))
-                return
-            self.answer(status, value)
+            except RemoteRefusal as refused:
+                self.answer(refused.status, failure(refused.code, refused.message))
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = handle_any
 

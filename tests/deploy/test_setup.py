@@ -3,6 +3,7 @@ machine backwards or across a version line without the user, interrupt Paper or 
 that did not happen. Docker is a stand-in; nothing here reaches a host."""
 
 from contextlib import contextmanager, redirect_stdout
+import hashlib
 import io
 import json
 import os
@@ -11,7 +12,7 @@ import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from deploy import generation, setup
 from deploy.images import write_env
@@ -27,10 +28,12 @@ RUNNER = "trade-paper-7-runner"
 
 
 def release(version: str = "0.8.5", revision: str = REVISION, **changed) -> dict:
+    """A release whose images are its own, as every version's are: each carries its revision."""
+    digest = "@sha256:" + (revision * 2)[:64]
     return {"version": version, "revision": revision, "line": generation.line(version),
-            "TRADE_IDE_IMAGE": "ghcr.io/qoeop/trade-ide" + DIGEST,
-            "TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service" + DIGEST,
-            "TRADE_RUNTIME_IMAGE": "ghcr.io/qoeop/trade-runtime" + DIGEST, **changed}
+            "TRADE_IDE_IMAGE": "ghcr.io/qoeop/trade-ide" + digest,
+            "TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service" + digest,
+            "TRADE_RUNTIME_IMAGE": "ghcr.io/qoeop/trade-runtime" + digest, **changed}
 
 
 class Engine:
@@ -54,6 +57,8 @@ class Engine:
         self.mounted: list[str] = []  # the ledger container's anonymous volumes
         self.barriers: list[int] = []  # the calls made before each take of Paper's lifecycle lock
         self.after_barrier = lambda: None
+        self.broken = ""  # the revision whose definition's ledger exits again when it is started
+        self.lines: dict[str, str] = {}  # service image: the line its code names
 
     @contextmanager
     def barrier(self, command: list[str]):
@@ -102,6 +107,8 @@ class Engine:
             return "ghcr.io/qoeop/trade-runtime" + DIGEST + "\n"
         if args[:2] == ("image", "ls"):
             return "\n".join(image["Id"] for image in self.images)
+        if args[0] == "run" and generation.ORIGIN in args:
+            return json.dumps({"line": self.lines[args[args.index(generation.ORIGIN) - 2]]})
         if args[:2] == ("volume", "ls"):
             return "\n".join(self.volumes)
         if args[:2] in (("image", "rm"), ("volume", "rm")):
@@ -111,6 +118,10 @@ class Engine:
         if args[0] == "compose" and "up" in args:
             for name in (arg for arg in args[args.index("up") + 1:] if not arg.startswith("-") and arg != "1800"):
                 self.containers[name] = {"state": "running", "env": str(self.env.resolve()), "hash": self.hash}
+            if self.broken and any(self.broken in arg for arg in args) and "ledger" in args:
+                self.containers["ledger"]["state"] = "exited"
+                if check:  # `up --wait` exits 1 for it
+                    raise RuntimeError("docker compose up failed: container trade-ide-ledger-1 exited (1)")
         if args[:2] == ("inspect", "--format"):
             return f"{self.health}\n"
         return ""
@@ -145,23 +156,6 @@ class Unpulled(Engine):
         return super().__call__(*args, check=check)
 
 
-class Dead(Engine):
-    """A ledger that exits again whatever starts it, or only the first `deaths` times."""
-
-    def __init__(self, env: Path, deaths: int = -1):
-        super().__init__(env)
-        self.deaths = deaths
-
-    def __call__(self, *args: str, check: bool = True) -> str:
-        out = super().__call__(*args, check=check)
-        if args[0] == "compose" and "up" in args and "ledger" in self.containers and self.deaths != 0:
-            self.containers["ledger"]["state"] = "exited"
-            self.deaths -= 1
-            if check:  # `up --wait` exits 1 for it
-                raise RuntimeError("docker compose up failed: container trade-ide-ledger-1 exited (1)")
-        return out
-
-
 class SetupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -186,6 +180,13 @@ class SetupTests(unittest.TestCase):
                                "--release", json.dumps(value or release()), "--definition", str(image / "compose.yaml")],
                               self.docker)
         return code, json.loads(printed.getvalue().splitlines()[-1])  # what the entry's `prepare` reads
+
+    def left(self, line: str, phase: str = "archiving") -> dict:
+        """The journal of a cutover to `line` that did not end, as its `begin` writes it."""
+        journal = {"revision": NEWER, "line": line, "archive": f"20261224T000000Z-{NEWER[:12]}", "phase": phase,
+                   "market": None, "origin": generation.LOCAL}
+        (self.data / "deploy" / generation.JOURNAL).write_text(json.dumps(journal))
+        return journal
 
     def ups(self, every: bool = False) -> list[tuple]:
         """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
@@ -240,47 +241,8 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, "Cutover") as cutover:
             code, state = self.prepare(task="t2")
         self.assertEqual((code, state["message"]), (0, "same"))
-        cutover.assert_not_called()
+        cutover.return_value.assess.assert_not_called()
         self.assertEqual(len(self.ups()), 2)
-
-    def test_an_update_starts_a_stopped_ledger_on_the_installed_definition_to_compare_its_line(self):
-        self.prepare()
-        self.docker.containers["ledger"]["state"] = "exited"
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            code, state = self.prepare(release("0.8.6", NEWER), task="t2")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        first = self.ups()[1]
-        self.assertIn(str((self.data / "deploy" / REVISION / "compose.yaml").resolve()), first)
-        self.assertEqual(first[-1], "ledger")
-        cutover.return_value.assess.assert_called_once()
-
-    def test_a_ledger_that_does_not_start_as_it_stands_is_moved_on_from_never_held_on(self):
-        """A broken version's ledger must not hold the machine on it: the next release of the line moves forward
-        without reading it, and the one after that still moves when that one's ledger fails too."""
-        self.prepare()
-        engine, self.docker = self.docker, Dead(self.env)
-        self.docker.containers = {"ledger": {"state": "exited", "env": str(self.env.resolve()), "hash": "h1"}}
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-            self.assertEqual(state["code"], "SETUP_FAILED", "its own ledger says why")
-            self.assertIn("ledger", [step["step"] for step in state["steps"]])
-            self.assertEqual(self.ups()[-1][-len(setup.FIRST):], setup.FIRST, "it moved forward to its own definition")
-            cutover.return_value.assess.assert_not_called()
-            engine.containers = self.docker.containers
-            self.docker = engine
-            code, state = self.prepare(release("0.8.7", "3" * 40), task="t3")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
-
-    def test_a_first_install_that_failed_after_writing_its_release_is_resumed(self):
-        self.docker = Stale(self.env)
-        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
-        self.docker.__class__ = Engine
-        code, state = self.prepare(task="t2")
-        self.assertEqual((code, state["message"]), (0, "first"))
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
     def test_an_update_within_the_line_moves_every_service_and_makes_what_it_mounts(self):
         self.prepare()
@@ -301,15 +263,6 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn(setup.MARKET_IMPORT, waited)
         self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "its health may take hours: no wait")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
-
-    def test_nothing_moves_backwards_or_across_a_line(self):
-        self.prepare(release("0.8.6", NEWER))
-        for value, code in ((release("0.8.5"), "NEWER_INSTALLED"), (release("0.9.0"), "CONFIRM_IN_IDE")):
-            with self.subTest(version=value["version"]):
-                exit_code, state = self.prepare(value, task=f"t-{value['version']}")
-                self.assertEqual((exit_code, state["state"], state["code"]), (2, "refused", code))
-                self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
-        self.assertEqual(len(self.ups()), 1)
 
     def test_a_ledger_of_an_earlier_line_than_the_release_is_the_user_s_to_confirm(self):
         self.prepare()
@@ -375,12 +328,12 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(self.prepare(later, task="c-stuck")[1]["code"], "PAPER_NOT_SEALED")
             self.assertNotEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
             # Resumed from its journal: a run begun since ends only while the confirmation stands.
-            cutover.return_value.pending.return_value = {**journal, "phase": "archiving"}
+            cutover.return_value.pending.return_value = self.left("v0.9")
             confirmation.unlink()
             self.assertEqual(self.prepare(later, task="c-resumed")[1]["code"], "BUSY")
             cutover.return_value.run.assert_not_called()
             confirmation.write_text(given)
-            cutover.return_value.pending.return_value = None
+            (self.data / "deploy" / generation.JOURNAL).unlink()
             cutover.return_value.begin.reset_mock(side_effect=True)
             # A run that ended and cannot resume stays so until it is stopped, as the move does.
             with patch.dict(self.docker.listing, states=["ended"]):
@@ -393,98 +346,198 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
-    def test_a_cutover_goes_on_after_an_interruption_with_the_confirmation_archived(self):
-        self.prepare()
-        journal = {"line": "v0.9", "archive": "a", "phase": "archived"}
-        self.docker.health = "unhealthy"  # the new line's ledger as an interrupted cutover left it
-        self.docker.calls.clear()
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = journal
-            self.prepare(release("0.9.0", NEWER), task="t2")
-        self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
-        # The cutover ended (no journal, its confirmation archived), then a later step failed before `current` moved:
-        # any release of the new line goes on from there, on a ledger healthy or not, never on the earlier definition.
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-        for health in ("unhealthy", "healthy"):
-            self.docker.health = health
-            with self.subTest(health), patch.object(setup, "Cutover") as cutover:
-                cutover.return_value.pending.return_value = None
-                cutover.return_value.assess.return_value = ({}, "same")  # the ledger is of the release's line now
-                _, state = self.prepare(release("0.9.1", "3" * 40), task=f"t-{health}")
-                self.assertEqual(cutover.return_value.assess.called, health == "healthy", "read where it runs healthy")
-                cutover.return_value.run.assert_not_called()
-            self.assertNotEqual(state.get("code"), "CONFIRM_IN_IDE")
-        self.assertEqual(state["message"], "update", state)
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
-        self.assertFalse([call for call in self.docker.calls if "up" in call and any(REVISION in arg for arg in call)],
-                         "the earlier line's ledger never starts again over the new generation")
-
-    def test_a_further_line_after_a_cutover_that_ended_before_current_moved_reads_the_ledgers_own_line(self):
-        self.prepare()
-        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "cutover")
-            cutover.return_value.run.side_effect = lambda journal, base: (self.data / setup.CONFIRMED).unlink()
-            cutover.return_value.begin.return_value = {"line": "v0.9", "archive": "a"}
-            with patch.object(setup, "compose", side_effect=RuntimeError("stopped after the cutover")):
-                self.prepare(release("0.9.0", NEWER), task="t2")
-        # The cutover to v0.9 ended (its journal gone, its confirmation archived), `current` still 0.8's: the IDE, on
-        # v0.9's ledger, confirms a move to v0.10 from v0.9.
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-        further, revision = release("0.10.0", "4" * 40), "4" * 40
-        for confirmation, health, code in ((None, "healthy", "CONFIRM_IN_IDE"),
-                                           ({"from_line": "v0.8"}, "healthy", "CONFIRM_IN_IDE"),
-                                           ({"from_line": "v0.9"}, "unhealthy", "LEDGER_UNCHECKED"),
-                                           ({"from_line": "v0.9"}, "healthy", None)):
-            with self.subTest(confirmation=confirmation, health=health), patch.object(setup, "Cutover") as cutover:
-                if confirmation:
-                    (self.data / setup.CONFIRMED).write_text(json.dumps(
-                        {"version": "0.10.0", "line": "v0.10", **confirmation}))
-                self.docker.health = health
+    def test_a_move_starts_from_the_release_things_stand_on(self):
+        """The one the env file names: the installed release, or the one a move that did not finish left. If this fails,
+        a release goes back over a newer one's ledger, a broken version holds the machine for good, or a ledger moves
+        without its line read."""
+        wrong = RuntimeError("the ledger's schema generation changes")
+        for installed, stands, ledger, version, agreed, code, start, read in (
+                # The ledger runs, starts again on what things stand on ("stopped"), or does not ("broken").
+                ("0.8.5", "0.8.5", "runs", "0.8.6", None, None, None, True),
+                ("0.8.5", "0.8.5", "runs", "0.8.6", wrong, "LEDGER_UNCHECKED", None, True),
+                ("0.8.5", "0.8.5", "stopped", "0.8.6", None, None, "0.8.5", True),
+                ("0.8.5", "0.8.5", "broken", "0.8.6", None, None, "0.8.5", False),
+                ("0.8.5", "0.8.5", "runs", "0.8.4", None, "NEWER_INSTALLED", None, False),
+                ("0.8.5", "0.8.5", "runs", "0.9.0", None, "CONFIRM_IN_IDE", None, False),
+                ("0.8.5", "0.8.5", "stopped", "0.9.0", "v0.8", None, "0.8.5", True),
+                ("0.8.5", "0.8.5", "broken", "0.9.0", "v0.8", "LEDGER_UNCHECKED", "0.8.5", False),
+                # An update of the line that did not finish.
+                ("0.8.5", "0.8.7", "runs", "0.8.5", None, "UPDATE_UNFINISHED", None, False),
+                ("0.8.5", "0.8.7", "runs", "0.8.6", None, "UPDATE_UNFINISHED", None, False),
+                ("0.8.5", "0.8.7", "runs", "0.8.7", None, None, None, True),
+                ("0.8.5", "0.8.7", "runs", "0.8.7", wrong, "LEDGER_UNCHECKED", None, True),
+                ("0.8.5", "0.8.7", "stopped", "0.8.7", None, None, None, False),
+                ("0.8.5", "0.8.7", "stopped", "0.8.8", None, None, "0.8.7", True),
+                ("0.8.5", "0.8.7", "broken", "0.8.8", None, None, "0.8.7", False),
+                ("0.8.5", "0.8.7", "stopped", "0.8.8", wrong, "LEDGER_UNCHECKED", "0.8.7", True),
+                # A cutover that ended before `current` moved: the ledger is of v0.9.
+                ("0.8.5", "0.9.1", "runs", "0.8.5", None, "UPDATE_UNFINISHED", None, False),
+                ("0.8.5", "0.9.1", "broken", "0.8.6", None, "UPDATE_UNFINISHED", None, False),
+                ("0.8.5", "0.9.1", "runs", "0.9.0", None, "UPDATE_UNFINISHED", None, False),
+                ("0.8.5", "0.9.1", "runs", "0.9.1", None, None, None, True),
+                ("0.8.5", "0.9.1", "runs", "0.9.2", None, None, None, True),
+                ("0.8.5", "0.9.1", "broken", "0.9.2", None, None, "0.9.1", False),
+                ("0.8.5", "0.9.1", "runs", "0.10.0", None, "CONFIRM_IN_IDE", None, False),
+                ("0.8.5", "0.9.1", "runs", "0.10.0", "v0.8", "CONFIRM_IN_IDE", None, False),
+                ("0.8.5", "0.9.1", "runs", "0.10.0", "v0.9", None, None, True),
+                ("0.8.5", "0.9.1", "broken", "0.10.0", "v0.9", "LEDGER_UNCHECKED", "0.9.1", False),
+                # A first install that did not finish installed nothing: any release of its line takes it on.
+                (None, "0.8.6", "stopped", "0.8.6", None, None, None, False),
+                (None, "0.8.6", "runs", "0.8.5", None, None, None, True),
+                (None, "0.8.6", "stopped", "0.8.7", None, None, "0.8.6", True),
+                (None, "0.8.6", "runs", "0.9.0", None, "CONFIRM_IN_IDE", None, False),
+                (None, "0.8.6", "runs", "0.7.9", None, "NEWER_INSTALLED", None, False)):
+            with self.subTest(installed=installed, stands=stands, ledger=ledger, version=version, agreed=agreed), \
+                    patch.object(setup, "Cutover") as cutover:
+                self.doCleanups()
+                self.setUp()
+                of = {name: release(name, hashlib.sha1(name.encode()).hexdigest()) for name in {installed or stands, stands, version}}
+                move, kept = cutover.return_value, self.data / setup.CONFIRMED
+                move.pending.return_value, move.begin.return_value = None, {"line": "v0.9", "archive": "a"}
+                kept.parent.mkdir()
+                (self.data / "deploy" / "damaged").mkdir(parents=True)
+                (self.data / "deploy" / "damaged" / setup.RELEASE).write_text("{}")
+                if installed:
+                    self.assertEqual(self.prepare(of[installed])[0], 0)
+                if stands != installed:  # its services did not all start
+                    move.assess.return_value = ({}, "cutover" if stands == "0.9.1" else "same")
+                    move.run.side_effect = lambda journal, base: kept.unlink()
+                    kept.write_text(json.dumps({"version": stands, "line": "v0.9", "from_line": "v0.8"}))
+                    self.docker.broken = of[stands]["revision"]
+                    self.assertEqual(self.prepare(of[stands], task="t2")[1]["code"], "SETUP_FAILED")
+                current, env = self.data / "deploy" / "current", self.env.read_text()
+                before = os.readlink(current) if installed else None
+                self.docker.broken = of[stands]["revision"] if ledger == "broken" else ""
+                self.docker.containers["ledger"]["state"] = "running" if ledger == "runs" else "exited"
                 self.docker.calls.clear()
-                cutover.return_value.pending.return_value = None
-                cutover.return_value.assess.return_value = ({}, "cutover")  # the ledger is of v0.9
-                cutover.return_value.begin.return_value = {"line": "v0.10", "archive": "b"}
-                _, state = self.prepare(further, task=f"t-{health}-{bool(confirmation)}-{len(str(confirmation))}")
-                self.assertEqual(state.get("code"), code, state)
-                if confirmation is None:
-                    self.assertIn("ends the ledger of line v0.9 in use", state["message"], "the line it is on")
-                self.assertFalse([call for call in self.docker.calls if "up" in call
-                                  and any(REVISION in arg for arg in call)], "never on the earlier line's definition")
-                if health == "unhealthy":
-                    self.assertTrue([call for call in self.docker.calls if "up" in call and "ledger" in call
-                                     and any(NEWER in arg for arg in call)], "started on the ledger's own line's")
-        cutover.return_value.begin.assert_called_once()
-        cutover.return_value.run.assert_called_once()
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), revision)
+                move.reset_mock(side_effect=True)
+                further = generation.line(stands) != generation.line(version)
+                move.assess.return_value = ({}, "cutover" if further else "same")
+                if agreed is wrong:
+                    move.assess.side_effect = wrong
+                elif agreed:
+                    kept.write_text(json.dumps({"version": version, "line": generation.line(version), "from_line": agreed}))
+                _, state = self.prepare(of[version], task="t3")
+                self.assertEqual((state["code"], move.assess.called), (code, read), state)
+                alone = [call for call in self.ups() if call[-1] == "ledger"]
+                self.assertEqual([(self.data / "deploy" / of[start]["revision"] / "compose.yaml").resolve()] if start else [],
+                                 [Path(call[call.index("-f") + 1]) for call in alone])
+                self.assertEqual(os.readlink(current) if current.exists() else None,
+                                 before if code else of[version]["revision"])
+                self.assertLessEqual({step["installed"] for step in state["steps"] if step["step"] == "plan"},
+                                     {installed or stands})
+                if code:
+                    self.assertEqual(self.env.read_text(), env, "nothing written")
+                    self.assertEqual(len(self.ups()), len(alone), "nothing else started")
+                if code == "CONFIRM_IN_IDE":
+                    self.assertIn(f"ends the ledger of line {generation.line(stands)} in use", state["message"])
 
-    def test_a_cutover_whose_journal_is_left_has_not_crossed_to_its_line(self):
-        self.prepare()
-        with patch.object(setup, "Cutover") as cutover, \
-                patch.object(setup, "compose", side_effect=RuntimeError("its run failed: the journal is kept")):
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "cutover")
-            (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
-            self.prepare(release("0.9.0", NEWER), task="t2")
-        (self.data / "deploy" / setup.generation.JOURNAL).write_text("{}")  # what its `begin` wrote, never run out
-        self.docker.health = "unhealthy"
-        self.docker.calls.clear()
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.prepare(release("0.8.6", "5" * 40), task="t3")  # of `current`'s line: the journal is not read
-        self.assertFalse([call for call in self.docker.calls if "up" in call and any(NEWER in arg for arg in call)],
-                         "never the half-moved line's definition outside its cutover")
+    def test_a_cutover_that_did_not_end_is_its_line_s_to_finish_and_no_others_once_it_archives(self):
+        """Its journal is real here, and what reads it. If this fails, no release can finish the cutover, or one of
+        another line makes a new, empty ledger beside the archive, or goes back over a newer one's."""
+        ends, moves, refused, older = "ends", "moves", "LEDGER_UNCHECKED", "UPDATE_UNFINISHED"
+        for installed, stood, named, phase, ledger, line, wanted in (
+                # Until its archive exists nothing is archived: another line moves from what stood before.
+                ("0.8.5", "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
+                 {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
+                 {"0.8.5": older, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                ("0.8.5", "0.8.5", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
+                ("0.8.5", "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
+                # Its archive began, or is done.
+                ("0.8.5", "0.8.5", "0.9.1", "archive begun", None, "v0.9",
+                 {"0.8.5": refused, "0.8.6": refused, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
+                ("0.8.5", "0.8.5", "0.9.1", "archived", "runs", "v0.9",
+                 {"0.8.6": refused, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
+                # Over a first install that did not finish.
+                (None, "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
+                 {"0.8.5": moves, "0.8.6": moves, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                (None, "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
+                 {"0.8.5": moves, "0.8.6": moves, "0.9.1": ends, "0.9.2": ends}),
+                (None, "0.8.5", "0.9.1", "archive begun", None, "v0.9", {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends}),
+                (None, "0.8.5", "0.9.1", "archived", "stopped", "v0.9", {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends}),
+                # With an update of the line that did not finish, before the cutover or after it.
+                ("0.8.5", "0.8.7", "0.8.7", "archiving", "runs", "v0.9",
+                 {"0.8.5": older, "0.8.6": older, "0.8.7": moves, "0.8.8": moves, "0.9.1": ends}),
+                ("0.8.5", "0.8.7", "0.9.1", "archiving", "runs", "v0.9", {"0.8.6": older, "0.8.7": moves, "0.9.1": ends}),
+                # A second cutover, from a line whose own cutover ended before `current` moved.
+                ("0.8.5", "0.9.1", "0.10.0", "archiving", "runs", "v0.10",
+                 {"0.8.6": older, "0.9.0": older, "0.9.2": moves, "0.10.0": ends})):
+            for version, code in wanted.items():
+                with self.subTest(installed=installed, stood=stood, named=named, phase=phase, ledger=ledger, version=version), \
+                        patch.multiple(setup.Cutover, assess=Mock(return_value=({}, "same")), run=Mock()):
+                    self.doCleanups()
+                    self.setUp()
+                    of = {name: release(name, hashlib.sha1(name.encode()).hexdigest())
+                          for name in {installed or stood, stood, named, version}}
+                    self.docker.lines = {value["TRADE_SERVICE_IMAGE"]: value["line"] for value in of.values()}
+                    deploy = self.data / "deploy"
+                    for name in {installed or stood, stood, named}:
+                        (deploy / of[name]["revision"]).mkdir(parents=True)
+                        (deploy / of[name]["revision"] / setup.RELEASE).write_text(json.dumps(of[name]))
+                    if installed:
+                        (deploy / "current").symlink_to(of[installed]["revision"])
+                    write_env(self.env, {"TRADE_RESEARCH_ORIGIN": generation.LOCAL,
+                                         **{key: of[named][key] for key in setup.IMAGES}})
+                    journal = self.left(line, "archived" if phase == "archived" else "archiving")
+                    if phase != "archiving":
+                        (self.data / generation.ARCHIVE / journal["archive"]).mkdir(parents=True)
+                    env = self.env.read_text()
+                    self.docker.containers = {name: {"state": "exited", "env": str(self.env.resolve()), "hash": "h1"}
+                                              for name in ("ledger", "ide", "paper")}
+                    if ledger is None:
+                        del self.docker.containers["ledger"]
+                    elif ledger == "runs":
+                        self.docker.containers["ledger"]["state"] = "running"
+                    _, state = self.prepare(of[version])
+                    done = code in (ends, moves)
+                    self.assertEqual((state["state"], state["code"]), ("done", None) if done else ("refused", code), state)
+                    self.assertEqual([call.args[0] for call in setup.Cutover.run.call_args_list],
+                                     [journal] if code == ends else [])
+                    alone = [Path(call[call.index("-f") + 1]).parent.name for call in self.ups() if call[-1] == "ledger"]
+                    self.assertLessEqual(set(alone), {of[stood]["revision"]}, "never the half-moved line's outside it")
+                    if code == ends:
+                        self.assertFalse(alone or setup.Cutover.assess.called, "from its journal's step, not asked again")
+                    current = deploy / "current"
+                    self.assertEqual(os.readlink(current) if current.is_symlink() else None,
+                                     of[version]["revision"] if done else installed and of[installed]["revision"])
+                    if not done:
+                        self.assertEqual(self.env.read_text(), env, "nothing written")
 
-    def test_a_later_line_is_never_moved_to_on_a_ledger_that_cannot_be_read(self):
+    def test_a_journal_this_version_does_not_write_is_left_as_it_is(self):
         self.prepare()
-        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
-        self.docker.health = "unhealthy"
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = None
-            _, state = self.prepare(release("0.9.0", NEWER), task="t2")
-        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
-        cutover.return_value.run.assert_not_called()
+        journal = self.data / "deploy" / generation.JOURNAL
+        journal.write_text('{"phase": "archiving"}')
+        _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual((state["code"], journal.read_text()), ("LEDGER_UNCHECKED", '{"phase": "archiving"}'))
+
+    def test_a_release_written_and_never_started_holds_nothing(self):
+        """The env file still names what things stand on; and where nothing runs, nothing stands."""
+        with patch.object(setup.Cutover, "assess", return_value=({}, "same")):
+            with patch.object(setup, "write_env", side_effect=[None, OSError("no space left")]):
+                self.assertEqual(self.prepare()[1]["code"], "SETUP_FAILED")
+            self.assertEqual(self.prepare(release("0.9.0", "4" * 40), task="t2")[1]["message"], "first")
+            with patch.object(setup, "write_env", side_effect=OSError("no space left")):
+                self.assertEqual(self.prepare(release("0.9.3", "5" * 40), task="t3")[1]["code"], "SETUP_FAILED")
+            self.assertEqual(self.prepare(release("0.9.0", "4" * 40), task="t4")[1]["message"], "same")
+            self.assertEqual(self.prepare(release("0.9.1", "6" * 40), task="t5")[1]["message"], "update")
+
+    def test_where_the_env_file_names_no_release_things_stand_on_the_newest_written(self):
+        """An env file changed by hand after a move that did not finish: neither a way back nor a machine held."""
+        for installed, version, code in ((None, "0.8.7", None), (None, "0.9.0", "CONFIRM_IN_IDE"),
+                                         ("0.8.5", "0.8.5", "UPDATE_UNFINISHED"), ("0.8.5", "0.8.7", None)):
+            with self.subTest(installed=installed, version=version), \
+                    patch.object(setup.Cutover, "assess", return_value=({}, "same")):
+                self.doCleanups()
+                self.setUp()
+                if installed:
+                    self.prepare()
+                self.docker.broken = NEWER
+                self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t2")[1]["code"], "SETUP_FAILED")
+                self.docker.broken = ""
+                write_env(self.env, {"TRADE_IDE_IMAGE": "ghcr.io/qoeop/trade-ide" + DIGEST})
+                revision = REVISION if version == "0.8.5" else "3" * 40
+                self.assertEqual(self.prepare(release(version, revision), task="t3")[1]["code"], code)
 
     def test_another_manager_s_deployment_is_never_taken_over(self):
         self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
@@ -676,95 +729,12 @@ class SetupTests(unittest.TestCase):
         for key in ("TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE"):
             with self.subTest(key):
                 installed = read_env(self.env)[key]
-                write_env(self.env, {key: installed.replace("a" * 64, "b" * 64)})
+                write_env(self.env, {key: installed[:-64] + "b" * 64})
                 _, state = self.prepare(task=f"t-{key}")
                 self.assertEqual(state["code"], "UPDATE_UNFINISHED")
                 self.assertIn(key, state["message"])
                 self.assertEqual(len(self.ups()), 1, "nothing moved back")
                 write_env(self.env, {key: installed})
-
-    def test_an_update_whose_ledger_did_not_start_on_the_new_definition_goes_on_from_that_release(self):
-        """It wrote the env file after its checks passed; the next session of that release starts it, and one of
-        the release before refuses rather than move it back."""
-        self.prepare()
-        self.docker.hash = "h2"
-        newer = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"  # the new ledger keeps restarting
-            self.assertEqual(self.prepare(newer, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.containers["ledger"]["state"] = "restarting"
-            self.assertEqual(self.prepare(task="t3")[1]["code"], "UPDATE_UNFINISHED")
-            self.docker.health = "healthy"
-            cutover.reset_mock()
-            code, state = self.prepare(newer, task="t4")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        cutover.assert_not_called()  # its line was compared before the env file moved
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
-
-    def test_a_later_release_goes_on_from_an_earlier_update_that_did_not_finish(self):
-        """N to N+1 failed after writing the env file and the N+1 ledger keeps restarting; N+2 is out. Its session
-        must move forward, not refuse for a ledger only that update stopped, and still run its own
-        checks of the ledger, where it stands: nothing moves back to N first."""
-        self.prepare()
-        self.docker.hash = "h2"
-        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
-        latest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"
-            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.containers["ledger"]["state"] = "restarting"
-            self.docker.health = "healthy"
-            cutover.reset_mock()
-            seen = []
-            cutover.return_value.assess.side_effect = lambda running: seen.append(
-                (running["ledger"]["state"], read_env(self.env)["TRADE_SERVICE_IMAGE"])) or ({}, "same")
-            code, state = self.prepare(latest, task="t3")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(seen, [("running", middle["TRADE_SERVICE_IMAGE"])], "its own checks, the ledger as it stands")
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
-        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], latest["TRADE_SERVICE_IMAGE"])
-
-    def test_a_later_release_refuses_what_its_own_checks_refuse_after_an_unfinished_update(self):
-        self.prepare()
-        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"
-            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.health = "healthy"
-            cutover.return_value.assess.side_effect = RuntimeError("the ledger's schema generation changes")
-            _, state = self.prepare(release("0.8.7", "3" * 40), task="t3")
-        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-
-    def test_after_an_unfinished_update_whose_ledger_does_not_start_a_later_release_still_moves_and_none_back(self):
-        """N to N+1 failed after writing the env file and the ledger does not start on N+1's definition (say N+1 is
-        withdrawn): N+2 moves forward from it, N refuses to move it back."""
-        self.prepare()
-        self.docker.hash = "h2"
-        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
-        latest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"
-            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.health = "healthy"
-            engine = self.docker
-            self.docker = Dead(self.env)
-            self.docker.containers, self.docker.hash = engine.containers, "h2"
-            self.docker.containers["ledger"]["state"] = "exited"
-            self.assertEqual(self.prepare(task="t3")[1]["code"], "UPDATE_UNFINISHED")
-            self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], middle["TRADE_SERVICE_IMAGE"])
-            cutover.reset_mock()
-            # Its ledger, on N+1's definition, does not start; N+2 moves on and its own ledger runs.
-            self.docker = Dead(self.env, deaths=1)
-            self.docker.containers, self.docker.hash = engine.containers, "h3"
-            code, state = self.prepare(latest, task="t4")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        cutover.return_value.assess.assert_not_called()
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
 
     def test_no_ledger_is_made_only_to_be_read(self):
         """Without a ledger container or its data there is nothing to read: its first start is this release's own."""
@@ -786,48 +756,6 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((code, state["message"]), (0, "update"))
         self.assertEqual(self.ups()[1][-1], "ledger")
 
-    def test_a_first_install_that_did_not_finish_is_moved_on_from_only_forward_and_within_its_line(self):
-        self.docker.health = "unhealthy"
-        self.assertEqual(self.prepare(release("0.8.6", NEWER))[1]["code"], "SERVICES_FAILED")
-        self.docker.health = "healthy"
-        (self.data / "dolt").mkdir(exist_ok=True)
-        (self.data / "dolt" / "service.json").write_text("{}")  # the ledger it started
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.assertEqual(self.prepare(release("0.9.0", "3" * 40), task="t2")[1]["code"], "CONFIRM_IN_IDE")
-            cutover.return_value.assess.assert_not_called()
-            code, state = self.prepare(release("0.8.7", "3" * 40), task="t4")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        cutover.return_value.assess.assert_called_once()
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
-
-    def test_a_resumed_update_still_checks_a_ledger_that_runs_healthy(self):
-        """Its first try may have moved on from a ledger it could not read: a healthy one is read before the move."""
-        self.prepare()
-        newer = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"
-            self.assertEqual(self.prepare(newer, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.health = "healthy"
-            cutover.reset_mock()
-            cutover.return_value.assess.side_effect = RuntimeError("a schema change within the line")
-            _, state = self.prepare(newer, task="t3")
-        self.assertTrue(any(step.get("resumed") for step in state["steps"]) or state["code"] == "LEDGER_UNCHECKED")
-        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
-
-    def test_an_older_release_of_the_line_takes_on_a_first_install_that_did_not_finish(self):
-        """The release whose first install failed may be withdrawn: nothing was installed, so the release the entry
-        does start, of the same line, takes it on."""
-        self.docker.health = "unhealthy"
-        self.assertEqual(self.prepare(release("0.8.6", NEWER))[1]["code"], "SERVICES_FAILED")
-        self.docker.health = "healthy"
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            code, state = self.prepare(release("0.8.5"), task="t2")
-        self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-
     def test_a_ledger_that_runs_but_never_turns_healthy_is_moved_on_from(self):
         self.prepare()
         self.docker.health = "unhealthy"  # hung: it keeps running, and compose's wait gives up
@@ -836,18 +764,6 @@ class SetupTests(unittest.TestCase):
         cutover.return_value.assess.assert_not_called()
         self.assertIn("ledger", [step["step"] for step in state["steps"]])
         self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
-
-    def test_an_update_never_moves_back_a_newer_unfinished_one(self):
-        self.prepare()
-        newest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.health = "unhealthy"
-            self.assertEqual(self.prepare(newest, task="t2")[1]["code"], "SERVICES_FAILED")
-            self.docker.health = "healthy"
-            _, state = self.prepare(release("0.8.6", NEWER), task="t3")
-        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
-        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], newest["TRADE_SERVICE_IMAGE"])
 
     def test_an_update_whose_ledger_line_cannot_be_read_is_refused(self):
         self.prepare()
