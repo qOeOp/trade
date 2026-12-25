@@ -634,11 +634,14 @@ class RecoveryCheckTests(unittest.TestCase):
             (output / "native.stderr.txt").write_text("".join(f"early {index}\n" for index in range(400))
                                                       + "unable to upgrade to tcp, received 403\n")
             return {"status": "invalid", "path": str(output), "problems": [
-                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"}]}
+                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"},
+                {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
+        finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
             caught = refused(runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
                              ["BTCUSDT"], "3")
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
+        self.assertIn(finding, caught.message)  # audit.json goes with the scratch, so the refusal names what it found
         tail = caught.message.split("\n\nThe native stage's stderr ended:\n")[1]
         self.assertTrue(tail.endswith("early 399\nunable to upgrade to tcp, received 403"))
         self.assertTrue(tail.startswith("early ") and len(tail) <= 1500 and "early 0\n" not in tail)
