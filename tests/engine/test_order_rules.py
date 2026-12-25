@@ -5,18 +5,14 @@ import random
 import unittest
 from decimal import Decimal
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import (
-    Bar, BarType, InstrumentId, MarkPriceUpdate, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TraderId,
-    TrailingOffsetType, TriggerType,
+    BarType, InstrumentId, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TrailingOffsetType, TriggerType,
 )
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import order_rules, strategy as strategy_runtime
 from engine.order_rules import OrderRules
-from engine.run import ACCOUNT_CONTRACT, add_venue
-from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
+from tests.engine.test_fill_model import BAR_TYPE, INSTRUMENT_ID, closes, minute, native_engine
 
 
 class Probe(OrderRules, strategy_runtime.Subscriptions, Strategy):
@@ -65,26 +61,15 @@ def replay(steps, positions=None) -> tuple[list[tuple[str, str]], list[dict]]:
     """The breaches and the orders report of a twelve-bar replay; `positions`, a list, receives the positions
     report."""
     strategy_runtime.BREACHES.clear()
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
     try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(Probe(steps))
-        data = []
-        for index in range(12):
-            ts = START + (index + 1) * BAR_NS - 1_000_000
-            prices = [Price.from_str(value) for value in FLAT]
-            data += [Bar(BAR_TYPE, *prices, Quantity.from_str("40.000"), ts, ts),
-                     MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts)]
-        engine.add_data(data)
-        engine.run()
-        orders = engine.generate_orders_report().reset_index().to_dict("records")
-        if positions is not None:
-            positions += engine.generate_positions_report().reset_index().to_dict("records")
-        return list(strategy_runtime.BREACHES), orders
+        with native_engine(Probe(steps)) as engine:
+            engine.add_data([item for ts in closes(12) for item in minute(ts)])
+            engine.run()
+            orders = engine.generate_orders_report().reset_index().to_dict("records")
+            if positions is not None:
+                positions += engine.generate_positions_report().reset_index().to_dict("records")
+            return list(strategy_runtime.BREACHES), orders
     finally:
-        engine.dispose()
         strategy_runtime.BREACHES.clear()
 
 

@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import (
-    Bar, BarType, CustomData, MarkPriceUpdate, Price, Quantity, TraderId, Venue,
+    Bar, BarType, CustomData, MarkPriceUpdate, Price, Quantity, Venue,
 )
 from nautilus_trader.persistence import DataCatalogConfig
 
@@ -24,7 +24,7 @@ from engine import flow, history, live, live_lifecycle, live_source as live_sour
 from engine.config import Refusal
 from engine.live_evidence import EVIDENCE, MARKET, Evidence
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
-from engine.run import ACCOUNT_CONTRACT, add_venue
+from engine.run import add_venue
 from engine.strategy import Metrics, metrics_data_type
 from tests.engine import test_fill_model as fixture
 from tests.engine.test_live import SOURCE
@@ -290,19 +290,9 @@ class LiveEvidenceTests(unittest.TestCase):
                 (self.output / "evidence").exists() and __import__("shutil").rmtree(self.output / "evidence")
 
     def test_reports_from_the_live_cache_equal_the_replays_own(self):
-        engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                     logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        try:
-            add_venue(engine, fixture.fees())
-            engine.add_instrument(fixture.INSTRUMENT)
-            engine.add_strategy(Twice("long"))
-            data = []
-            for index in range(16):
-                ts = fixture.START + (index + 1) * MINUTE_NS - 1_000_000
-                prices = [Price.from_str(value) for value in (fixture.FLAT if index < 2 else fixture.LOW_NEARER)]
-                data += [Bar(fixture.BAR_TYPE, *prices, Quantity.from_str("40.000"), ts, ts),
-                         MarkPriceUpdate(fixture.INSTRUMENT_ID, prices[3], ts, ts)]
-            engine.add_data(data)
+        with fixture.native_engine(Twice("long")) as engine:
+            engine.add_data([item for index, ts in enumerate(fixture.closes(16))
+                             for item in fixture.minute(ts, fixture.FLAT if index < 2 else fixture.LOW_NEARER)])
             engine.run()
             self.assertEqual(len(engine.cache.positions_closed()), 2)
             replay = self.output / "replay"
@@ -318,8 +308,6 @@ class LiveEvidenceTests(unittest.TestCase):
             for name in ("orders.csv", "fills.csv", "positions.csv", "account.csv", ORDER_EVENTS):
                 self.assertEqual((written / name).read_bytes(), (replay / name).read_bytes(), name)
             self.assertEqual(len((written / "fills.csv").read_text().splitlines()), 5)
-        finally:
-            engine.dispose()
 
     def test_a_kline_received_late_is_recorded_while_entries_are_already_closed(self):
         """Re-judge C-142 (user 2026-11-21, 「批准」): a kline longer than a minute received more than AGGREGATE_LATE_NS

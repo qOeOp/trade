@@ -67,6 +67,16 @@ def inject_cli(test, home):
     test.addCleanup(change.stop)
 
 
+def stage(root, run_id, research, research_at, candidate, symbols, universe, credentials, runtime, *, market_root, **settings):
+    """A full control's staging (control._stage) of the candidate at `research_at` with the membership `universe`."""
+    import json
+    from live import dossier, runs
+    found = dossier.candidate(research, research_at, candidate)
+    return runs.stage(root, run_id, universe, symbols, credentials, runtime, lambda probe: dossier.build(
+        research, research_at, found, symbols, json.loads(universe), runtime, probe, settings["leverage"], market_root),
+                      **settings)
+
+
 def prepare(*args, scope, **kwargs):
     """The locked preparation the paired control runs (control._prepare), with the installed admission: a run
     already published is returned as it is."""
@@ -74,19 +84,20 @@ def prepare(*args, scope, **kwargs):
     from live import runs
     with scope.serialized(args[0]) as root:
         scope.admit_locked(root)
-        bound = inspect.signature(runs.stage).bind(root, *args[1:], **kwargs).arguments
-        prior = runs.prepared_locked(root, bound["run_id"], bound["request_id"], bound["candidate"], bound["symbols"],
-                                     bound["credential_ref"], **{name: bound[name] for name in (
+        bound = inspect.signature(stage).bind(root, *args[1:], **kwargs).arguments
+        chosen = bound["settings"]
+        prior = runs.prepared_locked(root, bound["run_id"], chosen["request_id"], bound["candidate"], bound["symbols"],
+                                     chosen["credential_ref"], **{name: chosen[name] for name in (
                                          "environment", "drawdown_brake", "duration_seconds", "memory", "leverage")})
         return prior if prior is not None else prepare_locked(root, *args[1:], **kwargs)
 
 
 def prepare_locked(root, run_id, *args, **kwargs):
-    """What the control's preparation does in its two steps (runs.stage, runs.publish_locked), in one."""
+    """What the control's preparation does in its two steps (stage, runs.publish_locked), in one."""
     import inspect
     from live import runs
-    credentials = inspect.signature(runs.stage).bind(root, run_id, *args, **kwargs).arguments["credentials"]
-    staging = runs.stage(root, run_id, *args, **kwargs)
+    credentials = inspect.signature(stage).bind(root, run_id, *args, **kwargs).arguments["credentials"]
+    staging = stage(root, run_id, *args, **kwargs)
     try:
         return runs.publish_locked(root, run_id, staging, credentials)
     finally:

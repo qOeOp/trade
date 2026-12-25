@@ -14,7 +14,7 @@ from unittest.mock import patch
 from engine.live_errors import LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE, require_evidence
 from ledger import db
-from live import control, dossier, runs, state
+from live import admission, control, dossier, runs, state
 from tests.ledger.dolt import BINARY, RUNTIME, SKIP
 from tests.live.authority_fixture import install, launch, prepare
 from tests.live.test_runs import IDENTITY, LiveFixture
@@ -167,7 +167,8 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
     def found(self, symbols=("AAAUSDT",)) -> list[int]:
         with patch.object(runs.admission, "replay_code", return_value=CODE):
             rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn),
-                                  hashlib.sha256(self.source).hexdigest(), list(symbols), CODE, [], "3")
+                                    hashlib.sha256(self.source).hexdigest(), list(symbols),
+                                    admission.Probe(IDENTITY, CODE, []), "3")
         return [row["trial_id"] for row in rows]
 
     def explore(self, execution: str, days: int = 2) -> int:
@@ -213,10 +214,10 @@ class WalletReplayEvidenceTests(unittest.TestCase):
         self.sha, self.symbols = hashlib.sha256(self.source).hexdigest(), ["AAAUSDT", "BBBUSDT"]  # the run's contracts
 
     def evidence(self, trial_id: int, leverage: str = "3") -> list[dict]:
-        rescaled = ([{"trial_id": trial_id, "starting_balance_usdt": "250"}], "live@sha256:" + "e" * 64)
+        rescaled = [{"trial_id": trial_id, "starting_balance_usdt": "250"}]
         with patch.object(runs.admission, "replay_code", return_value={**CODE, "audit_source_sha256": "4" * 64}):
-            rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, self.symbols, CODE,
-                                  [], leverage, rescaled)
+            rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, self.symbols,
+                                    admission.Probe({"image_ref": "live@sha256:" + "e" * 64}, CODE, []), leverage, rescaled)
         return [row for row in rows if row["starting_balance_usdt"] == "250"]
 
     def test_a_passed_replay_at_the_wallet_backs_the_run_at_that_balance_on_the_execution_image(self):

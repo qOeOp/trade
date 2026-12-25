@@ -369,19 +369,19 @@ def research_fills(counted: tuple[int, int, int] | None, window: Mapping, contra
 
 
 @contextlib.contextmanager
-def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[tuple[str, int]]:
+def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_MEMORY_BYTES) -> Iterator[container.Held]:
     """Holds room for one replay, its identity probe and its stages, `need` bytes (`reserved`; the whole stage limit,
     runtime.container.STAGE_MEMORY_BYTES, for one nothing sizes), among the replays every process on this host runs
     (replay.room): while those running leave none, it waits, saying so on stderr (a task's progress), in arrival order,
     and starts once they do, or once none runs. SIGTERM ends the wait as SIGINT does; nothing has been written then.
-    Gives the place's label and `need`, which the probe's container says (registration.seams.inspect_runtime)."""
+    Gives the room held, which the replay's containers say."""
     reservations = room.Reservations(ledger, seams.current.memory)
     with contextlib.ExitStack() as held:
         with seams.stopping():
             held.enter_context(reservations.hold(
                 label, "room", reservations.fits(need), lambda taken: "in the host's replay reservations "
                 f"({need / 2**30:g} GiB needed, {taken / 2**30:.1f} GiB held)", room.POLL))
-        yield reservations.label, need
+        yield container.Held(reservations.label, need)
 
 
 def _unwatched() -> None:
@@ -395,8 +395,8 @@ def _inputs(identity: Mapping, mounts: list, stage: str) -> list:
 
 
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
-            workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False,
-            memory: int | None = None, reserved: int | None = None) -> tuple:
+            workdir: Path, runner_args: list[str], purpose: str, *, held: container.Held, table_hashes: bool = False,
+            memory: int | None = None) -> tuple:
     """Run the runner, then (with every report present) the auditor and the fingerprint, each in its
     own named container of one image; seal what its process record holds, on a connection of its own: no ledger
     connection spans the containers, so a ledger restart while they run does not stop the seal.
@@ -406,9 +406,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     group), is stopped and sealed the same way by replay.watchdog once this process has ended. A capture keeps
     the head and tail of an oversized log and the first findings of an oversized audit result; a research or
     history capture still over its limit is stored as an invalid run before the refusal (or the replay's own
-    failure) is raised. Each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY);
-    `reserved` are the bytes its replay holds in the host's reservations (`reserved`), which its containers say when
-    that is less than their limit (runtime.container.RESERVED).
+    failure) is raised. Each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY),
+    in the room `held` (`admitted`, or a history segment's).
     """
     workdir = Path(workdir)
     layout = LAYOUT
@@ -416,8 +415,6 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     stages = process["stages"]
     outcome = {"kind": "completed", "detail": None}
     native_exit, audit_exit = None, None
-    if reserved is not None and reserved >= (container.STAGE_MEMORY_BYTES if memory is None else memory):
-        reserved = None
 
     def record():
         _write_json(workdir / execution.PROCESS, process)
@@ -425,8 +422,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     def run(name: str, module: str, stage_mounts: list, argv: list[str]) -> int:
         named = container_name(ledger, trial_id, name)
         command = seams.current.container_command(dict(identity), _inputs(identity, stage_mounts, named), module,
-                                                  list(argv), named, memory=memory, room=room.label(ledger),
-                                                  reserved=reserved)
+                                                  list(argv), named, memory=memory, held=held)
         process["commands"][name] = command
         stages[name] = {"state": "started", "exit_code": None}
         record()
@@ -521,10 +517,10 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
                        name, timeout, membership_end, research, None, terms_day=terms_day)
 
 
-def unrecorded(memory: int | None) -> tuple[str, int]:
-    """What the probe of an unrecorded replay whose stages are limited to `memory` bytes says it runs in
-    (registration.seams.inspect_runtime): the room no place has, at its stages' limit, which every place counts."""
-    return container.UNRECORDED, container.STAGE_MEMORY_BYTES if memory is None else memory
+def unrecorded(memory: int | None) -> container.Held:
+    """What the containers of an unrecorded replay whose stages are limited to `memory` bytes run in: the room no place
+    has, at that limit. It holds no reservation and waits for none, and every place counts it."""
+    return container.Held(container.UNRECORDED, container.STAGE_MEMORY_BYTES if memory is None else memory)
 
 
 def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
@@ -551,14 +547,12 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
 
 def unrecorded_stage(identity: Mapping, output: Path, name: str, stage: str, mounts: list, argv: list[str],
                      deadline: float | None, timeout: float | None, memory: int | None) -> int:
-    """Run one stage (native or audit) of an unrecorded replay in `output` to its end; its exit code. Its container
-    says the room no place has (runtime.container.UNRECORDED): it holds no reservation and waits for none, and every
-    place counts its limit while it runs."""
+    """Run one stage (native or audit) of an unrecorded replay in `output` to its end; its exit code."""
     left = None if deadline is None else max(1.0, deadline - time.monotonic())
     named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
     module = LAYOUT["runner_module" if stage == "native" else "audit_module"]
     command = seams.current.container_command(identity, _inputs(identity, mounts, named), module, list(argv), named,
-                                              memory=memory, room=container.UNRECORDED)
+                                              memory=memory, held=unrecorded(memory))
     try:
         return _stage(command, named, output, stage, left, timeout)
     except seams.MemoryLimit as exc:
@@ -607,14 +601,13 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     exported = None
     try:
         runner, exported = _export(market, at, runner_argv, False, ledger)
-        need = reserved(exported, runner["window"], runner["tracks"])
-        with admitted(ledger, "the exploration", need) as held:
+        with admitted(ledger, "the exploration", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
             trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
                                                  runner_argv, runner["window"])
             found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "explore",
-                                                    reserved=need))
+                                                    held=held))
         return {"purpose": "explore", "status": "passed" if not found else "invalid", "problems": found,
                 "path": str(output), "trial_id": trial_id, "image_ref": identity["image_ref"],
                 "market": exported["identity"], "metrics": _directory_report(output)}
@@ -645,15 +638,14 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration can be exempt; a technical pass alone does not grant exemption."}
-        need = reserved(exported, runner["window"], runner["tracks"])
-        with admitted(ledger, "the precheck", need) as held:
+        with admitted(ledger, "the precheck", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
             config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
             trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
                                                  runner_argv, runner["window"])
             found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "precheck",
-                                                    reserved=need))
+                                                    held=held))
         return {"purpose": "precheck", "trial_id": trial_id,
                 "source_sha256": revision["source_sha256"], "image_ref": identity["image_ref"],
                 "export_sha256": exported["identity"]["export_content_sha256"],
@@ -729,9 +721,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             assert history is not None  # REGISTRATION_REQUIRED above refuses neither or both
             purpose, binder = "history", lines.HistoryBinder(history)
         # A history segment holds the room replay.history took for it at its own limit.
-        need = None if history is not None else reserved(inputs, runner["window"], runner["tracks"], fills)
-        segment = (room.label(ledger), memory)
-        with (contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held,
+        segment = container.Held(room.label(ledger), memory or container.STAGE_MEMORY_BYTES)
+        with (admitted(ledger, "the research run", reserved(inputs, runner["window"], runner["tracks"], fills))
+              if history is None else contextlib.nullcontext(segment) as held,
               seams.stopping() as stop):
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
             found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
@@ -744,7 +736,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
                                                  runner_argv, runner["window"], binder)
             try:
                 execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory,
-                        reserved=need)
+                        held=held)
             except Refusal as exc:
                 if exc.code != "EXECUTION_CAPTURE_LIMIT":
                     raise

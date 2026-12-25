@@ -112,7 +112,7 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
             reproduction_id, argv, mounts = entry.stage_trial(ledger, output, "explore", revision, identity,
                                                               inspection, exported, runner_argv, window)
             native_exit, audit_exit = entry.execute(ledger, reproduction_id, identity, mounts, output, argv,
-                                                    "explore", table_hashes=not same_image, reserved=need)
+                                                    "explore", table_hashes=not same_image, held=held)
         with db.connect(ledger, "writer") as conn:
             trial_op = conn.one("SELECT op_id FROM trial WHERE trial_id = %s", (reproduction_id,))["op_id"]
             fingerprints, _ = problems.capture_fingerprint(execution.read_capture(conn, reproduction_id),

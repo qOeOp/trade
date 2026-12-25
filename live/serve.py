@@ -23,15 +23,13 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
+from shared.exec_ssh import MATERIAL_BODY
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
 from live import wallet_replay
 
 
-MAX_BODY = 64 * 1024
-# An execution-only control's preparation carries the run's material (live.dossier), its source of up to 8 MiB
-# (ledger.strategies.MAX_SOURCE_BYTES) included.
-MATERIAL_BODY = 16 * 1024 * 1024
+MAX_BODY = 64 * 1024  # but an execution-only control's preparation, which carries the run's material (MATERIAL_BODY)
 # What an execution-only control's socket refuses: the host's owner types the API keys there (deploy/remote/live-key;
 # the owner, 2026-12-20: 「在远程主机上输入」), never over the execution interface.
 ON_HOST = frozenset({"credential_save", "credential_remove"})
@@ -214,7 +212,7 @@ def handler(config_file: Path, config: configuration.Configuration, held: Backgr
                 else:
                     self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding)})
             except Exception as exc:
-                code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+                code = control.code_of(exc)
                 self.answer(control.read_status(code), control.error(code))
 
         def do_POST(self):
@@ -243,7 +241,7 @@ def handler(config_file: Path, config: configuration.Configuration, held: Backgr
                     self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding, start=True)})
                 except Exception as exc:
                     self.answer(400 if not isinstance(exc, LiveRefusal) or exc.code == "LIVE_CONFIG" else 409,
-                                control.error(exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"))
+                                control.error(control.code_of(exc)))
                 return
             status, result = command(config_file, action, target, body, binding=binding)
             self.answer(status, result)

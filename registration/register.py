@@ -602,7 +602,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     open line `line` (default: the only open line, ledger.open_line) in one write, which checks again that the
     line is open; the same body and execution identity again is an idempotent replay. The probe, which reads the
     export, runs inside `room(bytes)`: its memory limit held among the host's replays (the command gives
-    replay.entry.admitted, which waits for it, #6254) and whose reservation the probe's container says (#6265)."""
+    replay.entry.admitted, which waits for it, #6254)."""
     _check_shape(body)
     from runtime import pairing
     pairing.require_pair()
