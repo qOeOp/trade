@@ -29,8 +29,9 @@ async def pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> No
 
 
 async def main(certificate: str, key: str, releases: Path) -> None:
-    venue = Venue(api_key="none", api_secret="none", symbols={
-        "BTCUSDT": {"price": "100000", "tick": "0.10", "step": "0.001", "min_notional": "5"}}).start()
+    terms = {"price": "100000", "tick": "0.10", "step": "0.001", "min_notional": "5"}
+    venue = Venue(api_key="none", api_secret="none", symbols={"BTCUSDT": terms, "ETHUSDT": terms}).start()
+    venue.set_symbol("ETHUSDT", status="SETTLING")  # for a pool start to leave out
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         name = getattr(writer.get_extra_info("ssl_object"), "asked", None)

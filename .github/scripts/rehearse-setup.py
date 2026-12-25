@@ -218,21 +218,22 @@ import numpy as np
 from tests.market.directory import seed
 root, first, last, today = sys.argv[1], *map(dt.date.fromisoformat, sys.argv[2:])
 MINUTE, DAY = 60_000, 86_400_000
+NAMES = ("BTCUSDT", "ETHUSDT")  # the second no longer trades on the venue (rehearse-host.py)
 ms = lambda day: (day - dt.date(1970, 1, 1)).days * DAY
 def bars(start, end, price, every=1):
     i = np.arange(0, (ms(end) - ms(start)) // MINUTE, every)
     count = len(i)
     value = ((price + (i % 997) / 10) * 10**8).round().astype(np.int64)
     columns = {"ts_open": ms(start) + i * MINUTE, **{name: value for name in ("open", "high", "low", "close")}}
-    return {("BTCUSDT", "LAST"): {**columns, "volume": np.full(count, 1_500_000, np.int64)},
-            ("BTCUSDT", "MARK"): {**columns, "volume": np.zeros(count, np.int64)}}
+    volume = {"LAST": np.full(count, 1_500_000, np.int64), "MARK": np.zeros(count, np.int64)}
+    return {(name, kind): {**columns, "volume": volume[kind]} for name in NAMES for kind in volume}
 def funding(start, end):
-    return {"BTCUSDT": [(at, "0.0001") for at in range(ms(start), ms(end), 8 * 3_600_000)]}
+    return {name: [(at, "0.0001") for at in range(ms(start), ms(end), 8 * 3_600_000)] for name in NAMES}
 months, month = [], first
 while month <= today + dt.timedelta(days=32):
-    months.append((month, "BTCUSDT"))
+    months += [(month, name) for name in NAMES]
     month = (month + dt.timedelta(days=32)).replace(day=1)
-terms = [("BTCUSDT", {"price_increment": "0.10", "size_increment": "0.001"})]
+terms = [(name, {"price_increment": "0.10", "size_increment": "0.001"}) for name in NAMES]
 near = today - dt.timedelta(days=4)
 seed({"root": root}, month="", through=last.isoformat(), terms=terms, bars=bars(first, last, 30000), funding=funding(first, last),
      members=[item for item in months if item[0] <= today])
@@ -251,7 +252,7 @@ def quarters() -> tuple[dt.date, dt.date, dt.date]:
 
 
 def market(release: str) -> None:
-    """Fixed BTCUSDT minutes in the market directory, written by the installed release's own code: the development
+    """Fixed minutes of two contracts in the market directory, written by the installed release's own code: the development
     year and the last days, which Paper's start replays. market-import has no range, so it writes nothing."""
     first, last, today = quarters()
     say(docker("run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "--env", "TRADE_LOCKS=/tmp/locks", "--env", "HOME=/tmp",
@@ -367,10 +368,12 @@ class Paper:
     """One Paper run: its containers and its journal."""
 
     id = 0  # 0: it did not start, a failed check already; the case goes on without it
+    answer: dict = {}
 
-    def __init__(self, agent: Agent) -> None:
+    def __init__(self, agent: Agent, **scope: Any) -> None:
         try:
-            self.id = page("/api/paper/runs", {"candidate": "rehearsal@1", "symbols": ["BTCUSDT"]})["paper_id"]
+            self.answer = page("/api/paper/runs", {"candidate": "rehearsal@1", **(scope or {"symbols": ["BTCUSDT"]})})
+            self.id = self.answer["paper_id"]
         except RuntimeError as error:
             check("a Paper run starts", False, error)
             return
@@ -539,7 +542,10 @@ def upgrade() -> None:
     paper.stops()
     with noted("a new Paper run starts on the new release"):
         agent = Agent("new")
-        Paper(agent).stops()
+        paper = Paper(agent, universe="pool")
+        check("a pool start leaves out the contract Binance no longer trades",
+              (paper.answer.get("symbols"), paper.answer.get("not_trading")) == (["BTCUSDT"], {"ETHUSDT": "SETTLING"}), paper.answer)
+        paper.stops()
         agent.close()
 
 
