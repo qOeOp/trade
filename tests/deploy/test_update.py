@@ -671,7 +671,8 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(said.getvalue().count("NOTE: no looks at the market of v0.4"), 2)
         self.assertIsNone(generation.uncounted("v0.6", ["v0.4", "v0.5"]))
         self.assertIn("of v0.4, v0.9 are", generation.uncounted("v0.10", ["v0.5", "v0.6", "v0.7", "v0.8"]) or "")
-        self.assertIn("of v1 are", generation.uncounted("v3", ["v2"]) or "")
+        self.assertIn("of v1 are", generation.uncounted("v3", ["v0.9", "v2"]) or "")
+        self.assertIn("of every v0 line are", generation.uncounted("v1", []) or "")
 
     def test_a_ledger_main_already_held_keeps_its_count_and_the_update_says_what_it_lacks(self):
         seed, said = self.data / "deploy" / update.SEED, io.StringIO()
