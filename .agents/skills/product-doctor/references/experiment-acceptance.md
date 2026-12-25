@@ -24,9 +24,9 @@ The population calibrated to history is a sample of parameter vectors that each 
 before the run; one fitted vector cannot pass rule 1, only its exception. The Monte Carlo interval clusters on the
 distinct vector and does not see how loosely history fixes the vectors. The **history range** does: the 2.5th to 97.5th
 percentile, over the draws, repeats included, of each vector's mean difference as simulated. Simulation noise widens it
-on average, which only withholds a verdict: do not correct for it, run more repetitions per vector. Paired cases (no
-parameter vectors) and rule 1's exception have no history range: there the cases' or cells' own interval alone decides,
-under Results too.
+on average, which on average only withholds a verdict: do not correct for it, run more repetitions per vector. Paired
+cases (no parameter vectors) and rule 1's exception have no history range: there rule 1 reads the cases' or cells' own
+interval alone.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
@@ -65,16 +65,18 @@ the pass rule is not adopted, or is only displayed. A component that cannot be s
 
 ## Results
 
-The first row that holds is the outcome:
+A calibration outside its written tolerances is INCONCLUSIVE, whatever the comparison shows. Otherwise the first row that
+holds is the outcome:
 
 | Outcome | When |
 |---|---|
 | **PASS** | Every clause holds. |
 | **FAIL** | Evidence against: U's history range lies wholly below δ, or a loss is confirmed: the same range of U or P, on the calibrated population or in a cell, lies wholly below −δ. |
-| **INCONCLUSIVE** | Anything else: a clause missed without that evidence, or no comparison. |
+| **INCONCLUSIVE** | Anything else. |
 
-A cell run on one vector confirms a loss by its interval. In the exception, U lies below δ only when it does in every
-cell where the arms differ. One fitted vector whose arms differ has no range for U: only a loss in a cell makes it a FAIL.
+For paired cases and a cell run on one vector, their interval is that range. In the exception, U lies below δ only when
+the arms differ in some cell and its range lies below δ in every such cell. One fitted vector whose arms differ has no
+range on the population: only a loss in a cell makes it a FAIL.
 
 Only a PASS takes effect. Any other outcome goes to the owner and is recorded on its issue and under `docs/plans/`; after
 an INCONCLUSIVE the issue stays open until the evidence is enough.
