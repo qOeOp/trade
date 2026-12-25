@@ -616,6 +616,42 @@ class EntryTests(unittest.TestCase):
                 self.call(built, "status")
                 self.assertEqual(self.call(built, "prepare")[1]["version"], version)
 
+    def test_with_the_services_down_the_installed_line_starts_again_past_a_later_one(self):
+        """#6353: setup refuses the later line and says which release things stand on; asking again takes that line."""
+        started: list = []
+        now: list = [None]
+        at, elsewhere = ({"data": path, "uid": 1, "gid": 1} for path in ("/d", "/other"))
+        built = self.entry(join=down, released=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], setup=lambda: now[0])
+        built.start = lambda release, *args: started.append(release.text)
+        built.remove = lambda container: now.__setitem__(0, None)
+        built.confirmed = lambda: None
+
+        def ask(tool, arguments, ends="done", **said):
+            """Start `tool`'s setup, which `ends` so, and read its outcome."""
+            self.call(built, tool, arguments)
+            built._starting[0].join(5)
+            now[0] = held(tool == "prepare" and "prepare" or "check", ends, **said)
+            return self.call(built, tool, arguments)
+
+        refused, answer = ask("check_environment", at, "refused", code="CONFIRM_IN_IDE", message="why", line="v0.9",
+                              version="0.10.0")
+        self.assertEqual((refused, answer["code"]), (True, "CONFIRM_IN_IDE"))
+        self.assertRegex(answer["next_actions"][0], "line v0.9 .*`check_environment` again")
+        ask("check_environment", at)
+        ask("prepare", at)
+        ask("prepare", elsewhere)
+        self.assertEqual(started, ["0.10.0", "0.9.1", "0.9.1", "0.10.0"], "another directory's is not known")
+        ask("prepare", at, "refused", code="NEWER_INSTALLED", message="moved elsewhere", line="v0.10", version="0.9.1")
+        ask("prepare", at)
+        self.assertEqual(started[-1], "0.10.0", "any refusal says it")
+        ask("prepare", at, "refused", code="CONFIRM_IN_IDE", message="why", line="v0.9", version="0.10.0")
+        built.record(entry.Listing("0.10.0", ()), built.begin())
+        built.record(None, built.begin())
+        ask("prepare", at)
+        self.assertEqual(started[-1], "0.10.0", "services that answered since may have moved")
+        ask("prepare", at, "refused", code="CONFIRM_IN_IDE", message="why", line="v0.8", version="0.10.0")
+        self.assertEqual(self.call(built, "prepare", at)[1]["code"], "RELEASE_NOT_LISTED")
+
     def test_prepare_as_a_sessions_first_call_reads_the_running_services_first(self):
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: None,
                             listed=lambda: [R("0.9.0"), R("0.9.1")], start=lambda *args: None)
