@@ -464,8 +464,12 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         self.assertTrue((self.world.output("changed-reports") / "reports").is_dir())
         with patch.object(self.world.market, "export_catalogs", side_effect=changed_export):
             caught = refused(self.reproduce, trial_id, "changed-both")
+            self.world.fingerprint = None
+            failed = refused(self.reproduce, trial_id, "changed-failed").message
+        self.assertIn("input changed", failed)
+        self.assertNotIn("not the engine", failed, "nothing was compared, so the input explains nothing")
         self.assertEqual((caught.code, caught.write_status), ("REPRODUCTION_MISMATCH", "written"))
-        for said in ("tables: fills", "input changed", changed["export_content_sha256"], recorded["export_content_sha256"]):
+        for said in ("tables: fills", "input changed", "not the engine", changed["export_content_sha256"], recorded["export_content_sha256"]):
             self.assertIn(said, caught.message, "#6404")
         self.assertEqual([row["export_sha256"] for row in reproduction.reproductions(conn, trial_id)],
                          [changed["export_content_sha256"]], "a different result adds no inputs")

@@ -123,8 +123,9 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
         rebuilt = exported["identity"]["export_content_sha256"]
         if rebuilt != trial["export_sha256"]:  # told only on a miss: a changed input can still give the same results
             why += (f"; its input changed too: the rebuilt export hashes {rebuilt}, the run's {trial['export_sha256']} "
-                    "(usually a market rebuilt since the run, else a changed exporter), so the difference may come "
-                    "from the input, not the engine")
+                    "(usually a market rebuilt since the run, else a changed exporter)")
+            if fingerprints is not None:  # without one nothing was compared: the failed stage is the cause to find
+                why += ", so the difference may come from the input, not the engine"
         # The reproduction's own trial and capture were committed before this check.
         raise refuse("REPRODUCTION_MISMATCH", f"run {trial_id} is not reproduced in {output}: {why} (trial "
                                               f"{reproduction_id}, native exit {native_exit}, audit exit "
