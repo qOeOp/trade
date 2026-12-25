@@ -6,6 +6,8 @@
 [提交 74073c2c1 的 docs/plans/](https://github.com/qOeOp/trade/tree/74073c2c176f541117345b86e1c69727d074479c/docs/plans)。诊断发现记在带
 `agent-finding` 标签的 GitHub issue 里；[doctor/index.zh.md](doctor/index.zh.md) 只留有意保留的形状。
 
+已出结论的实验，20 行以上的脚本不留在正文里：正文写判定、读数、脚本的 SHA-256，脚本用固定提交的行号链接指过去。
+
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
@@ -142,6 +144,7 @@
 - [跨谱系取样与"大胆想法"指令，第二次尝试：规则 A 校准模拟（#5160，2026-12-23，无法校准，不定）](cross-lineage-bold-idea-second-attempt-20261223.zh.md)
 - [跨谱系取样与"大胆想法"指令，第三次尝试：带上限的规则 A 校准模拟（#5160，2026-12-23，校准未达标，不定）](cross-lineage-bold-idea-ceiling-simulation-20261223.zh.md)
 - [跨谱系取样与"大胆想法"指令：20 对回放的预备试验（#5160，2026-12-23，只量成本与可行性，不建议按现设计做全量）](cross-lineage-bold-idea-replay-pilot-20261223.zh.md)
+- [跨谱系取样与"大胆想法"指令：只用快线的完整实验（#5160，2026-12-25，只有 4 条线，功效不够，没有跑，不定）](cross-lineage-bold-idea-fast-lines-20261225.zh.md)
 - [训练截止日期披露，第二次尝试：给日期与遮日期的静默依赖测量（#5154，2026-12-23，没有可作用的对象，不定）](training-cutoff-disclosure-second-attempt-20261223.zh.md)
 - [训练截止日期披露，第三次尝试：开线时的选择（#5154，2026-12-23，不附禁令时记忆约值 0.9 夏普，附现行禁令后分不清，不定）](training-cutoff-disclosure-third-attempt-20261223.zh.md)
 - [训练截止日期披露，第四次尝试：两边都给窗口前行情（#5154，2026-12-23，现行禁令后仍剩约 14% 的记忆影响、约值 0.11 夏普，评审效度没过，不定）](training-cutoff-disclosure-fourth-attempt-20261223.zh.md)

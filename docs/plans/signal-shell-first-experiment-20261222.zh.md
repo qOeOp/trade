@@ -200,336 +200,42 @@ Answer with one JSON object and nothing else:
 <details>
 <summary><code>extract.py</code></summary>
 
-```python
-"""Read-only CSV export of one ledger generation (a /tmp dolt copy). usage: extract.py REPO GEN OUTDIR"""
-import csv, io, os, subprocess, sys
-repo, gen, out = sys.argv[1:]
-def q(sql):
-    p = subprocess.run(["dolt", "sql", "-r", "csv", "-q", sql], cwd=repo, capture_output=True, text=True)
-    if p.returncode: sys.exit(f"{gen}: {p.stderr[-800:]}")
-    return p.stdout
-has = "decision" in q("SHOW COLUMNS FROM judgment")
-R = "JOIN trial t USING(trial_id) WHERE t.purpose='research'"
-Q = {
- "line": "SELECT line_id,name,universe_rule,dev_start,dev_end FROM research_line",
- "judgment": f"SELECT judgment_id,line_id,kind,body,supersedes,created_at,{'decision' if has else 'NULL decision'} FROM judgment",
- "trial": "SELECT t.trial_id,t.line_id,t.research_registration_id reg,t.starting_balance,t.trade_start,t.trade_end,c.strategy_id,c.revision,c.difference,g.control_trial_id control FROM trial t JOIN candidate c ON c.source_sha256=t.source_sha256 JOIN research_registration g ON g.registration_id=t.research_registration_id WHERE t.purpose='research'",
- "run": f"SELECT r.trial_id,r.status,r.created_at FROM run r {R}",
- "ret": f"SELECT r.trial_id,r.ts_event_ns ts,r.native_return x FROM run_return r {R} ORDER BY 1,2",
- "cycle": f"SELECT y.trial_id,y.instrument_id,y.side,y.ts_opened_ns o,y.ts_closed_ns c,y.realized_pnl pnl,y.commissions fee,y.funding fund,y.open_unrealized unreal FROM run_cycle y {R}",
-}
-os.makedirs(out, exist_ok=True); csv.field_size_limit(10**9)
-for k, sql in Q.items():
-    text = q(sql); open(f"{out}/{gen}-{k}.csv", "w").write(text); print(gen, k, sum(1 for _ in csv.reader(io.StringIO(text))) - 1)
-```
+[全文 20 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L204-L223)
 
 </details>
 
 <details>
 <summary><code>facts.py</code></summary>
 
-```python
-"""Cases, truth and packets (preregistration sections 3-5). No judge is involved. usage: facts.py"""
-import bisect, collections, csv, glob, hashlib, json, math, os, random, re, statistics as st
-ROOT = os.environ.get("SHELL_ROOT", "/tmp/shell-5157-20261222"); SEED = 5157
-MIN = 60 * 10**9; DAY = 86400 * 10**9
-TOLS, TOL = (0, 60, 240), 60                      # minutes; the second is the truth, the others the robustness gate
-MARGIN, STRONG, CAP, FLOOR, PILOT = 0.20, 0.5, 60, 40, 6
-START = re.compile(r"^\W*(?:\w+\W+){0,3}?change of approach", re.I)
-MENTION = re.compile(r"change of approach|change approach|approach change|new approach", re.I)
-csv.field_size_limit(10**9)
-f = lambda x: float(x or 0)
-def load(gen):
-    return {k: list(csv.DictReader(open(f"{ROOT}/data/{gen}-{k}.csv", newline=""))) for k in ("line", "judgment", "trial", "run", "ret", "cycle")}
-def reading(xs, cyc):
-    if len(xs) < 60 or not cyc: return None
-    v = peak = 1.0; dd = 0.0; years = collections.defaultdict(lambda: 1.0); n = collections.Counter(); t0 = xs[0][0]
-    for ts, x in xs:
-        v *= 1 + x; peak = max(peak, v); dd = max(dd, 1 - v / peak); y = (ts - t0) // (365 * DAY); years[y] *= 1 + x; n[y] += 1
-    r = [x for _, x in xs]; sd = st.pstdev(r)
-    pnl = [f(c["pnl"]) + f(c["unreal"]) for c in cyc]; fee = sum(f(c["fee"]) for c in cyc)
-    hold = [(int(c["c"]) - int(c["o"])) / 3.6e12 for c in cyc if c["c"]]
-    win = [p for p in pnl if p > 0]; loss = [p for p in pnl if p <= 0]; m = len(cyc)
-    return {"sharpe": st.fmean(r) / sd * math.sqrt(365) if sd else 0.0, "annual": v ** (365 / len(r)) - 1 if v > 0 else -1.0, "vol": sd * math.sqrt(365), "dd": dd,
-            "years": [years[y] - 1 for y in sorted(years) if n[y] >= 180], "net": sum(pnl), "fee": fee, "gross": sum(pnl) + fee, "fund": sum(f(c["fund"]) for c in cyc),
-            "n": m, "perday": m / len(r), "hold": st.fmean(hold) if hold else 0.0, "holdmed": st.median(hold) if hold else 0.0, "wr": len(win) / m,
-            "win": st.fmean(win) if win else 0.0, "loss": st.fmean(loss) if loss else 0.0,
-            "long": sum(p for p, c in zip(pnl, cyc) if c["side"] == "long"), "instr": len({c["instrument_id"] for c in cyc})}
-def split(T, C, tol):
-    """(entry part, management part) of net(T) - net(C). Entry part: pre-fee result per unit of commission of the entries only one
-    run opened, at the control's mean commission per position. Management part: everything else."""
-    net = lambda R: sum(f(c["pnl"]) + f(c["unreal"]) for c in R)
-    def value(R):
-        pos = [f(c["fee"]) for c in R if f(c["fee"]) > 0]; low = 0.01 * st.median(pos) if pos else math.inf
-        return [(f(c["pnl"]) + f(c["unreal"]) + f(c["fee"])) / f(c["fee"]) if f(c["fee"]) >= low else 0.0 for c in R]
-    vt, vc = value(T), value(C); pool = collections.defaultdict(list)
-    for i, c in enumerate(C): pool[c["instrument_id"], c["side"]].append((int(c["o"]), i))
-    for v in pool.values(): v.sort()
-    usedC, usedT = set(), set()
-    for i in sorted(range(len(T)), key=lambda i: int(T[i]["o"])):
-        v = pool.get((T[i]["instrument_id"], T[i]["side"]), []); o = int(T[i]["o"])
-        k = bisect.bisect_left(v, (o - tol * MIN, -1)); best = None
-        while k < len(v) and v[k][0] <= o + tol * MIN:
-            if v[k][1] not in usedC and (best is None or abs(v[k][0] - o) < abs(best[0] - o)): best = v[k]
-            k += 1
-        if best: usedC.add(best[1]); usedT.add(i)
-    size = st.fmean([f(c["fee"]) for c in C])
-    entry = size * (sum(v for i, v in enumerate(vt) if i not in usedT) - sum(v for i, v in enumerate(vc) if i not in usedC))
-    return entry, net(T) - net(C) - entry
-def cause(e, m):
-    if abs(e - m) < MARGIN * (abs(e) + abs(m)): return None
-    return "ENTRY" if e < m else "MANAGEMENT"
-pct = lambda x: f"{100 * x:.1f}%"
-def show(tag, t, r, brief=False):
-    head = f"{tag}: {t['strategy_id']}@{t['revision']}, registration {t['reg']}\n  change from its parent: {' '.join((t['difference'] or 'none stated').split())[:300 if brief else 1200]}\n"
-    a = (f"  Sharpe {r['sharpe']:.2f}; annual return {pct(r['annual'])}; annual volatility {pct(r['vol'])}; maximum drawdown {pct(r['dd'])}\n"
-         f"  before fees {r['gross']:.0f} USDT (funding {r['fund']:.0f} inside it), fees {r['fee']:.0f}, net {r['net']:.0f}; {r['n']} positions, mean holding {r['hold']:.1f} h\n")
-    if brief: return head + a
-    return head + a + (f"  positions per day {r['perday']:.2f}; median holding {r['holdmed']:.1f} h; contracts traded {r['instr']}; win rate {pct(r['wr'])}; mean win {r['win']:.2f}, mean loss {r['loss']:.2f}\n"
-         f"  mean per position: before fees {r['gross'] / r['n']:.2f}, fees {r['fee'] / r['n']:.2f}; net from longs {r['long']:.0f}, from shorts {r['net'] - r['long']:.0f}\n"
-         f"  return by development year: {', '.join(map(pct, r['years'])) or 'n/a'}\n")
-def cases_of(gen):
-    d = load(gen); line = {l["line_id"]: l for l in d["line"]}; trial = {int(t["trial_id"]): t for t in d["trial"]}
-    run = {int(r["trial_id"]): r for r in d["run"]}; ret, cyc = collections.defaultdict(list), collections.defaultdict(list)
-    for r in d["ret"]: ret[int(r["trial_id"])].append((int(r["ts"]), float(r["x"])))
-    for c in d["cycle"]: cyc[int(c["trial_id"])].append(c)
-    read = {i: reading(ret[i], cyc[i]) for i in trial if run.get(i, {}).get("status") == "passed"}; read = {i: r for i, r in read.items() if r}
-    facts = {}
-    for i, t in trial.items():
-        k = int(t["control"]) if t["control"] else None
-        if i not in read or k not in read: continue
-        c = trial[k]
-        if any(t[x] != c[x] for x in ("trade_start", "trade_end", "starting_balance")): continue
-        if not (read[i]["sharpe"] < read[k]["sharpe"] and read[i]["net"] < read[k]["net"]): continue
-        parts = {tol: split(cyc[i], cyc[k], tol) for tol in TOLS}
-        facts[i] = {"control": k, "parts": parts[TOL], "truth": cause(*parts[TOL]), "alt": [cause(*parts[x]) for x in TOLS if x != TOL]}
-    js, seen = [], set()
-    for j in sorted(d["judgment"], key=lambda j: int(j["judgment_id"])):
-        tier = 1 if j["decision"] == "approach_change" or START.match(j["body"]) else 2 if MENTION.search(j["body"]) else 0
-        h = hashlib.sha256(j["body"].strip().encode()).hexdigest()
-        if tier and not j["supersedes"] and h not in seen: seen.add(h); js.append((tier, j))
-    turns = collections.defaultdict(list)
-    for tier, j in js:
-        if tier == 1: turns[j["line_id"]].append(j["created_at"])
-    out, used = [], set()
-    for tier, j in sorted(js, key=lambda x: (x[0], int(x[1]["judgment_id"]))):
-        L, at = j["line_id"], j["created_at"]; since = max((a for a in turns[L] if a < at), default="")
-        win = [i for i in sorted(read) if trial[i]["line_id"] == L and since <= run[i]["created_at"] < at]
-        fail = [i for i in win if i in facts]; ok = [i for i in fail if facts[i]["truth"] and i not in used]
-        case = {"gen": gen, "line": line[L]["name"], "judgment": int(j["judgment_id"]), "tier": tier, "window": len(win), "failed": len(fail)}
-        if not ok: out.append({**case, "excluded": "no trial in the window" if not win else "no failed trial with a comparable control" if not fail else "cause ambiguous or trial already used"}); continue
-        x = max(ok, key=lambda i: run[i]["created_at"]); k = facts[x]["control"]; used.add(x)
-        near = [i for i in win if i not in (x, k)][-6:]
-        a = (f"Line: {line[L]['name']} (contracts: {line[L]['universe_rule']}). Development period: {line[L]['dev_start'][:10]} to {line[L]['dev_end'][:10]}.\n\n"
-             + show("FOCUS", trial[x], read[x]) + "\n" + show("CONTROL (what FOCUS was registered against)", trial[k], read[k])
-             + ("\nOther trials finished since the previous change of approach:\n" + "".join(show(f"Trial {i}", trial[i], read[i], True) for i in near) if near else ""))
-        out.append({**case, "excluded": None, "id": f"{gen}-{j['judgment_id']}", "focus": x, **facts[x], "strong": max(read[x]["sharpe"], read[k]["sharpe"]) >= STRONG, "packet": a})
-    return out
-def select(cases):
-    rng = random.Random(SEED); by = collections.defaultdict(list)
-    for c in cases:
-        if not c["excluded"]: by[c["gen"], c["line"]].append(c)
-    keys = sorted(by); [rng.shuffle(by[k]) for k in keys]; rng.shuffle(keys)
-    order = [by[k][n] for n in range(max(map(len, by.values()), default=0)) for k in keys if n < len(by[k])]
-    order.sort(key=lambda c: c["tier"]); return order[:CAP]
-era = lambda c: "v0.4-v0.5" if c["gen"] in ("v0.4", "v0.5") else "v0.6-v0.8"
-def gates(main):
-    n = len(main); t = collections.Counter(c["truth"] for c in main); e = collections.Counter(map(era, main))
-    robust = [min(st.fmean(c["alt"][k] == c["truth"] for c in main) for k in (0, 1))] if main else [0]
-    return {f"cases >= {FLOOR}": n >= FLOOR, "lines >= 3": len({(c["gen"], c["line"]) for c in main}) >= 3, "each cause >= 10": min(t["ENTRY"], t["MANAGEMENT"]) >= 10,
-            "each era >= 6": min(e["v0.4-v0.5"], e["v0.6-v0.8"]) >= 6, "truth robust >= 0.80": robust[0] >= 0.80}, t, e, robust[0]
-if __name__ == "__main__":
-    cases = [c for g in sorted({os.path.basename(p)[:4] for p in glob.glob(f"{ROOT}/data/v0.*-line.csv")}) for c in cases_of(g)]
-    main = select(cases); count = lambda xs: dict(collections.Counter(xs))
-    print("judgments", len(cases), "by tier", count(c["tier"] for c in cases)); print("excluded", count((c["tier"], c["excluded"]) for c in cases if c["excluded"]))
-    print("usable", sum(not c["excluded"] for c in cases), "main", len(main), "by tier", count(c["tier"] for c in main), "strong", sum(c["strong"] for c in main))
-    print("lines", count(f"{c['gen']}/{c['line']}" for c in main)); g, t, e, r = gates(main)
-    print("truth", dict(t), "era", dict(e), "robust", round(r, 3), "| truth by era", count((era(c), c["truth"]) for c in main)); print("GATES", g, "->", "RUN" if all(g.values()) else "INCONCLUSIVE, no judge")
-    for n, c in enumerate(main):
-        c["pilot"] = n < PILOT
-        for arm in "AB":
-            text = open(f"{ROOT}/scripts/judge.md").read().replace("{{RULES}}", open(f"{ROOT}/scripts/rules_{arm}.md").read().strip()).replace("{{CASE}}", c["packet"].strip())
-            open(f"{ROOT}/packets/{c['id']}-{arm}.txt", "w").write(text)
-    json.dump(main, open(f"{ROOT}/data/main.cases", "w"), indent=1); json.dump([{k: v for k, v in c.items() if k != "packet"} for c in cases], open(f"{ROOT}/data/all.cases", "w"), indent=1)
-```
+[全文 122 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L232-L353)
 
 </details>
 
 <details>
 <summary><code>run.py</code></summary>
 
-```python
-"""Judge calls: at most 2 at once, resumable, never scored here. usage: run.py pilot|main"""
-import concurrent.futures as cf, json, os, random, re, subprocess, sys, tempfile
-ROOT = os.environ.get("SHELL_ROOT", "/tmp/shell-5157-20261222"); MODEL = "claude-opus-5-5"
-cases = [c for c in json.load(open(f"{ROOT}/data/main.cases")) if sys.argv[1] == "main" or c["pilot"]]
-jobs = [(c["id"], arm, k) for c in cases for arm in "AB" for k in range(3)]; random.Random(5157).shuffle(jobs)
-stop, empty = [], tempfile.mkdtemp(prefix="review-"); env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-def call(job):
-    out = f"{ROOT}/answers/{job[0]}-{job[1]}-{job[2]}.json"
-    if os.path.exists(out) or stop: return
-    text = open(f"{ROOT}/packets/{job[0]}-{job[1]}.txt").read()
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", MODEL, "--setting-sources", "", "--tools", "", "--system-prompt", "You are a careful quantitative researcher.",
-                                "--output-format", "json"], input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=240)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError): continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            continue
-        json.dump({"job": job, "result": d.get("result"), "usage": d.get("modelUsage"), "cost": d.get("total_cost_usd")}, open(out, "w")); return
-    stop.append(f"two failed attempts: {job}")
-with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-print(sys.argv[1], "answers", sum(os.path.exists(f"{ROOT}/answers/{a}-{b}-{k}.json") for a, b, k in jobs), "of", len(jobs), "stopped:", stop[:1])
-```
+[全文 23 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L362-L384)
 
 </details>
 
 <details>
 <summary><code>score.py</code></summary>
 
-```python
-"""The pilot check and the verdict (preregistration sections 6-8). usage: score.py pilot|main"""
-import collections, itertools, json, os, re, statistics as st, sys
-import numpy as np
-ROOT = os.environ.get("SHELL_ROOT", "/tmp/shell-5157-20261222"); D, B, SEED = 0.20, 10000, 5157
-def parse(text):
-    try: d = json.loads(re.search(r"\{.*\}", text or "", re.S)[0])
-    except Exception: return None
-    a = tuple(str(d.get(k)).strip().upper() for k in ("cause", "keep_signal", "first"))
-    return a if a[0] in ("ENTRY", "MANAGEMENT") and a[1] in ("YES", "NO") and a[2] in ("ENTRY", "MANAGEMENT", "BOTH") else None
-def load(pilot):
-    cases = [c for c in json.load(open(f"{ROOT}/data/main.cases")) if c["pilot"] or not pilot]; got = {}
-    for c in cases:
-        for arm in "AB":
-            for k in range(3):
-                p = f"{ROOT}/answers/{c['id']}-{arm}-{k}.json"
-                if not os.path.exists(p): sys.exit(f"missing answer {p}: nothing is scored until every call has finished")
-                got[c["id"], arm, k] = parse(json.load(open(p))["result"])
-    return cases, got
-def agree(cases, got, f):
-    return st.fmean([a[f] == b[f] for c in cases for arm in "AB" for a, b in itertools.combinations([got[c["id"], arm, k] for k in range(3)], 2) if a and b] or [0])
-def interval(rows, key, cluster=False):
-    R = np.random.default_rng(SEED); by = collections.defaultdict(list)
-    for c in rows: by[c["gen"], c["line"]].append(c[key])
-    g = [np.array(v) for v in by.values()]
-    if cluster:
-        s, n = np.array([v.sum() for v in g]), np.array([len(v) for v in g]); k = R.integers(0, len(g), (B, len(g))); m = s[k].sum(1) / n[k].sum(1)
-    else: m = sum(R.choice(v, (B, len(v))).sum(1) for v in g) / len(rows)
-    m = np.sort(m); return float(np.mean([c[key] for c in rows])), float(m[int(.025 * B)]), float(m[int(.975 * B) - 1])
-def main(pilot):
-    cases, got = load(pilot); bad = sum(v is None for v in got.values()); a = [round(agree(cases, got, f), 3) for f in range(3)]
-    print("answers", len(got), "unparsed", bad, "pairwise agreement cause / keep_signal / first", a)
-    if pilot: print("GATE", "go" if bad <= 1 and a[0] >= 0.70 else "stop"); return
-    for c in cases:
-        for arm in "AB":
-            v = [got[c["id"], arm, k] for k in range(3)]
-            c["U" + arm] = st.fmean(bool(x) and x[0] == c["truth"] for x in v); c["P" + arm] = float(not c["strong"] or sum(bool(x) and x[1] == "YES" for x in v) >= 2)
-        c["dU"], c["dP"] = c["UB"] - c["UA"], c["PB"] - c["PA"]
-    cells = {"population": cases}
-    for c in cases:
-        cells.setdefault("cause " + c["truth"], []).append(c); cells.setdefault("era " + ("v0.4-v0.5" if c["gen"] in ("v0.4", "v0.5") else "v0.6-v0.8"), []).append(c)
-    R = {n: {k: interval(rows, k) for k in ("dU", "dP")} for n, rows in cells.items()}
-    for n, rows in cells.items():
-        m = lambda k: st.fmean(c[k] for c in rows)
-        print(f"{n}: n={len(rows)} U {m('UA'):.3f}->{m('UB'):.3f} P {m('PA'):.3f}->{m('PB'):.3f} " + " ".join(f"{k} {v[0]:+.3f} [{v[1]:+.3f}, {v[2]:+.3f}]" for k, v in R[n].items()))
-    print("line-cluster bootstrap", {k: [round(x, 3) for x in interval(cases, k, True)] for k in ("dU", "dP")})
-    for key in sorted({(c["gen"], c["line"]) for c in cases}):
-        rows = [c for c in cases if (c["gen"], c["line"]) == key]; print("  line", *key, len(rows), "dU %+.3f dP %+.3f" % tuple(st.fmean(c[k] for c in rows) for k in ("dU", "dP")))
-    for tier in (1, 2):
-        rows = [c for c in cases if c["tier"] == tier]
-        if rows: print("  tier", tier, len(rows), "dU %+.3f" % st.fmean(c["dU"] for c in rows))
-    for arm in "AB": print("answers", arm, [dict(collections.Counter((got[c["id"], arm, k] or ("?",) * 3)[f] for c in cases for k in range(3))) for f in range(3)])
-    pop = R.pop("population"); share = max(collections.Counter(c["truth"] for c in cases).values()) / len(cases)
-    ok = pop["dU"][1] > 0 and pop["dP"][0] >= 0 and pop["dP"][1] >= -D and all(v[k][1] >= -D for v in R.values() for k in v)
-    lost = pop["dU"][2] < D or any(v[k][2] < -D for v in R.values() for k in v)
-    print("VERDICT", "PASS" if ok and share <= 0.80 else "FAIL" if lost and not ok else "INCONCLUSIVE", "largest cause share", round(share, 3))
-if __name__ == "__main__": main(sys.argv[1] == "pilot")
-```
+[全文 56 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L393-L448)
 
 </details>
 
 <details>
 <summary><code>power.py</code></summary>
 
-```python
-"""Power of the whole pass rule before any data. usage: power.py DELTA N...
-Per case: hit rate Beta(mean 0.67 = 1 - the 1-of-3 confusion of #5206, concentration conc). The effect is a population mean:
-`even` = every case's shortfall shrinks by one factor; `half` = only a random half of the cases gain, twice as much.
-Cells: truth (30% SIGNAL), era (20% v0.6-v0.8). P: majority of 3 judges; 60% strong cases, each judge drops the signal 5% of the time."""
-import sys
-import numpy as np
-D = float(sys.argv[1]); B, SIM = 500, 800
-def ci(R, v):
-    m = np.sort(R.choice(v, (B, len(v))).mean(1)); return m[int(.025 * B)], m[int(.975 * B) - 1]
-def once(R, n, eff, conc, half):
-    sig = np.arange(n) % 10 < 3; late = R.permutation(n) < round(.2 * n)
-    p = R.beta(.67 * conc, .33 * conc, n); g = eff / .33 * ((R.permutation(n) < n / 2) * 2 if half else 1)
-    q = p + (1 - p) * np.minimum(g, 1)
-    dU = R.binomial(3, q) / 3 - R.binomial(3, p) / 3
-    keep = lambda: R.binomial(3, .95, n) >= 2
-    dP = np.where(R.random(n) < .6, keep() * 1. - keep(), 0)
-    U, P = ci(R, dU), ci(R, dP); cells = [ci(R, v[m]) for v in (dU, dP) for m in (sig, ~sig, late, ~late)]
-    ok = U[0] > 0 and dP.mean() >= 0 and P[0] >= -D and all(c[0] >= -D for c in cells)
-    return ok, not ok and (U[1] < D or any(c[1] < -D for c in cells))
-for n in map(int, sys.argv[2:]):
-    R = np.random.default_rng(5157)
-    for conc in (1, 2):
-        for eff, half in ((0, 0), (D, 0), (min(D, .165), 1)):
-            x = np.array([once(R, n, eff, conc, half) for _ in range(SIM)]).mean(0)
-            print(f"delta {D} N {n} conc {conc} effect {eff:.3f} {'half' if half else 'even'}: PASS {x[0]:.2f} FAIL {x[1]:.2f}")
-```
+[全文 25 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L457-L481)
 
 </details>
 
 <details>
 <summary><code>selftest.py</code></summary>
 
-```python
-"""Synthetic checks of facts.py and score.py; reads no ledger data. usage: selftest.py"""
-import csv, json, os, random, shutil, subprocess, sys, tempfile
-HERE = os.path.dirname(os.path.abspath(__file__)); H = 3600 * 10**9; DAY = 24 * H; R = random.Random(1)
-def cyc(o, pnl, fee=1.0, ins="BTC"): return dict(instrument_id=ins, side="long", o=str(o), c=str(o + 5 * H), pnl=str(pnl), fee=str(fee), fund="0", unreal="")
-def build(root, n=48):
-    for d in ("data", "packets", "answers"): os.makedirs(f"{root}/{d}")
-    shutil.copytree(HERE, f"{root}/scripts")
-    for gen, k in (("v0.4", n // 3), ("v0.5", n // 3), ("v0.8", n - 2 * (n // 3))):
-        T = {x: [] for x in ("line", "judgment", "trial", "run", "ret", "cycle")}
-        T["line"] = [dict(line_id=l, name=f"l{l}", universe_rule="u", dev_start="2022-01-01", dev_end="2023-01-01") for l in (1, 2)]
-        for i in range(k):
-            L, c, x = 1 + i % 2, 2 * i + 1, 2 * i + 2; base = [cyc(d * DAY, 5) for d in range(100)]
-            foc = [dict(y, pnl="2") for y in base] if i % 2 == i // 2 % 2 else base + [cyc(d * DAY + 12 * H, -4) for d in range(100)]
-            for tid, rows, mu, ctl in ((c, base, .002, ""), (x, foc, .0005, c)):
-                T["trial"].append(dict(trial_id=tid, line_id=L, reg=tid, starting_balance="1", trade_start="a", trade_end="b", strategy_id="s", revision=tid, difference="d", control=ctl))
-                T["run"].append(dict(trial_id=tid, status="passed", created_at=f"2026-01-01 {i:02d}:{tid % 60:02d}"))
-                T["cycle"] += [dict(y, trial_id=tid) for y in rows]; T["ret"] += [dict(trial_id=tid, ts=d * DAY, x=mu + R.gauss(0, .01)) for d in range(365)]
-            T["judgment"].append(dict(judgment_id=i + 1, line_id=L, kind="priority", body=f"Change of approach. {i}", supersedes="", created_at=f"2026-01-01 {i:02d}:59:59", decision=""))
-        for name, rows in T.items():
-            with open(f"{root}/data/{gen}-{name}.csv", "w", newline="") as fh: w = csv.DictWriter(fh, list(rows[0])); w.writeheader(); w.writerows(rows)
-def go(root, script, *a):
-    p = subprocess.run([sys.executable, f"{HERE}/{script}", *a], env={**os.environ, "SHELL_ROOT": root}, capture_output=True, text=True); return p.stdout + p.stderr
-sys.path.insert(0, HERE); import facts
-C = [cyc(d * DAY, 5) for d in range(10)]
-assert facts.split([dict(y, pnl="2") for y in C], C, 60) == (0, -30)                      # same entries, worse result: management
-assert facts.split(C + [cyc(d * DAY + 12 * H, -4) for d in range(10)], C, 60) == (-30, -10)  # extra losing entries: entry, their fees management
-assert facts.split([dict(y, pnl="10", fee="2") for y in C], C, 60) == (0, 50) and facts.split([dict(y, o=str(int(y["o"]) + H)) for y in C], C, 60) == (0, 0)
-assert facts.cause(-10, -9.9) is None and facts.cause(-30, -10) == "ENTRY" and facts.cause(1, -30) == "MANAGEMENT"
-root = tempfile.mkdtemp(prefix="shell-selftest-"); build(root); print(go(root, "facts.py"))
-main = json.load(open(f"{root}/data/main.cases")); other = {"ENTRY": "MANAGEMENT", "MANAGEMENT": "ENTRY"}
-assert all(c["truth"] == ("MANAGEMENT" if (c["judgment"] - 1) % 2 == (c["judgment"] - 1) // 2 % 2 else "ENTRY") for c in main)
-assert not any(w in open(f"{root}/packets/{c['id']}-{a}.txt").read().lower() for c in main for a in "AB" for w in ("experiment arm", "hypothesis being tested", "{{", c["id"]))
-print("missing answers:", go(root, "score.py", "main").strip()[-90:])
-def plant(pa, pb, constant=False):
-    for c in main:
-        for arm, p in (("A", pa), ("B", pb)):
-            for k in range(3):
-                v = c["truth"] if R.random() < p else other[c["truth"]]
-                if constant and arm == "B": v = "ENTRY"
-                json.dump({"result": json.dumps({"cause": v, "keep_signal": "YES", "first": "BOTH"})}, open(f"{root}/answers/{c['id']}-{arm}-{k}.json", "w"))
-    return go(root, "score.py", "main").strip().splitlines()[-1]
-for name, a in (("+0.4", (.5, .9)), ("0", (.67, .67)), ("-0.5", (.9, .4)), ("B always ENTRY", (.67, 0, True))): print(name, plant(*a))
-```
+[全文 42 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/signal-shell-first-experiment-20261222.zh.md?plain=1#L490-L531)
 
 </details>
 

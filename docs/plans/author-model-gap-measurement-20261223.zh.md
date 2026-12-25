@@ -192,138 +192,15 @@
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes (1 while the 5-minute load is above 16), stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, threading, time, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight9-5155-20261223"); EIGHTH = os.environ.get("HIND_EIGHTH", "/tmp/hindsight8-5155-20261223"); FIFTH = os.environ.get("HIND_FIFTH", "/tmp/hindsight5-5155-20261223"); SIXTH = "/tmp/hindsight6-5155-20261223"
-SEED = 5360; K = 2; SMALL = 0.08; ARMS = ("sonnet55", "haiku55")
-S = os.path.dirname(os.path.abspath(__file__)); AUTHORS = dict(sonnet55="claude-sonnet-5-5", haiku55="claude-haiku-5-5"); GRADERS = (("opus56", "claude-opus-5-6"), ("sonnet56", "claude-sonnet-5-6"))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []; gate = threading.Lock(); busy = [0]
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return " ".join(t.split()) if isinstance(t, str) and t.strip() else None
-def reasons(result):
-    """[(supported, open)] or None when the grade is not valid"""
-    r = obj(result); r = r.get("reasons") if isinstance(r, dict) else None
-    return [(x["supported"], x["open"]) for x in r] if isinstance(r, list) and all(isinstance(x, dict) and isinstance(x.get("supported"), bool) and isinstance(x.get("open"), bool) for x in r) else None
-def call(job):
-    while not stop:
-        with gate:
-            if not busy[0] or os.getloadavg()[1] <= 16: busy[0] += 1; break
-        time.sleep(5)
-    else: return
-    try: send(job)
-    finally:
-        with gate: busy[0] -= 1
-def send(job):
-    out, model, text = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", *(["--effort", "medium"] if model in AUTHORS.values() else []), "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=600)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError) as e: err = repr(e)[:300]; continue
-        if d.get("stop_reason") == "refusal" or d.get("is_error") and re.search(r"safeguard|flagged|usage policy|/aup", str(d.get("result")), re.I):
-            open(f"{ROOT}/REFUSED", "a").write(f"{out}: {str(d.get('result'))[:300]}\n"); stop.append(f"refused by safeguards, not resent: {out}"); return
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            err = str(d.get("result"))[:300]; continue
-        used = list(d.get("modelUsage") or {})
-        if not any(m.startswith(model) for m in used): stop.append(f"{model} asked, {used} answered"); return
-        json.dump({"model": model, "prompt": text, "result": d.get("result"), "models": used, "cost": d.get("total_cost_usd")}, open(out + ".part", "w")); os.replace(out + ".part", out); return
-    stop.append(f"two failed attempts: {out}: {err}")
-def run(jobs, name):
-    if os.path.exists(f"{ROOT}/REFUSED"): print("a prompt was refused; this run is over", flush=True); return False
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    n = sum(os.path.exists(j[0]) for j in jobs); print(name, n, "of", len(jobs), "stopped:", stop[:1], flush=True); return n == len(jobs)
-def agree(a, b):
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 55 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/author-model-gap-measurement-20261223.zh.md?plain=1#L196-L250)
 
 `run.py`
 
-````python
-"""usage: run.py pilot | answers | grades   (resumable, except after a refusal; never scores)"""
-import random, sys
-from common import *
-def prompt(c, skill):
-    """the base prompt of the eighth step, the same for every author"""
-    v = skill[c["skill"]]
-    return read(f"{S}/session.md").replace("{{WORDS}}", str(len(c["note"].split()))).replace("{{RULES}}", v).replace("{{HISTORY}}", c["history"]).replace("{{CASE}}", c["packet"] + "\n\n" + c["reports"])
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json"); jobs = []
-    for c in cases:
-        for k in range(K):
-            for a in ARMS:
-                i = f"{c['id']}-{a}-{k}"
-                if sys.argv[1] != "grades": jobs.append((f"{ROOT}/answers/{i}.json", AUTHORS[a], prompt(c, skill))); continue
-                n = answer(load(f"{ROOT}/answers/{i}.json")["result"])
-                if n: jobs += [(f"{ROOT}/grades/{i}-{g}.json", m, read(f"{S}/grade.md") + "Record:\n" + c["packet"] + "\n\n" + c["reports"] + "\n\nNote:\n" + n) for g, m in GRADERS]
-    random.Random(SEED).shuffle(jobs)
-    if sys.argv[1] == "pilot": jobs = jobs[:40]
-    if not run(jobs, sys.argv[1]): sys.exit(3 if os.path.exists(f"{ROOT}/REFUSED") else 1)
-    if sys.argv[1] == "pilot":
-        bad = sum(answer(load(j[0])["result"]) is None for j in jobs); print("pilot: notes that cannot be read", bad, "of", len(jobs), flush=True)
-        if bad > 4: sys.exit(4)
-if __name__ == "__main__": main()
-````
+[全文 23 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/author-model-gap-measurement-20261223.zh.md?plain=1#L256-L278)
 
 `score.py`
 
-````python
-"""usage: score.py   refuses while a call is missing. base = the eighth step's notes and grades; stored = the fifth step's grades."""
-import sys
-import numpy as np
-from common import *
-def fraction(a, b, level=.95, reps=2000):
-    """unsupported reasons over all reasons, a minus b, cases resampled in pairs; rows are (unsupported, all, ...)"""
-    f = lambda x, i: x[i, 0].sum(-1) / np.maximum(x[i, 1].sum(-1), 1e-9); n = len(a); i = np.random.default_rng(SEED).integers(0, n, (reps, n)); d = f(a, i) - f(b, i); e = np.arange(n)
-    return float(f(a, e) - f(b, e)), *map(float, np.quantile(d, [(1 - level) / 2, (1 + level) / 2]))
-def one_arm(x, base, stored, ratio):
-    """97.5% intervals, because two authors are tried"""
-    d = fraction(x, base, .975); left = fraction(stored, x, .975)
-    if not .8 <= ratio <= 1.25: return "undetermined", d, left
-    if d[1] > 0: return "explains it" if left[2] < SMALL else "explains part, less than a third" if d[2] < SMALL else "explains part", d, left
-    return "explains no third" if d[2] < SMALL else "undetermined", d, left
-def decide(X, ratio):
-    r = {a: one_arm(X[a], X["base"], X["stored"], ratio[a]) for a in ARMS}; o = [v[0] for v in r.values()]
-    return next((k for k in ("explains it", "explains part", "explains part, less than a third") if k in o), "explains no third" if set(o) == {"explains no third"} else "undetermined"), r
-def row(z):
-    """two graders' reasons -> (unsupported, all, supported, open, finds an unsupported one), averaged"""
-    v = [(sum(not s and not o for s, o in x), len(x), sum(s for s, _ in x), sum(o for _, o in x), any(not s and not o for s, o in x)) for x in z if x is not None]; return np.mean(v, 0) if v else None
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); names = ("stored", "base", *ARMS); X = {k: [] for k in names}; one = {g: {k: [] for k in names} for g, _ in GRADERS}; pair = {a: [] for a in ARMS}; bad = dict.fromkeys(ARMS, 0); unparsed = dict.fromkeys(ARMS, 0); words = {a: [] for a in ARMS}; none = np.full(5, np.nan)
-    for c in cases:
-        g2 = lambda d, i: [reasons(load(f"{d}/grades/{i}-{g}.json")["result"]) for g, _ in GRADERS]
-        Z = {"stored": [g2(FIFTH, f"{c['id']}-stored")], "base": [g2(EIGHTH, f"{c['id']}-base-{k}") for k in range(K)]}
-        for a in ARMS:
-            Z[a] = []; L = []
-            for k in range(K):
-                t = answer(load(f"{ROOT}/answers/{c['id']}-{a}-{k}.json")["result"])
-                if t is None: unparsed[a] += 1; continue
-                z = g2(ROOT, f"{c['id']}-{a}-{k}"); bad[a] += sum(x is None for x in z); Z[a].append(z); L.append(len(t.split()) / len(c["note"].split()))
-                if None not in z: pair[a].append([any(not s and not o for s, o in x) for x in z])
-            words[a].append(np.mean(L) if L else np.nan)
-        for k, zs in Z.items():
-            mean = lambda v: np.mean(v, 0) if v else none; X[k].append(mean([r for r in map(row, zs) if r is not None])); [one[g][k].append(mean([r for r in (row([z[j]]) for z in zs) if r is not None])) for j, (g, _) in enumerate(GRADERS)]
-    X = {k: np.array(v) for k, v in X.items()}; ok = ~np.any([np.isnan(v[:, 0]) for v in X.values()], 0); X = {k: v[ok] for k, v in X.items()}; ratio = {a: float(np.nanmedian(words[a])) for a in ARMS}; part = lambda x: float(np.nansum(x[:, 0]) / max(np.nansum(x[:, 1]), 1e-9))
-    ag = agree(*map(list, zip(*[p for v in pair.values() for p in v]))); gates = dict(agreement=ag[0] >= .75 and ag[1] >= .40, invalid=all((bad[a] + 2 * unparsed[a]) / (2 * len(cases) * K) <= .02 for a in ARMS)); out, arms = decide(X, ratio); sub = lambda m: {k: v[m] for k, v in X.items()}
-    gap = part(X["stored"]) - part(X["base"]); mine = set(load(f"{SIXTH}/posthoc/authors.json")); who = np.array(["opus55" if c["id"] in mine else "gemini" if c["line"].endswith("/15m-vol-breakout") else "unknown" for c in cases])[ok]; line = np.array([c["line"] for c in cases])[ok]
-    r = dict(outcome=out if all(gates.values()) else "undetermined", arms={a: dict(outcome=v[0], minus_base=v[1], stored_minus=v[2], part_of_gap=v[1][0] / gap) for a, v in arms.items()}, gates=gates, agreement=ag, agreement_by_arm={a: agree(*map(list, zip(*v))) for a, v in pair.items()}, invalid=bad, unparsed=unparsed, cases=int(ok.sum()), length_ratio=ratio, fraction={k: part(v) for k, v in X.items()}, stored_minus_base=fraction(X["stored"], X["base"]))
-    r["reported_only"] = dict(per_note={k: dict(zip(("unsupported", "all", "supported", "open", "share"), v.mean(0).round(3).tolist())) for k, v in X.items()}, one_grader={g: {k: part(np.array(v)) for k, v in q.items()} for g, q in one.items()}, by_stored_author={str(n): dict(cases=int(m.sum()), **{k: part(v) for k, v in sub(m).items()}, **{f"{a}_minus_base": fraction(sub(m)[a], sub(m)["base"]) for a in ARMS}, **{f"stored_minus_{a}": fraction(sub(m)["stored"], sub(m)[a]) for a in ("base", *ARMS)}) for n, m in ((n, who == n) for n in np.unique(who))}, by_line={str(l): {k: round(part(v), 3) for k, v in sub(line == l).items()} for l in np.unique(line)})
-    json.dump(r, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(r, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 42 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/author-model-gap-measurement-20261223.zh.md?plain=1#L284-L325)
 
 `power.py`
 
@@ -346,36 +223,4 @@ if __name__ == "__main__":
 
 `selftest.py`
 
-````python
-"""Prompt rules, the stop at a refusal, and planted grades through score.py. No model."""
-import random, shutil, sys
-from concurrent.futures import ThreadPoolExecutor
-from common import *
-import run as R
-real = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json")
-for c in real:
-    p = R.prompt(c, skill); assert all(p == load(f"{EIGHTH}/answers/{c['id']}-base-{k}.json")["prompt"] for k in range(K)) and c["note"][:150] not in p
-print("prompt equals the eighth step's base:", len(real))
-import common as C, threading as th
-high = [0, 0]; C.send = lambda j: (high.__setitem__(0, high[0] + 1), high.__setitem__(1, max(high)), time.sleep(.02), high.__setitem__(0, high[0] - 1)); load_now = os.getloadavg
-for level, want in ((99, 1), (1, 2)):
-    high[:] = [0, 0]; os.getloadavg = lambda: (level,) * 3; C.time = type("T", (), {"sleep": staticmethod(lambda _: time.sleep(.005))})
-    with ThreadPoolExecutor(2) as ex: list(ex.map(C.call, [(f"/nonexistent/{i}", "m", "x") for i in range(20)]))
-    assert high[1] == want, (level, high)
-os.getloadavg = load_now; print("one call at a time while the load is high, two otherwise")
-root = tempfile.mkdtemp(prefix="selftest-"); fake = f"{root}/claude"; open(fake, "w").write(f"#!/bin/sh\ncat > /dev/null\necho x >> {root}/calls\nprintf '%s' '{{\"is_error\": true, \"result\": \"API Error: safeguards flagged this message (https://www.anthropic.com/legal/aup)\"}}'\n"); os.chmod(fake, 0o755)
-code = "import common as c, os\nos.environ['PATH'] = c.env['PATH'] = c.ROOT + ':' + os.environ['PATH']\nj = [(f'{c.ROOT}/a{i}.json', 'm', 'x') for i in range(50)]\nprint(c.run(j, 'fake'), c.run(j, 'again'))"
-q = subprocess.run([sys.executable, "-c", code], env={**os.environ, "HIND_ROOT": root, "PYTHONPATH": S}, capture_output=True, text=True); n = len(read(f"{root}/calls").split()); assert "False False" in q.stdout and "this run is over" in q.stdout and n <= 2, (q, n); print("refusal: run over, calls sent by two workers:", n); shutil.rmtree(root)
-def plant(t):
-    name, son, hai, long, want, drop = t; root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(4); [os.mkdir(f"{root}/{d}") for d in ("data", "answers", "grades")]; cs = [dict(id=f"c{i}", line=f"v/l{i % 6}", note="n " * 100) for i in range(120)]; json.dump(cs, open(f"{root}/data/cases.json", "w"))
-    for c in cs:
-        for a, p in (("stored", .53), ("base", .28), ("sonnet55", son), ("haiku55", hai)):
-            for k in range(1 if a == "stored" else K):
-                i = f"{c['id']}-{a}" + ("" if a == "stored" else f"-{k}"); u = sum(r.random() < p for _ in range(4)); x = json.dumps(dict(reasons=[dict(reason="a", supported=False, open=False)] * u + [dict(reason="b", supported=True, open=False)] * (4 - u))); json.dump(dict(result=json.dumps(dict(interpretation="t " * long))), open(f"{root}/answers/{i}.json", "w")); [json.dump(dict(result=x), open(f"{root}/grades/{i}-{g}.json", "w")) for g, _ in GRADERS]
-    if drop: os.remove(f"{root}/grades/c5-haiku55-1-opus56.json")
-    q = subprocess.run([sys.executable, f"{S}/score.py"], env={**os.environ, "HIND_ROOT": root, "HIND_FIFTH": root, "HIND_EIGHTH": root}, capture_output=True, text=True); shutil.rmtree(root)
-    if drop: assert q.returncode and "FileNotFoundError" in q.stderr; return "missing file refused"
-    assert not q.returncode, q.stderr; o = json.loads(q.stdout); assert o["outcome"] == want, (name, o["outcome"], o["arms"]); return f"{name}: {o['outcome']}"
-T = [("one reaches stored", .28, .54, 100, "explains it", 0), ("one halfway", .28, .40, 100, "explains part", 0), ("none", .28, .28, 100, "explains no third", 0), ("both lower", .15, .15, 100, "explains no third", 0), ("too long", .54, .54, 300, "undetermined", 0), ("missing", .3, .3, 100, None, 1)]
-with ThreadPoolExecutor(2) as ex: [print(x) for x in ex.map(plant, T)]
-````
+[全文 31 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/author-model-gap-measurement-20261223.zh.md?plain=1#L350-L380)

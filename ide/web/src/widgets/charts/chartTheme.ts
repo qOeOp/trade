@@ -104,7 +104,10 @@ export function seriesColors(dark = false) {
       up: canvasColor("pnl-up", 0.2), down: canvasColor("pnl-down", 0.2), upText: canvasColor("pnl-up"), downText: canvasColor("pnl-down"),
       buy: canvasColor("candle-up"), sell: canvasColor("candle-down"), halo: canvasColor("island"), font,
     },
-    cycles: { up: canvasColor("pnl-up", dark ? 0.38 : 0.2), down: canvasColor("pnl-down", dark ? 0.38 : 0.2), upText: canvasColor("pnl-up"), downText: canvasColor("pnl-down"), font },
+    cycles: {
+      up: canvasColor("pnl-up", dark ? 0.38 : 0.2), down: canvasColor("pnl-down", dark ? 0.38 : 0.2), unknown: canvasColor("fg-muted", dark ? 0.38 : 0.2),
+      upText: canvasColor("pnl-up"), downText: canvasColor("pnl-down"), unknownText: canvasColor("fg-muted"), font,
+    },
     flags,
     layers: {
       line: canvasColor("equity"), knockout: canvasColor("island"), knockoutWidth: dark ? 5 : 4, haze: canvasColor("line-shadow", dark ? 0.9 : 0.45),

@@ -219,183 +219,19 @@ Answer with one JSON object and nothing else. Quote each reason in at most 12 wo
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight5-5155-20261223"); OLD = "/tmp/hindsight-5155-20261223"; SECOND = "/tmp/hindsight2-5155-20261223"
-REPO = os.environ.get("HIND_REPO", "/Users/vx/WebstormProjects/trade/.claude/worktrees/silly-turing-2ac1e4"); SEED = 5356; N = 120; NEAR, WIDE = 0.10, 0.20; RUNGS = ("r0", "r1", "r2", "r3", "r4")
-S = os.path.dirname(os.path.abspath(__file__)); AUTHOR = "claude-opus-5-5"; GRADERS = (("opus56", "claude-opus-5-6"), ("sonnet56", "claude-sonnet-5-6"))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return " ".join(t.split()) if isinstance(t, str) and t.strip() else None
-def reasons(result):
-    """[(supported, open)] or None when the grade is not valid"""
-    r = obj(result); r = r.get("reasons") if isinstance(r, dict) else None
-    return [(x["supported"], x["open"]) for x in r] if isinstance(r, list) and all(isinstance(x, dict) and isinstance(x.get("supported"), bool) and isinstance(x.get("open"), bool) for x in r) else None
-def call(job):
-    out, model, text = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=600)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError): continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            continue
-        used = list(d.get("modelUsage") or {})
-        if not any(m.startswith(model) for m in used): stop.append(f"{model} asked, {used} answered"); return
-        json.dump({"model": model, "prompt": text, "result": d.get("result"), "models": used, "cost": d.get("total_cost_usd")}, open(out + ".part", "w")); os.replace(out + ".part", out); return
-    stop.append(f"two failed attempts: {out}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    n = sum(os.path.exists(j[0]) for j in jobs); print(name, n, "of", len(jobs), "stopped:", stop[:1], flush=True); return n == len(jobs)
-def agree(a, b):
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 43 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-baseline-measurement-20261223.zh.md?plain=1#L223-L265)
 
 `context.py`
 
-````python
-"""What a session had when it wrote each stored interpretation: product readings, trade pairing, the line's earlier log, the skill files of that day. Used v0.4/v0.5 cases only. No model."""
-import collections, csv, json, random, subprocess, sys
-from common import *
-import packet as C
-csv.field_size_limit(10**9); PATH = ".agents/skills/research-round/"
-rows = lambda p: list(csv.DictReader(open(p)))
-f = lambda c, k: float(c[k] or 0)
-net = lambda c: f(c, "pnl") + f(c, "unreal")
-def used(): return {m["id"] for m in load(f"{SECOND}/data/main.json")} | {m["id"] for k in ("hist", "main") for m in load(f"{OLD}/data/{k}.json")}
-def flat(x, pre=""):
-    """compact 'key value' reading of a stored report; checks, identities and notes left out"""
-    out = []
-    for k, v in x.items():
-        if k in ("activity", "limitations", "definition_note", "populations", "population", "null_reason", "code", "identity", "provenance"): continue
-        name = f"{pre}{k}"
-        if isinstance(v, dict): out += [f"{name} {v['value']:.4g}" if isinstance(v["value"], float) else f"{name} {json.dumps(v['value'])[:200]}"] if v.get("value") is not None and not isinstance(v["value"], (dict, list)) else flat(v["value"] if isinstance(v.get("value"), dict) else {a: b for a, b in v.items() if a != "value"}, name + ".")
-        elif isinstance(v, float): out.append(f"{name} {v:.4g}")
-        elif isinstance(v, (int, str)) and not isinstance(v, bool): out.append(f"{name} {str(v)[:80]}")
-    return out
-def pairing(t, c):
-    """the comparison's trade classes: same contract, side and entry within 60 minutes, or in one run only"""
-    left = collections.defaultdict(list); m, only = [], []
-    for x in c: left[x["i"], x["side"]].append(x)
-    for x in sorted(t, key=lambda x: int(x["o"])):
-        z = [y for y in left[x["i"], x["side"]] if abs(int(y["o"]) - int(x["o"])) <= 3600 * 10**9]
-        if z: y = min(z, key=lambda y: abs(int(y["o"]) - int(x["o"]))); left[x["i"], x["side"]].remove(y); m.append((x, y))
-        else: only.append(x)
-    gone = [y for v in left.values() for y in v]; say = lambda v: f"{len(v)} positions, net {sum(map(net, v)):.0f}, commissions {sum(f(x, 'fee') for x in v):.0f}, funding {sum(f(x, 'fund') for x in v):+.0f}, {100 * sum(net(x) > 0 for x in v) / max(len(v), 1):.0f}% profitable"
-    d = collections.defaultdict(float); e = collections.defaultdict(float); g = lambda x: re.sub(r"[0-9]{3,}.*", "", (x["otag"] or x["otype"] or "open at end")).strip()[:30]
-    for x in t: d[x["i"].split("-")[0]] += net(x); e[g(x)] += net(x)
-    for x in c: d[x["i"].split("-")[0]] -= net(x); e[g(x)] -= net(x)
-    top = lambda q: ", ".join(f"{k} {v:+.0f}" for k, v in sorted(q.items(), key=lambda z: -abs(z[1]))[:6]); same = [(x, y) for x, y in m if g(x) != g(y)]
-    return "\n".join([f"  matched: trial side {say([x for x, _ in m])}; control side {say([y for _, y in m])}", f"  matched positions whose last closing order differs: {len(same)}, net change {sum(net(x) - net(y) for x, y in same):+.0f}", f"  only in the trial: {say(only)}", f"  only in the control: {say(gone)}", f"  net change by contract: {top(d)}", f"  net change by last closing order: {top(e)}"])
-def when(c):
-    return subprocess.run(["git", "log", "origin/main", "--first-parent", "-1", f"--before={c}Z", "--format=%H"], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
-def show(commit, name): return subprocess.run(["git", "show", f"{commit}:{PATH}{name}"], cwd=REPO, capture_output=True, text=True, check=True).stdout
-def main():
-    U = used(); H = {h["id"]: h for h in load(f"{SECOND}/data/hist.json") if h["id"] in U and h["id"][:4] in ("v0.4", "v0.5")}; out = []; skill = {}
-    for gen in ("v0.4", "v0.5"):
-        J = sorted(rows(f"{ROOT}/data/{gen}-judgments.csv"), key=lambda j: int(j["judgment_id"])); by = {j["judgment_id"]: j for j in J}; G = {r["registration_id"]: r for r in C.rows(gen, "reg")}; T = {t["trial_id"]: t for t in C.rows(gen, "trial")}; read_ = {r["trial_id"]: json.loads(r["report"]) for r in rows(f"{ROOT}/data/{gen}-readings.csv")}
-        cyc = collections.defaultdict(list)
-        for c in C.rows(gen, "cycle"): cyc[c["trial_id"]].append(c)
-        for i, h in H.items():
-            if not i.startswith(gen): continue
-            j = by[i.split("-j")[1]]; ids = re.findall(r"^(?:CONTROL trial|TRIAL) (\d+)", h["packet"], re.M); ctl, trials = ids[0], ids[1:]
-            rep = "\n".join(["Product report of each run (stored readings):"] + [f"  trial {t}: " + "; ".join(flat(read_[t])) for t in ids if t in read_] + [x for t in trials for x in (f"Comparison of trial {t} with control trial {ctl}, trade pairing:", pairing(cyc[t], cyc[ctl]))])
-            before = [k for k in J if k["line_id"] == j["line_id"] and k["created_at"] < j["created_at"] and int(k["judgment_id"]) < int(j["judgment_id"])]; now = T[trials[-1]]["reg"]
-            regs = [r for r in sorted(G.values(), key=lambda r: int(r["registration_id"])) if r["line_id"] == j["line_id"] and r["created_at"] < G[now]["created_at"]][-3:]; pick = lambda k, n: [x for x in before if x["kind"] == k][-n:]; e = []
-            for r in regs: b = json.loads(r["body"]); a = b.get("rationale"); e.append((r["created_at"], f"registration {r['registration_id']}: " + C.sq(a.get("conjecture") if isinstance(a, dict) else a, 1500)))
-            e += [(x["created_at"], f"{x['kind']} judgment {x['judgment_id']}: " + C.sq(x["body"], 3000)) for x in pick("interpretation", 4) + pick("priority", 2) + pick("recommendation", 1) + pick("search_exposure", 1)]
-            a = json.loads(G[now]["body"]).get("rationale"); own = C.sq(a.get("conjecture") if isinstance(a, dict) else a, 4000)
-            log = "\n\n".join(t for _, t in sorted(e)) or "(none: this is the line's first entry)"; assert C.sq(j["body"], 200) not in log
-            c = when(j["created_at"]); skill.setdefault(c, "\n\n".join(show(c, n) for n in ("SKILL.md", "references/feedback.md", "references/attribution.md")))
-            out.append(dict(id=i, line=h["line"], packet=h["packet"], note=" ".join(j["body"].split()), reports=rep, history=f"# Earlier entries of this line's log, written by you\n\n{log}\n\nYour full conjecture for the experiment that has now finished (registration {now}): {own}\n\n", skill=c, entries=len(e)))
-    rng = random.Random(SEED); pool = collections.defaultdict(list)
-    for m in sorted(out, key=lambda m: m["id"]): pool[m["line"]].append(m)
-    order = [m for v in pool.values() for m in v]; rng.shuffle(order); chosen = order[:N]
-    json.dump(chosen, open(f"{ROOT}/data/cases.json", "w")); json.dump(skill, open(f"{ROOT}/data/skill.json", "w"))
-    med = lambda k: sorted(len(m[k]) for m in chosen)[len(chosen) // 2]; print(json.dumps(dict(available=len(out), chosen=len(chosen), lines=collections.Counter(m["line"] for m in chosen), skill_versions=len({m["skill"] for m in chosen}), median_chars={k: med(k) for k in ("packet", "note", "reports", "history")}, skill_chars=sorted(len(v) for v in skill.values())[len(skill) // 2]), indent=1))
-if __name__ == "__main__": main()
-````
+[全文 60 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-baseline-measurement-20261223.zh.md?plain=1#L271-L330)
 
 `run.py`
 
-````python
-"""usage: run.py answers | grades   (resumable; never scores)"""
-import random, sys
-from common import *
-def prompt(c, r, skill):
-    """each rung keeps everything the rung before it had"""
-    if r == "r0": return read(f"{S}/answer.md").replace("{{RULES}}", read(f"{S}/rule_a.md")).replace("{{CASE}}", c["packet"])
-    n = int(r[1]); case = c["packet"] + ("\n\n" + c["reports"] if n >= 2 else "")
-    return read(f"{S}/session.md").replace("{{RULES}}", skill[c["skill"]] if n >= 4 else read(f"{S}/rule_a.md")).replace("{{HISTORY}}", c["history"] if n >= 3 else "").replace("{{CASE}}", case)
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json"); jobs = []
-    for c in cases:
-        if sys.argv[1] == "answers": jobs += [(f"{ROOT}/answers/{c['id']}-{r}.json", AUTHOR, prompt(c, r, skill)) for r in RUNGS]
-        else:
-            notes = {"stored": c["note"], **{r: answer(load(f"{ROOT}/answers/{c['id']}-{r}.json")["result"]) for r in RUNGS}}
-            for g, m in GRADERS:
-                ask = lambda rec, n: read(f"{S}/grade.md") + "Record:\n" + rec + "\n\nNote:\n" + n; full = c["packet"] + "\n\n" + c["reports"]
-                jobs += [(f"{ROOT}/grades/{c['id']}-{k}-{g}.json", m, ask(full, n)) for k, n in notes.items() if n] + [(f"{ROOT}/grades/{c['id']}-storedbase-{g}.json", m, ask(c["packet"], c["note"]))]
-    random.Random(SEED).shuffle(jobs)
-    if not run(jobs, sys.argv[1]): sys.exit("stopped; run again to resume")
-if __name__ == "__main__": main()
-````
+[全文 20 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-baseline-measurement-20261223.zh.md?plain=1#L336-L355)
 
 `score.py`
 
-````python
-"""usage: score.py   refuses while a call is missing."""
-import collections, sys
-import numpy as np
-from common import *
-def tq(v, z=1.959963984540054): return z + (z**3 + z) / (4 * v) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * v**2) + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * v**3)
-def interval(d):
-    """95% interval of a mean of paired differences: t interval after adding one +1 and one -1; estimate is the raw mean"""
-    d = np.asarray(d, float); n = len(d) + 2; m = d.sum() / n; h = tq(len(d) - 1) * (((d * d).sum() + 2) / n - m * m)**.5 / n**.5; return float(d.mean()), float(m - h), float(m + h)
-def decide(X):
-    """X[name] = per-case share of graders finding an unsupported reason. Returns (outcome, rung)"""
-    d = {r: interval(X[r] - X["stored"]) for r in RUNGS}; near = lambda x: abs(x[0]) <= NEAR and x[1] >= -WIDE and x[2] <= WIDE; hit = next((r for r in RUNGS if near(d[r])), None)
-    if hit == "r0": return "the single note already reproduces the ledger when both are measured alike", hit, d
-    if hit: p = RUNGS[RUNGS.index(hit) - 1]; return ("this piece reproduces it" if interval(X[hit] - X[p])[1] > 0 else "reproduced with the pieces up to this one; no single piece identified"), hit, d
-    return ("not reproduced outside a real session" if all(x[2] < -NEAR for x in d.values()) else "undetermined"), None, d
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); names = ("stored", "storedbase", *RUNGS); Z = {}; bad = unparsed = 0; pair = []
-    for c in cases:
-        for k in names:
-            if k in RUNGS and answer(load(f"{ROOT}/answers/{c['id']}-{k}.json")["result"]) is None: unparsed += 1; Z[c["id"], k] = []; continue
-            z = [reasons(load(f"{ROOT}/grades/{c['id']}-{k}-{g}.json")["result"]) for g, _ in GRADERS]; bad += sum(x is None for x in z); Z[c["id"], k] = z
-            if None not in z: pair.append([any(not s and not o for s, o in x) for x in z])
-    def table(f, only=None):
-        ok = [c["id"] for c in cases if all(any(x is not None for x in Z[c["id"], k]) for k in names)]
-        return {k: np.array([np.mean([f(x) for j, x in enumerate(Z[i, k]) if x is not None and only in (None, j)] or [np.nan]) for i in ok]) for k in names}, ok
-    main_ = lambda x: float(any(not s and not o for s, o in x)); X, ok = table(main_); out, rung, d = decide(X); ag = agree(*map(list, zip(*pair))); total = 2 * len(cases) * len(names)
-    gates = dict(agreement=ag[0] >= .75 and ag[1] >= .40, invalid=(bad + 2 * unparsed) / total <= .02)
-    r = dict(outcome=out if all(gates.values()) else "undetermined", rung=rung, gates=gates, agreement=ag, invalid=bad, unparsed=unparsed, cases=len(ok), share={k: float(v.mean()) for k, v in X.items()}, minus_stored=d, step={RUNGS[i]: interval(X[RUNGS[i]] - X[RUNGS[i - 1]]) for i in range(1, 5)}, hidden_reports=interval(X["stored"] - X["storedbase"]))
-    alt = {}
-    for n, f in (("open counted", lambda x: float(any(not s for s, _ in x))), ("unsupported reasons per note", lambda x: float(sum(not s and not o for s, o in x))), ("supported reasons per note", lambda x: float(sum(s for s, _ in x))), ("open reasons per note", lambda x: float(sum(o for _, o in x)))):
-        Y, _ = table(f); alt[n] = {k: round(float(v.mean()), 3) for k, v in Y.items()}
-        if n == "open counted": o = decide(Y); alt["open counted, outcome"] = [o[0], o[1]]; alt["open counted, minus stored"] = o[2]
-    for j, (g, _) in enumerate(GRADERS): Y, _ = table(main_, j); alt[f"{g} only"] = {k: round(float(np.nanmean(v)), 3) for k, v in Y.items()}
-    text = lambda c, k: c["note"] if k.startswith("stored") else answer(load(f"{ROOT}/answers/{c['id']}-{k}.json")["result"]) or ""
-    alt["median words"] = {k: float(np.median([len(text(c, k).split()) for c in cases])) for k in names}; L = np.array([next(c["line"] for c in cases if c["id"] == i) for i in ok]); rng = np.random.default_rng(SEED); u = np.unique(L); alt["line bootstrap, minus stored"] = {}
-    for k in RUNGS: v = X[k] - X["stored"]; alt["line bootstrap, minus stored"][k] = np.quantile([np.concatenate([v[L == l] for l in rng.choice(u, len(u))]).mean() for _ in range(4000)], [.025, .975]).tolist()
-    r["reported_only"] = alt; json.dump(r, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(r, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 37 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-baseline-measurement-20261223.zh.md?plain=1#L361-L397)
 
 `power.py`
 
@@ -416,27 +252,4 @@ for s in ((.3,) * 5, (.3, .3, .3, .7, .7), (.3, .4, .5, .6, .7), (.7,) * 5, (.45
 
 `selftest.py`
 
-````python
-"""Planted scores through score.py; context rules on the built cases. No model."""
-import json, os, random, subprocess, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
-from common import *
-here = S; real = load(f"{ROOT}/data/cases.json"); skill = load(f"{ROOT}/data/skill.json")
-import run as R
-for c in real:
-    for r in RUNGS: p = R.prompt(c, r, skill); assert c["note"][:150] not in p and "{{" not in p.split("# Record")[0][:3000] and ("stored" not in p.split("\n")[0])
-    a = [len(R.prompt(c, r, skill)) for r in RUNGS]; assert a[1] < a[2] < a[3] < a[4], a
-print("prompts grow and never hold the stored note", len(real))
-def plant(t):
-    name, st, sh, want, drop = t; root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(1); [os.mkdir(f"{root}/{d}") for d in ("data", "answers", "grades")]; cs = [dict(id=f"v0.4-j{i}", line=f"l{i % 6}", note="n") for i in range(120)]; json.dump(cs, open(f"{root}/data/cases.json", "w"))
-    for c in cs:
-        for k, p in dict(stored=st, storedbase=st, **dict(zip(RUNGS, sh))).items():
-            json.dump(dict(result='{"interpretation":"t"}'), open(f"{root}/answers/{c['id']}-{k}.json", "w")); x = r.random() < p
-            for g, _ in GRADERS: json.dump(dict(result=json.dumps(dict(reasons=[dict(reason="a", supported=not x, open=False), dict(reason="b", supported=False, open=True)]))), open(f"{root}/grades/{c['id']}-{k}-{g}.json", "w"))
-    if drop: os.remove(f"{root}/grades/v0.4-j5-r3-opus56.json")
-    q = subprocess.run([sys.executable, f"{here}/score.py"], env={**os.environ, "HIND_ROOT": root}, capture_output=True, text=True)
-    if drop: assert q.returncode; return "missing file refused"
-    o = json.loads(q.stdout); assert (o["rung"], o["outcome"][:14]) == want, (name, o["rung"], o["outcome"]); return f"{name}: {o['rung']} {o['outcome']}"
-T = [("never", .7, (.3,) * 5, (None, "not reproduced"), 0), ("history", .7, (.3, .3, .3, .7, .7), ("r3", "this piece rep"), 0), ("already", .7, (.7,) * 5, ("r0", "the single not"), 0), ("missing", .7, (.3,) * 5, None, 1)]
-with ThreadPoolExecutor(4) as ex: [print(x) for x in ex.map(plant, T)]
-````
+[全文 22 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-baseline-measurement-20261223.zh.md?plain=1#L420-L441)

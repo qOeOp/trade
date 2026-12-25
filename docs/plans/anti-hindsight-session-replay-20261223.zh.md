@@ -140,157 +140,19 @@ Answer with one JSON object and nothing else:
 
 `session.py`
 
-````python
-"""The real conversation before each of the 25 notes, from the one session that wrote them. No model. Paths with a user name and mail addresses are masked; a piece that looks like a credential is cut and counted."""
-import collections, glob, sys
-from common import *
-SESSION = os.environ.get("HIND_SESSION", "~/.claude/projects/*trade/76a990ad-*.jsonl"); CUT = "[cut: looked like a credential]"
-SECRET = re.compile(r"""\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|github_pat_\w{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY|\beyJ[\w-]{15,}\.[\w-]{10,}|(?i:\bbearer\s+[\w.-]{16,})|\b[a-z+]+://[^\s/:@]+:[^\s/@]{3,}@|(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\\*["']?\s*[:=]\s*\\*["']?(?![\s"'$<{(*\\]|none|null|str\b|os\.|self\.)[\w/+.-]{6,})""")
-norm = lambda t: re.sub(r"[^A-Za-z0-9]+", "", re.sub(r"\\[nrt]", " ", t))
-def clean(t, cut):
-    if SECRET.search(t): cut.append(1); return CUT
-    return re.sub(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", "[mail]", re.sub(r"(/Users/|-Users-)[A-Za-z0-9_]+", r"\1user", t))
-def rules(r):
-    """repository instruction files as loaded; the user's own memory and settings files are left out"""
-    return "\n\n".join(f["content"] for f in (r.get("attachment") or {}).get("files") or [] if f["type"] == "Project")
-def parts(r):
-    if (r.get("attachment") or {}).get("type") == "invoked_skills": yield "SKILL IN VIEW", "\n\n".join(x["content"] for x in r["attachment"]["skills"]); return
-    c = (r.get("message") or {}).get("content"); who = r.get("type")
-    if who not in ("user", "assistant"): return
-    for b in [{"type": "text", "text": c}] if isinstance(c, str) else c or []:
-        x = b.get("content")
-        if b["type"] == "text": yield who.upper(), b["text"]
-        elif b["type"] == "thinking" and b.get("thinking"): yield "ASSISTANT (thinking)", b["thinking"]
-        elif b["type"] == "tool_use": yield f"TOOL CALL {b['name']}", "\n".join(f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in b["input"].items())
-        elif b["type"] == "tool_result": yield "TOOL RESULT", x if isinstance(x, str) else "\n".join(y.get("text", "") for y in x or [] if y.get("type") == "text")
-def main():
-    R = [json.loads(l) for l in open(glob.glob(os.path.expanduser(SESSION))[0])]; P = [list(parts(r)) for r in R]; mine = load(f"{SIXTH}/posthoc/authors.json"); out = []; cut = []; skill = load(f"{SIXTH}/data/skill.json")
-    calls = [(i, t) for i, p in enumerate(P) for k, t in p if k.startswith("TOOL CALL")]; summary = [i for i, r in enumerate(R) if r.get("isCompactSummary")]; seen = [[(k, clean(t, cut)) for k, t in p if t.strip()] for p in P]
-    for c in load(f"{SIXTH}/data/cases.json"):
-        if c["id"] not in mine: continue
-        n = norm(c["note"]); w = [n[int(len(n) * f):int(len(n) * f) + 50] for f in (.15, .4, .65)]; at = next(i for i, t in calls if sum(x in norm(t) for x in w) >= 2)
-        start = max((i for i in summary if i < at), default=0); reg = max(i for i, t in calls if i < at and "registration add" in t); say = lambda a: "\n\n".join(f"[{k}]\n{t}" for p in seen[a:at] for k, t in p)
-        out.append(dict(id=c["id"], line=c["line"], note=c["note"], packet=c["packet"], reports=c["reports"], base=c["history"], skill=skill[c["skill"]], trials=", ".join(f"trial {t}" for t in re.findall(r"^TRIAL (\d+)", c["packet"], re.M)), last=say(max(start, reg)), full="[PROJECT INSTRUCTIONS]\n" + clean(rules(next(r for r in reversed(R[:at]) if (r.get("attachment") or {}).get("type") == "instructions")), cut) + "\n\n" + say(start), compacted=start > 0, own_registration=reg >= start))
-    json.dump(out, open(f"{ROOT}/data/cases.json", "w")); med = lambda k: sorted(len(c[k]) for c in out)[len(out) // 2]
-    print(json.dumps(dict(cases=len(out), cut_pieces=len(cut), median_chars={k: med(k) for k in ("last", "full")}, max_chars={k: max(len(c[k]) for c in out) for k in ("last", "full")}, after_compaction=sum(c["compacted"] for c in out), registered_before_compaction=sum(not c["own_registration"] for c in out))))
-if __name__ == "__main__": main()
-````
+[全文 33 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-session-replay-20261223.zh.md?plain=1#L144-L176)
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight7-5155-20261223"); FIFTH = os.environ.get("HIND_FIFTH", "/tmp/hindsight5-5155-20261223"); SIXTH = "/tmp/hindsight6-5155-20261223"
-SEED = 5358; K = 4; NEAR, WIDE = 0.10, 0.20; ARMS = ("base", "unread", "last", "full")
-S = os.path.dirname(os.path.abspath(__file__)); AUTHOR = "claude-opus-5-5"; GRADERS = (("opus56", "claude-opus-5-6"), ("sonnet56", "claude-sonnet-5-6"))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return " ".join(t.split()) if isinstance(t, str) and t.strip() else None
-def reasons(result):
-    """[(supported, open)] or None when the grade is not valid"""
-    r = obj(result); r = r.get("reasons") if isinstance(r, dict) else None
-    return [(x["supported"], x["open"]) for x in r] if isinstance(r, list) and all(isinstance(x, dict) and isinstance(x.get("supported"), bool) and isinstance(x.get("open"), bool) for x in r) else None
-def call(job):
-    out, model, text = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", *(["--effort", "medium"] if model == AUTHOR else []), "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=600)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError) as e: err = repr(e)[:300]; continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            err = str(d.get("result"))[:300]; continue
-        used = list(d.get("modelUsage") or {})
-        if not any(m.startswith(model) for m in used): stop.append(f"{model} asked, {used} answered"); return
-        json.dump({"model": model, "prompt": text, "result": d.get("result"), "models": used, "cost": d.get("total_cost_usd")}, open(out + ".part", "w")); os.replace(out + ".part", out); return
-    stop.append(f"two failed attempts: {out}: {err}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    n = sum(os.path.exists(j[0]) for j in jobs); print(name, n, "of", len(jobs), "stopped:", stop[:1], flush=True); return n == len(jobs)
-def agree(a, b):
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 43 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-session-replay-20261223.zh.md?plain=1#L182-L224)
 
 `run.py`
 
-````python
-"""usage: run.py answers | grades   (resumable; never scores)"""
-import random, sys
-from common import *
-def prompt(c, a):
-    """base = s4 of the sixth step; unread = base without attribution.md, which the session never opened; last = the conversation since the last registration; full = all the session had in view"""
-    w = str(len(c["note"].split()))
-    if a in ("base", "unread"): return read(f"{S}/session.md").replace("{{WORDS}}", w).replace("{{RULES}}", c["skill"] if a == "base" else c["skill"].split("\n# Interpreting attribution\n")[0]).replace("{{HISTORY}}", c["base"]).replace("{{CASE}}", c["packet"] + "\n\n" + c["reports"])
-    return read(f"{S}/replay.md").replace("{{SCOPE}}", "Only its latest stretch is shown. " if a == "last" else "").replace("{{TRIALS}}", c["trials"]).replace("{{WORDS}}", w).replace("{{SESSION}}", c[a])
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); jobs = []; random.Random(SEED).shuffle(cases)
-    for k in range(K):
-        for c in cases:
-            for a in ARMS:
-                i = f"{c['id']}-{a}-{k}"
-                if sys.argv[1] == "answers": jobs.append((f"{ROOT}/answers/{i}.json", AUTHOR, prompt(c, a))); continue
-                n = answer(load(f"{ROOT}/answers/{i}.json")["result"])
-                if n: jobs += [(f"{ROOT}/grades/{i}-{g}.json", m, read(f"{S}/grade.md") + "Record:\n" + c["packet"] + "\n\n" + c["reports"] + "\n\nNote:\n" + n) for g, m in GRADERS]
-    if sys.argv[1] == "grades": random.Random(SEED).shuffle(jobs)
-    if not run(jobs, sys.argv[1]): sys.exit("stopped; run again to resume")
-if __name__ == "__main__": main()
-````
+[全文 20 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-session-replay-20261223.zh.md?plain=1#L230-L249)
 
 `score.py`
 
-````python
-"""usage: score.py   refuses while a call is missing."""
-import sys
-import numpy as np
-from common import *
-def fraction(a, b, reps=2000):
-    """unsupported reasons over all reasons, a minus b, cases resampled in pairs; rows are (unsupported, all, ...)"""
-    f = lambda x, i: x[i, 0].sum(-1) / np.maximum(x[i, 1].sum(-1), 1e-9); n = len(a); i = np.random.default_rng(SEED).integers(0, n, (reps, n)); d = f(a, i) - f(b, i); e = np.arange(n)
-    return float(f(a, e) - f(b, e)), *map(float, np.quantile(d, [.025, .975]))
-def decide(X, ratio):
-    """X[name] = rows per case, ratio[arm] = median length against the stored note. Returns (outcome, arm, differences)"""
-    d = {a: fraction(X[a], X["stored"]) for a in ARMS}; fits = {a: .8 <= ratio[a] <= 1.25 for a in ARMS}; up = {a: fraction(X[a], X["base"]) for a in ARMS[1:]}; like = lambda x: abs(x[0]) <= NEAR and x[1] >= -WIDE and 0 <= x[2] <= WIDE
-    hit = next((a for a in ("last", "full") if fits[a] and like(d[a]) and up[a][1] > 0), None)
-    if hit: return "reproduced by the real conversation", hit, d, up
-    return ("falls short even with the real conversation" if fits["full"] and d["full"][2] < 0 else "undetermined"), None, d, up
-def row(z):
-    """two graders' reasons -> (unsupported, all, supported, open, finds an unsupported one), averaged"""
-    v = [(sum(not s and not o for s, o in x), len(x), sum(s for s, _ in x), sum(o for _, o in x), any(not s and not o for s, o in x)) for x in z if x is not None]; return np.mean(v, 0) if v else None
-def main():
-    cases = load(f"{ROOT}/data/cases.json"); X = {k: [] for k in ("stored", *ARMS)}; one = {g: {k: [] for k in X} for g, _ in GRADERS}; pair = []; bad = unparsed = 0; words = {a: [] for a in ARMS}
-    for c in cases:
-        Z = {"stored": [[reasons(load(f"{FIFTH}/grades/{c['id']}-stored-{g}.json")["result"]) for g, _ in GRADERS]]}
-        for a in ARMS:
-            Z[a] = []; L = []
-            for k in range(K):
-                t = answer(load(f"{ROOT}/answers/{c['id']}-{a}-{k}.json")["result"])
-                if t is None: unparsed += 1; continue
-                z = [reasons(load(f"{ROOT}/grades/{c['id']}-{a}-{k}-{g}.json")["result"]) for g, _ in GRADERS]; bad += sum(x is None for x in z); Z[a].append(z); L.append(len(t.split()) / len(c["note"].split()))
-            words[a].append(np.mean(L) if L else np.nan)
-        for k, zs in Z.items():
-            pair += [[any(not s and not o for s, o in x) for x in z] for z in zs if None not in z]; v = [r for r in map(row, zs) if r is not None]; X[k].append(np.mean(v, 0) if v else np.full(5, np.nan))
-            for j, (g, _) in enumerate(GRADERS): v = [r for r in (row([z[j]]) for z in zs) if r is not None]; one[g][k].append(np.mean(v, 0) if v else np.full(5, np.nan))
-    X = {k: np.array(v) for k, v in X.items()}; ok = ~np.any([np.isnan(v[:, 0]) for v in X.values()], 0); X = {k: v[ok] for k, v in X.items()}; ratio = {a: float(np.nanmedian(words[a])) for a in ARMS}; part = lambda x: float(np.nansum(x[:, 0]) / np.nansum(x[:, 1]))
-    out, arm, d, up = decide(X, ratio); ag = agree(*map(list, zip(*pair))); gates = dict(agreement=ag[0] >= .75 and ag[1] >= .40, invalid=(bad + 2 * unparsed) / (2 * len(cases) * len(ARMS) * K) <= .02); good = all(gates.values())
-    r = dict(outcome=out if good else "undetermined", arm=arm if good else None, gates=gates, agreement=ag, invalid=bad, unparsed=unparsed, cases=int(ok.sum()), length_ratio=ratio, fraction={k: part(v) for k, v in X.items()}, minus_stored=d, minus_base=up, full_minus_last=fraction(X["full"], X["last"]))
-    diff = lambda a, b, j: [float(x) for x in (lambda e: (e.mean(), *np.quantile(e[np.random.default_rng(SEED).integers(0, len(e), (2000, len(e)))].mean(1), [.025, .975])))(X[a][:, j] - X[b][:, j])]
-    r["reported_only"] = dict(per_note={k: dict(zip(("unsupported", "all", "supported", "open", "share"), v.mean(0).round(3).tolist())) for k, v in X.items()}, unsupported_per_note_minus_stored={a: diff(a, "stored", 0) for a in ARMS}, share_minus_stored={a: diff(a, "stored", 4) for a in ARMS}, one_grader={g: {k: part(np.array(v)) for k, v in q.items()} for g, q in one.items()})
-    json.dump(r, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(r, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 38 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-session-replay-20261223.zh.md?plain=1#L255-L292)
 
 `power.py`
 
@@ -314,32 +176,4 @@ if __name__ == "__main__":
 
 `selftest.py`
 
-````python
-"""Rules of the built prompts, and planted grades through score.py. No model."""
-import random, shutil, sys
-from concurrent.futures import ThreadPoolExecutor
-from common import *
-import run as R, session as Q
-real = load(f"{ROOT}/data/cases.json"); assert len(real) == 25
-for c in real:
-    p = {a: R.prompt(c, a) for a in ARMS}; n = Q.norm(c["note"]); w = [n[int(len(n) * f):int(len(n) * f) + 50] for f in (.15, .4, .65)]
-    assert p["base"] == load(f"{SIXTH}/answers/{c['id']}-s4.json")["prompt"]; assert c["full"].endswith(c["last"])
-    rule = c["skill"][c["skill"].index("\n# Interpreting attribution\n"):]; assert p["base"].replace(rule, "", 1) == p["unread"] and len(rule) > 1500; seen = Q.norm(c["full"]); assert not any(Q.norm(x)[:60] in seen for x in re.split(r"(?<=[.])\s+", rule) if len(Q.norm(x)) > 60)
-    for a, t in p.items():
-        assert sum(x in Q.norm(t) for x in w) < 2 and f"in about {len(c['note'].split())} words" in t, (c["id"], a)
-        if a in ("last", "full"): assert not Q.SECRET.search(t) and not re.search(r"/Users/(?!user\b)\w|[\w.+-]+@[\w-]+\.[a-z]{2,}", t), (c["id"], a)
-print("base equals s4; unread lacks only attribution.md, of which no full context holds a sentence; no prompt holds its stored note, a credential, a user name or a mail address:", len(real))
-def plant(t):
-    name, like, long, want, drop = t; root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(4); [os.mkdir(f"{root}/{d}") for d in ("data", "answers", "grades")]; cs = [dict(id=f"c{i}", note="n " * 100) for i in range(25)]; json.dump(cs, open(f"{root}/data/cases.json", "w"))
-    def grade(p, real_): u = sum(r.random() < (.5 if real_ else .2) for _ in range(4)); return json.dumps(dict(reasons=[dict(reason="a", supported=False, open=False)] * u + [dict(reason="b", supported=True, open=False)] * (4 - u)))
-    for c in cs:
-        for a, q in (("stored", 1), *zip(ARMS, like)):
-            for k in range(1 if a == "stored" else K):
-                i = f"{c['id']}-{a}" + ("" if a == "stored" else f"-{k}"); x = grade(0, q); json.dump(dict(result=json.dumps(dict(interpretation="t " * long))), open(f"{root}/answers/{i}.json", "w")); [json.dump(dict(result=x), open(f"{root}/grades/{i}-{g}.json", "w")) for g, _ in GRADERS]
-    if drop: os.remove(f"{root}/grades/c5-full-2-opus56.json")
-    q = subprocess.run([sys.executable, f"{S}/score.py"], env={**os.environ, "HIND_ROOT": root, "HIND_FIFTH": root}, capture_output=True, text=True); shutil.rmtree(root)
-    if drop: assert q.returncode and "FileNotFoundError" in q.stderr; return "missing file refused"
-    assert not q.returncode, q.stderr; o = json.loads(q.stdout); assert (o["arm"], o["outcome"][:11]) == want, (name, o["arm"], o["outcome"], o["minus_stored"]); return f"{name}: {o['arm']} {o['outcome']}"
-T = [("last already", (0, 0, 1, 1), 100, ("last", "reproduced "), 0), ("only full", (0, 0, 0, 1), 100, ("full", "reproduced "), 0), ("none", (0, 0, 0, 0), 100, (None, "falls short"), 0), ("alike but too long", (0, 0, 1, 1), 300, (None, "undetermine"), 0), ("missing", (0, 0, 1, 1), 100, None, 1)]
-with ThreadPoolExecutor(4) as ex: [print(x) for x in ex.map(plant, T)]
-````
+[全文 27 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-session-replay-20261223.zh.md?plain=1#L318-L344)

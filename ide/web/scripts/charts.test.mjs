@@ -92,6 +92,29 @@ import { loader, namespace } from "./load.mjs";
   }
 }
 
+// A backtest's cycles on a contract chart (widgets/charts/cycleBand.ts).
+{
+  const { namespace } = loader();
+  const { CycleBand } = await namespace("widgets/charts/cycleBand.ts"), { MISSING } = await namespace("lib/format.ts");
+  test("a cycle's band and tip give its result, an unknown one in neither result's colour, and say when it was still open", () => {
+    const cycle = { long: true, opened: 0, closed: 86_400_000, fees: 1, funding: 0, type: "", open: true };
+    const look = { up: "up", down: "down", unknown: "unknown", upText: "", downText: "", unknownText: "", font: "11px x" };
+    const time = { width: () => 400, logicalToCoordinate: (i) => 50 + 100 * i, options: () => ({ barSpacing: 100 }) };
+    const drawn = (extra) => {
+      const band = new CycleBand(() => [0, 86_400]), fills = [], texts = [];
+      band.attached({ chart: { timeScale: () => time, paneSize: () => ({ height: 300 }) }, series: {}, requestUpdate: () => {} });
+      band.set([{ ...cycle, ...extra }], look);
+      const context = { save() {}, restore() {}, measureText: () => ({ width: 5 }), fillRect() { fills.push(this.fillStyle); }, fillText(t) { texts.push(t); } };
+      band.paneViews()[0].renderer().draw({ useBitmapCoordinateSpace: (f) => f({ context, bitmapSize: { width: 400, height: 300 }, horizontalPixelRatio: 1, verticalPixelRatio: 1 }) });
+      const tip = band.tip(100, 295);
+      return [fills, texts, tip.title, tip.rows[1].text.split(" ")[0]];
+    };
+    assert.deepEqual(drawn({ pnl: 4 }), [["up"], ["+4.00"], "Long · +4.00", "Open"]);
+    assert.deepEqual(drawn({ pnl: -1, open: false }), [["down"], ["−1.00"], "Long · −1.00", "Closed"]);
+    assert.deepEqual(drawn({ pnl: null }), [["unknown"], [MISSING], `Long · ${MISSING}`, "Open"]);
+  });
+}
+
 // A contract chart's price levels stack inside the pane, clear of a live last price's countdown, and a last price off the scale is
 // pinned with an arrow to it (widgets/charts/levels.ts).
 {

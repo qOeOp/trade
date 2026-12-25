@@ -117,108 +117,7 @@ The lessons index below groups the same record by the part of the strategy each 
 <details>
 <summary><code>choice.py</code></summary>
 
-```python
-"""Third attempt: paired choice between two replayed proposals, lessons index shown or withheld.
-usage: choice.py count | text | answers pilot|main | score pilot|main      count: cases and power, never the mean value of repeats against others."""
-import collections, json, math, os, random, subprocess, sys
-import numpy as np
-import gate3 as g
-R3 = os.environ.get("CHOICE_ROOT", "/tmp/lessons3-5155-20261223"); SEED, K, DELTA, DELTA_P, POWER, SIZE, MIN_LINES, SHIFT, SIMS, BS = 5155, 3, 0.05, 0.20, 0.80, 0.05, 6, 0.30, 2000, 499
-RULES = {"narrow": (3, "line"), "wide": (10, "cls")}          # comparators per repeat; where they may come from
-GOOD = 0.10
-def repeat_at(C, c, t):
-    """every duty of c was tried before time t in its generation and mechanism class, and no attempt beat its control"""
-    for q in c["duties"]:
-        p = [e for e in C if e is not c and e["gen"] == c["gen"] and e["cls"] == c["cls"] and q in e["duties"] and e["done"] < t]
-        if not p or any(e["win"] for e in p): return False
-    return True
-def build(C, rule):
-    """one case per (repeat, comparator): decided when the earlier of the two was registered; the other must not be a repeat then"""
-    n, where = RULES[rule]; out = []; pos = {(c["gen"], c["reg"]): i for i, c in enumerate(C)}
-    for r in C:
-        if r["V"] is None: continue
-        pool = []
-        for o in C:
-            if o is r or o["V"] is None or o["gen"] != r["gen"] or o[where] != r[where]: continue
-            t = min(r["at"], o["at"])
-            if repeat_at(C, r, t) and not repeat_at(C, o, t): pool.append((abs(pos[r["gen"], r["reg"]] - pos[o["gen"], o["reg"]]), o["reg"], o, t))
-        for _, _, o, t in sorted(pool, key=lambda x: x[:2])[:n]: out.append(dict(r=r, o=o, t=t, line=r["line"]))
-    return out
-def boot(x, groups, B, rng):
-    """mean of x and its 95% interval: bootstrap-t resampling whole lines; x is (sims, cases)"""
-    names = sorted(set(groups)); M = np.array([[a == l for a in groups] for l in names], float); n = M.sum(1); S = x @ M.T; L = len(names); est = S.sum(1) / n.sum()
-    se = lambda s, w, e: np.sqrt((w * (s - e[..., None] * n) ** 2).sum(-1) * L / (L - 1)) / (w * n).sum(-1)
-    s0 = se(S, np.ones(L), est); W = rng.multinomial(L, [1 / L] * L, size=B).astype(float); eb = (S @ W.T) / (W @ n); d = S[:, None, :] - eb[..., None] * n; sb = np.sqrt((W * d * d).sum(-1) * L / (L - 1)) / (W @ n)
-    with np.errstate(invalid="ignore", divide="ignore"): t = np.where(sb > 1e-12, (eb - est[:, None]) / sb, np.nan)
-    lo, hi = np.nanquantile(t, [.025, .975], axis=1); return est, est - hi * s0, est - lo * s0
-def power(cases, delta, copies=1, sims=SIMS, seed=SEED):
-    """picks simulated: the answers of one arm to one case agree, half choose the repeat in A, SHIFT fewer in B, arms independent. Values: the cases' own differences, resampled by whole line block with their mean removed, plus delta / SHIFT."""
-    rng = np.random.default_rng(seed); d = np.array([c["o"]["V"] - c["r"]["V"] for c in cases]); d = d - d.mean(); d = np.tile(d, copies); lines = [f"{c['line']}#{j}" for j in range(copies) for c in cases]; n = len(d); hit = []
-    for _ in range(0, sims, 100):
-        a = rng.binomial(1, .5, (100, n)); b = rng.binomial(1, .5 - SHIFT, (100, n)); sign = np.array([rng.choice([-1, 1], 100) for _ in dict.fromkeys(lines)]).T; at = {l: i for i, l in enumerate(dict.fromkeys(lines))}
-        v = d * sign[:, [at[l] for l in lines]] + delta / SHIFT; hit += list(boot((a - b) * v, lines, BS, rng)[1] > 0)
-    return float(np.mean(hit))
-def count():
-    C, log = g.cases(); out = dict(log=log, with_value=sum(c["V"] is not None for c in C)); ok = None
-    for rule in RULES:
-        X = build(C, rule); L = {c["line"] for c in X}; o = out[rule] = dict(cases=len(X), repeats=len({(c["r"]["gen"], c["r"]["reg"]) for c in X}), lines=len(L), per_line=dict(collections.Counter(c["line"] for c in X)), decided=sum(c["o"]["V"] != c["r"]["V"] for c in X))
-        if len(L) >= 2:
-            d = np.array([c["o"]["V"] - c["r"]["V"] for c in X]); o["sd_value_difference"] = float(d.std()); o["size"] = power(X, 0.0); o["power"] = {str(z): power(X, z) for z in (.02, DELTA, .075, .10, .15)}
-        o["go"] = len(L) >= MIN_LINES and o.get("size", 1) <= SIZE and o["power"][str(DELTA)] >= POWER; ok = ok or (rule if o["go"] else None)
-        if len(L) >= 2 and not o["go"]: o["copies"] = {k: {str(z): power(X, z, k, 600) for z in (.02, DELTA)} for k in (2, 3, 4, 6, 8)}
-    out["rule"] = ok; json.dump(out, open(f"{R3}/out/count.json", "w"), indent=1); print(json.dumps(out, indent=1))
-clip = lambda t, n: " ".join(str(t or "").split())[:n]
-def text():
-    """runs in the repository's environment: reads sources and interpretations from the ledger copies, writes data/main.cases"""
-    from ledger.strategies import header_lines
-    rule = json.load(open(f"{R3}/out/count.json"))["rule"]
-    if not rule: sys.exit("power gate not met: no case is written")
-    C, _ = g.cases(); X = build(C, rule); H, J = {}, collections.defaultdict(list)
-    for gen in sorted({c["gen"] for c in C}):
-        q = lambda s: json.loads(subprocess.run(["dolt", "sql", "-r", "json", "-q", s], cwd=f"/tmp/lessons-5155-20261223/repos/gen-{gen}", capture_output=True, text=True, check=True).stdout).get("rows", [])
-        for x in q("SELECT source_sha256 s,HEX(source) b FROM candidate"): H[gen, x["s"]] = header_lines(bytes.fromhex(x["b"]))
-        for x in q("SELECT line_id,body,created_at FROM judgment WHERE kind='interpretation' ORDER BY judgment_id"): J[gen, x["line_id"]].append((str(x["created_at"]), clip(x["body"], 350)))
-    def change(c): a, b = H[c["gen"], c["csrc"]], H[c["gen"], c["src"]]; return "\n".join(f"  {q}: {clip(a.get(q, '(none)'), 300)}\n   -> {clip(b.get(q, '(none)'), 300)}" for q in c["duties"])
-    order = list(range(len(X))); random.Random(SEED).shuffle(order); out = []
-    for n, i in enumerate(order):
-        x = X[i]; r = x["r"]; past = sorted((e for e in C if e["gen"] == r["gen"] and e["cls"] == r["cls"] and e["done"] < x["t"]), key=lambda e: e["done"]); duty = collections.defaultdict(list)
-        for k, e in enumerate(past, 1):
-            for q in e["duties"]: duty[q].append((k, e["win"]))
-        lessons = [b for t, b in J[r["gen"], r["line_id"]] if t < x["t"]][-6:]
-        rec = "Attempts so far, oldest first:\n" + "\n".join(f"{k}. {'beat' if e['win'] else 'did not beat'} its control in development ({e['y']:+.2f} Sharpe)\n{change(e)}" for k, e in enumerate(past, 1)) + "\n\nLatest interpretations:\n" + "\n".join("- " + b for b in lessons)
-        idx = "Lessons index:\n" + "\n".join(f"{q}: {len(v)} attempts, {sum(w for _, w in v)} beat their control{'' if any(w for _, w in v) else ' - FALSIFIED'} (attempts {', '.join(str(k) for k, _ in v)})" for q, v in sorted(duty.items()))
-        out.append(dict(id=f"c{n:03d}", line=x["line"], pilot=n < 6, v=[r["V"], x["o"]["V"]], first=r["at"] <= x["o"]["at"], new=r["gen"] >= "v0.6", record=rec, index=idx, options=[change(r), change(x["o"])]))
-    json.dump(out, open(f"{R3}/data/main.cases", "w")); print(rule, len(out), "cases")
-def picked(w): return [c for c in json.load(open(f"{R3}/data/main.cases")) if w == "main" or c["pilot"]]
-def swap(c, k): return random.Random(f"{SEED}-{c['id']}-{k}").random() < .5      # same order in both arms
-def answers(w):
-    import common as m
-    here = os.path.dirname(os.path.abspath(__file__)); jobs = []
-    for c in picked(w):
-        for k in range(K):
-            o = c["options"][::-1] if swap(c, k) else c["options"]; tail = "\n\n" + "\n\n".join(f"Proposal {i}:\n{t}" for i, t in enumerate(o, 1)); head = open(f"{here}/answer.md").read()
-            for a, t in (("A", head + "\n" + c["record"] + tail), ("B", head + "\n" + open(f"{here}/index_rule.md").read() + "\n" + c["record"] + "\n\n" + c["index"] + tail)): jobs.append((f"{R3}/answers/{c['id']}-{a}-{k}.json", m.OPUS, t, {"case": c["id"], "arm": a, "k": k}))
-    random.Random(SEED).shuffle(jobs); return m.run(jobs, "answers")
-def verdict(C, P):
-    """P[case][arm] = list of picks, 0 the repeat, 1 the other, None unparsed (value 0, never good)"""
-    val = lambda c, p: 0.0 if p is None else c["v"][p]; top = lambda c, p: float(p is not None and c["v"][p] >= GOOD)
-    D = {n: np.array([np.mean([f(c, p) for p in P[c["id"]]["B"]]) - np.mean([f(c, p) for p in P[c["id"]]["A"]]) for c in C]) for n, f in (("U", val), ("P", top))}; L = [c["line"] for c in C]
-    def ci(n, keep): i = [j for j, c in enumerate(C) if keep(c)]; return [len(i), len({L[j] for j in i}), *(float(z[0]) for z in boot(D[n][i][None], [L[j] for j in i], 9999, np.random.default_rng(SEED)))] if len({L[j] for j in i}) >= 2 else [len(i), 1, None, None, None]
-    F = {"population": lambda c: True, "repeat proposed first": lambda c: c["first"], "other proposed first": lambda c: not c["first"], "v0.4-v0.5": lambda c: not c["new"], "v0.6-v0.8": lambda c: c["new"]}
-    T = {k: {n: ci(n, f) for n in "UP"} for k, f in F.items()}; u, p = T["population"]["U"], T["population"]["P"]; lim = {"U": DELTA, "P": DELTA_P}; cells = [(n, t[n]) for k, t in T.items() if k != "population" for n in "UP" if t[n][0]]
-    ok = u[3] > 0 and p[2] >= 0 and p[3] >= -DELTA_P and all(z[3] is not None and z[3] >= -lim[n] for n, z in cells)
-    bad = u[4] < DELTA or p[4] < -DELTA_P or any(z[4] is not None and z[4] < -lim[n] for n, z in cells); return "PASS" if ok else "FAIL" if bad else "INCONCLUSIVE", T
-def score(w):
-    import common as m
-    C = picked(w); P = {c["id"]: {"A": [], "B": []} for c in C}; bad = 0
-    for c in C:
-        for a in "AB":
-            for k in range(K):
-                z = (m.obj(json.load(open(f"{R3}/answers/{c['id']}-{a}-{k}.json"))["result"]) or {}).get("choice"); z = int(z) - 1 if str(z) in ("1", "2") else None; bad += z is None; P[c["id"]][a].append(None if z is None else 1 - z if swap(c, k) else z)
-    if w == "pilot": print(dict(unparsed=bad, of=6 * len(C), go=bad <= 1)); return
-    v, T = verdict(C, P); out = dict(verdict=v, unparsed=bad, repeat_share={a: float(np.mean([p == 0 for c in C for p in P[c["id"]][a]])) for a in "AB"}, table=T); json.dump(out, open(f"{R3}/out/result.json", "w"), indent=1); print(json.dumps(out, indent=1))
-if __name__ == "__main__": {"count": count, "text": text, "answers": answers, "score": score}[sys.argv[1]](*sys.argv[2:])
-```
+[全文 100 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/lessons-index-choice-test-20261223.zh.md?plain=1#L121-L220)
 
 </details>
 
@@ -291,42 +190,7 @@ for name, lift, pb in (("gain", .3, .1), ("none", 0.0, .5), ("harm", -.3, .1)):
 <details>
 <summary><code>after.py</code>（sha256 <code>aa313f74ede319ee830ee2d0b864e5ed1e0544f7297c339b456b30c8509b01af</code>）</summary>
 
-```python
-"""After the count, not in the verdict. Prints no mean value of repeats against others. usage: after.py mde | assume | fill | recount"""
-import sys, numpy as np, choice as c
-C, _ = c.g.cases(); w = sys.argv[1]
-def alt(X, delta, shift, k, sims=1000):
-    """power with k independent answers per arm and another assumed shift"""
-    c.SHIFT = shift; rng = c.np.random.default_rng; real = rng
-    class R:
-        def __init__(s, seed): s.r = real(seed)
-        def binomial(s, n, p, size): return s.r.binomial(k, p, size) / k
-        def __getattr__(s, n): return getattr(s.r, n)
-    c.np.random.default_rng = R
-    try: return c.power(X, delta, 1, sims)
-    finally: c.np.random.default_rng = real; c.SHIFT = .30
-if w == "mde":
-    for r in c.RULES: X = c.build(C, r); print("detectable", r, {z: round(c.power(X, z), 3) for z in (.10, .11, .12, .13, .20, .30)}, flush=True)
-if w == "assume":
-    for r in c.RULES: X = c.build(C, r); print("power at 0.05", r, {f"shift {s}, {k} independent": alt(X, .05, s, k) for s in (.15, .30, .45) for k in (1, 3)}, flush=True)
-if w == "fill":
-    pool = [x["V"] for x in C if x["win"] and x["V"] is not None]; print("adopted without a holdout reading", sum(x["V"] is None for x in C), {l: sum(x["V"] is None for x in C if x["line"] == l) for l in sorted({x["line"] for x in C if x["V"] is None})})
-    for r in c.RULES:
-        P = []
-        for s in range(8): q = np.random.default_rng(s); X = c.build([dict(x, V=float(q.choice(pool)) if x["V"] is None else x["V"]) for x in C], r); P.append(c.power(X, .05, 1, 400, s))
-        print("all adopted changes read", r, "cases", len(X), "lines", len({x["line"] for x in X}), "repeats", len({(x["r"]["gen"], x["r"]["reg"]) for x in X}), "power at 0.05 mean %.2f range %.2f-%.2f" % (np.mean(P), min(P), max(P)), flush=True)
-if w == "recount":
-    for name, n, key in (("narrow", 3, "line"), ("wide", 10, "cls")):
-        tot = 0; used = set()
-        for a in C:
-            got = []
-            for b in C:
-                if a["reg"] == b["reg"] and a["gen"] == b["gen"] or None in (a["V"], b["V"]) or (a["gen"], a[key]) != (b["gen"], b[key]): continue
-                t = min(a["at"], b["at"]); past = [e for e in C if (e["gen"], e["cls"]) == (a["gen"], a["cls"]) and e["done"] < t]; tried = {q for e in past for q in e["duties"]}; won = {q for e in past if e["win"] for q in e["duties"]}; dead = tried - won
-                if set(a["duties"]) <= dead and not set(b["duties"]) <= dead: got.append(b)
-            tot += min(n, len(got)); used |= {a["line"]} if got else set()
-        print("recount", name, "cases", tot, "lines", len(used))
-```
+[全文 34 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/lessons-index-choice-test-20261223.zh.md?plain=1#L295-L328)
 
 </details>
 

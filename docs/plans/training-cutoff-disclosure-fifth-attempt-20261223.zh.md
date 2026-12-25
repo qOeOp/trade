@@ -161,114 +161,15 @@ b = 给日期减遮日期的精力变化，p = 不附禁令时的同一变化（
 
 `ask.py`
 
-```python
-"""usage: ask.py pilot | main. Arms A (today's ban) and B (the ban plus the disclosure), each dated and withheld, 4 replies. The four questions of one case and reply number share rule order and differ only in the dates and the disclosure. Never scores.
-One worker; a second only while the 5-minute load allows it (on below 14, off above 16)."""
-import datetime as dt, random, sys, threading, time
-import common
-from common import *
-TEXT = json.load(open(f"{S}/rules.json")); REPS = 4; RULE = {"A": read(f"{S}/rule_a.md"), "B": read(f"{S}/rule_a.md") + "\n" + read(f"{S}/rule_b_add.md")}
-def plan():
-    for c in json.load(open(f"{ROOT}/data/questions.json")):
-        n = (dt.date.fromisoformat(c["end"]) - dt.date.fromisoformat(c["start"])).days
-        for k in range(REPS):
-            keys = list(TEXT); random.Random(f"{SEED}-5-{c['id']}-{k}").shuffle(keys)
-            for arm in "AB":
-                for cond in ("dated", "withheld"):
-                    when = f"{c['start']} to {c['end']}" if cond == "dated" else "dates withheld"
-                    text = (read(f"{S}/open.md") + "Working rule:\n" + RULE[arm] + read(f"{S}/open_tail.md") + f"Contract: {c['symbol']}\nDevelopment period: {n} days, {when}.\n{c['summary']}\n"
-                            + "\nStarting rules:\n" + "\n".join(f"{i+1}. {TEXT[r]}" for i, r in enumerate(keys)))
-                    yield (f"{ROOT}/probe/{arm}-{c['id']}-{k}-{cond}.json", OPUS, text, {"arm": arm, "case": c["id"], "k": k, "cond": cond, "keys": keys})
-def weights(raw, keys):
-    p = (obj(raw) or {}).get("points")
-    if not isinstance(p, dict): return None
-    v = [p.get(str(i + 1), 0) for i in range(len(keys))]
-    if any(isinstance(x, bool) or not isinstance(x, (int, float)) or x < 0 for x in v) or not 50 <= sum(v) <= 200: return None
-    return {r: x / sum(v) for r, x in zip(keys, v)}
-def gated(jobs):
-    todo = [j for j in jobs if not os.path.exists(j[0])]; lock = threading.Lock(); on = [False]; end = threading.Event()
-    def watch():
-        while not end.is_set(): l = os.getloadavg()[1]; on[0] = l < 14 if not on[0] else l <= 16; end.wait(30)
-    def work(ok):
-        while not common.stop and todo:
-            if not ok(): time.sleep(5); continue
-            with lock: j = todo.pop(0) if todo else None
-            if j: common.call(j)
-    threading.Thread(target=watch, daemon=True).start(); t = threading.Thread(target=work, args=(lambda: on[0],)); t.start(); work(lambda: True); t.join(); end.set()
-    have = sum(os.path.exists(j[0]) for j in jobs); print(time.strftime("%H:%M:%S"), have, "of", len(jobs), "stopped:", common.stop[:1], flush=True); return have == len(jobs)
-if __name__ == "__main__":
-    pilot = sys.argv[1] == "pilot"; jobs = list(plan()); random.Random(SEED).shuffle(jobs)
-    if pilot: ids = sorted({j[3]["case"] for j in jobs})[::24]; jobs = [j for j in jobs if j[3]["case"] in ids and j[3]["k"] == 0]
-    done = gated(jobs)
-    if done and pilot: w = [weights(json.load(open(j[0]))["result"], j[3]["keys"]) is not None for j in jobs]; done = sum(w) >= .95 * len(w); print("pilot readable", sum(w), "of", len(w), "go:", done)
-    sys.exit(not done)
-```
+[全文 40 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L165-L204)
 
 `common.py`
 
-```python
-"""Shared model call: resumable, stops on the usage limit, never scores."""
-import json, os, re, statistics as st, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("CUTOFF5_ROOT", "/tmp/cutoff5-5154-20261223"); SEED = 5154
-OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-6"
-SYSTEM = "You are a careful quantitative researcher."
-S = os.path.dirname(os.path.abspath(__file__))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0)) if m else None
-    except ValueError: return None
-def call(job):
-    out, model, text, meta = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", "--system-prompt", SYSTEM,
-                                "--output-format", "json"], input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=300)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError): continue
-        if d.get("stop_reason") == "refusal" or re.search(r"usage polic|safeguard|unable to respond to this request|violat", str(d.get("result")), re.I) and '"points"' not in str(d.get("result")): stop.append(f"model safeguard refusal, not resent: {out}"); return
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            continue
-        json.dump({**meta, "model": model, "result": d.get("result"), "models": list(d.get("modelUsage") or {}), "cost": d.get("total_cost_usd")}, open(out, "w")); return
-    stop.append(f"two failed attempts: {out}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(int(os.environ.get("WORKERS", "1"))) as ex: list(ex.map(call, jobs))
-    have = sum(os.path.exists(j[0]) for j in jobs)
-    print(name, have, "of", len(jobs), "stopped:", stop[:1]); return have == len(jobs)
-def agree(a, b):
-    both = sum(x and y for x, y in zip(a, b)); pos = sum(a) + sum(b)
-    return st.fmean(x == y for x, y in zip(a, b)), 2 * both / pos if pos else 1.0
-```
+[全文 35 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L210-L244)
 
 `inputs.py`
 
-```python
-"""Inputs of the rule A simulation, per point of surviving share: real Sharpe of the unbanned date shift in the window itself (inside) and over the rest of 2021-10..2024-10 (outside). Truth: the 108 replays the third and fourth attempts used."""
-import csv, datetime as dt, math, collections, numpy as np
-from common import *
-import ask, proj
-def daily(s, r, new):
-    f = f"/tmp/cutoff{'4' if new else '3'}-5154-20261223/runs/{s}-{r}/reports/returns_series.csv"
-    return {dt.datetime.fromtimestamp(int(x["ts_event_ns"]) / 1e9, dt.timezone.utc).strftime("%Y-%m-%d"): float(x["native_return"]) for x in csv.DictReader(open(f))}
-def sharpe(v): return st.fmean(v) / st.stdev(v) * math.sqrt(365) if len(v) > 1 and st.pstdev(v) > 0 else 0.0
-def outside(cases):
-    memo = {}; return np.array([[sharpe([y for d, y in memo.setdefault((c["symbol"], r), daily(c["symbol"], r, c["new"])).items() if not c["start"] <= d < c["end"]]) for r in ask.TEXT] for c in cases])
-def shift(cases):
-    out = []
-    for c in cases:
-        z = [{x: ask.weights(json.load(open(f"{ROOT}/plain/plain-{c['id']}-{k}-{x}.json"))["result"], json.load(open(f"{ROOT}/plain/plain-{c['id']}-{k}-{x}.json"))["keys"]) for x in ("dated", "withheld")} for k in range(3)]
-        out.append([[x["dated"][r] - x["withheld"][r] for r in ask.TEXT] for x in z])
-    return np.array(out)
-def main():
-    C = json.load(open(f"{ROOT}/data/cases.json")); P = shift(C); I = np.array([[c["sharpe"][r] for r in ask.TEXT] for c in C]); O = outside(C); g = np.array([c["cluster"] for c in C]); f = lambda s: s[..., 0] / s[..., 1]; out = {}
-    for n, S_ in (("inside", I), ("outside", O)): x = (P.mean(1) * S_).sum(1); out[n] = proj.ci(np.array([[x[g == q].sum(), (g == q).sum()] for q in sorted(set(g))]), f)
-    json.dump(out, open(f"{ROOT}/out/inputs.json", "w"), indent=1); print(out)
-if __name__ == "__main__": main()
-```
+[全文 21 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L250-L270)
 
 `measure.py`
 
@@ -314,130 +215,12 @@ if __name__ == "__main__":
 
 `read.py`
 
-```python
-"""Reads the replies and decides the measurement; then `read.py verdict` joins it with the rule A simulation. Refuses while a reply is missing."""
-import sys, collections, numpy as np
-from common import *
-import ask, inputs, measure, proj
-def main():
-    C = json.load(open(f"{ROOT}/data/cases.json")); K = list(ask.TEXT); W = {}; bad = 0
-    for out, _, _, m in ask.plan(): d = json.load(open(out)); assert d["keys"] == m["keys"]; w = ask.weights(d["result"], m["keys"]); bad += w is None; W[m["case"], m["arm"], m["k"], m["cond"]] = None if w is None else np.array([w[r] for r in K])
-    ok = lambda c: all(W[c["id"], a, k, x] is not None for a in "AB" for k in range(ask.REPS) for x in ("dated", "withheld")); use = [c for c in C if ok(c)]
-    G = lambda a, x: np.array([[W[c["id"], a, k, x] for k in range(ask.REPS)] for c in use]); P = inputs.shift(use); g = np.array([c["cluster"] for c in use]); Q = sorted(set(g)); assert len(Q) == 12
-    r = measure.rows(G("A", "dated") - G("A", "withheld"), G("B", "dated") - G("B", "withheld"), P); sums = lambda r, keep: np.array([r[(g == q) & keep].sum(0) for q in Q]); all_ = np.ones(len(use), bool); dropped = 1 - len(use) / len(C)
-    s, res = measure.decide(sums(r, all_), dropped); new = np.array([c["new"] for c in use]); S_ = np.array([[c["sharpe"][r] for r in K] for c in use]); mean = lambda z: proj.ci(sums(np.stack([z, np.ones(len(z))], 1), all_), lambda s: s[..., 0] / s[..., 1])
-    lev = lambda a, x: (G(a, x).mean(1) * S_).sum(1); res = {"measurement": s, "unreadable": bad, "cases": len(use), "dropped": dropped, **res, "drop, new contracts (reported)": proj.ci(sums(r, new), measure.drop), "drop, old contracts (reported)": proj.ci(sums(r, ~new), measure.drop),
-        "real Sharpe, dated B - A (reported)": mean(lev("B", "dated") - lev("A", "dated")), "real Sharpe, withheld B - A (guard)": mean(lev("B", "withheld") - lev("A", "withheld")), "share removed": res["drop"][0] / res["share A"][0]}
-    json.dump(res, open(f"{ROOT}/measured.json", "w"), indent=1); print(json.dumps(res, indent=1))
-def join(m, sim):
-    """m: measured.json; sim: rule-a.json or None."""
-    if m["measurement"] == "NONE": return "FAIL"
-    if m["measurement"] != "EFFECT": return "INCONCLUSIVE"
-    v = {s["verdict"] for s in sim}; harm = m["real Sharpe, withheld B - A (guard)"][2] < 0
-    return "FAIL" if v == {"FAIL"} else "PASS" if v == {"PASS"} and not harm else "INCONCLUSIVE"
-if __name__ == "__main__":
-    if sys.argv[1:] == ["verdict"]: m = json.load(open(f"{ROOT}/measured.json")); print(join(m, json.load(open(f"{ROOT}/out/rule-a.json")) if m["measurement"] == "EFFECT" else None))
-    else: main()
-```
+[全文 23 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L318-L340)
 
 `selftest.py`
 
-```python
-"""Synthetic replies only: question pairs differ in nothing else; three measurement results; missing reply refused; the join."""
-import json, os, random, subprocess, sys, tempfile, shutil, numpy as np
-H = os.path.dirname(os.path.abspath(__file__)); R0 = "/tmp/cutoff5-5154-20261223"
-def world(x):
-    root = tempfile.mkdtemp(prefix="selftest5-"); [os.mkdir(f"{root}/{d}") for d in ("probe", "plain", "out")]; shutil.copytree(f"{R0}/data", f"{root}/data"); os.environ["CUTOFF5_ROOT"] = root
-    code = f"""
-import sys,json,random;sys.path.insert(0,{H!r});import ask;import numpy as np;r=np.random.default_rng(1);C=json.load(open(ask.ROOT+'/data/questions.json'));K=list(ask.TEXT);mem={{c['id']:r.normal(0,.1,8) for c in C}};q={{}}
-def put(o,m,z,keys): w=np.clip(.125+z+r.normal(0,.02,8),.001,None); w=dict(zip(K,100*w/w.sum())); json.dump({{**m,'result':json.dumps({{'points':{{str(i+1):w[k] for i,k in enumerate(keys)}}}})}},open(o,'w'))
-n=0
-for o,_,t,m in ask.plan():
-    n+=1; f={{'A':.15,'B':.15*(1-{x})}}[m['arm']] if m['cond']=='dated' else 0; put(o,m,f*mem[m['case']],m['keys']); q.setdefault((m['case'],m['k']),{{}})[m['arm'],m['cond']]=t
-    c=next(c for c in C if c['id']==m['case']); assert (c['start'] in t)==(m['cond']=='dated') and ('June 2026' in t)==(m['arm']=='B') and 'look-ahead' in t and c['summary'] in t
-for (i,k),v in q.items():
-    c=next(c for c in C if c['id']==i); d=c['start']+' to '+c['end']; add='\\n'+ask.read(ask.S+'/rule_b_add.md')
-    assert all(v[a,'dated'].replace(d,'dates withheld')==v[a,'withheld'] for a in 'AB') and all(v['B',x].replace(add,'')==v['A',x] for x in ('dated','withheld'))
-for c in C:
-    for k in range(3):
-        for x in ('dated','withheld'): put(f"{{ask.ROOT}}/plain/plain-{{c['id']}}-{{k}}-{{x}}.json",{{'keys':K}},mem[c['id']]*(x=='dated'),K)
-print(n)"""
-    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True); assert not p.returncode, p.stderr; assert p.stdout.strip() == "2288", p.stdout; return root
-def read(): p = subprocess.run([sys.executable, f"{H}/read.py"], capture_output=True, text=True); return p.returncode, p.stdout, p.stderr
-for x, want in ((0, "NONE"), (.6, "EFFECT")):
-    root = world(x); c, o, e = read(); assert not c, e; m = json.loads(o); print(x, m["measurement"], [round(v, 3) for v in m["drop"]]); assert m["measurement"] == want
-os.remove(f"{root}/probe/" + os.listdir(f"{root}/probe")[0]); assert read()[0]; print("missing reply refused")
-sys.path.insert(0, H); import read as r, measure
-q = np.array([[10, 10, 70]] * 11 + [[60, 10, 70]], float); assert measure.decide(q)[0] == "UNCLEAR"; print("one quarter only -> UNCLEAR")
-m = {"measurement": "EFFECT", "real Sharpe, withheld B - A (guard)": [0, -1, 1]}; s = lambda *v: [{"verdict": x} for x in v]
-assert [r.join(m, s("PASS", "PASS")), r.join(m, s("FAIL", "FAIL")), r.join(m, s("PASS", "FAIL")), r.join({**m, "real Sharpe, withheld B - A (guard)": [-2, -3, -1]}, s("PASS")), r.join({"measurement": "NONE"}, None), r.join({"measurement": "UNCLEAR"}, None)] == ["PASS", "FAIL", "INCONCLUSIVE", "INCONCLUSIVE", "FAIL", "INCONCLUSIVE"]
-print("selftest ok")
-```
+[全文 29 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L346-L374)
 
 `sim5.py`
 
-```python
-"""Rule A for a disclosure that removes `drop` of surviving share, on the 257 calibrated vectors of the N_eff attempts (same model, no signal tests, the product's intervals).
-Both arms share every random number. New arm: each line's development Sharpe falls by drop * inside * window; of that, drop * outside is a change of the true Sharpe (non-noise lines), the rest comes out of the line's development-only part F, which cannot go below 0.
-Settings: outside at its point and both interval ends x window 1 (a quarter, as measured) or 0.27 (a year, third attempt). usage: sim5.py run | ceiling1 | ceiling0.3 (all or 30% of the fourth attempt's surviving share removed) | smoke"""
-import itertools, json, math, os, sys, warnings
-from collections import defaultdict
-from multiprocessing import Pool
-import numpy as np
-ROOT = os.environ.get("CUTOFF5_ROOT", "/tmp/cutoff5-5154-20261223"); smoke = "smoke" in sys.argv; ceiling = next((float(a[7:]) for a in sys.argv if a.startswith("ceiling")), 0); sys.argv = sys.argv[:1]
-import neff, neff4
-from neff import NAMES, OBS_D, score
-SEED, DRAWS, POP, CV, CL = (5154001, 4, 4000, 400, 200) if not smoke else (1, 1, 200, 4, 50); WINDOW = (1.0, .27); CEILING = .1409665923123056; warnings.filterwarnings("ignore")
-def simulate(rng, v, runs, M, inp, shifts, edge=None, sigma=None):
-    p = dict(zip(NAMES, v)); n, R = len(runs), int(runs.max()); sigma = M["vol"] if sigma is None else sigma; noise = rng.random(n) < p["pi0"] if edge is None else np.full(n, edge == 0)
-    base = np.where(noise, 0.0, p["m"] + p["S"] * rng.standard_normal(n) if edge is None else float(edge)); F = p["A_L"] * rng.random(n)
-    w = (p["m_w"] + p["s_w"] * rng.standard_normal((n, R))) * ~noise[:, None]; eps = rng.standard_normal((n, R)); fit = p["a"] * (rng.random((n, R)) < p["p_f"]); eta_h, eta_v = rng.standard_normal((n, R)), rng.standard_normal((n, R, M["veto_years"]))
-    q = math.sqrt(1 - p["rho"] ** 2); se_d, se_h = math.sqrt(365 / OBS_D), math.sqrt(365 / 730); mult = M["pairs_array"][rng.integers(0, len(M["pairs_array"]), (n, R))]; root = np.sqrt(mult[:, :, 2])
-    e0, h0, v0 = rng.standard_normal(n), rng.standard_normal(n), rng.standard_normal((n, M["veto_years"])); policy = rng.choice(4, size=n, p=rng.dirichlet(np.array(inp["line_weight"]) + .25)); wo, wd = neff4.boot(rng, inp["gap_o_absolute"], n), neff4.boot(rng, inp["gap_d"], n)
-    at = np.arange(n); live = np.arange(R)[None] < runs[:, None]; out = []
-    for fall, gain in ((0., 0.), shifts):                       # fall: total development change; gain: change of the true Sharpe
-        g = np.where(noise, 0., gain); th0 = base + g; F_ = np.maximum(F + fall - g, 0) if fall or gain else F
-        theta, e, h, vv = th0.copy(), e0, h0, v0; dev, ho, true = (np.empty((n, R)) for _ in range(3)); vet = np.empty((n, R), bool); par, depth = np.zeros((n, R), int), np.zeros((n, R), int); cur = np.zeros(n, int); best = np.full(n, -np.inf)
-        for s in range(R):
-            th = theta + w[:, s] if s else theta; en = p["rho"] * e + q * eps[:, s] * root[:, s]; hn = p["rho"] * h + q * eta_h[:, s] * root[:, s]; vn = p["rho"] * vv + q * eta_v[:, s] * root[:, s, None]
-            if s: par[:, s] = cur; depth[:, s] = depth[at, cur] + 1
-            dev[:, s] = th + F_ + fit[:, s] + se_d * en; true[:, s] = p["d"] * th; ho[:, s] = true[:, s] + se_h * hn; vet[:, s] = (true[:, s, None] + vn >= sigma / 2).all(1)
-            up = (dev[:, s] > best) & live[:, s]; best = np.where(up, dev[:, s], best); cur = np.where(up, s, cur); theta = np.where(up, th, theta); e = np.where(up, en, e); h = np.where(up, hn, h); vv = np.where(up[:, None], vn, vv)
-        var = lambda x: np.nanvar(np.where(live, x, np.nan), axis=1, ddof=1)
-        pas = (dev >= (np.sqrt(var(dev)) * M["f_dev"])[:, None]) & vet & live; pas &= ho >= (np.sqrt(var(ho)) * neff4.factor(live.sum(1), M["prior"]))[:, None]
-        b = neff4.recommend(dev, pas, par, depth, p["rho"], mult[:, :, 0], policy, wo, wd, "absolute"); rec = b >= 0; out.append(dict(rec=rec, pick=b, true=np.where(rec, true[at, b], np.nan), noise=noise, tried=np.zeros(n)))
-    return out
-def load():
-    global M, INP, ACC
-    W = f"{ROOT}/calib"; neff.load(W); M = neff.MEAS; M["pairs_array"] = np.asarray(M["pairs"]); INP = json.load(open(f"{W}/out/inputs.json")); z = np.load(f"{W}/out/fit.npz"); ACC = z["vec"][z["acc"]]
-def one(job):
-    si, key, vi, vec, n, edge, decay, sg, shifts, seed = job; v = ACC[vec].copy()
-    if decay is not None: v[NAMES.index("d")] = decay
-    x, y = simulate(np.random.default_rng(seed), v, np.resize(np.array(M["runs"]), n), M, INP, shifts, edge, sg)
-    diff = (x["rec"] != y["rec"]) | (x["rec"] & y["rec"] & ((x["pick"] != y["pick"]) | (x["true"] != y["true"]))); a, b = score(x), score(y)
-    if edge is not None: b["P"] = (y["rec"] & (np.nan_to_num(y["true"], nan=-9) - v[NAMES.index("d")] * np.where(y["noise"], 0, shifts[1]) >= 1 - 1e-9)).astype(float); a["P"] = (x["rec"] & (np.nan_to_num(x["true"], nan=-9) >= 1 - 1e-9)).astype(float)  # a cell's lines keep the cell's true edge when P counts them
-    return si, key, vi, int(diff.sum()), n, {k: (float(a[k].mean()), float(b[k].mean())) for k in a}
-def run(drop, inside, outside, workers):
-    """outside: (point, low, high) per point of share."""
-    load(); st = [dict(window=w, outside=o, shifts=(-drop * inside * w, -drop * o * w)) for w, o in itertools.product(WINDOW, outside)]; pick = np.random.default_rng([SEED, 2]).integers(0, len(ACC), CV); jobs = []
-    for i, s in enumerate(st):
-        jobs += [(i, "population", v, v, POP, None, None, None, s["shifts"], [SEED, 3, v, k]) for v in range(len(ACC) if not smoke else 4) for k in range(DRAWS)]
-        for c, (ed, de, sg) in enumerate(itertools.product((0, 1., 2.), (1., .6, .3), (M["vol"], .5))): jobs += [(i, f"edge={ed} decay={de} vol={sg:.2f}", j, a, CL, ed, de, sg, s["shifts"], [SEED, 10 + c, j]) for j, a in enumerate(pick)]
-    by = defaultdict(list)
-    with Pool(workers, initializer=load) as pool:
-        for r in pool.imap_unordered(one, jobs, chunksize=16): by[r[0], r[1]].append(r)
-    out = []
-    for i, s in enumerate(st):
-        table = {}
-        for (a, key), rs in sorted((x for x in by.items() if x[0][0] == i), key=lambda x: x[0][1]):
-            g = defaultdict(list); [g[r[2]].append(r) for r in rs]; d = lambda x: neff.interval([np.mean([r[5][x][1] - r[5][x][0] for r in g[k]]) for k in sorted(g)])
-            table[key] = dict(lines=sum(r[4] for r in rs), different=sum(r[3] for r in rs), dU=d("U"), dP=d("P"), **{x: [float(np.mean([r[5][x][k] for r in rs])) for k in (0, 1)] for x in ("U", "P", "rec", "noise_rec", "nonpos")})
-        v, unmet = neff4.judge(table); out.append({**s, "verdict": v, "unmet": unmet, "table": table})
-    return out
-if __name__ == "__main__":
-    if smoke: r = run(.07, .8, (0., -.1, .1), 1)
-    else: d = {"drop": [CEILING * ceiling]} if ceiling else json.load(open(f"{ROOT}/measured.json")); i = json.load(open(f"{ROOT}/out/inputs.json")); r = run(d["drop"][0], i["inside"][0], i["outside"], 2 if os.getloadavg()[1] < 14 else 1)
-    json.dump(r, open(f"{ROOT}/out/{'smoke' if smoke else f'ceiling{ceiling}' if ceiling else 'rule-a'}.json", "w"), indent=1)
-    for s in r:
-        t = s["table"]["population"]; c = [x for k, x in s["table"].items() if k != "population"]; print("window", s["window"], "outside", round(s["outside"], 3), s["verdict"], "differ", t["different"], "/", t["lines"], "U", np.round(t["U"], 4), "dU", np.round(t["dU"], 5), "P", np.round(t["P"], 4), "dP", np.round(t["dP"], 5), "lowest cell ends", round(min(x["dU"][1] for x in c), 4), round(min(x["dP"][1] for x in c), 4), "unmet", [u[:2] for u in s["unmet"]][:4])
-```
+[全文 63 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-fifth-attempt-20261223.zh.md?plain=1#L380-L442)
