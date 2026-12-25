@@ -140,14 +140,10 @@ class _Scan:
     def add(self, batch: pa.RecordBatch) -> None:
         if not batch.num_rows:
             return
-        columns = [batch.column(name).to_numpy() for name in
-                   ("agg_trade_id", "transact_time", "first_trade_id", "last_trade_id")]
-        if self.before is not None:
-            columns = [np.concatenate(([value], column)) for value, column in zip(self.before, columns, strict=True)]
-        ids, times, firsts, lasts = columns
+        ids, times, firsts, lasts = aggtrades.joined(self.before, *(batch.column(name).to_numpy() for name in (
+            "agg_trade_id", "transact_time", "first_trade_id", "last_trade_id")))
         reach = np.maximum(np.maximum.accumulate(lasts), self.reach)
-        steps, moves = np.diff(ids), np.diff(times)
-        broken = (steps != 1) & ~((steps == 0) & (moves > 0) & (firsts[1:] > lasts[:-1]))
+        broken = aggtrades.broken(ids, times, firsts, lasts)
         chained = firsts[1:] != lasts[:-1] + 1
         for index in np.flatnonzero(broken | chained).tolist():
             edge = self.edge + index

@@ -96,9 +96,10 @@ class RuleTests(unittest.TestCase):
     def test_the_state_continues_across_days_and_a_sequence_gap_or_time_reversal_refuses(self):
         state = quotes.State()
         derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False)]), Decimal("0.01"), state, "day 1")
-        rows = derived(table([(3, "100.01", 90_000_000, False)]), Decimal("0.01"), state, "day 2")
+        rows = derived(table([(3, "100.01", 90_000_000, False), (4, "100.01", 90_000_001, False)]), Decimal("0.01"), state,
+                       "day 2", 1)  # only its first row follows the day before
         self.assertEqual(rows, [])  # the same ask again: no change, nothing emitted
-        self.assertEqual(refused(derived, table([(5, "100.00", 100_000_000, True)]), Decimal("0.01"), state,
+        self.assertEqual(refused(derived, table([(6, "100.00", 100_000_000, True)]), Decimal("0.01"), state,
                                  "day 3", error=Refusal).code, "SEQUENCE_GAP")
         self.assertEqual(refused(derived, table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False)]),
                                  Decimal("0.01"), quotes.State(), "t", error=Refusal).code, "SOURCE_SHAPE")

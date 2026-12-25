@@ -112,8 +112,8 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     is pushed, a price increment finer than the stored scale or one that would push the bid to zero or below (never
     clamped): once the day is read, the first of these in that order
     (a day held whole once took more than the import's memory, so it is read batch by batch and the refusal waits).
-    Rows `merged` gives (a `fill` column) check the sequence of their aggregates only, a break accepted where fill rows
-    lie between its two aggregates; a fill row's agg_trade_id is its trade id negated. `raw` rows (raw trades, as
+    Rows `merged` gives (a `fill` column; the day's first row and each batch's last are aggregates) had the sequence of
+    their aggregates checked there, all but the day's first; a fill row's agg_trade_id is its trade id negated. `raw` rows (raw trades, as
     market.gapfill compares them) have no aggregate sequence to check, and leave the state's sequence as it was."""
     if not isinstance(tick, Decimal) or tick <= 0:
         raise refuse("SOURCE_SHAPE", f"{label}: price increment {tick} is not positive", missing=(label,))
@@ -122,7 +122,6 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     faults: dict[int, Exception] = {}  # by precedence: 0 sequence gap, 1 time reversal, 2 price, 3 scale
     before: tuple[int, int, int, int] | None = None  # the day's previous aggregate: id, time, first, last trade id
     previous: int | None = None  # the time of the day's previous row
-    pending = 0  # fill rows after `before`
     bid, ask = state.bid, state.ask
     starts = (0, True)  # the day's first agg_trade_id and whether it follows the day before
     for batch in day:
@@ -132,46 +131,24 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
         firsts, lasts = batch.column("first_trade_id").to_numpy(), batch.column("last_trade_id").to_numpy()
         prices = batch.column("price").to_numpy()
         at_times = times if previous is None else np.concatenate(([previous], times))
-        moves = np.diff(at_times)
         if not raw:
-            # aggtrades.follows, aggregate against aggregate within the day (the batch after the day's aggregate before
-            # it) and the day's first aggregate against the day before.
-            between = None  # fill rows before each aggregate of the batch, after the aggregate before it
-            if "fill" in batch.schema.names:
-                kept = np.flatnonzero(~batch.column("fill").to_numpy(zero_copy_only=False))
-                between = np.diff(np.concatenate(([-1 - pending], kept))) - 1
-                pending = len(ids) - 1 - int(kept[-1]) if len(kept) else pending + len(ids)
-                ids, at_firsts, at_lasts, agg_times = ids[kept], firsts[kept], lasts[kept], times[kept]
-            else:
-                at_firsts, at_lasts, agg_times = firsts, lasts, times
-            if len(ids):
-                if before is None:
-                    joined, agg_at = ids, agg_times
-                    starts = (int(ids[0]), aggtrades.follows(state.last_id, state.last_time, state.last_trade,
-                                                             int(ids[0]), int(agg_times[0]), int(at_firsts[0])))
-                    between = None if between is None else between[1:]
-                else:
-                    joined, agg_at, at_firsts, at_lasts = (np.concatenate(([value], column)) for value, column in zip(
-                        before, (ids, agg_times, at_firsts, at_lasts), strict=True))
-                steps = np.diff(joined)
-                agg_moves = moves if between is None else np.diff(agg_at)  # without fill rows, every row's
-                broken = (steps != 1) & ~((steps == 0) & (agg_moves > 0) & (at_firsts[1:] > at_lasts[:-1]))
-                if between is not None:
-                    broken &= between == 0
-                if np.any(broken):
-                    where = int(np.argmax(broken))
+            if before is None:
+                starts = int(ids[0]), aggtrades.follows(state.last_id, state.last_time, state.last_trade, int(ids[0]),
+                                                        int(times[0]), int(firsts[0]))
+            if "fill" not in batch.schema.names:  # `merged` checked its aggregates
+                sequence = aggtrades.joined(before, ids, times, firsts, lasts)
+                if len(gaps := np.flatnonzero(aggtrades.broken(*sequence))):
                     faults.setdefault(0, refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after "
-                                                f"agg_trade_id {int(joined[where])} comes {int(joined[where + 1])})",
-                                                missing=(label,)))
-                before = (int(joined[-1]), int(agg_at[-1]), int(at_firsts[-1]), int(at_lasts[-1]))
-        if np.any(moves < 0):
+                                                f"agg_trade_id {int(sequence[0][gaps[0]])} comes "
+                                                f"{int(sequence[0][gaps[0] + 1])})", missing=(label,)))
+            before = int(ids[-1]), int(times[-1]), int(firsts[-1]), int(lasts[-1])
+        if np.any(np.diff(at_times) < 0):
             faults.setdefault(1, refuse("SOURCE_SHAPE", f"{label}: transact_time goes backwards", missing=(label,)))
         if np.any(prices <= 0):
             faults.setdefault(2, refuse("SOURCE_SHAPE", f"{label}: a trade price is not positive", missing=(label,)))
         previous = int(times[-1])
         if faults:
             continue  # the rest of the day is read for a refusal that comes first
-        ids = batch.column("agg_trade_id").to_numpy()
         # The rule is sequential (a pushed side is carried until its own next trade), so it runs trade by trade, over
         # CHUNK trades at a time with the changes kept as int64: a 5M-trade day as Python ints and tuples is over 1 GB.
         makers = batch.column("is_buyer_maker").to_numpy(zero_copy_only=False)
@@ -211,8 +188,6 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
             names=["agg_trade_id", "ts", "bid", "ask"])
     if previous is None:
         raise refuse("SOURCE_SHAPE", f"{label}: no trades", missing=(label,))
-    if not raw and before is None:
-        faults.setdefault(0, refuse("SEQUENCE_GAP", f"{label}: fill rows without an aggregate", missing=(label,)))
     if not starts[1]:  # named after a break within the day, as a day read whole names it
         faults.setdefault(0, refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (the day starts at "
                                     f"agg_trade_id {starts[0]}, the day before ended at {state.last_id})",
@@ -258,18 +233,13 @@ def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: st
         if np.any(tids[at:stop] <= under):
             raise misplaced("lies inside an aggregate")
         counts = np.bincount(slots, minlength=len(ids))
-        if before is None:
-            joined, at_times, at_firsts, at_lasts, between = ids, times, firsts, lasts, counts[1:]
-        else:
-            joined, at_times, at_firsts, at_lasts = (np.concatenate(([value], column)) for value, column in zip(
-                before, (ids, times, firsts, lasts), strict=True))
-            between = counts
-        steps, moves = np.diff(joined), np.diff(at_times)
-        broken = (steps != 1) & ~((steps == 0) & (moves > 0) & (at_firsts[1:] > at_lasts[:-1]))
+        sequence = aggtrades.joined(before, ids, times, firsts, lasts)
+        between = counts[1:] if before is None else counts
+        broken = aggtrades.broken(*sequence)
         if np.any(broken & (between == 0)):
             where = int(np.argmax(broken & (between == 0)))
             raise refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after agg_trade_id "
-                         f"{int(joined[where])} comes {int(joined[where + 1])}) and no fill row lies between",
+                         f"{int(sequence[0][where])} comes {int(sequence[0][where + 1])}) and no fill row lies between",
                          missing=(label,))
         holds = holds or bool(np.any(broken))
         part = slice(at, stop)
