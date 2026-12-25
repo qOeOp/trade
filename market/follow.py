@@ -28,13 +28,12 @@ import time
 from market import archives, files, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
 from shared import clock
+from shared.errors import Refusal
 from shared.files import atomic_write
 
 
 KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", *index_klines.SERIES)
 WHOLE = ("klines", "kline_flow", "metrics_history", *index_klines.SERIES)  # one entry, "*", for the whole kind (klines: beside each interval's)
-MONTHLY = ("trades",)  # imported once per closed month: a held month is MONTH_EXISTS
-TABLES = {"trades": "agg_trade"}
 BARS = "scope"  # the one entry of bars: the whole bar list is imported by one call
 
 # Refusals that a later round can outlive: an archive not out yet, a lock another import holds, the market
@@ -268,7 +267,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
             spend()  # once a month: it lists the market and scans the cache
 
 
-# Quotes and complete aggTrades: by closed month
+# Complete aggTrades: by closed month
 
 def following(held: set[date], first: date, skipped=()) -> date:
     """The next month to import of a contract holding the months `held`: the month after the latest, or `first`, past
@@ -277,11 +276,6 @@ def following(held: set[date], first: date, skipped=()) -> date:
     while month in skipped:
         month = clock.next_month(month)
     return month
-
-
-def _after(month: date, skipped=()) -> date:
-    """The month after `month` past the `skipped` ones."""
-    return following({month}, month, skipped)
 
 
 def holes(held: set[date], first: date) -> list[date]:
@@ -324,34 +318,28 @@ def _republished(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
     return changed
 
 
-def _import(kind: str, profile: dict, month: date, cache: Path, symbols: list[str], log) -> list[dict]:
-    """One month of `symbols` by the kind's importer: [{symbol, rows}]."""
-    found = tradeimport.import_month(profile, month, cache, symbols, log)
-    return [{"symbol": symbol, "rows": item["rows"]} for symbol, item in found["per_symbol"].items()]
-
-
-def _held(profile: dict, kind: str, symbols: list[str]) -> dict[str, set[date]]:
+def _held(profile: dict, symbols: list[str]) -> dict[str, set[date]]:
     """{symbol: the months it holds a file of}."""
     market = files.open_market(profile, "reader")
     found: dict[str, set[date]] = {symbol: set() for symbol in symbols}
-    for entry in files.entries(market, TABLES[kind], symbols):
+    for entry in files.entries(market, "agg_trade", symbols):
         found[str(entry.symbol)].add(clock.ms_day(entry.start_ms))
     return found
 
 
-def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: Path, memory: Memory,
+def _monthly(profile: dict, first: date, symbols: list[str], cache: Path, memory: Memory,
              today: date, log, entries: dict, spend=lambda: None) -> None:
     """Import every closed month after each contract's latest (from `first` when it holds none), oldest first.
-    aggTrades go one call per month for the contracts due then (each contract its own file, written at once), one
-    contract a call after a refused group, once the month's archives are out; a month long closed and not out, or one
+    One call a month for the contracts due then (each contract its own file, written at once), one contract a call
+    after a refused group, once the month's archives are out; a month long closed and not out, or one
     whose next month is wholly out, is passed over."""
-    held = _held(profile, kind, symbols)
-    pending: dict[str, date] = {symbol: following(held[symbol], first, memory.skipped.get((kind, symbol), ()))
-                                for symbol in symbols if not memory.stop(kind, symbol)}
+    held = _held(profile, symbols)
+    pending: dict[str, date] = {symbol: following(held[symbol], first, memory.skipped.get(("trades", symbol), ()))
+                                for symbol in symbols if not memory.stop("trades", symbol)}
 
     def past(symbol: str, month: date) -> None:
         """The contract holds the month or passes it over: its next is the month after, past the skipped ones."""
-        pending[symbol] = _after(month, memory.skipped.get((kind, symbol), ()))
+        pending[symbol] = following({month}, month, memory.skipped.get(("trades", symbol), ()))
 
     while pending:
         month = min(pending.values())
@@ -364,12 +352,12 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                 out = _published(cache, symbol, month, earlier)
                 passed = not out and _overtaken(cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
-                _contract_failed(kind, symbol, exc, memory, entries[symbol])
+                _contract_failed("trades", symbol, exc, memory, entries[symbol])
                 out = passed = False
             if out:
                 ready.append(symbol)
             elif passed:
-                memory.skipped.setdefault((kind, symbol), []).append(month)
+                memory.skipped.setdefault(("trades", symbol), []).append(month)
                 past(symbol, month)
             else:
                 del pending[symbol]  # waits for the archives or the month's aggTrades, or retries next round
@@ -377,15 +365,15 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
         while groups:
             group = groups.pop(0)
             try:
-                for item in _import(kind, profile, month, cache, group, log):
-                    entries[item["symbol"]]["rows"] += item["rows"]
-                    held[item["symbol"]].add(month)
-                    past(item["symbol"], month)
+                for symbol, item in tradeimport.import_month(profile, month, cache, group, log)["per_symbol"].items():
+                    entries[symbol]["rows"] += item["rows"]
+                    held[symbol].add(month)
+                    past(symbol, month)
                 spend()
             except Exception as exc:
                 if len(group) > 1:
                     # Contracts written before the refusal keep their files: read which, then one call each.
-                    found = _held(profile, kind, group)
+                    found = _held(profile, group)
                     for symbol in group:
                         if month in found[symbol]:
                             held[symbol].add(month)
@@ -394,7 +382,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                             groups.append([symbol])
                     continue
                 symbol = group[0]
-                action = _gap(kind, symbol, month, exc, cache, memory)
+                action = _gap(symbol, month, exc, cache, memory)
                 if action == "again":
                     groups.append(group)
                     continue
@@ -402,39 +390,31 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                     past(symbol, month)
                     continue
                 del pending[symbol]
-                _contract_failed(kind, symbol, exc, memory, entries[symbol])
-                if "*" in memory.stopped or (kind, "*") in memory.stopped:
+                _contract_failed("trades", symbol, exc, memory, entries[symbol])
+                if "*" in memory.stopped:
                     return
 
 
-def _gap(kind: str, symbol: str, month: date, exc: BaseException, cache: Path, memory: Memory) -> str | None:
+def _gap(symbol: str, month: date, exc: BaseException, cache: Path, memory: Memory) -> str | None:
     """A broken aggTrade sequence in `month` the raw trades archive does not fill (tradeimport.filled_month): download
     the month again once ("again"), then skip it ("skip").
     A gap on the eve (the month before's last day) is not this month's and is left to a person (None)."""
-    if getattr(exc, "code", None) != "SEQUENCE_GAP":
+    if not isinstance(exc, Refusal) or exc.code != "SEQUENCE_GAP" or (tradeimport.refused_day(exc) or "") < month.isoformat():
         return None
-    missing_ = getattr(exc, "missing", ()) or ("",)
-    try:
-        day = date.fromisoformat(missing_[0].split()[-1])
-    except (ValueError, IndexError):
-        return None
-    if day < month:
-        return None
-    if (kind, symbol, month) not in memory.cleared:
-        memory.cleared.add((kind, symbol, month))
+    if (symbol, month) not in memory.cleared:
+        memory.cleared.add((symbol, month))
         _clear(cache, symbol, month)
         return "again"
-    memory.skipped.setdefault((kind, symbol), []).append(month)
+    memory.skipped.setdefault(("trades", symbol), []).append(month)
     return "skip"
 
 
-def _holes(kind: str, profile: dict, first: date, symbols: list[str], cache: Path, memory: Memory,
-           log, entries: dict) -> None:
-    """Once a month: each hole month whose archives are new here or were republished, imported once. A refusal leaves the hole as it is until next month's try; one
-    about the whole market stops everything."""
-    held = _held(profile, kind, symbols)
+def _holes(profile: dict, first: date, symbols: list[str], cache: Path, memory: Memory, log, entries: dict) -> None:
+    """Once a month: each hole month whose archives are new here or were republished, imported once. A refusal leaves the
+    hole as it is until next month's try; one about the whole market stops everything."""
+    held = _held(profile, symbols)
     for symbol in symbols:
-        if memory.stop(kind, symbol):
+        if memory.stop("trades", symbol):
             continue
         for month in holes(held[symbol], first):
             try:
@@ -442,22 +422,12 @@ def _holes(kind: str, profile: dict, first: date, symbols: list[str], cache: Pat
                 if not (_republished(cache, symbol, month, earlier) and _published(cache, symbol, month, earlier)
                         and tradeimport.sound(cache, symbol, month, earlier)):
                     continue
-                for item in _import(kind, profile, month, cache, [symbol], log):
-                    entries[symbol]["rows"] += item["rows"]
-                    entries[symbol].setdefault("filled", []).append(f"{month:%Y-%m}")
+                entries[symbol]["rows"] += tradeimport.import_month(profile, month, cache, [symbol], log)["rows"]
+                entries[symbol].setdefault("filled", []).append(f"{month:%Y-%m}")
             except Exception as exc:
-                if sort(kind, exc) == "all":
+                if sort("trades", exc) == "all":
                     memory.stopped["*"] = _refusal(exc)
                     return
-
-
-def _stop(kind: str, symbol: str, exc: BaseException, memory: Memory) -> bool:
-    """Record the stop a refusal calls for; False when it is retried next round."""
-    action = sort(kind, exc)
-    if action == "retry":
-        return False
-    memory.stopped[{"all": "*", "kind": (kind, "*"), "contract": (kind, symbol)}[action]] = _refusal(exc)
-    return True
 
 
 # A round
@@ -483,7 +453,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
             **(metrics.stored_days(market, symbols) if symbols else {})}
     return {"bars": files.bar_months_through(market), "members": members, "klines": klines.held_months(market),
             "metrics": {symbol: set().union(*held.get(symbol, {}).values()) for symbol in [*symbols, *others]},
-            "metrics_days": functools.cache(lambda symbol, month: metrics.held_days(market, symbol, month)), "metrics_from": others, **{kind: _held(profile, kind, symbols) for kind in MONTHLY}}
+            "metrics_days": functools.cache(lambda symbol, month: metrics.held_days(market, symbol, month)), "metrics_from": others, "trades": _held(profile, symbols)}
 
 
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
@@ -500,10 +470,8 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["state"], entry["refusal"] = "stopped", refusal
             elif listing is None:
                 entry["state"] = "unknown"
-            elif kind in ("kline_flow", "metrics_history", *index_klines.SERIES):
-                entry["state"] = "waiting" if entry.get("left") or entry.get("retry") else "caught_up"
-            elif kind == "klines":
-                behind = entry.get("missing_from")
+            elif kind in WHOLE:
+                behind = entry.get("missing_from")  # an interval of klines says so
                 entry["state"] = ("lagging" if behind and date.fromisoformat(behind) < lag else
                                   "waiting" if entry.get("left") or entry.get("retry") else "caught_up")
             elif kind == "bars":
@@ -521,7 +489,7 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["unpublished"] = sorted(day.isoformat() for day in _passed(memory, symbol))
                 entry["state"] = ("caught_up" if not flat else "lagging" if flat[0] < lag else "waiting")
             else:
-                due = following(listing[kind][symbol], scope.trades_from, memory.skipped.get((kind, symbol), ()))
+                due = following(listing["trades"][symbol], scope.trades_from, memory.skipped.get(("trades", symbol), ()))
                 entry["next_month"] = f"{due:%Y-%m}"
                 closed = clock.next_month(due)
                 entry["state"] = ("caught_up" if closed > today else "lagging" if closed < lag else "waiting")
@@ -529,8 +497,10 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
 
 def _contract_failed(kind: str, key: str, exc: BaseException, memory: Memory, entry: dict) -> None:
     """A refusal of one contract's kind (of the bar list for bars): the stop it calls for, else retried next round."""
-    if not _stop(kind, key, exc, memory):
+    if (action := sort(kind, exc)) == "retry":
         entry["retry"] = _refusal(exc)
+    else:
+        memory.stopped[{"all": "*", "kind": (kind, "*"), "contract": (kind, key)}[action]] = _refusal(exc)
 
 
 def _kind_failed(kind: str, exc: BaseException, memory: Memory, entries) -> None:
@@ -621,19 +591,14 @@ def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, sp
 
 
 def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    holes_due = memory.holes_tried != _month(today)
-    for step, kind in [(_monthly, kind) for kind in MONTHLY] + [(_holes, kind) for kind in MONTHLY if holes_due]:
-        if "*" in memory.stopped:
-            return
-        try:
-            if step is _monthly:
-                _monthly(kind, profile, scope.trades_from, scope.symbols, cache, memory, today, log, kinds[kind], spend)
-            else:
-                _holes(kind, profile, scope.trades_from, scope.symbols, cache, memory, log, kinds[kind])
-        except Exception as exc:
-            _kind_failed(kind, exc, memory, kinds[kind].values())
-    if "*" not in memory.stopped and holes_due:
-        memory.holes_tried = _month(today)
+    entries = kinds["trades"]
+    try:
+        _monthly(profile, scope.trades_from, scope.symbols, cache, memory, today, log, entries, spend)
+        if memory.holes_tried != _month(today):
+            _holes(profile, scope.trades_from, scope.symbols, cache, memory, log, entries)
+            memory.holes_tried = _month(today)
+    except Exception as exc:
+        _kind_failed("trades", exc, memory, entries.values())
 
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
@@ -687,9 +652,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     if listing is not None:
         spend()
     _states(listing, scope, memory, now, kinds)
-    for kind in MONTHLY:
-        for symbol, entry in kinds[kind].items():
-            entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get((kind, symbol), ())]
+    for symbol, entry in kinds["trades"].items():
+        entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get(("trades", symbol), ())]
     for own in WHOLE:
         kinds[own]["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (kind, symbol), months in memory.skipped.items()
                                             if kind == own for month in months)
