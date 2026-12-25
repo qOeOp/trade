@@ -126,7 +126,7 @@ class Agent:
                     return message
 
     def call(self, tool: str, **arguments: Any) -> tuple[dict, bool]:
-        """(the tool's answer, whether it is an error); a tool named in the answer's file is read from there."""
+        """(the tool's answer, whether it is an error)."""
         answer = self.request("tools/call", {"name": tool, "arguments": arguments})
         if "error" in answer:
             value, error = {"code": "PROTOCOL", "message": str(answer["error"])}, True
@@ -535,8 +535,8 @@ def upgrade() -> None:
     while "release_refusal" in status and time.monotonic() - started < 30:
         status, _ = agent.call("status")
     check("`status` says a newer release is out", (status.get("services"), status.get("newest_in_line")) == (OLD, NEW), status)
-    refused, error = agent.call("replay_run", candidate="rehearsal@1", registration=1)
-    check("research writes wait for the upgrade", error or refused.get("code") == "UPGRADING", refused.get("code"))
+    refused, _ = agent.call("replay_run", candidate="rehearsal@1", registration=1)
+    check("research writes wait for the upgrade", refused.get("code") in ("UPGRADE_REQUIRED", "UPGRADING"), refused.get("code"))
     with Availability() as page_:
         status = agent.ready(NEW, 900)
     say(f"upgraded in {time.monotonic() - started:.0f} s; the page did not answer for about {page_.down:.0f} s")
@@ -702,9 +702,9 @@ def collect() -> None:
             with (LOGS / f"container-{line}.log").open("w") as file:
                 subprocess.run(["docker", "logs", "--timestamps", line], check=False, stdout=file, stderr=subprocess.STDOUT)
     (LOGS / "ps.txt").write_text(docker("ps", "-a", "--no-trunc", check=False) + "\n" + docker("system", "df", "-v", check=False))
-    subprocess.run(f"cp -r '{DATA}/deploy' '{LOGS}/deploy'; for run in '{DATA}'/dolt/paper/*/*; do "
+    subprocess.run(f"cp -r '{DATA}/deploy' '{LOGS}/deploy'; rm -f '{LOGS}/deploy/.env'; for run in '{DATA}'/dolt/paper/*/*; do "
                    f"mkdir -p '{LOGS}/paper/'$(basename $run) && cp -r $run/out/events.jsonl $run/egress $run/out/summary.json "
-                   f"'{LOGS}/paper/'$(basename $run)/; done; cp '{DIRECTORY}'/*.log '{DIRECTORY}/releases.json' '{LOGS}/'",
+                   f"'{LOGS}/paper/'$(basename $run)/; done; cp '{DIRECTORY}/releases.json' '{LOGS}/'",
                    check=False, shell=True, capture_output=True)
     passwords = {found for path in DATA.glob("dolt/**/service.json") for found in
                  re.findall(r'password"\s*:\s*"([^"]+)"', path.read_text())}

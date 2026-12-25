@@ -7,10 +7,6 @@ name: rehearse-setup
 
 on:
   workflow_dispatch:
-    inputs:
-      revision:
-        description: The main commit whose images to rehearse (default, the newest whose images CI built)
-        type: string
 
 permissions: {}
 
@@ -38,15 +34,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare the host
-        env:
-          REVISION: ${{ inputs.revision }}
-        run: |
+        run: |  # the newest main commit whose images CI built, with main's execution runtime
           arch="$(dpkg --print-architecture)"
-          if [ -z "$REVISION" ]; then
-            for REVISION in $(git rev-list --first-parent -40 origin/main); do
-              docker manifest inspect "ghcr.io/qoeop/trade-entry:sha-$REVISION-$arch" > /dev/null 2>&1 && break
-            done
-          fi
+          for REVISION in $(git rev-list --first-parent -40 origin/main); do
+            docker manifest inspect "ghcr.io/qoeop/trade-entry:sha-$REVISION-$arch" > /dev/null 2>&1 && break
+          done
           released="$(git tag -l 'v*' | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
           bash .github/scripts/rehearse-host.sh "$RUNNER_TEMP/rehearsal" "$REVISION" "${released%.*}.$((${released##*.} + 1))"
       - name: Rehearse
@@ -59,5 +51,7 @@ jobs:
         if: always()
         with:
           name: rehearsal-${{ matrix.case }}-${{ matrix.runner }}
-          path: ${{ runner.temp }}/rehearsal/logs
+          path: |
+            ${{ runner.temp }}/rehearsal/logs
+            ${{ runner.temp }}/rehearsal/*.log
           retention-days: 30
