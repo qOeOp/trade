@@ -65,6 +65,9 @@ MARKET = "market"  # $TRADE_DATA/market, the market directory (deploy/compose.ya
 MARKET_KEPT = "lock"  # the market directory's import lock stays: an import without TRADE_LOCKS opens it
 RETIRED = "market-retired"  # the archive folder of what a kept market directory holds that the version no longer stores
 JOURNAL = "generation.json"
+# What earlier lines' ledgers counted (looks), for the new ledger's first start: in $TRADE_DATA/ledgers, which the ledger
+# service mounts, under no profile's name (*.json), which a first start refuses.
+EARLIER_LOOKS = "earlier-looks"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
 # runs and older archives are being removed; done (kept until a version that reads it is routed, deploy/release.py).
 # The release host takes one step per tick, so a tick stays within trade-release.service's TimeoutStartSec.
@@ -121,6 +124,30 @@ def order(line: str) -> tuple[int, int]:
     if found is None:
         raise ValueError(f"{line!r} is not a version line")
     return (0, int(found[1])) if found[1] is not None else (int(found[2]), 0)
+
+
+def looks(value: object, before: str) -> list[dict]:
+    """The rows of `value`, the looks earlier version lines' ledgers counted ({"looks": [{line, trade_start, trade_end,
+    symbols, trials}]}, as `ledger looks` prints them), all of lines before `before`; ValueError when it is anything else:
+    a count lost here would lower the holdout gate without a word."""
+    rows = value.get("looks") if isinstance(value, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("it holds no looks")
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"line", "trade_start", "trade_end", "symbols", "trials"}:
+            raise ValueError("a row is not {line, trade_start, trade_end, symbols, trials}")
+        symbols = row["symbols"]
+        if (not isinstance(row["line"], str) or not LINE.fullmatch(row["line"]) or not order(row["line"]) < order(before)
+                or not isinstance(symbols, list) or not symbols or symbols != sorted(set(symbols))
+                or not all(re.fullmatch(r"[^,\s]+", symbol) for symbol in symbols)
+                or type(row["trials"]) is not int or row["trials"] < 1
+                or not datetime.fromisoformat(row["trade_start"]) < datetime.fromisoformat(row["trade_end"])):
+            raise ValueError(f"a row of {row['line']} is not a count of an earlier line's looks")
+        seen.add((row["line"], row["trade_start"], row["trade_end"], tuple(symbols)))
+    if len(seen) != len(rows):
+        raise ValueError("a window and its contracts are counted twice for one line")
+    return rows
 
 
 def archive_name(sha: str, now: datetime | None = None) -> str:

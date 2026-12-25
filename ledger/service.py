@@ -62,6 +62,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+import json
 import os
 from pathlib import Path
 import secrets
@@ -72,6 +73,7 @@ import threading
 
 import pymysql
 
+from deploy import generation
 from deploy.generation import order
 from ledger import admin, db, first_run, publish, running_page, second_backup, server
 from shared import paths, profiles
@@ -163,6 +165,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             if paths.inside(path, paths.REPOSITORY) or paths.is_temporary(path):
                 raise refuse("ISOLATION_BREACH", "an active service keeps its data and backups outside the source "
                                                  "checkout and temporary roots", missing=(str(path),))
+    looks = _earlier_looks()
     profile = profiles.home() / f"{LEDGER}.json"
     kept = {path: frozenset(path.iterdir() if path.is_dir() else ()) for path in (service_root, data_dir)}
     process = None
@@ -179,7 +182,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             new, replacing = True, False
         else:
             say(f"reading main of {origin}")
-            new, replacing = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say)
+            new, replacing = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say, looks is not None)
             if new:
                 shutil.rmtree(data_dir / LEDGER)
         server.write_config(service_root, data_dir, LISTEN, port, auto_gc=True)
@@ -201,7 +204,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
                     say("making a new ledger on this computer" if local else f"{origin} is empty: making a new ledger")
                     cursor.execute(f"CREATE DATABASE `{LEDGER}`")
                     cursor.execute(f"USE `{LEDGER}`")
-                    db.ledger_schema(cursor)
+                    db.ledger_schema(cursor, looks=looks or ())
                     if not local:
                         cursor.execute("CALL DOLT_REMOTE('add', %s, %s)", (server.REMOTE, origin))
                 try:
@@ -247,11 +250,25 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         raise
 
 
+def _earlier_looks() -> list[dict] | None:
+    """What the update that archived the earlier line's ledger left of its looks (deploy/update.py Cutover); None
+    without one: a first installation, or a ledger fetched as it is."""
+    path = profiles.home() / generation.EARLIER_LOOKS
+    if not path.exists():
+        return None
+    try:
+        return generation.looks(json.loads(path.read_text(encoding="utf-8")), publish.LINE)
+    except (OSError, ValueError) as exc:
+        raise refuse("BOOTSTRAP_REFUSED", f"{path} does not give the looks of the earlier lines' ledgers ({exc}); nothing "
+                                          "was changed", missing=(str(path),)) from exc
+
+
 def _from_main(binary: str, directory: Path, environment: dict, origin: str, kind: str | None,
-               say: Callable[[str], None]) -> tuple[bool, bool]:
+               say: Callable[[str], None], counted: bool = False) -> tuple[bool, bool]:
     """Read origin's `main` into `directory` (publish.read_main): a ledger of this line stays there as the ledger
     (False, False); a publishing service makes a new one when origin has no `main` (True, False) or, after archiving
-    it under its line's name, when `main` holds an earlier line's (True, True). Anything else is BOOTSTRAP_FAILED.
+    it under its line's name, when `main` holds an earlier line's (True, True), whose looks must be `counted`
+    (_earlier_looks). Anything else is BOOTSTRAP_FAILED.
     The collection drops `init`'s own commit and main's reflog with it, and the second reset records the bootstrap as
     main's first move (ledger/replica.py _history), as a clone did (Dolt 2.7.2)."""
     try:
@@ -265,6 +282,11 @@ def _from_main(binary: str, directory: Path, environment: dict, origin: str, kin
             found = "no main" if main is None else f"main of line {main['line'] or 'unknown (no line tag)'}"
             raise refuse("BOOTSTRAP_FAILED", f"{origin} holds {found}, not a ledger of line {publish.LINE}",
                          missing=(origin,))
+        if main is not None and not counted:
+            raise refuse("BOOTSTRAP_FAILED", f"{origin} holds the ledger of line {main['line']}, and nothing here says how "
+                                             "often it looked at the market, which the new line's holdout gate counts: "
+                                             f"install the last version of {main['line']}, let it fetch that ledger, and "
+                                             "update from it", missing=(origin,))
         if main is not None:
             say(f"archiving line {main['line']} of {origin} as its branch {main['line']}")
             publish.archive(binary, directory, environment, main["line"], main["head"])
