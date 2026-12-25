@@ -697,7 +697,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
          comparable_config: str | None = None, memory: int | None = None, fills: int | None = None) -> dict:
     """Bind, execute and store one sealed replay: of a research registration or the closing history test of the
     line `history`; the working directory is deleted once stored unless it
-    is `output` (new, under the temporary root), kept as a cache that report.tables checks against the
+    is `output` (new, under the temporary root), kept as a cache that report.runs.tables_of checks against the
     sealed capture. A history segment gives the comparable configuration hash of the run it replays
     (trials.comparable_config_sha256), which the probed configuration must have, and may give its stages a
     `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.room.reservation). A research run holds

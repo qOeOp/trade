@@ -1,4 +1,4 @@
-"""The single-run report and the one drill-down reader (`report.report_of`, `report.tables`,
+"""The single-run report and the one drill-down reader (`report.report_of`, `runs.tables_of`,
 `report.directory_report`, `report.load_directory`, `report.review_directory`).
 
 A sealed run's report is its reading plus the measures derived at read time from its
