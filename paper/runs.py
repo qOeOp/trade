@@ -314,8 +314,8 @@ def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
 
 
 def _stopped(symbols: list[str]) -> dict[str, str] | None:
-    """The contracts of a start that Binance says are not trading, with its status: the runner leaves them out
-    (engine.paper.trading, on its own read). None when Binance does not answer: the runner's journal names them then."""
+    """The contracts of `symbols` that Binance says are not trading, with its status: Nautilus's loader gives the runner no
+    instrument for one, which ends the run TERMS_CHANGED. None when Binance does not answer."""
     try:
         return not_trading(klines.contracts(None), symbols)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the network, or an answer without its contracts
@@ -323,7 +323,7 @@ def _stopped(symbols: list[str]) -> dict[str, str] | None:
 
 
 def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_class: str, directory: Path,
-                    memory: str, duration_seconds: int | None) -> dict[str, str]:
+                    memory: str, duration_seconds: int | None, stopped: dict[str, str] | None = None) -> dict[str, str]:
     named = names(profile, row["paper_id"])
     labels = {f"{LABEL}.ledger": ledger_key(profile), f"{LABEL}.id": str(row["paper_id"]),
               f"{LABEL}.source": row["source_sha256"]}
@@ -348,6 +348,8 @@ def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_
             "--proxy-url", f"http://{named['egress']}:{EGRESS_PORT}"]
     if duration_seconds is not None:
         argv += ["--duration-seconds", str(duration_seconds)]
+    if stopped:
+        argv += ["--left-out", *(f"{symbol}={status}" for symbol, status in stopped.items())]
     runner = container.paper_command(identity, [(directory / "inputs", "/inputs", True),
                                                 (directory / "out", container.REPORTS, False)], "engine.paper", argv,
                                      name=named["runner"], network=named["network"], memory=memory,
@@ -451,8 +453,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
     contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
-    recovers it changes its decisions, and start its containers. The answer's `not_trading` names the contracts that
-    stopped trading on Binance, which the run leaves out (null: Binance did not answer)."""
+    recovers it changes its decisions, and start its containers. A contract that does not trade on
+    Binance is refused when `symbols` names it, as Live refuses it, and left out of a pool's or last replay's, as a replay
+    gives none an instance that terminated before its window; the answer's `not_trading` names those with Binance's
+    status (null: Binance did not answer)."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
@@ -500,9 +504,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
                          f"input start: {', '.join(absent)}", missing=tuple(absent))
         stopped = _stopped(chosen)
-        if stopped and len(stopped) == len(chosen):
-            raise refuse("PAPER_INSTRUMENT", "none of the run's contracts trades on Binance now: " + ", ".join(
+        if stopped and (scope == "symbols" or len(stopped) == len(chosen)):
+            raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
                 f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
+        chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
@@ -526,7 +531,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         write_months(market, directory, chosen, time.strftime("%Y-%m", time.gmtime()))
         bind(row, directory)
         launched(directory, "start")
-        named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds)
+        named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds,
+                                stopped)
     except Exception as exc:
         # The declaration is written: whatever sealing or its cleanup raises, the answer stays written.
         try:

@@ -159,8 +159,8 @@ class DockerArgvTests(unittest.TestCase):
                 mock.patch.object(runs, "runner_cpus", return_value="2"):
             for child in ("egress", "inputs", "out"):
                 (Path(name) / child).mkdir()
-            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None),
-                             self.named)
+            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None,
+                                                  {"ETHUSDT": "SETTLING"}), self.named)
         calls = docker.calls()
         self.assertEqual([call[:2] for call in calls], [["network", "create"], ["run", "--detach"],
                                                         ["network", "connect"], ["inspect", "--format"],
@@ -172,6 +172,7 @@ class DockerArgvTests(unittest.TestCase):
                          (self.named["network"], self.named["network"]))
         self.assertEqual(runner[runner.index("--memory") + 1], "576m")
         self.assertIn(IDENTITY["image_ref"], runner)
+        self.assertEqual(runner[runner.index("--left-out") + 1:], ["ETHUSDT=SETTLING"])
         self.assertEqual(runner[runner.index("--proxy-url") + 1], f"http://{self.named['egress']}:{runs.EGRESS_PORT}")
 
 
@@ -755,16 +756,26 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
 
-    def test_a_start_none_of_whose_contracts_trades_is_refused_before_its_recovery_check(self):
-        """#6322: Binance's own status decides; one it does not answer about, or trades, is left to the runner."""
-        caught = refused(self.start, rows=[{"symbol": "BTCUSDT", "status": "SETTLING"}],
-                         checked=AssertionError("the recovery check ran"))
-        self.assertEqual((caught.code, caught.write_status, caught.missing),
-                         ("PAPER_INSTRUMENT", "not_written", ("BTCUSDT",)))
-        self.assertEqual(self.copies(), 0)
-        for rows in (OSError("no network"), [], [{"symbol": "BTCUSDT", "status": "TRADING"}]):
-            with self.subTest(rows=rows), self.assertRaisesRegex(RuntimeError, "declared"):
-                self.start(rows=rows, declared=RuntimeError("declared"))
+    def test_a_contract_binance_no_longer_trades_is_left_out_of_the_pool_and_refused_when_named(self):
+        """#6322: a pool run with one ended TERMS_CHANGED at once. Only Binance's own status leaves one out: one it
+        does not list, or gives no status of, or a read that failed, is left to the runner's TERMS_CHANGED."""
+        universe = {"universe_rule": "fixed", "membership": {
+            symbol: [[0, 2 ** 63 - 1]] for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT")}}
+        rows = [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "ETHUSDT", "status": "SETTLING"},
+                {"symbol": "XRPUSDT"}]
+        for found, symbols, expected in ((rows, None, ["BTCUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (OSError("no network"), None, ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (rows, ["BTCUSDT", "SOLUSDT"], ["BTCUSDT", "SOLUSDT"])):
+            declare = mock.Mock(side_effect=RuntimeError("declared"))
+            with self.subTest(found=found, symbols=symbols), self.assertRaisesRegex(RuntimeError, "declared"):
+                self.start(universe=universe, symbols=symbols, rows=found, declared=declare)
+            self.assertEqual(declare.call_args.args[3], expected)
+        for symbols, given in ((["BTCUSDT", "ETHUSDT"], universe),  # named, or the pool holds no other
+                               (None, {**universe, "membership": {"ETHUSDT": [[0, 2 ** 63 - 1]]}})):
+            caught = refused(self.start, universe=given, symbols=symbols, rows=rows,
+                             checked=AssertionError("the recovery check ran"))
+            self.assertEqual((caught.code, caught.write_status, caught.missing),
+                             ("PAPER_INSTRUMENT", "not_written", ("ETHUSDT",)))
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""

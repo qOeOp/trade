@@ -676,7 +676,13 @@ class Session:
         if not saved:
             return
         strategy.load({key: base64.b64decode(value, validate=True) for key, value in saved["state"].items()})
-        strategy._paper_cadence = {key: Cadence(**value) for key, value in saved["cadence"].items()}
+        strategy._paper_cadence = {key: Cadence(**value | {"next_funding_ns": self.settles(key, value["next_funding_ns"])})
+                                   for key, value in saved["cadence"].items()}
+
+    def settles(self, iid: str, following: int | None) -> int | None:
+        """The next settlement a recovery follows, `following` in its checkpoint: none of a contract that stopped trading
+        before it (`ended`), whose estimates rc7's adapter drops, so it would stay due and hold every later recovery."""
+        return None if iid in self.ended else following
 
     def restore_recorder(self, recorder) -> None:
         self.recorder = recorder
@@ -693,7 +699,7 @@ class Session:
             # its `resumed`, which the Paper page and the release's notice read as an unprotected position.
             recorder.gaps.reported = set()
         for iid, following in saved["funding"].items():
-            recorder.cadence[iid] = Cadence(next_funding_ns=following)
+            recorder.cadence[iid] = Cadence(next_funding_ns=self.settles(iid, following))
         recorder.last_bar = dict(self.last_bar)
 
     def cut(self, cache=None) -> dict:

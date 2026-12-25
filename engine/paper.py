@@ -144,6 +144,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--strategy-class", required=True)
     parser.add_argument("--strategy-sha256", required=True)
     parser.add_argument("--symbols", nargs="+", required=True)
+    parser.add_argument("--left-out", nargs="*", default=[], metavar="SYMBOL=STATUS",
+                        help="the contracts paper start left out as not trading on Binance, for the journal")
     parser.add_argument("--universe", type=Path, required=True, help="the membership file the replay takes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--maker-fee", type=Decimal, required=True, help="the market's assumed maker rate")
@@ -174,25 +176,15 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
     return planned
 
 
-def trading(symbols: list[str], saved: dict | None, output: Path, proxy_url: str | None) -> tuple[list[str], dict[str, str]]:
-    """The run's contracts, and those of `symbols` Binance says are not trading now, with its status
-    (engine.contract_terms.not_trading). A new run leaves these out, as a replay gives no instance to a contract that
-    terminated before its window (engine.run.episode_active): the loader gives no instrument for one. A resumed run
-    keeps the contracts its `started` line names, one that stopped trading since too: its instrument, positions and
-    orders are in the native checkpoint. When Binance's contracts cannot be read, or none trades (paper.runs.start
-    refuses that), none is left out: the loader and TERMS_CHANGED decide."""
+def stopped_trading(symbols: list[str], proxy_url: str | None) -> frozenset[str]:
+    """The instrument IDs of a resumed run's contracts that Binance says stopped trading
+    (engine.contract_terms.not_trading). Each keeps its instance: its instrument, positions and orders are in the native
+    checkpoint. None when Binance's contracts cannot be read."""
     try:
-        stopped = not_trading(klines.contracts(proxy_url), symbols)
+        return frozenset(map(instrument_id, not_trading(klines.contracts(proxy_url), symbols)))
     except Exception as exc:  # the network, or an answer without its contracts
         print(f"Binance's contract statuses were not read ({type(exc).__name__}: {exc}).", file=sys.stderr, flush=True)
-        stopped = {}
-    if saved:
-        with (output / "events.jsonl").open("rb") as stream:
-            started = next(line for raw in stream if (line := json.loads(raw))["kind"] == "started")
-        return started["symbols"], stopped
-    if len(stopped) == len(symbols):
-        return symbols, {}
-    return [symbol for symbol in symbols if symbol not in stopped], stopped
+        return frozenset()
 
 
 def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: str | None,
@@ -359,8 +351,7 @@ def _run(args) -> bool:
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
                                cut_ns=saved["cut_ns"] if saved and saved.get("sources")
                                and not settlement_due(saved, time.time_ns()) else None)
-    args.symbols, stopped = trading(list(args.symbols), saved, args.output, args.proxy_url)
-    ended = frozenset(map(instrument_id, stopped))
+    ended = stopped_trading(args.symbols, args.proxy_url) if saved else frozenset()
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)
@@ -401,7 +392,7 @@ def _run(args) -> bool:
             # read; not in strategy_metadata, which also feeds the replay summary.
             paper_journal.journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
                                   recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
-            for symbol, status in stopped.items():
+            for symbol, _, status in (item.partition("=") for item in args.left_out):
                 paper_journal.journal("instrument_status", instrument_id=instrument_id(symbol), source="start",
                                       status=f"{status} on Binance at the start: left out of the run")
             paper_journal.journal("waiting", until_ns=start_ns)
@@ -409,8 +400,7 @@ def _run(args) -> bool:
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
         Cadence.published = functools.partial(warmup_read.published_settlements, proxy_url=args.proxy_url)
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
-                       fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=session,
-                                               ended=ended),
+                       fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=session),
                        feeds=feeds,
                        entry_terms=functools.partial(paper_terms.entries, market_terms, proxy_url=args.proxy_url))
         node, recorder = build_node(planned, loaded, args.proxy_url,

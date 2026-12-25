@@ -354,6 +354,15 @@ class SessionTests(unittest.TestCase):
         before, strategy._paper_cadence = strategy._paper_cadence, {}
         restored.restore_source(strategy, "BTC")
         self.assertEqual(strategy._paper_cadence, before)
+        # One that stopped trading before the recovery settles no more: a settlement still followed would stay due and
+        # hold every later recovery (#6322).
+        restored.ended = frozenset({str(IID)})
+        restored.restore_source(strategy, "BTC")
+        self.assertEqual(strategy._paper_cadence, {**before, IID: Cadence(mark_minute=12)})
+        recorder = SimpleNamespace(gaps=protection.Gaps(), cadence={})
+        restored.saved = {**restored.saved, "recorder": {"minute": 1, "marks": {}, "funding": {IID: 30, "ETH": 40}}}
+        restored.restore_recorder(recorder)
+        self.assertEqual(recorder.cadence, {IID: Cadence(), "ETH": Cadence(next_funding_ns=40)})
 
     def test_a_user_timer_that_already_fired_cannot_be_recreated_by_restore_start(self):
         session = self.session()
