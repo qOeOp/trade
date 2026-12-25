@@ -1,10 +1,10 @@
-"""A settlement (test_settlement) made while the run is down (#6394)."""
+"""A settlement (test_settlement) made while the run is down, or one that ended its start (#6394)."""
 
 import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
-from tests.live_loopback.test_settlement import OTHER, settlement
+from tests.live_loopback.test_settlement import OTHER, held, settlement
 
 
 @needs_redis
@@ -40,7 +40,19 @@ class SettledWhileDownTests(unittest.TestCase):
         self.ends_flat(self.restarted(SYMBOL))
 
     def test_beside_a_position_that_is_held(self):
-        run = self.restarted(SYMBOL, OTHER)
+        self.holds(self.restarted(SYMBOL, OTHER))
+
+    def test_the_start_after_one_of_several_trades(self):
+        run = held(self, SYMBOL, OTHER)
+        run.venue.settle(SYMBOL, "75900.123", trades=2)
+        self.assertEqual(run.wait_exit(130), 3, run.log()[-3000:])
+        run.start()
+        run.wait_event("held_covered", holding=1)
+        run.wait(lambda: len(run.named("contract_settled")) == 2, 120, "the settlement recorded by this start too")
+        self.holds(run)
+
+    def holds(self, run: Loopback) -> None:
+        """Around OTHER, whose own stop then ends the hold and the run."""
         time.sleep(100)  # past the 90 seconds a position may be without its stop
         self.assertEqual([row["reason"] for row in run.named("stopping")], ["interrupted"])
         self.assertEqual([algo.symbol for algo in run.venue.open_algos()], [OTHER])

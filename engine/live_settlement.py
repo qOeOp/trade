@@ -9,15 +9,21 @@ contract's trades as Binance lists them, reduce-only, at their price and fee.
 So from LEAD_NS before the delisting time entries on the contract stay closed, and while its instance still holds a
 position there, the account is read every few seconds. A read that finds the contract's position gone also reads
 Binance's orders on it since the delisting time and the trades of those named a settlement. Only a SETTLING contract
-whose every position of the instance was closed whole by such an order is a settlement: it is journalled
-(`contract_settled`), and where each order is one trade the instance claims the contract. The next position check then
-books the trade, the position closes and the run goes on. Nothing here makes an order, a fill or a position.
+whose positions of the instance were closed whole by such orders is a settlement: it is journalled
+(`contract_settled`), and where each position has one order of one trade the instance claims the contract. The next
+position check then books the trade, the position closes and the run goes on. Nothing here makes an order, a fill or a
+position.
 
-Recorded but not booked, so the run ends as it did: a settlement order of several trades (rc7 books only the first,
-each trade read alone being an order of its own quantity), and one a start finds already made (rc7 loads no contract
-that is not TRADING and drops its trades). Neither recorded nor claimed: a close under any other name (a liquidation,
-an ADL, by hand), a leg of several positions, a settlement Binance never scheduled. No check on a position still open
-changes (engine.protection, the 90 seconds without a stop)."""
+rc7 cannot book the others: of an order it did not send it books the first trade alone, as a filled order of that
+size, and rejects the rest; its order report has no reduce-only and would open an opposite position. So a settlement
+of several trades, or a claimed one not booked within BOOK_SECONDS, ends this start as an interrupt does: nothing is
+closed at market and every stop stays at Binance. The next start holds around the other positions, opens nothing
+(engine.live_held), and the run ends once the account is flat, as for a settlement made while the run was down (rc7
+loads no contract that is not TRADING and drops its trades).
+
+Whatever is not proven so ends the run as before: a close under any other name (a liquidation, an ADL, by hand), a
+settlement Binance never scheduled. No check on a position still open changes (engine.protection, the 90 seconds
+without a stop)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -35,7 +41,7 @@ from engine.live_records import contract, keep, strategy_ids
 SETTLEMENTS = ("settlement_autoclose-", "delivery_autoclose-")  # rc7 futures OrderUpdateData.is_settlement
 LEAD_NS = 5 * 10**9  # the first of 32 delistings read on 2026-12-25 settled in the second of the delisting time
 HEARD_NS = 5 * 10**9  # age of a settlement order before it counts: its user-stream report must meet no claim
-BOOK_SECONDS = 60  # a claimed settlement not booked by then (the position check runs every 30 s) is a difference again
+BOOK_SECONDS = 45  # the position check books a claimed one within 30; the 90 s without a stop began up to 20 s before
 
 
 @dataclass
@@ -43,7 +49,8 @@ class Settlement:
     delivery: dict[str, int] = field(default_factory=dict)  # contract -> its delisting time (ms), of the latest read
     awaited: set[str] = field(default_factory=set)  # contracts past it whose instance holds a position not settled yet
     settled: set[str] = field(default_factory=set)  # journalled `contract_settled`
-    claimed: set[str] = field(default_factory=set)  # of those, the ones the engine has still to book
+    unbooked: set[str] = field(default_factory=set)  # of those, the ones still open in the native cache
+    claimed: set[str] = field(default_factory=set)  # of those, the ones the engine can book
     since: float = 0.0  # when the latest was claimed (monotonic)
 
 
@@ -96,6 +103,13 @@ def positions(session, cache, symbol: str) -> list:
     return cache.positions_open(instrument_id=contract(symbol), strategy_id=strategy_ids(session.manifest)[symbol])
 
 
+def _legs(rows) -> dict[str, Decimal]:
+    total: dict[str, Decimal] = {}
+    for side, quantity in rows:
+        total[side] = total.get(side, Decimal(0)) + quantity
+    return total
+
+
 def prove(session, cache, snapshot: Mapping) -> None:
     """Journal each contract whose every open position an account read shows closed whole by Binance's settlement, with
     that read, which holds the orders and their trades; claim it where the engine can book that."""
@@ -103,20 +117,22 @@ def prove(session, cache, snapshot: Mapping) -> None:
     for symbol, rows in snapshot.get("settlements", {}).items():
         try:
             fills = [[Decimal(trade["qty"]) for trade in row["trades"]] for row in rows]
-            closed = sorted((row["side"], Decimal(row["executedQty"])) for row in rows)
+            closed = [(row["side"], Decimal(row["executedQty"])) for row in rows]
             if symbol in state.settled or not rows or not settling(snapshot, symbol) \
                     or time.time_ns() - max(row["updateTime"] for row in rows) * 1_000_000 < HEARD_NS \
-                    or [sum(found) for found in fills] != [Decimal(row["executedQty"]) for row in rows]:
+                    or [sum(found) for found in fills] != [quantity for _, quantity in closed]:
                 continue
         except (KeyError, TypeError, ValueError, ArithmeticError):
             continue  # an answer that cannot be judged proves nothing
-        if closed != sorted(("SELL" if position.side == PositionSide.LONG else "BUY", position.quantity.as_decimal())
-                            for position in positions(session, cache, symbol)):
+        held = [("SELL" if position.side == PositionSide.LONG else "BUY", position.quantity.as_decimal())
+                for position in positions(session, cache, symbol)]
+        if _legs(closed) != _legs(held):
             continue
         state.settled.add(symbol)
+        state.unbooked.add(symbol)
         session.event("contract_settled", strict=False, symbol=symbol,
                       observation=keep(session.output, "settlement-account", dict(snapshot)))
-        if all(len(found) == 1 for found in fills):
+        if sorted(closed) == sorted(held) and all(len(found) == 1 for found in fills):
             state.claimed.add(symbol)
             state.since = time.monotonic()
             claim(session, symbol)
@@ -125,14 +141,21 @@ def prove(session, cache, snapshot: Mapping) -> None:
 def follow(session, cache) -> None:
     """Release the claim of each settlement the engine has booked, and note the contracts one is still awaited on."""
     state = session.settlement
-    for symbol in [symbol for symbol in state.claimed if not positions(session, cache, symbol)]:
-        state.claimed.discard(symbol)
-        claim(session, symbol, False)
+    for symbol in [symbol for symbol in state.unbooked if not positions(session, cache, symbol)]:
+        state.unbooked.discard(symbol)
+        if symbol in state.claimed:
+            state.claimed.discard(symbol)
+            claim(session, symbol, False)
     state.awaited = {symbol for symbol in state.delivery if symbol not in state.settled and due(session, symbol)
                      and positions(session, cache, symbol)}
 
 
 def booking(session) -> bool:
-    """The engine has still to book a settlement: Binance's account and the native cache differ by it, for BOOK_SECONDS."""
+    """The engine has still to book a settlement: Binance's account and the native cache differ by it."""
+    return bool(session.settlement.unbooked)
+
+
+def unbookable(session) -> bool:
+    """A proven settlement the engine cannot book, or has not in BOOK_SECONDS."""
     state = session.settlement
-    return bool(state.claimed) and time.monotonic() - state.since < BOOK_SECONDS
+    return bool(state.unbooked - state.claimed) or booking(session) and time.monotonic() - state.since >= BOOK_SECONDS

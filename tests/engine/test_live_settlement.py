@@ -42,7 +42,8 @@ class SettlementTests(unittest.TestCase):
                 mock.patch.object(live_settlement, "positions", return_value=[held()] if positions is None else positions):
             live_settlement.prove(session, None, snapshot)
             live_settlement.prove(session, None, snapshot)  # once
-        self.assertEqual(claim.called, live_settlement.booking(session))
+        self.assertEqual(session.event.called, live_settlement.booking(session))
+        self.assertEqual(live_settlement.unbookable(session), session.event.called and not claim.called)
         return session.event.call_count, claim.call_count == 1
 
     def test_only_a_whole_settlement_on_a_settling_contract_counts(self):
@@ -64,7 +65,10 @@ class SettlementTests(unittest.TestCase):
                 ("several trades", (1, False), {"rows": [row()], "trades": ["0.001", "0.001"]}),
                 ("trades short of the order", (0, False), {"rows": [row()], "trades": ["0.001"]}),
                 ("part of the position", (0, False), {"rows": [row(quantity="0.001")]}),
-                ("two positions on the leg", (0, False), {"rows": [row()], "positions": [held(quantity="0.001")] * 2}),
+                ("two positions on the leg", (1, False), {"rows": [row()], "positions": [held(quantity="0.001")] * 2}),
+                ("two orders on the leg", (1, False),
+                 {"rows": [row(quantity="0.001"), row(quantity="0.001", order=6)]}),
+                ("two positions short of the order", (0, False), {"rows": [row()], "positions": [held(quantity="0.001")] * 3}),
                 ("the other side", (0, False), {"rows": [row(side="BUY")]}),
                 ("one of two legs", (0, False), {"rows": [row()], "positions": [held(), held("SHORT", "0.003")]})):
             with self.subTest(name):
@@ -96,11 +100,15 @@ class SettlementTests(unittest.TestCase):
                 live_settlement.scheduled(session, A, {"deliveryDate": when})
                 self.assertEqual(live_settlement.due(session, A), due, when)
 
-    def test_a_claimed_settlement_never_booked_is_a_difference_again(self):
-        session = SimpleNamespace(settlement=live_settlement.Settlement(claimed={A}, since=100.0))
-        for now, booking in ((159.0, True), (161.0, False)):
+    def test_a_claimed_settlement_not_booked_in_time_ends_the_start(self):
+        session = SimpleNamespace(settlement=live_settlement.Settlement(unbooked={A}, claimed={A}, since=100.0))
+        for now, over in ((144.0, False), (145.0, True)):
             with mock.patch.object(live_settlement.time, "monotonic", return_value=now):
-                self.assertEqual(live_settlement.booking(session), booking)
+                self.assertEqual((live_settlement.booking(session), live_settlement.unbookable(session)), (True, over))
+        with mock.patch.object(live_settlement, "positions", return_value=[]), \
+                mock.patch.object(live_settlement, "claim") as claim:
+            live_settlement.follow(session, None)
+        self.assertEqual((live_settlement.booking(session), claim.call_args.args), (False, (session, A, False)))
 
 
 if __name__ == "__main__":
