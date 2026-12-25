@@ -4,7 +4,6 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
-import http.server
 import io
 import json
 from dataclasses import replace
@@ -16,7 +15,6 @@ import tempfile
 import random
 import re
 import signal
-import socketserver
 import statistics
 import subprocess
 import sys
@@ -46,7 +44,7 @@ from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared import clock, locks, pools
 from shared.errors import Refusal
 from tests.runtime.test_pairing import in_image
-from tests.helpers import refused, tempdir
+from tests.helpers import http_service, refused, tempdir
 
 
 def rerun_differs():
@@ -595,33 +593,14 @@ class ReservationTests(unittest.TestCase):
                   "begun": {container.GROWS: str(2**28)}}  # one just started: half its limit
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
-        class Engine(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                asked.append(self.path)
-                found = re.fullmatch(r"/containers/(\w+)/stats\?stream=false&one-shot=true", self.path)
-                answer = (answers.get(self.path, [{"Id": key, "Labels": found} for key, found in labels.items()])
-                          if found is None else stats.get(found.group(1)))
-                body = json.dumps(answer).encode()
-                self.send_response(404 if answer is None else 200)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-            daemon_threads = True
-            request_queue_size = 64  # every container's stats are asked at once; the default backlog of 5 refuses some
-
-            def get_request(self):  # BaseHTTPRequestHandler reads a client address
-                request, _ = super().get_request()
-                return request, ("engine", 0)
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
-        server = Server(str(folder / "d"), Engine)
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        def answer(method, path, body, headers):
+            asked.append(path)
+            found = re.fullmatch(r"/containers/(\w+)/stats\?stream=false&one-shot=true", path)
+            told = (answers.get(path, [{"Id": key, "Labels": found} for key, found in labels.items()])
+                    if found is None else stats.get(found.group(1)))
+            return 404 if told is None else 200, told
+        folder = tempdir(self.addCleanup, dir="/tmp")
+        http_service(self.addCleanup, answer, folder / "d")
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
             self.assertEqual(room.engine_memory(mine),
                              (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30 + 2**31 + 2**28 + 3 * 2**29, (16 + 2 + 5 + 4 + 3) * 2**30, (16 + 2 + 2 + 4) * 2**30),
