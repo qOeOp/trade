@@ -512,8 +512,9 @@ class Availability:
 
 # -- the cases ----------------------------------------------------------------------------------------------------------
 
-def upgrade() -> None:
-    """1 and 2: install the released version, then an open session moves it by itself, a Paper run open."""
+def begun() -> tuple[int, Paper, dict[str, int]]:
+    """The released version installed, with research in its ledger and an open Paper run, and the new one listed: the
+    registration, the run and the ledger's rows."""
     listed("old")
     agent = Agent("old")
     install(agent, OLD)
@@ -522,6 +523,12 @@ def upgrade() -> None:
     rows = agent.rows()
     agent.close()
     listed("old", "new")
+    return before, paper, rows
+
+
+def upgrade() -> None:
+    """1 and 2: install the released version, then an open session moves it by itself, a Paper run open."""
+    before, paper, rows = begun()
     # A session with the plugin the user has: the released entry, whose status reads the list and whose watch upgrades.
     agent, started = Agent("old"), time.monotonic()
     status, _ = agent.call("status")
@@ -568,20 +575,12 @@ def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
 
 def interrupted() -> None:
     """3: the upgrade killed at three moments, `prepare` again after each."""
-    listed("old")
-    agent = Agent("old")
-    install(agent, OLD)
-    before = researched(agent, "old")
-    paper = Paper(agent)
-    rows = agent.rows()
-    agent.close()
-    listed("old", "new")
-    new = RELEASES["new"]
+    before, paper, rows = begun()
     moments: dict[str, Callable[[str], bool]] = {
         "while it pulls": lambda log: '"step": "pull"' in log,
         "as it starts the services": lambda log: '"step": "start"' in log,
         "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "trade-ide-ledger-1",
-                                                          check=False) == new["TRADE_SERVICE_IMAGE"]}
+                                                          check=False) == RELEASES["new"]["TRADE_SERVICE_IMAGE"]}
     for moment, reached in moments.items():
         agent = Agent("new")
         with noted(f"the upgrade is killed {moment}"):
@@ -611,14 +610,7 @@ def stopped(what: str) -> None:
 
 def down() -> None:
     """4: `prepare` with the services stopped: an update of the line listed, nothing listed, a later line listed."""
-    listed("old")
-    agent = Agent("old")
-    install(agent, OLD)
-    before = researched(agent, "old")
-    paper = Paper(agent)
-    rows = agent.rows()
-    agent.close()
-    listed("old", "new")
+    before, paper, rows = begun()
     for what, lines in (("with an update of their line listed", ("old", "new")), ("with nothing newer listed", ("old", "new")),
                         ("with a later line listed", ("old", "new", "later"))):
         listed(*lines)
@@ -631,7 +623,7 @@ def down() -> None:
             answer = agent.prepare(**OWNER)
             if lines[-1] == "later":
                 check("the later line is refused, and the installed one named", answer.get("code") == "CONFIRM_IN_IDE" and
-                      answer.get("line") == new_line(), [answer.get("message"), answer.get("next_actions")])
+                      answer.get("line") == RELEASES["new"]["line"], [answer.get("message"), answer.get("next_actions")])
                 answer = agent.prepare(**OWNER)
             check(f"`prepare` starts them {what}", (answer.get("state"), installed()) == ("done", NEW), answer.get("message"))
             status = agent.call("status")[0]
@@ -643,10 +635,6 @@ def down() -> None:
     agent = Agent("new")
     upgraded(agent, rows, paper, before, "three stops and starts")
     agent.close()
-
-
-def new_line() -> str:
-    return RELEASES["new"]["line"]
 
 
 def restart() -> None:
@@ -696,10 +684,10 @@ def restart() -> None:
     with noted("the retry passes"):
         ran = agent.result(replay(agent, registration))
         check("the retry passes", ran["status"] == "passed", {key: ran.get(key) for key in ("trial_id", "status")})
-    with noted("the Paper run after a restart of Docker") if paper.id else contextlib.nullcontext():
-        found = paper.id and until("the run's state", lambda: next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == paper.id
+    with noted("the Paper run is resumed after a restart of Docker"):
+        found = until("the run's state", lambda: next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == paper.id
                                                        and run["state"] in ("running", "sealed")), None), 300)
-        found and check("the Paper run is resumed after a restart of Docker", found["state"] == "running" and
+        check("the Paper run is resumed after a restart of Docker", found["state"] == "running" and
               until("the resumed line", lambda: paper.kinds().get("resumed"), 240, 5) > 0, {**paper.state(), "listed": found["state"]})
     agent.close()
 
