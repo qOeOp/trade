@@ -69,16 +69,14 @@ class CatalogueTests(unittest.TestCase):
                 self.assertEqual(duties.header_changes(parent.encode(), child.encode()), changed)
 
 
-class StoredOrderTests(unittest.TestCase):
-    def test_a_body_stored_with_its_writers_order_of_changed_duties_keeps_it(self):
-        """Bodies stored before the changed duties were derived list them as written: binding or rebuilding one
-        compares it with itself as stored (ceremony audit B1)."""
+class DerivedDutiesTests(unittest.TestCase):
+    def test_the_header_lines_give_the_changed_duties_whatever_the_body_says(self):
+        """Ceremony audit B1: the writer never decides them."""
         from tests.registration.world import OUTCOMES
         parent = {"strategy_id": "s", "revision": 1,
                   "source": b'"""Root.\n\nF3 Stop: adopted | 2 ATR | source\nG3 Impact: default | no cap | implementer\n"""\nX = 1\n'}
         child = parent["source"].replace(b"2 ATR", b"3 ATR").replace(b"no cap", b"1% cap")
-        for root, written, kept in ((False, ["G3", "F3"], ["G3", "F3"]), (False, ["G3"], ["F3", "G3"]),
-                                    (False, None, ["F3", "G3"]), (True, None, [])):
+        for root, written, derived in ((False, ["G3"], ["F3", "G3"]), (False, None, ["F3", "G3"]), (True, None, [])):
             body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "conditions": "all",
                     "rationale": {"external": "", "local": "l", "conjecture": "c"}, "sources": []}
             if written is not None:
@@ -91,12 +89,7 @@ class StoredOrderTests(unittest.TestCase):
                     patch.object(register, "_check_grid", return_value=([], None if root else parent, {"s@2": child})), \
                     patch.object(register, "_check_retry_of"):
                 register._check_plan(None, plan)
-                self.assertEqual(body["changed_duties"], kept)
-        prior = {"execution": {"image_digest": "sha256:old"}, "body": {**body, "changed_duties": ["G3", "F3"]},
-                 "comparison": None, "grid": [{"candidate": "s@2"}], "control_trial_id": None}
-        rebuild = {**plan, "body": {**body, "changed_duties": ["F3", "G3"]}, "points": [{"candidate": "s@2"}]}
-        self.assertTrue(register._runtime_transition(None, rebuild, {"image_digest": "sha256:new"}, prior, True),
-                        "a new body rebuilds an old one stored in its writer's order")
+                self.assertEqual(body["changed_duties"], derived)
 
 
 class SchemaTests(unittest.TestCase):

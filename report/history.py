@@ -22,8 +22,7 @@ run on that run's own image and pass on the corrected one.
 (closing-holdout-first-20261224.zh.md). Which holdout fails is derived here on each read (_failed), from the readings and
 the discount the verdict itself uses; nothing marks it. A segment such a candidate has no run of is `not_run` in its row,
 neither a reading nor missing: the holdout alone fails the row, whose veto part stays undecided and whose control was
-not checked. Live takes only a candidate whose verdict is decided and true (require_unfalsified), on a line opened under
-this rule: a line opened before it (closing_rule.reread) is re-read for display and decides nothing.
+not checked. Live takes only a candidate whose verdict is decided and true (require_unfalsified).
 
 Picking a candidate by these readings is a choice among the line's candidates, so each holdout carries its deflated
 Sharpe (_discount) with their number as the trials, and, for the gate, with the searches that already looked at the
@@ -220,17 +219,15 @@ def _discount(holdouts: Mapping[str, int | None], returns: Mapping[int, list[flo
                    "holdouts_with_returns": len(daily), "daily_sharpe_variance": variance}
 
 
-def _failed(record: Mapping, holdouts: Mapping[str, dict | None],
+def _failed(held: datetime, holdouts: Mapping[str, dict | None],
             deflated: Mapping[str, tuple[float | None, float | None]]) -> set[str]:
     """The candidates (by source) whose own holdout fails its gate, so that no other segment can make them pass: a
-    passed run over the whole planned holdout whose deflated Sharpe with prior trials (`deflated`, _discount) is under the
-    gate. `holdouts` is each candidate's holdout trial (_latest). None while a candidate's holdout has no run, since the
-    gate reads them all; none on a line whose verdicts decide nothing (closing_rule.reread). A gate that cannot be
-    computed, an invalid run and a holdout cut short fail nobody."""
-    if closing_rule.reread(record["created_at"]) or any(
-            row is None or row["status"] is None for row in holdouts.values()):
+    passed run over the whole planned holdout (to `held`) whose deflated Sharpe with prior trials (`deflated`, _discount)
+    is under the gate. `holdouts` is each candidate's holdout trial (_latest). None while a candidate's holdout has no
+    run, since the gate reads them all. A gate that cannot be computed, an invalid run and a holdout cut short fail
+    nobody."""
+    if any(row is None or row["status"] is None for row in holdouts.values()):
         return set()
-    held = datetime.combine(lines.holdout_end(date.fromisoformat(record["dev_end"])), time())
     return {sha for sha, row in holdouts.items() if row is not None and row["trade_end"] >= held
             and closing_rule.holdout(deflated[sha][1]) is False}
 
@@ -439,7 +436,7 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
     deflated, discount = _discount(
         {sha: row["trial_id"] if row is not None and _countable(_cell(row, "holdout", readings, until)) else None
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
-    return deflated, discount, prior, _failed(record, holdouts, deflated)
+    return deflated, discount, prior, _failed(held, holdouts, deflated)
 
 
 def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping],
@@ -468,9 +465,8 @@ def unreplayed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, 
 def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None, checker: Mapping,
                  records: list, days: tuple[date, date, Mapping], source: str | None = None) -> dict:
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
-    ordered by development-period Sharpe, and the participants without economic evidence; whether the line is a
-    display-only re-read (`reread`, closing_rule.reread), its research trial count and the earlier searches of its
-    holdout among `counted` (testing.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
+    ordered by development-period Sharpe, and the participants without economic evidence; its research trial count and the
+    earlier searches of its holdout among `counted` (testing.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
     no holdout is decided). `days` (market_days) are the market days the test is planned on. With `source`, the test
     of that participant alone: its row's cells and summary are the whole test's, since each participant's plan,
     segments, readings and control are its own, and of the others only their countable holdout runs are read, for the
@@ -542,7 +538,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                                -(row["development"]["measures"]["sharpe_365"] or 0), row["run"]))
     research = conn.one("SELECT COUNT(*) AS n FROM trial WHERE purpose = 'research' AND line_id = %s",
                         (record["line_id"],))
-    return {"line": record["name"], "closed": record["closed"], "reread": closing_rule.reread(record["created_at"]),
+    return {"line": record["name"], "closed": record["closed"],
             "image": image, "dev_start": record["dev_start"], "dev_end": record["dev_end"], "participants": len(every),
             "research_trials": research["n"] if research else 0, "discount": discount,
             "holdout_prior_trials": prior, "progress": progress,
@@ -557,15 +553,11 @@ def decision(source_sha256: str, tested: list[dict]) -> dict:
     failing the closing rule (passes false); else `passed` names the first line that judged it passing; else
     `undecided`, its `missing` naming per line what the verdict lacks: the summary's `missing`, `control` for a
     control that does not reproduce the research run (no summary), `economic evidence` for a source the test no
-    longer judges, `opened before the closing rule` for a line whose verdicts are a display-only re-read
-    (closing_rule.reread); or, when no line has a history trial of it, `line history` (it decides only a participant
+    longer judges; or, when no line has a history trial of it, `line history` (it decides only a participant
     of an open line, lines.history_participants)."""
     undecided: list[str] = []
     passed = None
     for found in tested:
-        if found["reread"]:
-            undecided.append(f"{found['line']}: opened before the closing rule")
-            continue
         row = next((row for row in found["rows"] if row["source_sha256"] == source_sha256), None)
         summary = row["summary"] if row else None
         decided = summary is not None and summary["passes"] is not None

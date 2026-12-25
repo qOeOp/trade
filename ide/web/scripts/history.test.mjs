@@ -18,7 +18,7 @@ const decided = (veto = {}, holdout = {}, extra = {}) => ({
   passes: false, judged_on: "veto and holdout", missing: [], ...extra });
 const row = (run, cells, veto = {}, holdout = {}, extra = {}) => ({ source_sha256: `s${run}`, candidate: `c@${run}`, run,
   development: cell("development", "development"), cells, control_reproduces: true, summary: decided(veto, holdout, extra) });
-const line = (rows) => ({ line: "l", closed: true, dev_start: "", dev_end: "", reread: false, participants: rows.length, research_trials: 9, rows });
+const line = (rows) => ({ line: "l", closed: true, dev_start: "", dev_end: "", participants: rows.length, research_trials: 9, rows });
 
 test("each line has its own columns: its veto years, development, holdout, its holdout years, forward only when some row has it", () => {
   const part = cell("veto", "2019-10", 0.1, 0.1, { whole_year: false, trade_start: "2020-02-03T00:00:00" });
@@ -338,14 +338,12 @@ test("the leading one's line of returns keeps one point per segment slot: a miss
   assert.deepEqual(hl.segmentReturns(r, cols), [null, null, 0.3, 0.1, null], "no run in 2019-10, a short holdout stub left out, the holdout's years not plotted");
 });
 
-test("a line's answer: passing rows counted, else none yet while some wait, else none passes; a re-read line decides nothing", () => {
+test("a line's answer: passing rows counted, else none yet while some wait, else none passes", () => {
   const passes = row(1, [], { passes: true }, { passes: true }, { passes: true });
   const waits = row(2, [], {}, {}, { passes: null });
   assert.deepEqual(hl.lineAnswer(line([passes, row(3, [])])), { text: "1 of 2 pass", tone: "meets" });
   assert.deepEqual(hl.lineAnswer(line([waits, row(3, [])])), { text: "None passes yet", tone: "misses" });
   assert.deepEqual(hl.lineAnswer(line([row(3, [])])), { text: "No participant passes", tone: "misses" });
-  assert.deepEqual(hl.lineAnswer({ ...line([passes, row(3, [])]), reread: true }), { text: "1 of 2 pass on re-read", tone: "meets" });
-  assert.deepEqual(hl.lineAnswer({ ...line([row(3, [])]), reread: true }), { text: "No participant passes", tone: "none" }, "a re-read failure is not a verdict");
 });
 
 test("segments not run since the holdout failed are said so, never as passed, missing or unplanned", () => {

@@ -77,15 +77,12 @@ export function lineColumns(line: HistoryLine): Column[] {
   ];
 }
 
-/** A line's answer in words, whether any participant passes the closing rule, and its tone; a line opened before
- *  the rule (`reread`) is said a re-read, which decides nothing. */
-export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "misses" | "none" } {
+/** A line's answer in words, whether any participant passes the closing rule, and its tone. */
+export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "misses" } {
   const c = verdictCounts(line);
-  if (c.passes) return { text: `${c.passes} of ${line.rows.length} ${line.reread ? "pass on re-read" : "pass"}`, tone: "meets" };
-  return { text: c.undecided ? "None passes yet" : "No participant passes", tone: line.reread ? "none" : "misses" };
+  if (c.passes) return { text: `${c.passes} of ${line.rows.length} pass`, tone: "meets" };
+  return { text: c.undecided ? "None passes yet" : "No participant passes", tone: "misses" };
 }
-/** What a line opened before the closing rule is, in words. */
-export const REREAD = "Re-read under the Sharpe closing rule; decides nothing";
 
 /** A row's annual return in each segment slot, oldest first (the holdout's years left out), for the head row's line of
  *  the leading participant: one value per slot, so a point stays over its segment; null for an empty slot, a segment

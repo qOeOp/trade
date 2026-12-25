@@ -325,7 +325,7 @@ def _runtime_transition(conn: db.LedgerConnection, plan: Mapping, execution: Map
         return False
     if not before_export and any(execution.get(key) != previous[key] for key in EXECUTION_COLUMNS[1:]):
         return False
-    if (duties.as_derived(plan["body"]) != duties.as_derived(prior["body"]) or plan["comparison"] != prior["comparison"]
+    if (plan["body"] != prior["body"] or plan["comparison"] != prior["comparison"]
             or sorted(point["candidate"] for point in plan["points"])
             != sorted(point["candidate"] for point in prior["grid"])):
         return False
@@ -442,9 +442,7 @@ def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], d
     if plan["control_trial_id"] is not None or plan["comparison"] is not None:  # nothing to test without a control
         validate_design(plan["comparison"])
     points, parent, sources = _check_grid(conn, plan["grid"])
-    changed = duties.changed_duties(parent, sources)
-    if "changed_duties" not in body or duties.as_derived(body) != {**body, "changed_duties": changed}:
-        body["changed_duties"] = changed  # a body stored earlier with these duties keeps its writer's order
+    body["changed_duties"] = duties.changed_duties(parent, sources)
     duties.check_prediction(body, parent is None)
     if plan["control_trial_id"] is None and any(item["direction"] == duties.UNCHANGED
                                                 for item in body["prediction"]["mechanism"]):
@@ -499,8 +497,7 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     chain = _retry_chain(conn, plan.get("retry_of"))
     # Checked when a registration is written, except a rebuild of stored declarations (_runtime_transition keeps
     # them fixed): a stored one is not judged again at binding or rebuild.
-    if not binding and not any(duties.as_derived(plan["body"]) == duties.as_derived(prior["body"])
-                               and plan["comparison"] == prior["comparison"]
+    if not binding and not any(plan["body"] == prior["body"] and plan["comparison"] == prior["comparison"]
                                for prior in chain):
         if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
             raise _invalid("a comparison design needs a control run to compare with", "comparison")
@@ -620,11 +617,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
         stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
                                  "WHERE line_id = %s", (held["line_id"],))
-        # A body stored before the changed duties were derived keeps its writer's order (ceremony audit B1): the stored
-        # registration this replays is that body, so the write replays it.
-        plan["body"] = next((stored for stored in (db.json_column(row["body"]) for row in stored_rows)
-                             if duties.as_derived(stored) == plan["body"]
-                             and _stored(conn, stored_rows, {**plan, "body": stored}, points)), plan["body"])
         if not any(db.json_column(row["body"]) == plan["body"] for row in stored_rows):
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))

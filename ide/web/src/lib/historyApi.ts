@@ -54,8 +54,6 @@ export type HistoryRow = {
 };
 export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
-  /** Opened before the closing rule: its verdicts are a display-only re-read and decide nothing. */
-  reread: boolean;
   participants: number; research_trials: number;
   /** The planned segments with something to trade, how many have a run, how many of those are invalid, and apart from
    *  them those not run since their candidate's holdout failed. */

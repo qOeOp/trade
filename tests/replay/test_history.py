@@ -33,7 +33,7 @@ from market.tracks import TICKS
 from registration import precheck, seams as registration_seams
 from engine.run import SESSION_EVENTS
 from replay import entry, history, room, seams as replay_seams
-from report import closing_rule, graph, history as report_history, measures, single, status, testing
+from report import graph, history as report_history, measures, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -427,8 +427,8 @@ class UnfalsifiedTests(unittest.TestCase):
     SOURCE = "a" * 64
 
     @staticmethod
-    def line(name, *rows, reread=False):
-        return {"line": name, "reread": reread, "rows": list(rows)}
+    def line(name, *rows):
+        return {"line": name, "rows": list(rows)}
 
     def row(self, *cells, control=True, reproduces=True, source=SOURCE, planned=None, deflated=None):
         summary = VerdictTests.summary(*cells, control=control, planned=planned, deflated=deflated) if reproduces else None
@@ -450,18 +450,6 @@ class UnfalsifiedTests(unittest.TestCase):
         found = report_history.decision(self.SOURCE, [self.line("one", passed), self.line("two", failed)])
         self.assertEqual((found["state"], found["line"]), ("falsified", "two"))
         self.assertEqual(report_history.decision(self.SOURCE, [])["state"], "undecided")
-
-    def test_a_line_opened_before_the_rule_decides_nothing(self):
-        """The design's 3: a line opened before the closing rule is re-read for display; its verdict, passing or
-        failing, admits and refuses no Live run."""
-        passed, failed = self.row(VerdictTests.HOLDOUT), self.row(VerdictTests.HOLDOUT, deflated=(0.6, 0.3))
-        self.assertEqual(self.refused(self.line("old", passed, reread=True)),
-                         ("HISTORY_UNDECIDED", ["old: opened before the closing rule"]))
-        self.assertEqual(report_history.verdict(self.SOURCE, [self.line("old", failed, reread=True),
-                                                              self.line("new", passed)]),
-                         {"line": "new", "judged_on": "holdout"}, "an old line's failing re-read falsifies nothing")
-        self.assertEqual((closing_rule.reread(datetime(2026, 12, 19, 23, 59)), closing_rule.reread(closing_rule.RULE_FROM)),
-                         (True, False))
 
     def test_an_undecided_verdict_is_refused_apart_and_names_what_it_lacks(self):
         self.assertEqual(self.refused(), ("HISTORY_UNDECIDED", ["line history"]), "no history trial of the source")
@@ -2491,8 +2479,6 @@ class HoldoutFirstTests(unittest.TestCase):
         self.deflated[self.bad] = 0.5  # the gate itself passes
         self.left((self.good, "development"), *self.rest(self.bad))
         self.deflated[self.bad] = 0.3
-        with patch.object(closing_rule, "reread", lambda opened: True):  # its verdicts decide nothing
-            self.left((self.good, "development"), *self.rest(self.bad))
         days = report_history.market_days(self.w.market)
         self.assertEqual(len(refused(lines.close_line, self.w.profile, self.line, b"summary", lambda _: days).missing), 5,
                          "the ledger's own rule excuses nothing")

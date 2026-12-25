@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { hiddenWords, invalidElsewhere, leading, lineAnswer, needWords, partGate, partReading, partReadings, pctTo, REREAD, segmentReturns, shortName, unjudged, type Column, type Gate, type Group, type Hidden, type Texts } from "../../model/historyLine";
+import { hiddenWords, invalidElsewhere, leading, lineAnswer, needWords, partGate, partReading, partReadings, pctTo, segmentReturns, shortName, unjudged, type Column, type Gate, type Group, type Hidden, type Texts } from "../../model/historyLine";
 import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { InsideFocusable, Tip } from "../../ui/Tip";
@@ -43,7 +43,7 @@ export function HeadColumns() {
   );
 }
 
-const TONE = { meets: "text-meets-fg", misses: "text-misses-fg", none: "text-fg-muted" } as const;
+const TONE = { meets: "text-meets-fg", misses: "text-misses-fg" } as const;
 const word = (r: HistoryRow): readonly [string, string] => (!r.summary ? ["No verdict", "text-fail-fg"] : r.summary.passes === true ? ["Passes", "text-meets-fg"]
   : r.summary.passes === false ? ["Fails", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
 const PART = { veto: "Veto", holdout: "Holdout" } as const;
@@ -94,7 +94,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
         <span className="flex flex-col leading-tight">
           <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
             <span data-part="line-name" className="font-semibold">{line.line}</span></Tip>
-          <Tip content={line.reread ? REREAD : null}><span data-part="line-state" className="text-fg-faint">{line.closed ? "Closed" : "Closing"}{line.reread && " · re-read"}</span></Tip></span>
+          <span data-part="line-state" className="text-fg-faint">{line.closed ? "Closed" : "Closing"}</span></span>
       </div>
       <div className={`${CELL} flex-col items-start justify-center leading-tight`}><span data-part="answer-text" className={`font-semibold ${TONE[a.tone]}`}>{a.text}</span>
         <span data-part="answer-counts" className="text-fg-faint tabular-nums"><span className="text-meets-fg">{c.passes}</span> pass · <span className="text-misses-fg">{c.fails}</span> fail · <span className="text-fg-muted">{c.undecided}</span> undecided</span></div>
@@ -144,7 +144,7 @@ function Body({ line, cols, texts, near, prefix, groups, metric, shortDays, pick
   return (
     <div className={BODY}>
       <div className={COUNTS}>
-        <span className="min-w-0 flex-1 truncate">{line.reread && <span className="text-fg-muted">{REREAD} · </span>}{near ? <>leading <Tip content={near.candidate ?? near.source_sha256}><span className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
+        <span className="min-w-0 flex-1 truncate">{near ? <>leading <Tip content={near.candidate ?? near.source_sha256}><span className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
           {" · "}{partWords(near, "veto")}{" · "}{partWords(near, "holdout")}{waits.length > 0 && ` · waits on ${waits.join(", ")}`}</>
           : noLeading(line, hidden)}</span>
         <span className="shrink-0">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
