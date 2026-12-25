@@ -108,8 +108,10 @@ def http_service(cleanup: Callable[..., Any], answer: Callable[[str, str, bytes,
         def log_message(self, *args: Any) -> None:
             pass
 
-    return serving(cleanup, ThreadingHTTPServer(("127.0.0.1", 0), Handler) if path is None
-                   else socketserver.ThreadingUnixStreamServer(str(path), Handler))
+    class Local(socketserver.ThreadingUnixStreamServer):
+        request_queue_size = 64  # a test may ask everything at once; the default backlog of 5 refuses some
+
+    return serving(cleanup, ThreadingHTTPServer(("127.0.0.1", 0), Handler) if path is None else Local(str(path), Handler))
 
 
 class RepositoryCase(unittest.TestCase):
