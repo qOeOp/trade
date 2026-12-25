@@ -27,10 +27,12 @@ export type HistoryCell = {
   years?: HoldoutYear[];
 };
 export type HoldoutYear = { label: string; days: number; short?: boolean; annual_return: number | null; close_drawdown: number | null };
-/** The closing rule's verdicts (report/closing_rule.py): the veto part fails on any whole veto year (of SHORT_DAYS or
+/** The closing rule's verdicts (report/closing_rule.py): the development part passes when the research run's deflated
+ *  Sharpe at the line's effective trial count reaches 0.5; the veto part fails on any whole veto year (of SHORT_DAYS or
  *  more) with an annual return below 0; the holdout passes when its deflated Sharpe with prior trials reaches 0.5,
  *  undecided when that cannot be computed. Annual returns, drawdowns and worst days are readings only. */
 export type HistorySummary = {
+  development: { deflated_sharpe: number | null; passes: boolean | null };
   veto: { whole_years: number; profitable_years: number; losing_years: number; median_annual_return: number | null; worst_annual_return: number | null;
           worst_mark_max_drawdown: number | null; worst_day_return: number | null; passes: boolean | null;
           /** Whole years of the line (their labels) this participant's data does not cover whole: read in no verdict. */
@@ -39,8 +41,11 @@ export type HistorySummary = {
              deflated_sharpe: number | null;
              /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants: the one the gate reads. */
              deflated_sharpe_with_prior_trials: number | null };
-  passes: boolean | null; judged_on: "veto and holdout" | "veto" | "holdout" | null;
-  /** What the combined verdict lacks (it is then null unless a part read fails: #3895): `veto YEAR` for a whole veto
+  passes: boolean | null;
+  /** The parts (development, veto, holdout, joined by " and ") a failing verdict fails on or a passing one read; null undecided. */
+  judged_on: string | null;
+  /** What the combined verdict lacks (it is then null unless a part read fails: #3895): `development
+   *  deflated Sharpe` when it cannot be computed, `veto YEAR` for a whole veto
    *  year without its reading, `control` without a control run (on a corrected image, a passed one), `holdout` without
    *  a countable holdout, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed. */
   missing: string[];

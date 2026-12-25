@@ -182,7 +182,7 @@ def comparison_table(conn: db.LedgerConnection, line: str | int, checker: Mappin
     for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed]):
         measured = measures.derive_measures(facts, market=measures.market_for(facts),
                                             wanted=(*TABLE_MEASURES, "net_without_top_instrument"))
-        read[trial_id] = (measured, deflated_range(facts, testing),
+        read[trial_id] = (measured, deflated_range(measures.window_returns(facts), testing),
                           splits.table_columns(facts, measured["net_without_top_instrument"]))
     found = [{"candidate": row["candidate"], "trial_id": row["trial_id"],
               "execution_identity": identities[row["trial_id"]],
