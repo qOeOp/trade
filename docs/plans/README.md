@@ -141,6 +141,7 @@
 - [跨谱系取样与"大胆想法"指令，第二次尝试：规则 A 校准模拟（#5160，2026-12-23，无法校准，不定）](cross-lineage-bold-idea-second-attempt-20261223.zh.md)
 - [跨谱系取样与"大胆想法"指令，第三次尝试：带上限的规则 A 校准模拟（#5160，2026-12-23，校准未达标，不定）](cross-lineage-bold-idea-ceiling-simulation-20261223.zh.md)
 - [跨谱系取样与"大胆想法"指令：20 对回放的预备试验（#5160，2026-12-23，只量成本与可行性，不建议按现设计做全量）](cross-lineage-bold-idea-replay-pilot-20261223.zh.md)
+- [跨谱系取样与"大胆想法"指令：只用快线的完整实验（#5160，2026-12-25，只有 4 条线，功效不够，没有跑，不定）](cross-lineage-bold-idea-fast-lines-20261225.zh.md)
 - [训练截止日期披露，第二次尝试：给日期与遮日期的静默依赖测量（#5154，2026-12-23，没有可作用的对象，不定）](training-cutoff-disclosure-second-attempt-20261223.zh.md)
 - [训练截止日期披露，第三次尝试：开线时的选择（#5154，2026-12-23，不附禁令时记忆约值 0.9 夏普，附现行禁令后分不清，不定）](training-cutoff-disclosure-third-attempt-20261223.zh.md)
 - [训练截止日期披露，第四次尝试：两边都给窗口前行情（#5154，2026-12-23，现行禁令后仍剩约 14% 的记忆影响、约值 0.11 夏普，评审效度没过，不定）](training-cutoff-disclosure-fourth-attempt-20261223.zh.md)
