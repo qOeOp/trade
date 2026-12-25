@@ -196,9 +196,10 @@ def renamed(docker: Docker) -> bool:
     container still has was never started: it goes, for `up` to make it again."""
     names = {item["Name"].lstrip("/"): item["State"]["Status"] for item in project(docker)}
     left = [(name, name.partition("_")[2]) for name in names if name.partition("_")[2].startswith(f"{PROJECT}-")]
-    for name, own in left:
+    for name, own in sorted(left, key=lambda pair: names[pair[0]] == "created"):  # one that ran before one that did not
         if own not in names:
             docker("rename", name, own)
+            names[own] = names[name]
         elif names[name] == "created":
             docker("rm", name)
     return bool(left)

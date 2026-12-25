@@ -638,6 +638,8 @@ class SetupTests(unittest.TestCase):
         for held, wanted in (({ledger: "exited", f"0a1b_{ledger}": "created", paper: "running"}, [("rm", f"0a1b_{ledger}")]),
                              ({f"0a1b_{ledger}": "running", f"2c3d_{ide}": "exited"},
                               [("rename", f"0a1b_{ledger}", ledger), ("rename", f"2c3d_{ide}", ide)]),
+                             ({f"0a1b_{ledger}": "created", f"2c3d_{ledger}": "exited"},
+                              [("rename", f"2c3d_{ledger}", ledger), ("rm", f"0a1b_{ledger}")]),
                              ({ledger: "running", ide: "running"}, [])):
             with self.subTest(held=held):
                 docker = Mock(return_value="")
