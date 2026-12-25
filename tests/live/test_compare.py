@@ -309,6 +309,32 @@ class Compare(unittest.TestCase):
         _, result = self.compared(pack, replay_events=replay)
         self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
 
+    def test_binances_settlement_of_a_delisted_contract_is_named(self):
+        closed = {**order("77", "", "SELL", close_of(8), price="98.0"), "tags": None, "reduce_only": True}
+        settled = [*trade("L", "P-1", "0.00004")[:3], closed, fill("77", close_of(8), "98.0", "SELL", "P-1", "0.00008")]
+        theirs = trade("R", "R-1", "0.00004")[:3]
+        expiry = {**closed, "client_order_id": "EXPIRY"}
+        replays = {"its own order": [*theirs, expiry, fill("EXPIRY", close_of(8), "98.5", "SELL", "R-1", "0.00008")],
+                   "no close": theirs}
+        pack = Pack(self.root, reports=False)
+        path = self.root / "runs" / pack.run_id / "out" / "events.jsonl"
+        kept = [row for line in path.read_text().splitlines()[:-1] if (row := json.loads(line))["event"] != "order"]
+        for name, replayed in replays.items():
+            for journalled, cause in ((True, "settlement"), (False, "unexplained")):
+                with self.subTest(replay=name, journalled=journalled):
+                    rows = [*kept, *({"event": "order", "native": event} for event in settled)]
+                    rows += [{"event": "contract_settled", "client_order_id": "77"}] if journalled else []
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                    shutil.rmtree(self.root / "out", ignore_errors=True)
+                    [group] = self.compared(pack, replayed)[1]["groups"]
+                    self.assertEqual(group["cause"], cause)
+
+    def test_a_difference_before_the_settlement_is_not_named_after_it(self):
+        group = {"orders": [{"run": {"order": "L-E", "init_ns": 0, "fill": None}, "replay": None},
+                            {"run": {"order": "77", "init_ns": 10 * MINUTE, "fill": None}, "replay": None}]}
+        self.assertFalse(shared._settled({**group, "first": 0}, ["77"]))
+        self.assertTrue(shared._settled({**group, "first": 1}, ["77"]))
+
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},
                   {"event": "entry_cancel_requested", "client_order_id": "O-2", "reason": "disconnected"},

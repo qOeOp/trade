@@ -552,6 +552,11 @@ class Sending(Base):
         self.assertIn("a new entry from the strategy is denied and the run goes on", sent[0][1])
         self.assertIn("entries are open", sent[1][1])
 
+    def test_a_delisting_time_that_has_come_is_noticed(self):
+        gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None, "status": None}]
+        [text] = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+        self.assertIn("a contract's delisting time has come, so entries are closed", text)
+
     def test_the_brake_and_a_failed_key_check_and_its_recovery_are_noticed(self):
         facts = run(brake={"peak": "104", "fired": {"equity": "88", "peak": "104", "drawdown": "0.1538",
                                                     "observed_ns": "3"}},

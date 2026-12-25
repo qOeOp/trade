@@ -9,7 +9,7 @@ from nautilus_trader.common import SocketState
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity,
                                    StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation
+from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, owned, pending_orders
@@ -106,6 +106,7 @@ class Observer(Strategy):
         if not self.session.check_storage():
             self.session.node.handle().stop()
         elif not self.session.account_verified and not self.session.connection_failed and not self.session.stopping:
+            live_settlement.follow(self.session, self.cache)
             live_observation.start_observation(self.session, "connected")
 
     def on_stop(self):
@@ -183,6 +184,7 @@ class Observer(Strategy):
                 if snapshot is None:
                     return
                 commands.verify_connected_account(session, snapshot)
+                live_settlement.prove(session, self.cache, snapshot)
                 if session.mode in ("run", "finish") and live_connection.phantom(session, self.cache, snapshot):
                     # A start again on a flat account whose reloaded cache still holds a position: its close came
                     # while no process heard it (finding 20261114-25). Nothing of this start is in flight.

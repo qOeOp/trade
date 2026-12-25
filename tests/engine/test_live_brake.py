@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from engine import live, live_brake, live_observation
+from engine.live_settlement import Settlement
 from engine.live_errors import LiveRefusal
 from tests.engine.test_live_gate import manifest
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture
@@ -124,7 +125,8 @@ class ClockTests(unittest.TestCase):
         for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):
                 reader.clock.reset_mock(), reader.snapshot.reset_mock()
-                session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"]})
+                session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"]},
+                                          settlement=Settlement())
                 result = live_observation.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)
                 self.assertEqual("clock" in result, clocked)

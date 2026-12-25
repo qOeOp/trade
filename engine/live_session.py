@@ -20,6 +20,7 @@ from engine import live_connection
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
+from engine.live_settlement import Settlement
 from engine.live_observation import AccountObservation
 from engine.config import symbol_of
 from engine.live_records import owned, pending_orders, strategy_ids
@@ -111,6 +112,7 @@ class Session:
     connection_failed: bool = False  # the connected start could not be verified; a later disconnect only closes entries
     connection: Connection = field(default_factory=Connection)  # the entry gate (engine.live_connection)
     brake: Brake = field(default_factory=Brake)  # the drawdown brake and cash floor (engine.live_brake)
+    settlement: Settlement = field(default_factory=Settlement)  # delisted contracts (engine.live_settlement)
     cache_guard: Any = None
     canceled: dict[str, float] = field(default_factory=dict)
     exits: set[str] = field(default_factory=set)

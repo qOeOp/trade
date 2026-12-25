@@ -253,6 +253,26 @@ class Venue:
             self.orders[order.order_id] = order
             self._fill(order, Decimal(str(price)) if price is not None else self.last[symbol], maker=False)
 
+    def settle(self, symbol: str, price, *, client_id: str = "settlement_autoclose-1", cancel_stops: bool = True,
+               trades: int = 1, status: str = "SETTLING") -> None:
+        """A delisting's settlement as rc7 expects it (never observed on a real account): the contract stops trading
+        and one order of Binance's per leg closes it, in `trades` fills. Whether Binance cancels the contract's stops
+        first is not known either (`cancel_stops`)."""
+        with self.lock:
+            self.status[symbol] = status
+            for algo in self.algos.values() if cancel_stops else ():
+                if algo.symbol == symbol and algo.status == "NEW":
+                    algo.status, algo.update_ms = "CANCELED", now_ms()
+                    self._algo_update(algo)
+            for (name, leg), position in list(self.positions.items()):
+                if name == symbol and position.amount:
+                    order = Order(next(self.ids), client_id, symbol, "SELL" if position.amount > 0 else "BUY", leg,
+                                  "LIMIT", abs(position.amount), Decimal(str(price)), "IOC", True)
+                    self.orders[order.order_id] = order
+                    part = order.quantity / trades
+                    for _ in range(trades):
+                        self._fill(order, order.price, maker=False, part=part)
+
     def position(self, symbol: str, position_side: str) -> Decimal:
         with self.lock:
             return self.positions.get((symbol, position_side), Position()).amount
@@ -274,8 +294,9 @@ class Venue:
     def _position(self, symbol: str, side: str) -> Position:
         return self.positions.setdefault((symbol, side), Position())
 
-    def _fill(self, order: Order, price: Decimal, *, maker: bool) -> None:
-        quantity = order.quantity - order.filled
+    def _fill(self, order: Order, price: Decimal, *, maker: bool, part: Decimal | None = None) -> None:
+        """Fill what is left of the order, or `part` of it, at `price`."""
+        quantity = part or order.quantity - order.filled
         position = self._position(order.symbol, order.position_side)
         signed = quantity if order.side == "BUY" else -quantity
         realized = Decimal(0)
@@ -292,7 +313,8 @@ class Venue:
         fee = (price * quantity * (MAKER if maker else TAKER)).quantize(Decimal("0.00000001"))
         position.realized += realized
         self.wallet += realized - fee
-        order.filled, order.average, order.status, order.update_ms = order.quantity, price, "FILLED", now_ms()
+        order.filled, order.average, order.update_ms = order.filled + quantity, price, now_ms()
+        order.status = "FILLED" if order.filled == order.quantity else "PARTIALLY_FILLED"
         trade_id = next(self.ids)
         self.trades.append({"symbol": order.symbol, "id": trade_id, "orderId": order.order_id, "side": order.side,
                             "price": text(price), "qty": text(quantity), "realizedPnl": text(realized),
@@ -649,7 +671,8 @@ class Venue:
             if path == "/fapi/v1/allAlgoOrders":
                 return 200, [self._algo_row(algo) for algo in self.algos.values() if algo.symbol == symbol]
             if path == "/fapi/v1/userTrades":
-                return 200, [trade for trade in self.trades if trade["symbol"] == symbol]
+                return 200, [trade for trade in self.trades if trade["symbol"] == symbol
+                             and str(trade["orderId"]) == str(params.get("orderId", trade["orderId"]))]
             if path == "/fapi/v1/order":
                 return self._order(method, params)
             if path == "/fapi/v1/algoOrder":

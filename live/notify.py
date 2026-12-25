@@ -436,7 +436,9 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "bars (a minute or two), then trades."))
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             noticed = True
-            result.append((key, f"{name}: Binance lists its contract as {row.get('status') or 'not trading'}, so "
+            why = (f"Binance lists its contract as {row['status']}" if row.get("status")
+                   else "a contract's delisting time has come")
+            result.append((key, f"{name}: {why}, so "
                                 "entries are closed: a new entry from the strategy is denied and the run goes on. "
                                 "Positions keep their exchange stops; entries reopen once it trades again."))
         elif event == "entries_closed" and reasons and reasons[0] in HELD:

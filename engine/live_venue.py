@@ -87,7 +87,8 @@ class BinanceReadOnly:
     PUBLIC = frozenset({TIME, "/fapi/v1/exchangeInfo", "/fapi/v1/premiumIndex"})
     PRIVATE = frozenset({"/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/symbolConfig",
                          "/fapi/v3/positionRisk", "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders",
-                         "/fapi/v1/commissionRate"})
+                         "/fapi/v1/commissionRate", "/fapi/v1/allOrders",
+                         "/fapi/v1/userTrades"})
 
     def __init__(self, credentials: Credentials, *, origin: str | None = None, proxy_url: str | None = None):
         self.credentials = credentials

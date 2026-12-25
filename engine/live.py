@@ -43,7 +43,7 @@ from engine.live_session import Session
 from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
-from engine import binance_ban, live_brake, live_held
+from engine import binance_ban, live_brake, live_held, live_settlement
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
@@ -255,6 +255,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         if session.mode == "held":
             # The hold begins: whether each inherited position has its stop at Binance, from the same read.
             live_held.held_verdict(session, snapshot, observation)
+        for symbol in manifest["symbols"]:
+            live_settlement.scheduled(session, symbol, live_settlement.instrument(snapshot, symbol))
         if session.mode == "run":
             loaded = source_for_run(manifest)
     elif args.mode in ("preflight", "run"):

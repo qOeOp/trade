@@ -26,7 +26,8 @@ KLINE_PATHS = ("/fapi/v1/klines", "/fapi/v1/premiumIndexKlines", "/fapi/v1/index
 # Binance's published weights of the reads that weigh more than 1: (with a symbol, without one).
 WEIGHTS = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v1/symbolConfig": (5, 5),
            "/fapi/v3/positionRisk": (5, 5), "/fapi/v1/commissionRate": (20, 20), "/fapi/v1/openOrders": (1, 40),
-           "/fapi/v1/openAlgoOrders": (1, 40), "/fapi/v1/premiumIndex": (1, 10)}
+           "/fapi/v1/openAlgoOrders": (1, 40), "/fapi/v1/premiumIndex": (1, 10),
+           "/fapi/v1/allOrders": (5, 5), "/fapi/v1/userTrades": (5, 5)}
 
 
 def kline_weight(limit: int) -> int:
