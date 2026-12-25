@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 
 from ledger import db
-from replay import entry, room, seams
+from replay import entry, seams
 from runtime import container, image, pairing
 from shared import paths
 from shared.refusals import refuse
@@ -62,15 +62,14 @@ def analyze(ledger: db.LedgerProfile, script: Path, inputs: Path | None, output:
         raise refuse("USAGE_ERROR", f"--inputs {inputs} is not a directory", missing=(str(inputs),))
     identity = image.resolve(pairing.paired() if pairing.in_image() else runtime)
     pairing.check(identity)
-    with entry.admitted(ledger, "the analysis"):
-        return run(identity, script, inputs, output, argv, room=room.label(ledger))
+    with entry.admitted(ledger, "the analysis") as held:
+        return run(identity, script, inputs, output, argv, held=held)
 
 
 def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: list[str],
-        memory: int | None = None, room: str | None = None) -> tuple[dict, int]:
+        memory: int | None = None, held: container.Held | None = None) -> tuple[dict, int]:
     """analyze on a resolved runtime `identity`, limited to `memory` bytes (default the stage limit, for which the
-    caller holds room in the place labelled `room`; replay source reads a recorded image's file at a limit that needs
-    none)."""
+    caller holds the room `held`; replay source reads a recorded image's file at a limit that needs none)."""
     output.mkdir()
     work = Path(tempfile.mkdtemp(prefix="analysis-"))  # under the temporary root, which docker-api-mcp mounts from
     with seams.stopping(), tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -82,7 +81,7 @@ def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: l
                 shutil.copytree(ROOT / package, work / "lib" / package, ignore=shutil.ignore_patterns("__pycache__"))
             name = f"replay-analysis-{secrets.token_hex(6)}"
             command = container.analysis_command(
-                identity, [(work, "/work", True), (output, container.REPORTS, False)], list(argv), name, memory, room)
+                identity, [(work, "/work", True), (output, container.REPORTS, False)], list(argv), name, memory, held)
             try:
                 code = seams.run(command, stdout, stderr, SECONDS)
             except subprocess.TimeoutExpired:
