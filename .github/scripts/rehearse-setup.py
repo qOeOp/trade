@@ -1,0 +1,696 @@
+"""Rehearse installing and upgrading Atelier on a throwaway Docker host, as an Agent does it: every step goes through the
+entry container's tools over standard input and output, on real Docker, with real images, a real ledger and a real
+Paper run. rehearse-host.sh prepares the host; .github/workflows/rehearse-setup.yml runs one case per runner.
+
+Usage: python3 .github/scripts/rehearse-setup.py CASE DIRECTORY   (CASE: a key of CASES)
+
+Each check is a line of DIRECTORY/logs/checks.md, a failed one fails the run; DIRECTORY/logs keeps every call and answer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import contextlib
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = Path.home() / ".local/share/trade"
+OWNER = {"data": str(DATA), "uid": os.getuid(), "gid": os.getgid()}
+PROJECT = "label=com.docker.compose.project=trade-ide"
+PAGE = "http://127.0.0.1:8765"
+TABLES = ("candidate", "research_line", "research_registration", "trial", "trial_capture", "run", "source_review",
+          "evidence", "judgment")
+CASE, DIRECTORY = sys.argv[1], Path(sys.argv[2])
+LOGS = DIRECTORY / "logs"
+STARTED = time.monotonic()
+failed: list[str] = []
+
+
+def note(kind: str, value: Any) -> None:
+    with (LOGS / "transcript.jsonl").open("a") as file:
+        file.write(json.dumps({"at": round(time.monotonic() - STARTED, 1), "kind": kind, "value": value},
+                              ensure_ascii=False, default=str) + "\n")
+
+
+def say(text: str) -> None:
+    print(f"[{time.monotonic() - STARTED:6.0f} s] {text}", flush=True)
+
+
+def check(what: str, passed: bool, detail: Any = "") -> bool:
+    shown = str(detail).replace("|", "\\|").replace("\n", " ")[:600]
+    say(f"{'ok  ' if passed else 'FAIL'} {what}: {shown}")
+    with (LOGS / "checks.md").open("a") as file:
+        file.write(f"| {'ok' if passed else '**FAIL**'} | {what} | {shown} |\n")
+    if not passed:
+        failed.append(what)
+    return passed
+
+
+def docker(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if check and done.returncode:
+        raise RuntimeError(f"docker {' '.join(args)[:300]}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def until(what: str, read: Callable[[], Any], seconds: float, every: float = 2) -> Any:
+    end = time.monotonic() + seconds
+    while True:
+        if value := read():
+            return value
+        if time.monotonic() > end:
+            raise RuntimeError(f"waited {seconds:.0f} s for {what}")
+        time.sleep(every)
+
+
+def listed(*names: str) -> None:
+    """The release list the entry reads from now on."""
+    releases = json.loads((DIRECTORY / "releases.json").read_text())
+    (DIRECTORY / "list.json").write_text(json.dumps({"releases": [releases[name] for name in names]}))
+
+
+RELEASES = json.loads((DIRECTORY / "releases.json").read_text())
+OLD, NEW = RELEASES["old"]["version"], RELEASES["new"]["version"]
+
+
+class Agent:
+    """One Agent session: the entry container started as the plugin starts it (deploy/atelier/), and its tools. Its
+    only difference is the rehearsal's certificate, for the release list."""
+
+    def __init__(self, entry: str):
+        image = (DIRECTORY / f"entry-{entry}").read_text().strip()
+        self.name = f"{entry} entry"
+        self.process = subprocess.Popen(
+            ["docker", "run", "-i", "--rm", "--volume", "/var/run/docker.sock:/var/run/docker.sock",
+             "--volume", f"{DIRECTORY}/ca.crt:/ca.crt:ro", "--env", "SSL_CERT_FILE=/ca.crt", image],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=(LOGS / "entry.stderr").open("ab"))
+        self.count, self.pending = 0, b""
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "rehearsal", "version": "0"}}, 180)
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, message: dict) -> None:
+        assert self.process.stdin
+        self.process.stdin.write(json.dumps(message).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def request(self, method: str, params: dict, seconds: float = 90) -> dict:
+        self.count += 1
+        self.send({"jsonrpc": "2.0", "id": self.count, "method": method, "params": params})
+        assert self.process.stdout
+        end = time.monotonic() + seconds
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.process.stdout, selectors.EVENT_READ)
+            while True:
+                while b"\n" not in self.pending:
+                    if not selector.select(max(end - time.monotonic(), 0)):
+                        raise RuntimeError(f"{self.name}: no answer to {method} in {seconds:.0f} s")
+                    if not (data := os.read(self.process.stdout.fileno(), 1 << 16)):
+                        raise RuntimeError(f"{self.name} ended")
+                    self.pending += data
+                line, _, self.pending = self.pending.partition(b"\n")
+                message = json.loads(line)
+                if message.get("id") == self.count and "method" not in message:
+                    return message
+
+    def call(self, tool: str, **arguments: Any) -> tuple[dict, bool]:
+        """(the tool's answer, whether it is an error); a tool named in the answer's file is read from there."""
+        answer = self.request("tools/call", {"name": tool, "arguments": arguments})
+        if "error" in answer:
+            value, error = {"code": "PROTOCOL", "message": str(answer["error"])}, True
+        else:
+            result = answer["result"]
+            value = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+            error = bool(result.get("isError"))
+        note(f"{self.name}: {tool} {json.dumps(arguments)[:300]}", {"error": error, "answer": value})
+        return value, error
+
+    def ok(self, tool: str, **arguments: Any) -> dict:
+        value, error = self.call(tool, **arguments)
+        if error or value.get("code"):
+            raise RuntimeError(f"{tool} refused: {json.dumps(value)[:1500]}")
+        return value
+
+    def submit(self, tool: str, **arguments: Any) -> str:
+        return self.ok(tool, **arguments)["task_id"]
+
+    def result(self, task: str, seconds: float = 1500) -> dict:
+        until(f"task {task}", lambda: self.ok("task_status", task_id=task, wait_seconds=30)["state"] == "finished",
+              seconds, 0)
+        return self.ok("task_result", task_id=task)
+
+    def run(self, tool: str, **arguments: Any) -> dict:
+        return self.result(self.submit(tool, **arguments))
+
+    def close(self) -> None:
+        assert self.process.stdin
+        self.process.stdin.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.process.wait(timeout=30)
+        self.process.kill()
+
+    # -- the steps an Agent takes ---------------------------------------------------------------------------------
+
+    def prepare(self, tool: str = "prepare", **arguments: Any) -> dict:
+        """Call `prepare` until it gives its outcome (or a refusal of its own), as its answers say."""
+        started = time.monotonic()
+        while True:
+            answer, _ = self.call(tool, **arguments)
+            if answer.get("state") not in ("starting", "running"):
+                say(f"{self.name}: {tool} {arguments and 'with data' or ''} -> {answer.get('state', '')} "
+                    f"{answer.get('code') or ''} {answer.get('message')} ({time.monotonic() - started:.0f} s)")
+                return answer
+            time.sleep(3)
+
+    def ready(self, version: str, seconds: float) -> dict:
+        """`status` until the services of `version` can research; its last answer."""
+        last: dict = {}
+
+        def read() -> bool:
+            nonlocal last
+            last = self.call("status")[0]
+            return last.get("services") == version and last.get("research") == "ready"
+        with contextlib.suppress(RuntimeError):
+            until("research", read, seconds, 5)
+        return last
+
+    def sql(self, query: str) -> list[list]:
+        return self.ok("ledger_sql", query=query)["rows"]
+
+    def rows(self) -> dict[str, int]:
+        return {table: int(self.sql(f"SELECT COUNT(*) FROM {table}")[0][0]) for table in TABLES}
+
+
+# -- the world the services work on ---------------------------------------------------------------------------------
+
+STRATEGY = '''
+    def on_start(self):
+        self.subscribe_bars(BarType.from_str(f"{self.instrument_id}-1-MINUTE-LAST-EXTERNAL"))
+
+    def on_bar(self, bar):
+        """Buy once and hold: a run whose position an upgrade must not touch."""
+        if bar.ts_event < self.trade_start_ns or self.cache.orders(instrument_id=self.instrument_id):
+            return
+        self.submit_order(self.order_factory.limit(self.instrument_id, OrderSide.BUY, self.order_quantity("0.010"),
+                                                   bar.close))
+'''
+MARKET = '''
+import datetime as dt, json, sys
+import numpy as np
+from tests.market.directory import seed
+root, first, last, today = sys.argv[1], *map(dt.date.fromisoformat, sys.argv[2:])
+MINUTE, DAY = 60_000, 86_400_000
+ms = lambda day: (day - dt.date(1970, 1, 1)).days * DAY
+def bars(start, end, price):
+    count = (ms(end) - ms(start)) // MINUTE
+    i = np.arange(count)
+    value = ((price + (i % 997) / 10) * 10**8).round().astype(np.int64)
+    columns = {"ts_open": ms(start) + i * MINUTE, **{name: value for name in ("open", "high", "low", "close")}}
+    return {("BTCUSDT", "LAST"): {**columns, "volume": np.full(count, 1_500_000, np.int64)},
+            ("BTCUSDT", "MARK"): {**columns, "volume": np.zeros(count, np.int64)}}
+def funding(start, end):
+    return {"BTCUSDT": [(at, "0.0001") for at in range(ms(start), ms(end), 8 * 3_600_000)]}
+months, month = [], first
+while month <= today + dt.timedelta(days=32):
+    months.append((month, "BTCUSDT"))
+    month = (month + dt.timedelta(days=32)).replace(day=1)
+terms = [("BTCUSDT", {"price_increment": "0.10", "size_increment": "0.001"})]
+near = today - dt.timedelta(days=4)
+seed({"root": root}, month="", through=last.isoformat(), terms=terms, bars=bars(first, last, 30000), funding=funding(first, last),
+     members=[item for item in months if item[0] <= today])
+print(seed({"root": root}, month="", through=today.isoformat(), terms=[], bars=bars(near, today, 100000), funding=funding(near, today)))
+'''
+
+
+def quarters() -> tuple[dt.date, dt.date, dt.date]:
+    """The development year a line opened today gets when its contract is covered for twelve quarters (ledger/lines.py
+    development_period), and today."""
+    today = dt.datetime.now(dt.UTC).date()
+    end = dt.date(today.year, 3 * ((today.month - 1) // 3) + 1, 1)
+    return end.replace(year=end.year - 3), end.replace(year=end.year - 2), today
+
+
+def market(release: str) -> None:
+    """Fixed BTCUSDT minutes in the market directory, written by the installed release's own code: the development
+    year and the last days, which Paper's start replays. market-import has no range, so it writes nothing."""
+    first, last, today = quarters()
+    say(docker("run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "--env", "TRADE_LOCKS=/tmp/locks", "--env", "HOME=/tmp",
+               "--volume", f"{DATA}/market:{DATA}/market", "--volume", f"{ROOT}/tests:/opt/trade/tests:ro",
+               "--entrypoint", "python", RELEASES[release]["TRADE_SERVICE_IMAGE"], "-c", MARKET, f"{DATA}/market",
+               *(day.isoformat() for day in (first, last, today))))
+
+
+def replay_runtime(release: str) -> str:
+    return docker("run", "--rm", "--entrypoint", "cat", RELEASES[release]["TRADE_SERVICE_IMAGE"], "/etc/trade/replay-runtime")
+
+
+def reviewed(agent: Agent, release: str, name: str, *line: str) -> int:
+    """The candidate's precheck on the release's runtime and its passed review: the review's id."""
+    first, _, _ = quarters()
+    window = ["--symbols", "BTCUSDT", "--start", f"{first + dt.timedelta(days=1)}T00:00:00Z", "--trade-start",
+              f"{first + dt.timedelta(days=2)}T00:00:00Z", "--end", f"{first + dt.timedelta(days=4)}T00:00:00Z"]
+    precheck = agent.run("replay_precheck", market_day="head", candidate="rehearsal@1", output=f"precheck-{name}",
+                         runner=window, **({"line": line[0]} if line else {}))
+    if precheck["status"] != "passed":
+        raise RuntimeError(f"precheck: {json.dumps(precheck)[:1500]}")
+    (DATA / "workspace/items.json").write_text(json.dumps(
+        {item: {"status": "passed", "note": "the rehearsal's precheck"} for item in ("api", "causal", "activity", "readiness")}))
+    return agent.run("source_review", candidate="rehearsal@1", runtime=replay_runtime(release),
+                     trial_id=precheck["trial_id"], verdict="passed", items="items.json", reviewer="rehearsal")["review_id"]
+
+
+def seeded(agent: Agent, release: str) -> int:
+    """A candidate, its reviewed precheck and an open line in the ledger; the review's id."""
+    market(release)
+    agent.ok("candidate_new", output="candidate", strategy_id="rehearsal")
+    made = DATA / "workspace/candidate/strategy.py"
+    text = made.read_text().replace("<stance> | <reason> | <source label>", "default | the rehearsal's rule | implementer")
+    text = text.replace("from nautilus_trader.model import BarType, Position",
+                        "from nautilus_trader.model import BarType, OrderSide, Position")
+    text = text.replace("\n    def on_save(self):", STRATEGY + "\n    def on_save(self):", 1)
+    made.write_text(text)
+    agent.ok("candidate_publish", file="candidate/strategy.py", strategy_id="rehearsal", entry_class="Strategy1",
+             description="the rehearsal's strategy")
+    review = reviewed(agent, release, release)
+    line = agent.ok("line_select", start="rehearsal@1", slug="rehearsal")
+    check("a line is open on the ledger", line["created"], line["window"])
+    return review
+
+
+def registered(agent: Agent, review: int, retry_of: int | None = None) -> int:
+    first, last, _ = quarters()
+    outcomes = dict.fromkeys(("improved", "not_significant", "loss", "zero_activity", "invalid"), "The rehearsal goes on.")
+    body = {"prediction": {"mechanism": [], "outcomes": outcomes}, "control_trial_id": None, "sources": [], "comparison": None,
+            "rationale": {"external": "", "local": "", "conjecture": "None: a rehearsal of the setup."},
+            "grid": ["rehearsal@1"], "conditions": "One fixed contract.", "prechecks": {"rehearsal@1": review},
+            **({"retry_of": retry_of} if retry_of else {})}
+    (DATA / "workspace/body.json").write_text(json.dumps(body))
+    return agent.run("registration_add", body="body.json", line="rehearsal", runner=[
+        "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])["registration_id"]
+
+
+def replay(agent: Agent, registration: int) -> str:
+    first, last, _ = quarters()
+    return agent.submit("replay_run", candidate="rehearsal@1", registration=registration, runner=[
+        "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])
+
+
+def researches(agent: Agent, release: str) -> None:
+    """Research runs on `release`, registration and a sealed replay included: what the entry holds back while the
+    services are behind."""
+    with noted(f"registration and a research replay pass on {RELEASES[release]['version']}"):
+        ran = agent.result(replay(agent, registered(agent, reviewed(agent, release, f"after-{release}", "rehearsal"))))
+        check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
+              {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
+
+
+@contextlib.contextmanager
+def noted(what: str):
+    """A step whose failure is one failed check, not the end of the case."""
+    try:
+        yield
+    except (RuntimeError, OSError, KeyError, ValueError) as error:
+        check(what, False, f"{type(error).__name__}: {error}")
+
+
+# -- Paper, as the user's page starts and stops it --------------------------------------------------------------------
+
+def page(path: str, body: dict | None = None) -> dict:
+    token = ""
+    if body is not None:
+        with urllib.request.urlopen(f"{PAGE}/", timeout=30) as response:
+            token = re.search(r'name="trade-paper-token" content="([^"]+)"', response.read().decode()).group(1)  # type: ignore[union-attr]
+    request = urllib.request.Request(f"{PAGE}{path}", None if body is None else json.dumps(body).encode(), {
+        "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Trade-Paper-Token": token})
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            answer = json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"{path}: HTTP {error.code} {error.read().decode(errors='replace')[:1500]}") from error
+    note(f"page {path}", answer)
+    return answer
+
+
+class Paper:
+    """One Paper run: its containers and its journal."""
+
+    def __init__(self) -> None:
+        self.id = page("/api/paper/runs", {"candidate": "rehearsal@1", "symbols": ["BTCUSDT"]})["paper_id"]
+        self.journal = next((DATA / "dolt/paper").glob(f"*/{self.id}")) / "out/events.jsonl"
+        self.runner = docker("ps", "--filter", f"label=trade.paper.id={self.id}", "--filter", "label=trade.paper.role=runner",
+                             "--format", "{{.Names}}")
+        until("the Paper run's position", lambda: self.kinds().get("position"), 300)
+        self.before = self.state()
+        check("a Paper run is open and holds a position", True, self.before)
+
+    def lines(self) -> list[dict]:
+        found = []
+        with contextlib.suppress(FileNotFoundError):
+            for line in self.journal.read_text().splitlines():
+                with contextlib.suppress(ValueError):
+                    found.append(json.loads(line))
+        return found
+
+    def kinds(self) -> dict[str, int]:
+        count: dict[str, int] = {}
+        for line in self.lines():
+            count[line["kind"]] = count.get(line["kind"], 0) + 1
+        return count
+
+    def state(self) -> dict:
+        identity = docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.State.Status}}", self.runner, check=False)
+        kinds = self.kinds()
+        return {"container": identity[:12], "started": " ".join(identity.split()[1:]), "bars": kinds.get("bar", 0),
+                "resumed": kinds.get("resumed", 0), "gaps": kinds.get("data_gap", 0)}
+
+    def went_on(self, moment: str) -> None:
+        """The same container ran throughout, its journal has no gap and grows, and the page lists it as running."""
+        bars = self.state()["bars"]
+        with contextlib.suppress(RuntimeError):
+            until("another bar", lambda: self.state()["bars"] > bars, 130, 5)
+        now, before = self.state(), self.before
+        listed = next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == self.id), {})
+        same = all(now[key] == before[key] for key in ("container", "started", "resumed", "gaps"))
+        check(f"the Paper run went on {moment}", same and now["bars"] > bars and listed.get("state") == "running",
+              {**now, "listed": listed.get("state")})
+
+    def stops(self) -> None:
+        with noted("the Paper run stops and is sealed on request"):
+            page(f"/api/paper/runs/{self.id}/stop", {})
+            sealed = until("the seal", lambda: next((run for run in page("/api/paper/runs")["runs"]
+                                                     if run["paper_id"] == self.id and run["state"] == "sealed"), None), 300)
+            check("the Paper run stops and is sealed on request", (sealed.get("seal") or {}).get("status") == "complete",
+                  sealed.get("seal"))
+
+
+# -- the installation -------------------------------------------------------------------------------------------------
+
+def installed() -> str:
+    return json.loads((DATA / "deploy/current/release.json").read_text())["version"]
+
+
+def services(states: bool = False) -> dict[str, str]:
+    shown = docker("ps", "-a", "--filter", PROJECT, "--format",
+                   '{{.Label "com.docker.compose.service"}} ' + ("{{.State}}" if states else "{{.Image}}"))
+    return dict(line.split(" ", 1) for line in shown.splitlines())
+
+
+def install(agent: Agent, version: str) -> None:
+    DATA.mkdir(parents=True)
+    started = time.monotonic()
+    answer, _ = agent.call("status")
+    check("before an install `status` says what to call", answer["services"] is None and "check_environment" in
+          json.dumps(answer.get("services_refusal")), answer.get("services_refusal", {}).get("message"))
+    answer = agent.prepare("check_environment", **OWNER)
+    check("`check_environment` plans a first install", (answer.get("state"), answer.get("message")) == ("done", "first"),
+          answer.get("message"))
+    check("`check_environment` changed nothing", not any(DATA.iterdir()) and not services(), list(DATA.iterdir()))
+    answer = agent.prepare(**OWNER)
+    if not check(f"`prepare` installs {version}", (answer.get("state"), answer.get("message"), installed() if answer.get(
+            "state") == "done" else None) == ("done", "first", version), answer.get("message")):
+        raise RuntimeError("not installed")
+    status = agent.ready(version, 120)
+    check("after it research is ready", status.get("research") == "ready",
+          f"services {status.get('services')}, {time.monotonic() - started:.0f} s from an empty host")
+
+
+def upgraded(agent: Agent, rows: dict[str, int], paper: Paper | None, how: str) -> None:
+    """What an upgrade must leave: the new version in use, every ledger row, the Paper run, research allowed."""
+    status = agent.ready(NEW, 180)
+    check(f"research is ready on {NEW} after {how}", status.get("research") == "ready" and installed() == NEW,
+          {key: status.get(key) for key in ("services", "research", "upgrade_refusal", "services_refusal")})
+    states = services(states=True)
+    check("every service runs", set(states.values()) == {"running"}, states)
+    now = agent.rows()
+    check("the ledger kept its rows", now == rows, now)
+    if paper:
+        paper.went_on(f"through {how}")
+    researches(agent, "new")
+
+
+class Availability:
+    """How long the IDE's page did not answer while something moved it."""
+
+    def __enter__(self) -> Availability:
+        self.ended, self.down, self.answered = threading.Event(), 0.0, True
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.thread.start()
+        return self
+
+    def _watch(self) -> None:
+        while not self.ended.is_set():
+            at = time.monotonic()
+            try:
+                urllib.request.urlopen(f"{PAGE}/api/about", timeout=5).close()
+            except OSError:
+                self.ended.wait(0.5)
+                self.down += time.monotonic() - at
+            else:
+                self.ended.wait(0.5)
+
+    def __exit__(self, *_: Any) -> None:
+        self.ended.set()
+        self.thread.join()
+
+
+# -- the cases ----------------------------------------------------------------------------------------------------------
+
+def upgrade() -> None:
+    """1 and 2: install the released version, then an open session moves it by itself, a Paper run open."""
+    listed("old")
+    agent = Agent("old")
+    install(agent, OLD)
+    seeded(agent, "old")
+    paper = Paper()
+    rows = agent.rows()
+    agent.close()
+    listed("old", "new")
+    # A session with the plugin the user has: the released entry, whose status reads the list and whose watch upgrades.
+    agent, started = Agent("old"), time.monotonic()
+    status, _ = agent.call("status")
+    check("`status` says the services are behind", (status.get("upgrade_refusal") or {}).get("code") == "UPGRADE_REQUIRED",
+          status.get("upgrade_refusal"))
+    refused, error = agent.call("replay_run", candidate="rehearsal@1", registration=1)
+    check("research writes wait for the upgrade", error or refused.get("code") == "UPGRADING", refused.get("code"))
+    with Availability() as page_:
+        status = agent.ready(NEW, 900)
+    say(f"upgraded in {time.monotonic() - started:.0f} s; the page did not answer for about {page_.down:.0f} s")
+    upgraded(agent, rows, paper, f"the session's own upgrade ({time.monotonic() - started:.0f} s, page away {page_.down:.0f} s)")
+    agent.close()
+    agent = Agent("new")  # the plugin updated later
+    again = agent.prepare()
+    check("`prepare` again changes nothing", (again.get("state"), again.get("message")) == ("done", "same"), again.get("message"))
+    agent.close()
+    paper.stops()
+    with noted("a new Paper run starts on the new release"):
+        Paper().stops()
+
+
+def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
+    """Start `prepare` and kill the setup container once `reached` its log; whether that happened before it ended."""
+    answer, _ = agent.call("prepare")
+    while answer.get("state") in ("starting", "running"):
+        if reached(docker("logs", "trade-setup", check=False)):
+            hit = subprocess.run(["docker", "kill", "trade-setup"], capture_output=True).returncode == 0
+            (LOGS / f"killed-{moment}.log").write_text(docker("logs", "trade-setup", check=False) + "\n" + json.dumps(services()))
+            say(f"killed {moment}: {services(states=True)}")
+            return hit
+        time.sleep(0.2)
+        if docker("inspect", "--format", "{{.State.Status}}", "trade-setup", check=False) == "exited":
+            break
+    return False
+
+
+def interrupted() -> None:
+    """3: the upgrade killed at three moments, `prepare` again after each."""
+    listed("old")
+    agent = Agent("old")
+    install(agent, OLD)
+    seeded(agent, "old")
+    paper = Paper()
+    rows = agent.rows()
+    agent.close()
+    listed("old", "new")
+    new = RELEASES["new"]
+    env = DATA / "deploy/.env"
+    moments: dict[str, Callable[[str], bool]] = {
+        "while it pulls": lambda log: '"step": "pull"' in log,
+        "once the env file names the new images": lambda log: new["TRADE_SERVICE_IMAGE"] in env.read_text(),
+        "once the ledger is replaced": lambda log: services().get("ledger") == new["TRADE_SERVICE_IMAGE"]}
+    for moment, reached in moments.items():
+        agent = Agent("new")
+        with noted(f"the upgrade is killed {moment}"):
+            hit = killed(agent, moment.replace(" ", "-"), reached)
+            check(f"the upgrade is killed {moment}", hit, services(states=True))
+            said, _ = agent.call("status")
+            say(f"status then: {json.dumps(said)[:900]}")
+        agent.close()
+    paper.went_on("through the killed upgrades")
+    agent = Agent("new")
+    answer = agent.prepare()
+    if answer.get("state") != "done":  # the outcome of the killed one is said once, and the next call starts again
+        check("a killed upgrade's outcome is said once", answer.get("code") == "SETUP_FAILED", answer.get("message"))
+        answer = agent.prepare()
+    if answer.get("code") == "USAGE_ERROR":  # the services do not answer: it asks for the directory it names
+        check("with the services down `prepare` names the directory", str(DATA) in json.dumps(answer), answer.get("next_actions"))
+        answer = agent.prepare(**OWNER)
+    check("`prepare` finishes the upgrade", (answer.get("state"), installed()) == ("done", NEW), answer)
+    upgraded(agent, rows, paper, "the finished upgrade")
+    agent.close()
+
+
+def stopped(what: str) -> None:
+    ids = docker("ps", "-q", "--filter", PROJECT).split()
+    docker("stop", *ids)
+    say(f"stopped {len(ids)} services {what}")
+
+
+def down() -> None:
+    """4: `prepare` with the services stopped: an update of the line listed, nothing listed, a later line listed."""
+    listed("old")
+    agent = Agent("old")
+    install(agent, OLD)
+    seeded(agent, "old")
+    paper = Paper()
+    rows = agent.rows()
+    agent.close()
+    listed("old", "new")
+    for what, lines in (("with an update of their line listed", ("old", "new")), ("with nothing newer listed", ("old", "new")),
+                        ("with a later line listed", ("old", "new", "later"))):
+        listed(*lines)
+        stopped(what)
+        agent = Agent("new")
+        with noted(f"`prepare` starts them {what}"):
+            answer = agent.prepare()
+            check(f"without arguments `prepare` names the directory, {what}", answer.get("code") == "USAGE_ERROR" and
+                  str(DATA) in json.dumps(answer), answer.get("next_actions"))
+            answer = agent.prepare(**OWNER)
+            if lines[-1] == "later":
+                check("the later line is refused, and the installed one named", answer.get("code") == "CONFIRM_IN_IDE" and
+                      answer.get("line") == new_line(), [answer.get("message"), answer.get("next_actions")])
+                answer = agent.prepare(**OWNER)
+            check(f"`prepare` starts them {what}", (answer.get("state"), installed()) == ("done", NEW), answer.get("message"))
+            status = agent.call("status")[0]
+            if lines[-1] == "later":
+                check("the later line waits for the user in the IDE, and research runs meanwhile", status.get("research") == "ready"
+                      and (status.get("upgrade_refusal") or {}).get("code") == "CONFIRM_IN_IDE", status.get("upgrade_refusal"))
+            paper.went_on(f"through the services stopped and started {what}")
+        agent.close()
+    agent = Agent("new")
+    upgraded(agent, rows, paper, "three stops and starts")
+    agent.close()
+
+
+def new_line() -> str:
+    return RELEASES["new"]["line"]
+
+
+def restart() -> None:
+    """5: everything stopped and started with a research replay running, then Docker itself restarted, a Paper run open."""
+    listed("old", "new")
+    agent = Agent("new")
+    install(agent, NEW)
+    review = seeded(agent, "new")
+    paper = Paper()
+    registration = registered(agent, review)
+
+    def hit(what: str, act: Callable[[], None]) -> None:
+        nonlocal registration, agent
+        replay(agent, registration)
+        until("the replay's stage", lambda: docker("ps", "-q", "--filter", "name=replay-"), 300, 0.5)
+        time.sleep(3)
+        trial = agent.sql("SELECT MAX(trial_id) FROM trial")[0][0]
+        act()
+        agent.close()
+        agent = Agent("new")
+        status = agent.ready(NEW, 300)
+        check(f"research is ready again after {what}", status.get("research") == "ready", status.get("services_refusal"))
+        query = f"SELECT outcome_kind, outcome_detail FROM trial_capture WHERE trial_id = {trial}"
+        with contextlib.suppress(RuntimeError):
+            until("the seal", lambda: agent.sql(query), 120, 5)
+        sealed = agent.sql(query)
+        check(f"the replay is sealed as interrupted after {what}", bool(sealed) and sealed[0][0] == "interrupted", sealed)
+        left = docker("ps", "-a", "--filter", "name=replay-", "--format", "{{.Names}} {{.State}}")
+        check(f"no replay container is left after {what}", not left, left)
+        registration = registered(agent, review, registration)
+        check(f"it can be registered again after {what}", True, f"registration {registration}")
+
+    def services_stopped() -> None:
+        ids = docker("ps", "-aq", "--filter", PROJECT).split()
+        docker("stop", *ids, *docker("ps", "-q", "--filter", "name=replay-").split())
+        docker("start", *ids)
+
+    def docker_restarted() -> None:
+        subprocess.run(["sudo", "systemctl", "restart", "docker"], check=True)
+        until("Docker", lambda: docker("ps", "-q", check=False), 120)
+
+    with noted("a replay survives every service stopped and started"):
+        hit("every service stopped and started", services_stopped)
+        paper.went_on("through it")
+    with noted("a replay survives a restart of Docker"):
+        hit("a restart of Docker", docker_restarted)
+    with noted("the retry passes"):
+        ran = agent.result(replay(agent, registration))
+        check("the retry passes", ran["status"] == "passed", {key: ran.get(key) for key in ("trial_id", "status")})
+    with noted("the Paper run after a restart of Docker"):
+        found = until("the run's state", lambda: next((run for run in page("/api/paper/runs")["runs"] if run["paper_id"] == paper.id
+                                                       and run["state"] in ("running", "sealed")), None), 300)
+        check("the Paper run is resumed after a restart of Docker", found["state"] == "running" and
+              until("the resumed line", lambda: paper.kinds().get("resumed"), 240, 5) > 0, {**paper.state(), "listed": found["state"]})
+    agent.close()
+
+
+CASES = {"upgrade": upgrade, "interrupted": interrupted, "down": down, "restart": restart}
+
+
+def collect() -> None:
+    """Every container's log and state, and the deployment's files but its secrets."""
+    for line in docker("ps", "-a", "--format", "{{.Names}}", check=False).splitlines():
+        if line != "rehearsal-registry":
+            with (LOGS / f"container-{line}.log").open("w") as file:
+                subprocess.run(["docker", "logs", "--timestamps", line], stdout=file, stderr=subprocess.STDOUT)
+    (LOGS / "ps.txt").write_text(docker("ps", "-a", "--no-trunc", check=False) + "\n" + docker("system", "df", "-v", check=False))
+    subprocess.run(f"cp -r '{DATA}/deploy' '{LOGS}/deploy'; for run in '{DATA}'/dolt/paper/*/*; do "
+                   f"mkdir -p '{LOGS}/paper/'$(basename $run) && cp -r $run/out/events.jsonl $run/egress $run/out/summary.json "
+                   f"'{LOGS}/paper/'$(basename $run)/; done; cp '{DIRECTORY}'/*.log '{DIRECTORY}/releases.json' '{LOGS}/'",
+                   shell=True, capture_output=True)
+    passwords = {found for path in DATA.glob("dolt/**/service.json") for found in
+                 re.findall(r'password"\s*:\s*"([^"]+)"', path.read_text())}
+    for path in (path for path in LOGS.rglob("*") if path.is_file()):
+        text = path.read_bytes()
+        for secret in passwords:
+            if secret.encode() in text:
+                failed.append(f"{path.name} holds a password")
+                text = text.replace(secret.encode(), b"[password]")
+                path.write_bytes(text)
+
+
+def main() -> int:
+    LOGS.mkdir(parents=True)
+    (LOGS / "checks.md").write_text(f"### {CASE} ({os.uname().machine}): {OLD} to {NEW}\n\n| | check | seen |\n|---|---|---|\n")
+    try:
+        CASES[CASE]()
+    except Exception as error:  # noqa: BLE001 - the case ends here; what it saw is kept
+        check("the case ran to its end", False, f"{type(error).__name__}: {error}")
+    finally:
+        with (LOGS / "checks.md").open("a") as file:
+            file.write(f"\n{(time.monotonic() - STARTED) / 60:.1f} minutes\n")
+        collect()
+    print("\nfailed: " + "; ".join(failed) if failed else "\nevery check passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

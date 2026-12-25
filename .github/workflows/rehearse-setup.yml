@@ -1,22 +1,65 @@
 name: rehearse-setup
+
+# A real first install and a real upgrade on throwaway runners, through the entry container as an Agent calls it
+# (.github/scripts/rehearse-setup.py): the newest released version, then main's images as the next one. Started by hand
+# before a release. It publishes nothing: the images, the release list and Binance's hosts are answered by the
+# runner itself (.github/scripts/rehearse-host.sh).
+
 on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: The main commit whose images to rehearse (default, the newest whose images CI built)
+        type: string
   push:
     branches: [rehearse/**]
+
 permissions: {}
+
+concurrency:
+  group: rehearse-setup-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  rehearse:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        case: [upgrade, interrupted, down, restart]
+        runner: [ubuntu-24.04-arm]
+        include:
+          - case: upgrade
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 5
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
-      - run: |
-          df -h / /mnt || true; free -g; nproc
-          docker info --format '{{.ServerVersion}} {{.Driver}} {{.MemTotal}} {{.Architecture}} {{json .DriverStatus}}'
-          docker compose version; id; ls -l /var/run/docker.sock
-          for u in https://fapi.binance.com/fapi/v1/time https://fstream.binance.com/ https://data.binance.vision/ 'https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?prefix=data/futures/um/daily/klines/BTCUSDT/1m/&max-keys=1' https://testnet.binancefuture.com/fapi/v1/time https://demo-fapi.binance.com/fapi/v1/time; do
-            curl -s -m 15 -o /tmp/body -w "%{http_code} $u " "$u" || true; head -c 160 /tmp/body; echo; done
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the host
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          arch="$(dpkg --print-architecture)"
+          if [ -z "$REVISION" ]; then
+            for REVISION in $(git rev-list --first-parent -40 origin/main); do
+              docker manifest inspect "ghcr.io/qoeop/trade-entry:sha-$REVISION-$arch" > /dev/null 2>&1 && break
+            done
+          fi
+          released="$(git tag -l 'v*' | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
+          bash .github/scripts/rehearse-host.sh "$RUNNER_TEMP/rehearsal" "$REVISION" "${released%.*}.$((${released##*.} + 1))"
+      - name: Rehearse
+        env:
+          CASE: ${{ matrix.case }}
+        run: python3 .github/scripts/rehearse-setup.py "$CASE" "$RUNNER_TEMP/rehearsal"
+      - if: always()
+        run: cat "$RUNNER_TEMP/rehearsal/logs/checks.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: rehearsal-${{ matrix.case }}-${{ matrix.runner }}
+          path: ${{ runner.temp }}/rehearsal/logs
+          retention-days: 30
