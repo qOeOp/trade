@@ -94,8 +94,8 @@ class WalletReplayTests(unittest.TestCase):
         from replay import entry, seams
         profile = object()
 
-        def replayed(*args, **kwargs):
-            events.append(("replay", args[7]))
+        def replayed(given, output):
+            events.append(("replay", given.name))
             raise RuntimeError
         stops = dataclasses.replace(seams.DEFAULT, stop=lambda name: events.append(("stop", name)))
         with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
@@ -117,10 +117,10 @@ class WalletReplayTests(unittest.TestCase):
         from pathlib import Path
         import tempfile
         profile, replayed = self.replay_one(Path(tempfile.mkdtemp()), [])
-        self.assertIs(replayed.call_args.kwargs["research"], profile)
+        self.assertIs(replayed.call_args.args[0].research, profile)
         from registration import seams
-        self.assertEqual(replayed.call_args.args[0].get("name"), "live")  # the export reads its name (#5026)
-        seams.Market(replayed.call_args.args[0])
+        self.assertEqual(replayed.call_args.args[0].market.get("name"), "live")  # the export reads its name (#5026)
+        seams.Market(replayed.call_args.args[0].market)
 
     def test_a_replay_at_the_wallet_limits_its_stages_as_a_research_replay_of_its_contracts(self):
         from contextlib import nullcontext
@@ -149,8 +149,7 @@ class WalletReplayTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
         # Two contracts with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
-        self.assertEqual(replayed.call_args.kwargs["memory"],
-                         rerun.stage_memory(2, 40))
+        self.assertEqual(replayed.call_args.args[0].memory, rerun.stage_memory(2, 40))
 
     def test_under_its_lock_a_root_removes_its_own_leftover_stages_and_no_other_roots(self):
         from pathlib import Path

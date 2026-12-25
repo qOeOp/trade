@@ -252,6 +252,12 @@ class ReplayWorld(World):
         return path
 
 
+def unrecorded(**given) -> entry.Unrecorded:
+    """A replay that is no trial, of nothing but what `given` names."""
+    return entry.Unrecorded(**{"market": {}, "at": None, "source": b"", "entry_class": "S", "runtime": "image", "argv": [],
+                               "name": "compare", **given})
+
+
 def registered_grid(world: World, tags: list[str]) -> tuple[int, list[str]]:
     """Publish root candidates, precheck and review each, and register them as one grid; returns the
     registration ID and the refs."""

@@ -108,10 +108,10 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
         contracts = recorded.get("symbols")
         memory = (rerun.stage_memory(len(contracts), fills)
                   if isinstance(contracts, list) and contracts and type(fills) is int else None)
-        replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
-                                           revision["source"], revision["entry_class"], runtime, argv,
-                                           attempt / "replay", name,
-                                           research=profile, memory=memory)
+        replayed = entry.replay_unrecorded(entry.Unrecorded(
+            market=admission.market(market_root), at=recorded.get("market_day"), source=revision["source"],
+            entry_class=revision["entry_class"], runtime=runtime, argv=argv, name=name, research=profile,
+            memory=memory), attempt / "replay")
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
         except Refusal:  # reports that cannot be read leave the outcome to the audit
