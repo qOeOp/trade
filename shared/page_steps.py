@@ -37,6 +37,8 @@ PAGE: dict[str, tuple[str, ...]] = {
     "PAPER_RUN_UNKNOWN": ("Pick a run the Paper page lists.",),
     "PAPER_NOT_IN_UNIVERSE": ("Name only current members, or start with every member of the current month's "
                               "universe.",),
+    "PAPER_INSTRUMENT": ("Name contracts that trade on Binance, or start with every member of the current month's "
+                         "universe.",),
     "NO_LAST_REPLAY": ("Name the contracts, or start with every member of the current month's universe; or ask your "
                        "Agent to replay the candidate in research first.",),
     "PAPER_RECOVERY_UNDECLARED": ("The candidate cannot resume from a checkpoint. Ask your Agent to publish one that "

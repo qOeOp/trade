@@ -189,6 +189,22 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
     return services(docker)
 
 
+def renamed(docker: Docker) -> bool:
+    """Give the services the container names back that an interrupted `compose up` left changed; whether it did. Compose
+    replaces a container by one created as `<old id>_<name>`, renamed once the old one is removed, and never renames one
+    it finds later (#6389); this code and the entry container find the services by name. One whose name the old
+    container still has was never started: it goes, for `up` to make it again."""
+    names = {item["Name"].lstrip("/"): item["State"]["Status"] for item in project(docker)}
+    left = [(name, name.partition("_")[2]) for name in names if name.partition("_")[2].startswith(f"{PROJECT}-")]
+    for name, own in sorted(left, key=lambda pair: names[pair[0]] == "created"):  # one that ran before one that did not
+        if own not in names:
+            docker("rename", name, own)
+            names[own] = names[name]
+        elif names[name] == "created":
+            docker("rm", name)
+    return bool(left)
+
+
 def confirm_link(env: Path, version: str) -> str:
     """The IDE's page where the user confirms a move to `version`'s line (§4.4), at the port the env file names."""
     port = (read_env(env) if env.exists() else {}).get("TRADE_IDE_PORT") or "8765"
@@ -317,6 +333,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     usage = shutil.disk_usage(data)
     progress.step("disk", free_bytes=usage.free)
     running = manager(docker, env)
+    if not check and renamed(docker):
+        running = services(docker)
     pointer = data / "deploy" / "current"
     finished = installed(data)
     try:

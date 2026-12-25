@@ -1,0 +1,1 @@
+- Skills (docs): research-start's closing step counts, on each earlier version line, the trials that already looked at the closed line's holdout, and the closing summary states each number or "not read". No verdict or gate reads them.

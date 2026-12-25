@@ -1,0 +1,1 @@
+- Fixed — setup: an upgrade interrupted while it replaces the services is finished by the next `prepare`. Before, `prepare` could answer `BUSY` each time, because the Paper controller cannot list its runs without the ledger, or `LEDGER_UNCHECKED` each time, because Docker Compose had left the ledger's container under another name (#6389).

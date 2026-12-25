@@ -21,6 +21,7 @@ from registration import seams as registration_seams
 from crosscheck import comparison as shared, equity, fed, rerun
 from crosscheck.run_journal import Reading
 from tests.helpers import assert_refused, refused
+from tests.replay.world import unrecorded
 
 
 MINUTE = shared.MINUTE_NS
@@ -351,10 +352,9 @@ class InputTests(unittest.TestCase):
                   for period, count in (("1-MINUTE", 5), ("1-HOUR", 2), ("1-DAY", 3))]
         argv: list[str] = []
 
-        def replayed(market, commit, source, entry_class, image, given, output, name, timeout, membership_end,
-                     memory=None, terms_day=None, held=None):
-            self.assertEqual(terms_day, row["market_day"])  # the run's own terms (#5082)
-            argv.extend(given)
+        def replayed(given, output):
+            self.assertEqual(given.terms_day, row["market_day"])  # the run's own terms (#5082)
+            argv.extend(given.argv)
             reports = Path(output) / entry.REPORTS
             reports.mkdir(parents=True)
             if events_written:
@@ -513,8 +513,8 @@ class InputTests(unittest.TestCase):
         from shared.refusals import refuse
         sizes, workers = [], []
 
-        def killed(*args, terms_day=None):
-            sizes.append(container.memory_size(args[-1]))
+        def killed(given, output):
+            sizes.append(container.memory_size(given.memory))
             workers.append(export.__dict__.get("MOST_WORKERS"))
             raise refuse("STAGE_MEMORY_LIMIT", "killed")
         with mock.patch.object(rerun, "stage_memory", return_value=4109 * 2**20) as sized, \
@@ -575,6 +575,6 @@ class ExportTests(unittest.TestCase):
                                             inspect_runtime=mock.Mock(side_effect=RuntimeError("stop")))), \
                 mock.patch.object(entry.registration_inputs, "cleanup") as cleanup:
             with self.assertRaises(RuntimeError):
-                entry.replay_unrecorded({}, "c" * 40, b"", "S", "image", [], Path(name) / "out", "name")
+                entry.replay_unrecorded(unrecorded(at="c" * 40), Path(name) / "out")
         self.assertIs(export.call_args.args[3], True)
         cleanup.assert_called_once_with(exported)

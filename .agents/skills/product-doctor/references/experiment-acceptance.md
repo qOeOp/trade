@@ -21,11 +21,14 @@ New and current process run on the same random numbers; each difference (new −
 95% interval. δ is the smallest detectable improvement fixed before the run, 0.02 by default.
 
 The population calibrated to history is a sample of parameter vectors that each reproduce the ledger, its size fixed
-before the run; one fitted vector cannot pass rule 1, only its exception. The Monte Carlo interval clusters on the
-distinct vector and does not see how loosely history fixes the vectors. The **history range** does: the 2.5th to 97.5th
-percentile, over the draws, repeats included, of each vector's mean difference, with its simulation noise removed or
-negligible. Paired cases (no parameter vectors) and rule 1's exception have no history range: there the cases' or cells'
-own interval alone decides, under Results too.
+before the run. The Monte Carlo interval clusters on the distinct vector and does not see how loosely history fixes the
+vectors. The **history range** does: the 2.5th to 97.5th percentile, over the draws, repeats included, of each vector's
+mean difference as simulated. It needs at least 100 distinct vectors, each on its own random numbers (only the two arms
+share them). With fewer there is no range: a calibrated population, one fitted vector included, then passes rule 1 only
+by its exception. Simulation noise widens the range on average and so mostly withholds a verdict: do not correct for it,
+run more repetitions per vector. Report the noise share, the noise variance of the vectors' means over the variance
+between those means: a high one says that repetitions, not history, were short. Paired cases (no parameter vectors) and
+rule 1's exception need no history range: there rule 1 reads the cases' or cells' own interval alone.
 
 1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
    above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
@@ -64,9 +67,17 @@ the pass rule is not adopted, or is only displayed. A component that cannot be s
 
 ## Results
 
-- **Underpowered is inconclusive.** When the experiment is too small to detect the improvement fixed before the run,
-  the result is inconclusive, not a rejection: the change is not made and its issue stays open until the evidence is
-  enough. So is one that falls short only on rule 1's U while the history range reaches δ: only a range wholly below δ
-  rules out an improvement of δ.
-- **A failed change is not made.** If any clause fails, the change does not take effect; the result goes to the owner and
-  is recorded on its issue and under `docs/plans/`.
+A calibration outside its written tolerances is INCONCLUSIVE, whatever the comparison shows. Otherwise the first row that
+holds is the outcome:
+
+| Outcome | When |
+|---|---|
+| **PASS** | Every clause holds. |
+| **FAIL** | Evidence against, on a range: U's history range lies wholly below δ, or a loss is confirmed: the same range of U or P, on the calibrated population or in a cell, lies wholly below −δ. |
+| **INCONCLUSIVE** | Anything else. |
+
+Where there is no range, it cannot make a FAIL; only for paired cases does their interval stand in for it. In the
+exception, U lies below δ only when the arms differ in some cell and its range lies below δ in every such cell.
+
+Only a PASS takes effect. Any other outcome goes to the owner and is recorded on its issue and under `docs/plans/`; after
+an INCONCLUSIVE the issue stays open until the evidence is enough.

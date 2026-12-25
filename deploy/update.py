@@ -243,10 +243,14 @@ def replays(docker: Docker) -> list[str]:
 def in_progress(docker: Docker, ends: bool = False) -> str | None:
     """Which Paper operation the Paper controller has in progress (paper_host.quiet), or None; ask after
     `settle`. A controller that is not there, created or exited has none, and the move's `up` starts it again: one an
-    interrupted move left so must not hold the next (#6015). One that restarts may be amid one: it is asked, and refuses
-    by not answering. A run whose runner stopped is one, about to be resumed or sealed, unless the move `ends` runs:
-    one that cannot resume stays so until its stop."""
-    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in DOWN:
+    interrupted move left so must not hold the next (#6015). Nor must one whose ledger is so: it
+    cannot list its runs, only a move starts the ledger again, and what it was amid it resumes or seals once started
+    again (#6389); but a cutover without a ledger container could not seal the open runs it `ends`, and asks. One that
+    restarts may be amid one: it is asked, and refuses by not answering. A run whose runner stopped is one, about to be
+    resumed or sealed, unless the move `ends` runs: one that cannot resume stays so until its stop."""
+    paper, ledger = (docker("inspect", "--format", "{{.State.Status}}", name, check=False).strip()
+                     for name in (PAPER, LEDGER))
+    if paper in DOWN or ledger in DOWN and (ledger or not ends):
         return None
     listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
                                check=False) or "{}")
