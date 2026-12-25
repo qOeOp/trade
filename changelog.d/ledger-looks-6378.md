@@ -1,0 +1,1 @@
+- Added — Ledger: `ledger looks` gives the trials that count as looks at the market by trading window and contracts, read only (#6378). The update to the next version line will ask this version for them, so that the new ledger's holdout gate goes on counting them; nothing reads them yet and no verdict changes.
