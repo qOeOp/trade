@@ -334,6 +334,15 @@ class Compare(unittest.TestCase):
                     [group] = self.compared(pack, replayed)[1]["groups"]
                     self.assertEqual(group["cause"], cause)
 
+    def test_an_unreadable_settlement_read_fails_the_comparison(self):
+        """LIVE_COMPARE_EMPTY would have the daily comparison pass the start over (live.daily)."""
+        pack = {"out": self.root, "events": [{"event": "contract_settled", "symbol": "XRPUSDT", "observation": "s.json"}]}
+        for text in (None, '{"symbols": {', '{"symbols": {"XRPUSDT": {"instrument": {}}}, "settlements": {"XRPUSDT": []}}'):
+            if text is not None:
+                (self.root / "s.json").write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(refused(compare.delisted, pack, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+
     def test_a_difference_before_the_settlement_is_not_named_after_it(self):
         group = {"orders": [{"run": {"order": "L-E", "init_ns": 0, "fill": None}, "replay": None},
                             {"run": {"order": "77", "init_ns": 10 * MINUTE, "fill": None}, "replay": None}]}

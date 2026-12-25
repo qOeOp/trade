@@ -308,8 +308,8 @@ def delisted(pack: Mapping) -> dict[str, int]:
             delivery = snapshot["symbols"][row["symbol"]]["instrument"]["deliveryDate"] * shared.MILLISECOND_NS
             found |= {str(order["orderId"]): delivery for order in snapshot["settlements"][row["symbol"]]}
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise refuse("LIVE_COMPARE_EMPTY", "the run has no readable account read of a contract Binance settled",
-                         missing=("contract_settled",)) from exc
+            raise state.fail("LIVE_RECORD_UNAVAILABLE",
+                             "the account read of a contract Binance settled cannot be read") from exc
     return found
 
 

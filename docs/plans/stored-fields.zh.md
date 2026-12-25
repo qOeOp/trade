@@ -73,7 +73,7 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 
 | 字段 | 消费者 | 独立事实 | 为何不能派生 | 授权 |
 |---|---|---|---|---|
-| `events.jsonl` 的 `contract_settled` 行（`symbol`、`observation`，每合约一行）及所指账户读数 `settlement-account-<ns>.json` 里的 `settlements`（币安结算订单与成交原文）；其他保留的账户读数若在同一时刻读到，也含 `settlements` | `live compare` → `attribute` 的原因 `settlement`（订单号、`deliveryDate`）；价格、手续费、订单名无代码读者，依 #6394 要求供运营者查看 | 币安以自己的哪张订单、什么价格和手续费结算了退市合约 | 已入账时原生成交价按最小变动价位取整，且没有币安订单名；多笔成交或停机期间结算时没有原生成交；其他账户读数不保证留下。方向、数量、笔数可推出，不另存 | 独立审阅后用户 2026-12-25「批准」（#6394） |
+| `events.jsonl` 的 `contract_settled` 行（`symbol`、`observation`，每合约每次启动至多一行）及所指账户读数 `settlement-account-<ns>.json` 里的 `settlements`（币安结算订单与成交原文）；其他保留的账户读数若在同一时刻读到，也含 `settlements` | `live compare` → `attribute` 的原因 `settlement`（订单号、`deliveryDate`）；价格、手续费、订单名无代码读者，依 #6394 要求供运营者查看 | 币安以自己的哪张订单、什么价格和手续费结算了退市合约 | 已入账时原生成交价按最小变动价位取整，且没有币安订单名；多笔成交或停机期间结算时没有原生成交；其他账户读数不保证留下。方向、数量、笔数可推出，不另存 | 独立审阅后用户 2026-12-25「批准」（#6394） |
 
 ## Live 每日对照记录
 
