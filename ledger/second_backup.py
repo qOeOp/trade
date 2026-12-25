@@ -20,7 +20,7 @@ import json
 import os
 from pathlib import Path
 
-from ledger import admin, db
+from ledger import admin, db, first_run, publish
 from shared import profiles
 from shared.refusals import refuse
 
@@ -89,6 +89,23 @@ def sync(profile: db.LedgerProfile, service_root: Path, head: str) -> str | None
         raise
     _note(service_root, named, head=synced, synced_at=datetime.now(UTC).isoformat(timespec="seconds"), error=None)
     return synced
+
+
+def keep(ledger: str) -> None:
+    """Sync the second location of the ledger named `ledger`, one kept here (no remote; a mirror has none): when the page
+    names it and in each of the service's rounds. It never raises: the server outlives any failure and the next round
+    tries again, while the page shows why (sync)."""
+    def step() -> None:
+        profile = db.load_profile(ledger)
+        if profile.kind is None:
+            return
+        with db.connect(profile, "reader") as conn:
+            if publish.state(conn)["remote"] is not None:
+                return
+            head = db.head_commit(conn)
+        if sync(profile, Path(profile.service_root), head):
+            first_run.log(f"synced the second backup to {head}")
+    first_run.attempt("second backup", step)
 
 
 def _head(backup: Path) -> str | None:
