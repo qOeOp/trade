@@ -1049,6 +1049,33 @@ class StartedTests(unittest.TestCase):
             with self.subTest(expected=expected), mock.patch.object(klines, "contracts", side_effect=[found]):
                 self.assertEqual(paper.stopped_trading(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"], None), expected)
 
+    def test_a_resumed_run_waits_for_nothing_of_a_contract_that_stopped_trading(self):
+        """#6322: the checkpoint's passed settlement held the run, and the warm-up and the cut waited for the rest."""
+        iid = "BBBUSDT-PERP.BINANCE"
+        saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 10, "recorder": {"funding": {iid: 9}}, "sources": {
+            iid: {"cadence": {iid: {"mark_minute": 1, "next_funding_ns": 9}}}}}
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "terms.json").write_text("{}")
+            (root / "recovery.json").write_text('{"identity": "i"}')
+            (root / "events.jsonl").write_text("")
+            args = SimpleNamespace(symbols=["AAAUSDT", "BBBUSDT"], output=root, strategy_file=root / "strategy.py",
+                                   strategy_class="S", strategy_sha256="x", universe=root / "u.json",
+                                   terms=root / "terms.json", proxy_url=None, left_out=[])
+            backend = mock.Mock(output=root, **{"state.return_value": saved, "accounts.return_value": {}})
+            loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
+            with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
+                    mock.patch.object(paper, "NativeCache", return_value=backend), \
+                    mock.patch.object(paper, "load_strategy", return_value=loaded), \
+                    mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                    mock.patch.object(klines, "contracts", return_value=[{"symbol": "BBBUSDT", "status": "SETTLING"}]), \
+                    mock.patch.object(paper, "plan", side_effect=StopIteration) as plan, \
+                    self.assertRaises(StopIteration):
+                paper._run(args)
+        session = plan.call_args.kwargs["fetch"].keywords["session"]
+        self.assertEqual((plan.call_args.args[0], session.ended, session.fallen),
+                         (["AAAUSDT", "BBBUSDT"], {iid}, None))
+
     def test_a_run_without_its_recovery_binding_is_refused(self):
         """paper.recovery.bind writes `recovery.json` before every start; without it no account is made."""
         with tempfile.TemporaryDirectory() as name:

@@ -107,7 +107,7 @@ from engine.order_rules import MARKET_CAP, set_caps
 from engine.fill import fill_model
 from engine.paper_account import PaperAccount
 from engine.paper_redis import NativeCache
-from engine.paper_session import Session, declares_recovery, followed, settlement_due
+from engine.paper_session import Session, declares_recovery, drop_passed, followed, settlement_due
 from engine.signals import Signals
 from engine.cadence import Cadence
 from engine.realtime import node_base
@@ -348,10 +348,12 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
+    ended = stopped_trading(args.symbols, args.proxy_url) if saved else frozenset()
+    if saved:
+        drop_passed(saved, ended)
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
                                cut_ns=saved["cut_ns"] if saved and saved.get("sources")
                                and not settlement_due(saved, time.time_ns()) else None)
-    ended = stopped_trading(args.symbols, args.proxy_url) if saved else frozenset()
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)

@@ -247,6 +247,20 @@ def settlement_due(saved: dict | None, due: int) -> bool:
     return any(value is not None and due >= value for value in following)
 
 
+def drop_passed(saved: dict, ended: frozenset[str]) -> None:
+    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`) and that its cut
+    had passed: nothing names such a contract's next one any more, so its last would stay due and hold every recovery
+    (`settlement_due`). One after the cut stays: it may have fallen while the run was down."""
+    funding = (saved.get("recorder") or {}).get("funding", {})
+    cadences = [source["cadence"] for source in saved.get("sources", {}).values()]
+    for iid in ended:
+        if (funding.get(iid) or saved["cut_ns"] + 1) <= saved["cut_ns"]:
+            funding[iid] = None
+        for cadence in cadences:
+            if iid in cadence and (cadence[iid]["next_funding_ns"] or 0) <= saved["cut_ns"]:
+                cadence[iid]["next_funding_ns"] = None
+
+
 def followed(output: Path) -> dict[str, list[str]]:
     """{kind of engine.feed: the contracts} the run's journal shows followed: a row received and no unsubscribe after it."""
     found: dict[str, dict[str, None]] = {name: {} for name in ("metrics", *index_klines.SERIES)}
@@ -676,13 +690,7 @@ class Session:
         if not saved:
             return
         strategy.load({key: base64.b64decode(value, validate=True) for key, value in saved["state"].items()})
-        strategy._paper_cadence = {key: Cadence(**value | {"next_funding_ns": self.settles(key, value["next_funding_ns"])})
-                                   for key, value in saved["cadence"].items()}
-
-    def settles(self, iid: str, following: int | None) -> int | None:
-        """The next settlement a recovery follows, `following` in its checkpoint: none of a contract that stopped trading
-        before it (`ended`), whose estimates rc7's adapter drops, so it would stay due and hold every later recovery."""
-        return None if iid in self.ended else following
+        strategy._paper_cadence = {key: Cadence(**value) for key, value in saved["cadence"].items()}
 
     def restore_recorder(self, recorder) -> None:
         self.recorder = recorder
@@ -699,7 +707,7 @@ class Session:
             # its `resumed`, which the Paper page and the release's notice read as an unprotected position.
             recorder.gaps.reported = set()
         for iid, following in saved["funding"].items():
-            recorder.cadence[iid] = Cadence(next_funding_ns=self.settles(iid, following))
+            recorder.cadence[iid] = Cadence(next_funding_ns=following)
         recorder.last_bar = dict(self.last_bar)
 
     def cut(self, cache=None) -> dict:
