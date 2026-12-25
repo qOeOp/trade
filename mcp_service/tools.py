@@ -111,7 +111,7 @@ class Words(Protocol):
     """wording.Wording, which imports this module."""
 
     def text(self, text: str) -> str: ...
-    def answer(self, answer: Any, error: bool, tool: Tool | None = None) -> Any: ...
+    def answer(self, answer: Any, error: bool) -> Any: ...
 
 
 Started = Callable[[subprocess.Popen, Any], None]  # (the command's process, its stderr file)
@@ -676,7 +676,7 @@ def _inline(tool: Tool, printed: Any, error: bool, workspace: Path, words: Words
     if len(text.encode()) <= INLINE_BYTES:
         return printed
     if words is not None:  # the file is what the Agent reads, so it names tools as an answer does
-        text = json.dumps(words.answer(printed, error, tool), ensure_ascii=False)
+        text = json.dumps(words.answer(printed, error), ensure_ascii=False)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     outputs = workspace / "outputs"
     path = outputs / f"{tool.name}-{stamp}-{secrets.token_hex(4)}.json"

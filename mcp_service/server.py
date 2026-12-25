@@ -68,8 +68,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         listed = {**{tool.name: (tool.description, tool.schema, tools.ADDS if tool.writes else tools.READS)
                      for tool in registry.values()}, **own}
         return types.ListToolsResult(tools=[
-            types.Tool(name=name, description=words.text(description, registry.get(name)),
-                       input_schema=words.schema(schema, registry.get(name)), annotations=types.ToolAnnotations(
+            types.Tool(name=name, description=words.text(description),
+                       input_schema=words.schema(schema), annotations=types.ToolAnnotations(
                            read_only_hint=does == tools.READS, destructive_hint=does == tools.REMOVES,
                            open_world_hint=False))
             for name, (description, schema, does) in listed.items()])
@@ -144,7 +144,7 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         if params.name == "skill_read" and not error and "text" in answer:
             # A skill's file is its text as written, not JSON a client shows escaped on one line (#5930).
             return types.CallToolResult(content=[types.TextContent(type="text", text=answer["text"])], is_error=False)
-        answer = words.answer(answer, error, tool)
+        answer = words.answer(answer, error)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)

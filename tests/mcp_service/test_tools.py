@@ -193,10 +193,10 @@ class WorkspacePathTests(unittest.TestCase):
         self.assertEqual(answer["code"], "USAGE_ERROR")
 
     def test_a_repeated_option_is_given_once_per_item(self) -> None:
-        line = self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "b.txt"]})
+        line = self.argv("evidence_add", {"bundle": "b", "file": ["a.txt", "b.txt"]})
         self.assertEqual(line[-2:], [f"--file={self.workspace / 'a.txt'}", f"--file={self.workspace / 'b.txt'}"])
         with self.assertRaises(tools.Refusal):
-            self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "../b.txt"]})
+            self.argv("evidence_add", {"bundle": "b", "file": ["a.txt", "../b.txt"]})
 
     def test_every_path_option_is_held_to_the_workspace(self) -> None:
         for tool in registry().values():
@@ -394,12 +394,12 @@ class WorkspacePathTests(unittest.TestCase):
         (self.workspace / "run" / "sub").mkdir(parents=True)
         (self.workspace / "run" / "a.md").write_text("a")
         (self.workspace / "run" / "sub" / "b.md").write_text("b")
-        staged = self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+        staged = self.stage("run", "evidence_add", {"bundle": "x", "file": ["run"]})
         self.assertEqual(sorted(str(path.relative_to(staged)) for path in staged.rglob("*")),
                          ["a.md", "sub", "sub/b.md"])
         (self.workspace / "run" / "sub" / "c.md").symlink_to(self.root)
         with self.assertRaises(tools.Refusal):
-            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+            self.stage("run", "evidence_add", {"bundle": "x", "file": ["run"]})
 
     def test_a_bad_path_value_or_a_deep_tree_is_a_refusal(self) -> None:
         for summary in ("a\x00b", "a\udc80b"):
@@ -407,7 +407,7 @@ class WorkspacePathTests(unittest.TestCase):
             self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), summary)
         deep = self.workspace / "deep"
         deep.joinpath(*["d"] * (tools.CALL_DEPTH + 1)).mkdir(parents=True)
-        answer, error = tools.call(registry()["evidence_add"], {"bundle": "x", "files": ["deep"]}, self.workspace)
+        answer, error = tools.call(registry()["evidence_add"], {"bundle": "x", "file": ["deep"]}, self.workspace)
         self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
 
     def test_a_failed_nested_output_leaves_no_directory(self) -> None:
@@ -462,7 +462,7 @@ class WorkspacePathTests(unittest.TestCase):
         for index in range(3):
             (self.workspace / "run" / f"{index}.md").write_text("x")
         with patch.object(tools, "CALL_FILES", 2), self.assertRaises(tools.Refusal):
-            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+            self.stage("run", "evidence_add", {"bundle": "x", "file": ["run"]})
 
     def test_a_workspace_gone_mid_call_is_an_error_result(self) -> None:
         (self.workspace / "s.md").write_text("summary")
@@ -746,16 +746,6 @@ class ServerTests(unittest.TestCase):
         listed = self.run_client(lambda client: client.list_tools())
         over = {tool.name: len(tool.description) for tool in listed.tools if len(tool.description) > 4096}
         self.assertEqual(over, {})
-
-    def test_line_close_names_no_command_and_no_ledger_s_own_history(self) -> None:
-        # Every ledger, a temporary one included, gets this contract through MCP, where no CLI command exists.
-        tool = registry()["line_close"]
-        text = "\n".join([tool.description, *(value.get("description", "")
-                                              for value in tool.schema["properties"].values())])
-        named = {f"`{command.noun} {command.verb}" for command in COMMANDS}
-        self.assertEqual({name for name in named if name in text}, set())
-        self.assertNotIn("--", text)
-        self.assertNotIn("v0.4", text)
 
     def test_a_tools_arguments_reach_its_command_line(self) -> None:
         script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"

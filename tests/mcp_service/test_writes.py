@@ -50,7 +50,7 @@ class ResearchWriterTests(unittest.TestCase):
     def test_a_bundle_written_from_the_workspace_is_exported_into_it(self):
         (self.workspace / "notes").mkdir()
         (self.workspace / "notes" / "finding.md").write_text("the spread widens at the open\n", encoding="utf-8")
-        added = self.call("evidence_add", {"bundle": "mcp-finding", "files": ["notes/finding.md"],
+        added = self.call("evidence_add", {"bundle": "mcp-finding", "file": ["notes/finding.md"],
                                            "note": "from the MCP service"})
         self.assertEqual(added["write_status"], "written")
         stored = self.service.sql(self.ledger, "SELECT bundle FROM evidence_bundle WHERE bundle = 'mcp-finding'")
