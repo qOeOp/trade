@@ -592,9 +592,9 @@ class RecoveryCheckTests(unittest.TestCase):
             with self.subTest(warmup=warmup), declared(warmup), \
                     mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
                 runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-                argv = replay.call_args.args[5]
+                argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], first)
-                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0, "1-DAY" in warmup))
+                self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0, "1-DAY" in warmup))
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
@@ -609,14 +609,14 @@ class RecoveryCheckTests(unittest.TestCase):
                     check[0](*check[1:])
                 else:
                     self.assertEqual(refused(*check).code, code)
-                argv = replay.call_args.args[5]
+                argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], "2026-12-08T23:00:00Z")
                 self.assertEqual(argv[argv.index("--trade-start") + 1], "2026-12-09T00:00:00Z")
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
                 # #6271: its stages limited as a replay of its size, not to the whole 16 GiB stage limit
-                self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
-                self.assertLess(replay.call_args.kwargs["memory"], container.STAGE_MEMORY_BYTES // 7)
+                self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
+                self.assertLess(replay.call_args.args[0].memory, container.STAGE_MEMORY_BYTES // 7)
         from crosscheck import rerun
         # each input a source may read, alone and after the others
         for codes in (*((code,) for code in rerun.UNSERVED), tuple(rerun.UNSERVED), tuple(reversed(rerun.UNSERVED))):
@@ -624,25 +624,28 @@ class RecoveryCheckTests(unittest.TestCase):
                     *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
                     {"status": "passed", "problems": []}]) as replay:
                 runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
-            self.assertEqual(replay.call_args.args[5][-len(codes):], [rerun.UNSERVED[code] for code in codes])
-            self.assertEqual(replay.call_args.kwargs["memory"], room.reservation(1, 0))
+            self.assertEqual(replay.call_args.args[0].argv[-len(codes):], [rerun.UNSERVED[code] for code in codes])
+            self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
-            self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
+            self.assertRegex(call.args[0].name, r"^trade-paper-[a-zA-Z0-9_.-]+$")
 
-        def exits(market, at, source, entry_class, runtime, argv, output, name, memory):  # #5400: its stderr goes with it
+        def exits(given, output):  # #5400: its stderr goes with it
             output.mkdir(parents=True)
             (output / "native.stderr.txt").write_text("".join(f"early {index}\n" for index in range(400))
                                                       + "unable to upgrade to tcp, received 403\n")
             return {"status": "invalid", "path": str(output), "problems": [
-                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"}]}
+                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"},
+                {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
+        finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
             caught = refused(runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
                              ["BTCUSDT"], "3")
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
+        self.assertIn(finding, caught.message)  # audit.json goes with the scratch, so the refusal names what it found
         tail = caught.message.split("\n\nThe native stage's stderr ended:\n")[1]
         self.assertTrue(tail.endswith("early 399\nunable to upgrade to tcp, received 403"))
         self.assertTrue(tail.startswith("early ") and len(tail) <= 1500 and "early 0\n" not in tail)
-        self.assertFalse(replay.call_args.args[6].parent.exists())  # the audit wrote nothing; the scratch is gone
+        self.assertFalse(replay.call_args.args[1].parent.exists())  # the audit wrote nothing; the scratch is gone
 
 
 @unittest.skipUnless(BINARY, SKIP)

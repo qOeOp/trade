@@ -588,12 +588,8 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
         days = report_history.market_days(market, str(record["market_day"]))
-        plan = [item for item in lines.history_plan(conn, record["line_id"], *days,
-                                                     report_history.qualified(conn, record["line_id"]))
-                if item["window"] is not None]
+        plan, failed = report_history.planned(conn, record["line_id"], days)
         holdouts_left = sum(item["kind"] == "holdout" and item["done"] is None for item in plan)
-        failed = set() if holdouts_left or all(item["done"] is not None for item in plan) else \
-            report_history.failed_holdouts(conn, record["line_id"], days)
         needed = [item for item in plan if not report_history.not_run(item, failed)]
         sealed = [row for row in lines.history_trials(conn, record["line_id"]) if row["status"] == "passed"]
         (now,), = conn.rows("SELECT UTC_TIMESTAMP(6)")

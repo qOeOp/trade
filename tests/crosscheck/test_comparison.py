@@ -714,9 +714,9 @@ class Replay(unittest.TestCase):
         from replay import entry
         calls = []
 
-        def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end,
-                     memory=None, terms_day=None):
-            calls.append((list(argv), output))
+        def replayed(given, output):
+            argv = given.argv
+            calls.append((argv, output))
             failures = Path(output) / "reports" / "runtime_failures.jsonl"
             failures.parent.mkdir(parents=True)
             if "--metrics" not in argv:
@@ -735,9 +735,8 @@ class Replay(unittest.TestCase):
         from replay import entry
         calls = []
 
-        def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end,
-                     memory=None, terms_day=None):
-            calls.append((list(argv)[-2:], output.name))
+        def replayed(given, output):
+            calls.append((given.argv[-2:], output.name))
             failures = Path(output) / "reports" / "runtime_failures.jsonl"
             failures.parent.mkdir(parents=True)
             failures.write_text(json.dumps({"code": ["KLINE_FLOW_NOT_SERVED", "METRICS_NOT_SERVED"][min(len(calls), 2) - 1]}) + "\n")

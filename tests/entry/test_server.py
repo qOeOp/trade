@@ -5,14 +5,12 @@ before registration, replay and the history test, and joins the services' networ
 from __future__ import annotations
 
 import contextlib
-import http.server
 import io
 import json
 import os
 from pathlib import Path
 import re
 import socket
-import socketserver
 import tarfile
 import tempfile
 import threading
@@ -28,6 +26,7 @@ import mcp_types as types
 
 from deploy.setup import Progress
 from entry import docker_api, releases as listing, server as entry
+from tests.helpers import http_service, tempdir
 
 
 TOOLS = [{"name": "research_status", "description": "Research status.", "writes": False,
@@ -765,31 +764,15 @@ class EntryTests(unittest.TestCase):
 def docker(test: unittest.TestCase, routes: dict) -> tuple[str, list]:
     """A Docker API on a Unix socket answering `routes` ({path without its query: (status, body)}, else 404), so the
     entry's own requests and reads run; its path and what it was asked, [method, path, body]."""
-    directory = tempfile.TemporaryDirectory()
-    test.addCleanup(directory.cleanup)
-    seen: list = []
+    path, seen = tempdir(test.addCleanup, dir="/tmp") / "docker.sock", []
 
-    class Answer(http.server.BaseHTTPRequestHandler):
-        def answer(self):
-            url = self.path.split("?")[0]
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-            seen.append((self.command, url, body))
-            status, text = routes.get(url, (404, ""))
-            self.send_response(status)
-            self.end_headers()
-            if text:  # a 204's client may have closed already
-                self.wfile.write(text if isinstance(text, bytes) else text.encode())
-
-        do_GET = do_POST = do_DELETE = answer  # noqa: N815 - http.server's names
-
-        def log_message(self, *args):
-            pass
-    path = os.path.join(directory.name, "docker.sock")
-    server = socketserver.ThreadingUnixStreamServer(path, Answer)
-    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
-    test.addCleanup(server.server_close)
-    test.addCleanup(server.shutdown)
-    return path, seen
+    def answer(method, path, body, headers):
+        url = path.split("?")[0]
+        seen.append((method, url, body.decode()))
+        status, text = routes.get(url, (404, ""))
+        return status, text if isinstance(text, bytes) else text.encode()
+    http_service(test.addCleanup, answer, path)
+    return str(path), seen
 
 
 class JoinTests(unittest.TestCase):
