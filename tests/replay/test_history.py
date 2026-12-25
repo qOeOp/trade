@@ -29,6 +29,7 @@ from unittest.mock import patch
 from cli import research_commands
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
+from market.tracks import TICKS
 from registration import precheck, seams as registration_seams
 from engine.run import SESSION_EVENTS
 from replay import entry, history, room, seams as replay_seams
@@ -560,13 +561,13 @@ class ReservationTests(unittest.TestCase):
         self.assertGreater(container.probe_memory(3, 12_000_000) / 2**30, 1.8 * 3.23)
         week = {"start": clock.moment_ns(clock.utc("2026-10-05T00:00:00Z")),
                 "end": clock.moment_ns(clock.utc("2026-10-12T00:00:00Z"))}
-        bars, inputs = {"include_quotes": False, "include_trades": False}, {"symbols": ["BTCUSDT"], "root": "/x"}
-        for track in bars:
+        inputs = {"symbols": ["BTCUSDT"], "root": "/x"}
+        for track in TICKS:
             for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES)):
                 with self.subTest(track=track, ticks=ticks), \
                         patch.object(entry.registration_runner, "busiest_day", return_value=ticks) as counted:
-                    self.assertEqual(entry.reserved(inputs, week, {**bars, track: True}), need)
-                    counted.assert_called_once_with(inputs, {**bars, track: True})
+                    self.assertEqual(entry.reserved(inputs, week, (track,)), need)
+                    counted.assert_called_once_with(inputs, (track,))
         self.assertLess(3 * room.reservation(1, 20_000, 0, 3_000_000), 13.5 * 2**30, "three at once on that computer")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
@@ -720,7 +721,7 @@ class ReservationTests(unittest.TestCase):
         """#6179 (owner decision 2026-12-24): every replay that is no history segment reserved the whole 16 GiB
         stage limit whatever it held. If this fails, a seven-day precheck of 50 contracts that holds under half a
         GiB keeps every other replay on a 16 GiB engine waiting again."""
-        gib, bars = 2**30, {"include_quotes": False, "include_trades": False, "include_metrics": False}
+        gib, bars = 2**30, ()
         week = {"start": clock.moment_ns(clock.utc("2026-10-25T00:00:00Z")),
                 "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
         symbols = [f"C{n}USDT" for n in range(50)]
@@ -730,7 +731,7 @@ class ReservationTests(unittest.TestCase):
                          "as a history segment of its contracts in the month its window touches, 20,000 fills assumed")
         self.assertEqual(entry.reserved(inputs, week, bars, 1260), room.reservation(50, 1260),
                          "a reproduction: the fills its run sealed")
-        self.assertEqual(entry.reserved(inputs, week, {**bars, "include_metrics": True}),
+        self.assertEqual(entry.reserved(inputs, week, ("metrics",)),
                          need, "metrics take no room worth reserving")
         year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
         self.assertEqual(entry.reserved(inputs, year, bars), room.reservation(50, 200 * 600),
@@ -2310,7 +2311,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             world = self.world(f"history-derived-{quotes}", reserve=False)
             record: list[int] = []
             recorded = SimpleNamespace(recorded_coverage=execution.recorded_coverage, recorded_inputs=lambda coverage: {
-                **execution.recorded_inputs(coverage), "include_quotes": quotes})
+                **execution.recorded_inputs(coverage), "tracks": ("quote",) * quotes})
             probes, probe, said = [], registration_seams.current.inspect_runtime, set()
             with (replay_seams.use(run=self.at_once(record, overlap=not quotes)),
                   registration_seams.use(inspect_runtime=lambda *args: probes.append(args[3]) or said.add(args[4]) or probe(*args)),

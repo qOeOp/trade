@@ -417,7 +417,7 @@ class StoredTradeExportTests(unittest.TestCase):
                                 'uncovered_intervals_ms': [[START - sources.DAY, START],
                                                            [day_ms(date(2025, 2, 1)), day_ms(date(2025, 2, 2))]]})
         found = export.export_catalogs(profile, None, ['BTCUSDT'], low, high, fresh=True, root=Path(self.temp.name),
-                                       workers=1, include_trades=True)
+                                       workers=1, tracks=("trade",))
         self.assertEqual(found['receipts']['BTCUSDT']['pieces'][0]['counts']['trade'], 2)
         ticks = ParquetDataCatalog(str(Path(found['root']) / 'BTCUSDT')).query_trade_ticks()
         expected = [row for row in self.expected if START <= row[1] < START + sources.DAY]
@@ -432,7 +432,7 @@ class StoredTradeExportTests(unittest.TestCase):
         self.assertFalse(list(Path(plain['root']).rglob('trades')))
         coarse = self.imported('0.001')
         self.assertEqual(refused(export.export_catalogs, coarse, None, ['BTCUSDT'], low, high, fresh=True,
-                                 root=Path(self.temp.name), workers=1, include_trades=True,
+                                 root=Path(self.temp.name), workers=1, tracks=("trade",),
                                  error=Refusal).code, 'TRADE_INEXACT')
 
 if __name__ == '__main__':

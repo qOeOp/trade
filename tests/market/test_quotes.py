@@ -14,6 +14,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
+from engine.index_klines import SERIES
 from market import coverage, files, instrument, quotes, schema, store, tradeimport, universe
 from shared.errors import Refusal
 from tests.market.directory import directory, forged
@@ -303,7 +304,8 @@ class ExportQuotesTests(unittest.TestCase):
         from market import export
         start_ns, end_ns = day_ms(JAN) * 10**6, (day_ms(JAN) + 2 * DAY) * 10**6  # the first two days
         with tempfile.TemporaryDirectory() as temp:
-            made = export.export_catalogs(self.profile, None, ["BTCUSDT"], start_ns, end_ns, fresh=True, root=Path(temp))
+            made = export.export_catalogs(self.profile, None, ["BTCUSDT"], start_ns, end_ns, fresh=True, root=Path(temp),
+                                          tracks=("quote",))
             piece = made["receipts"]["BTCUSDT"]["pieces"][0]
             catalog = ParquetDataCatalog(str(Path(made["root"]) / "BTCUSDT"))
             quotes = catalog.query_quote_ticks([piece["instrument_id"]])
@@ -323,20 +325,26 @@ class ExportQuotesTests(unittest.TestCase):
             root = Path(temp)
             job = {"profile": self.profile, "market_day": market_day, "symbol": "BTCUSDT", "start_ns": start_ns,
                    "end_ns": end_ns, "path": str(root / "bars" / "BTCUSDT"),
-                   "include_quotes": False}
+                   "tracks": ()}
             with patch.object(export, "quote_rows", side_effect=AssertionError("bars must not read quote rows")):
                 without = export.export_episode(job)
             with_quotes = export.export_episode({**job, "path": str(root / "quotes" / "BTCUSDT"),
-                                                  "include_quotes": True})
+                                                  "tracks": ("quote",)})
             self.assertEqual(without["pieces"][0]["counts"]["quote"], 0)
             self.assertEqual(with_quotes["pieces"][0]["counts"]["quote"], 5760)
+            closes = {"premium_index": [5, 6], "index_price": [7, 8, 9]}  # each series under its own name, with their rule
+            with patch.object(export, "index_rows", side_effect=lambda _market, _day, table, *_: (
+                    start_ns // 10**6 + 300_000 * np.arange(len(closes[table])), np.array(closes[table]))):
+                index = export.export_episode({**job, "path": str(root / "index" / "BTCUSDT"), "tracks": tuple(SERIES)})
+            self.assertEqual({name: index["pieces"][0]["counts"][name] for name in SERIES}, {"premium_index": 2, "index_price": 3})
+            self.assertEqual(index["index_rule"], export.writers.INDEX_RULE)
             # #5183: inferred terms hold no max_quantity, each quote's size: the inferred quotes are refused, never
             # dropped without a word (the run then read QUOTES_MISSING) or given an assumed size
             inferred = {**instrument.terms(files.open_market(self.profile, "reader"), market_day, "BTCUSDT"),
                         "terms_source": "inferred", "max_quantity": None}
             with patch.object(export.instrument, "terms", return_value=inferred):
                 caught = assert_refused(self, "QUOTE_SIZE_UNKNOWN", export.export_episode,
-                                        {**job, "path": str(root / "inferred" / "BTCUSDT"), "include_quotes": True})
+                                        {**job, "path": str(root / "inferred" / "BTCUSDT"), "tracks": ("quote",)})
             self.assertIn("BTCUSDT-PERP.BINANCE", caught.message)
             self.assertFalse((root / "bars" / "BTCUSDT" / "data" / "quotes").exists())
             streams = []
@@ -351,13 +359,16 @@ class ExportQuotesTests(unittest.TestCase):
         start_ns, end_ns = day_ms(JAN) * 10**6, (day_ms(JAN) + DAY) * 10**6
         with tempfile.TemporaryDirectory() as temp:
             args = (self.profile, None, ["BTCUSDT"], start_ns, end_ns)
-            bars = export.export_catalogs(*args, root=Path(temp), include_quotes=False)
-            quoted = export.export_catalogs(*args, root=Path(temp), include_quotes=True)
+            bars = export.export_catalogs(*args, root=Path(temp))
+            quoted = export.export_catalogs(*args, root=Path(temp), tracks=("quote",))
             self.assertNotEqual(bars["root"], quoted["root"])
             self.assertEqual((bars["receipts"]["BTCUSDT"]["pieces"][0]["counts"]["quote"],
                               quoted["receipts"]["BTCUSDT"]["pieces"][0]["counts"]["quote"]), (0, 2880))
-            self.assertEqual(export.export_catalogs(*args, root=Path(temp), include_quotes=False)["cached"], 1)
-            self.assertEqual(export.export_catalogs(*args, root=Path(temp), include_quotes=True)["cached"], 1)
+            self.assertEqual(export.export_catalogs(*args, root=Path(temp))["cached"], 1)
+            self.assertEqual(export.export_catalogs(*args, root=Path(temp), tracks=("quote",))["cached"], 1)
+            # Quotes and trades read the same files, so the tracks alone keep the two exports apart.
+            both = export.export_catalogs(*args, root=Path(temp), tracks=("quote", "trade"))
+            self.assertNotIn(both["root"], (bars["root"], quoted["root"]))
 
     def test_a_month_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
         """Terms observed after a tick change (0.10) and trades at 0.01: each pushed stale ask sits 0.01 above the

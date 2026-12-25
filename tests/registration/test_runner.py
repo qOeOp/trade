@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
+from engine.index_klines import SERIES
 from ledger import trials
+from market.tracks import FLAGS
 from runtime import container
 from runtime.identity import IDENTITY_FIELDS
 from registration import runner, seams
@@ -35,12 +37,11 @@ class BusiestDayTests(unittest.TestCase):
               [first + 5, *(first + day + at for at in range(4))])
         write("BBBUSDT", "BBBUSDT", [first + 1, first + 2], [first + day + 7])  # each file inside one day
         write("CCCUSDT", "CCCUSDT", [first + day + at for at in range(50)], [])  # in a shared root, not of this replay
-        tracks = {"include_quotes": True, "include_trades": False}
         for symbols, most in ((["AAAUSDT", "BBBUSDT"], 3 + 4 + 1), (["AAAUSDT"], 3 + 4),
                               (["DDDUSDT"], container.UNSIZED_TICKS)):  # none found: nothing sizes it
-            for given in (tracks, {"include_quotes": False, "include_trades": True}):
-                self.assertEqual(runner.busiest_day({"root": root, "symbols": symbols}, given), most)
-        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT"]}, {**tracks, "include_quotes": False}), 0)
+            for track in ("quote", "trade"):
+                self.assertEqual(runner.busiest_day({"root": root, "symbols": symbols}, (track,)), most)
+        self.assertEqual(runner.busiest_day({"root": root, "symbols": ["AAAUSDT"]}, ("metrics",)), 0)
         for contracts in (1, 700):
             self.assertEqual((container.probe_memory(contracts, container.UNSIZED_TICKS),
                               room.reservation(contracts, 0, 0, container.UNSIZED_TICKS)), (container.STAGE_MEMORY_BYTES,) * 2)
@@ -53,14 +54,13 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(parsed["window"]["start"], parsed["window"]["trade_start"])
         self.assertEqual(parsed["window"]["end"] - parsed["window"]["start"], 32 * 86_400 * 10**9)
         self.assertEqual((parsed["selection"], parsed["lifecycle_bundle"]), ({"symbols": ["AAAUSDT", "BBBUSDT"]}, None))
-        self.assertFalse(parsed["tracks"]["include_quotes"])
+        self.assertEqual(parsed["tracks"], ())
         universe = runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--trade-start",
                                                 "2026-01-01T00:00:00Z", "--end", "2026-02-01T00:00:00Z",
                                                 "--universe", "pool", "--lifecycle-bundle", "lifecycle-x"])
         self.assertEqual((universe["selection"], universe["lifecycle_bundle"]), ({"universe": True}, "lifecycle-x"))
         self.assertEqual(runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--end",
-                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes"])["tracks"]["include_quotes"],
-                         True)
+                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes"])["tracks"], ("quote",))
         for bad in ("2025-12-31T00:00:00", "2025-13-01T00:00:00Z", "yesterday"):
             with self.subTest(time=bad):
                 caught = refused(runner.runner_inputs, ["--start", bad, "--end", "2026-02-01T00:00:00Z",
@@ -105,8 +105,8 @@ class RunnerTests(unittest.TestCase):
     def test_trade_ticks_are_the_entry_s_and_need_the_quote_environment(self):
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
         quotes = ["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"]
-        self.assertFalse(runner.runner_inputs(window + quotes)["tracks"]["include_trades"])
-        self.assertTrue(runner.runner_inputs(["--trade-ticks", *window, *quotes])["tracks"]["include_trades"])
+        self.assertEqual(runner.runner_inputs(window + quotes)["tracks"], ("quote",))
+        self.assertEqual(runner.runner_inputs(["--trade-ticks", *window, *quotes])["tracks"], ("quote", "trade"))
         for argv in (["--trade-ticks", *window], ["--trade-ticks", *window, "--execution", "bars"]):
             self.assertEqual(refused(runner.runner_inputs, argv).code, "TRADE_TICKS_NEED_QUOTES")
         argv, _ = runner.container_runner_args([*window[:4], "--trade-ticks", *quotes, *window[4:]],
@@ -124,14 +124,14 @@ class RunnerTests(unittest.TestCase):
                                 "--market-day", "c" * 32, "--universe", runner.MEMBERSHIP, "--symbols", "AAAUSDT"])
         self.assertEqual([read_only for _, _, read_only in mounts], [True, True], "a strategy never writes its inputs")
 
-    def test_metrics_and_taker_buys_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
+    def test_a_track_is_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
         from engine import config
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
-        for flag, track, name in (("--metrics", "include_metrics", "metrics"), ("--kline-flow", "include_flow", "kline_flow"),
-                                  ("--premium-index", "include_index", "index_series")):
+        self.assertEqual([*FLAGS.values()][:3], ["--metrics", "--kline-flow", "--premium-index"])
+        for track, flag in FLAGS.items():
+            name = "index_series" if track in SERIES else track
             with self.subTest(flag):
-                self.assertFalse(runner.runner_inputs(window)["tracks"][track])
-                self.assertTrue(runner.runner_inputs([*window[:4], flag, *window[4:]])["tracks"][track])
+                self.assertEqual(runner.runner_inputs([*window[:4], flag, *window[4:]])["tracks"], (track,))
                 argv, _ = runner.container_runner_args([*window[:4], flag, *window[4:]],
                                                       {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
                                                        "root": "/x", "membership_file": "/x/membership.json"})

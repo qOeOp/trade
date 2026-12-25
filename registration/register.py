@@ -638,7 +638,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                      given=frozenset(name for name, _ in sources))
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     **parsed["tracks"])
+                                                     tracks=parsed["tracks"])
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)

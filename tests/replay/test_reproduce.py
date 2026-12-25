@@ -4,12 +4,14 @@ a match. Reading a run names a missing capture or fingerprint."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from engine import config as engine_config
-from ledger import db, execution, sealed_runs, strategies, trials
+from ledger import db, execution, lines, sealed_runs, strategies, trials
+from market.tracks import FLAGS, TRACKS
 from registration import reproduction
 from shared.refusals import refuse
 from shared.errors import Refusal
@@ -19,7 +21,7 @@ from replay import entry, reproduce, room
 from report import runs, status
 from runtime import container
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
-from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture
+from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture, config
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.replay.test_precheck_cache import ARGV
 from tests.helpers import refused
@@ -30,6 +32,30 @@ FINGERPRINT = {"fills": {"rows": 2, "sha256": "1" * 64}}
 ALL_TABLES = {table: {"rows": 2, "sha256": str(index) * 64} for index, table in enumerate(
     ("fills", "positions", "exposures", "returns_series", "account", "orders", "order_events"))}
 NEW_IMAGE = {**RUNTIME, "image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "9" * 64, "image_digest": "sha256:" + "9" * 64}
+
+
+class StoredRunnerArgumentTests(unittest.TestCase):
+    def test_each_track_comes_back_from_the_receipt_of_the_replay_that_streamed_it(self):
+        window = (datetime(2026, 1, 1), datetime(2026, 1, 2), datetime(2026, 1, 3))
+        quotes = ["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"]
+        for tracks, argv in (((), []), (("quote",), quotes), (("quote", "trade"), ["--trade-ticks", *quotes]),
+                             *(((name,), [flag]) for name, flag in FLAGS.items())):
+            with self.subTest(tracks=tracks):
+                given = registration_runner.runner_inputs([*argv, *RUNNER_ARGV])
+                identity = {"selection": given["selection"]}
+                effective = config(symbols=["AAAUSDT"])
+                effective["account"] = {**effective["account"], "execution": "quotes" if "quote" in tracks else "bars",
+                                        "initial_margin_rate": "0.05", "maintenance_margin_rate": "0.025"}
+                counts = {"last": 1, "quote": 0, **dict.fromkeys(given["tracks"], 1)}
+                stored = {"capture": {"start": {"input_identity": identity}, "input_coverage": {
+                    "input_identity": identity, "effective_config": effective,
+                    "export_receipts": {"AAAUSDT": {"pieces": [{"counts": counts}]}}}}}
+                _, again, recorded = reproduce.stored_runner_argv(stored, *window)
+                self.assertEqual((given["tracks"], recorded), (tracks, tracks))
+                self.assertEqual(lines.required_tables(recorded),  # quotes are inferred from the trades
+                                 ("agg_trade",) if "quote" in tracks else tracks, "the months it requires")
+                self.assertEqual(registration_runner.runner_inputs([*["--trade-ticks"] * ("trade" in tracks), *again])["tracks"],
+                                 tracks)
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -172,7 +198,7 @@ class HistoryReproduceTests(unittest.TestCase):
             revision = strategies.candidate_by_sha(conn, published["source_sha256"])
         parsed = registration_runner.runner_inputs(list(RUNNER_ARGV))
         exported = registration_inputs.market_inputs(world.market, MARKET_DAY, parsed["window"], parsed["selection"],
-                                                     None, True, world.profile, **parsed["tracks"])
+                                                     None, True, world.profile, tracks=parsed["tracks"])
         world.fingerprint = FINGERPRINT
         try:
             sealed = entry.seal(world.profile, revision, RUNTIME["image_ref"], exported, list(RUNNER_ARGV), None,
@@ -327,8 +353,8 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         return {"runtime_contract": identity["runtime_contract"], "effective_config": effective.values,
                 "effective_config_sha256": effective.digest}
 
-    def checked(self, name, initial=None, maintenance=None, trades=False, metrics=False, balance=None, flow=False, index=()):
-        argv = ["--trade-ticks"] * trades + ["--metrics"] * metrics + ["--kline-flow"] * flow + [f"--{name.replace('_', '-')}" for name in index] + list(ARGV)
+    def checked(self, name, initial=None, maintenance=None, balance=None, argv=()):
+        argv = [*argv, *ARGV]
         if balance is not None:
             argv += ["--starting-balance", balance]
         if initial is not None:
@@ -396,53 +422,19 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 self.assertEqual(self.world.seq(), before)
                 self.assertEqual(len(self.world.commands), commands)
 
-    def test_reproduction_exports_trades_only_when_the_original_receipt_counts_them(self):
+    def test_a_reproduction_exports_the_tracks_the_original_receipt_counts_and_passes_their_arguments_on(self):
+        quotes = ["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"]
         with patch.object(self.world.market, "export_catalogs", wraps=self.world.market.export_catalogs) as exported:
-            for trades in (False, True):
-                with self.subTest(trades=trades):
-                    name = "trades" if trades else "no-trades"
-                    trial_id = self.checked(name, "0.05", "0.025", trades=trades)
-                    self.assertEqual(exported.call_args.kwargs["include_trades"], trades)
-                    rebuilt = self.reproduce(trial_id, name + "-rebuilt")
-                    self.assertEqual(exported.call_args.kwargs["include_trades"], trades)
-                    self.assertTrue(rebuilt["fingerprints_match"])
-
-    def test_reproduction_exports_metrics_and_passes_them_on_only_when_the_original_receipt_counts_them(self):
-        with patch.object(self.world.market, "export_catalogs", wraps=self.world.market.export_catalogs) as exported:
-            for metrics in (False, True):
-                with self.subTest(metrics=metrics):
-                    name = "metrics" if metrics else "no-metrics"
-                    trial_id = self.checked(name, metrics=metrics)
-                    self.assertEqual(exported.call_args.kwargs["include_metrics"], metrics)
+            for tracks, argv in (((), []), (tuple(TRACKS), ["--trade-ticks", *quotes, *FLAGS.values()])):
+                with self.subTest(tracks=tracks):
+                    name = f"tracks-{len(tracks)}"
+                    trial_id = self.checked(name, argv=argv)
                     first = len(self.world.commands)
                     rebuilt = self.reproduce(trial_id, name + "-rebuilt")
-                    self.assertEqual(exported.call_args.kwargs["include_metrics"], metrics)
+                    self.assertEqual([call.kwargs["tracks"] for call in exported.call_args_list[-2:]], [tracks] * 2)
                     runner = next(row for row in self.world.commands[first:] if row["module"] == "runner")
-                    self.assertEqual("--metrics" in runner["argv"], metrics)
-                    self.assertTrue(rebuilt["fingerprints_match"])
-
-    def test_reproduction_exports_taker_buys_and_passes_them_on_only_when_the_original_receipt_counts_them(self):
-        with patch.object(self.world.market, "export_catalogs", wraps=self.world.market.export_catalogs) as exported:
-            for flow in (False, True):
-                with self.subTest(flow=flow):
-                    trial_id = self.checked(f"flow-{flow}", flow=flow)
-                    first = len(self.world.commands)
-                    rebuilt = self.reproduce(trial_id, f"flow-{flow}-rebuilt")
-                    self.assertEqual([call.kwargs["include_flow"] for call in exported.call_args_list[-2:]], [flow] * 2)
-                    runner = next(row for row in self.world.commands[first:] if row["module"] == "runner")
-                    self.assertEqual("--kline-flow" in runner["argv"], flow)
-                    self.assertTrue(rebuilt["fingerprints_match"])
-
-    def test_reproduction_exports_an_index_series_and_passes_its_flag_on_only_when_the_original_receipt_counts_it(self):
-        with patch.object(self.world.market, "export_catalogs", wraps=self.world.market.export_catalogs) as exported:
-            for index in ((), ("premium_index",)):
-                with self.subTest(index=index):
-                    trial_id = self.checked(f"index-{len(index)}", index=index)
-                    first = len(self.world.commands)
-                    rebuilt = self.reproduce(trial_id, f"index-{len(index)}-rebuilt")
-                    self.assertEqual([call.kwargs["include_index"] for call in exported.call_args_list[-2:]], [index] * 2)
-                    runner = next(row for row in self.world.commands[first:] if row["module"] == "runner")
-                    self.assertEqual("--premium-index" in runner["argv"], bool(index))
+                    self.assertEqual([flag for flag in FLAGS.values() if flag in runner["argv"]],
+                                     list(FLAGS.values()) if tracks else [])
                     self.assertTrue(rebuilt["fingerprints_match"])
 
     def test_changed_input_with_the_same_result_is_a_reproduction_on_those_inputs(self):

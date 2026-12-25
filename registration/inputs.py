@@ -193,13 +193,12 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
 
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
-                  fresh: bool, research=None, *, include_quotes: bool = True, include_trades: bool = False,
-                  include_metrics: bool = False, include_flow: bool = False, include_index: tuple[str, ...] = (),
-                  membership_end: int | None = None, terms_day: str | None = None) -> dict:
+                  fresh: bool, research=None, *, tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
-    trade_start and end in UTC nanoseconds; `selection` is {"universe": True} or {"symbols": [...]}.
+    trade_start and end in UTC nanoseconds; `selection` is {"universe": True} or {"symbols": [...]}; `tracks` are
+    market.tracks names.
     Returns {identity, root, membership_file, symbols, fresh, export_bytes_sha256} (the last, every byte as exported,
     is no part of the identity); the membership path handed to the strategy is the
     membership file, cut to the input window, or from its start to `membership_end` when a comparison's replay
@@ -231,9 +230,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         episodes, lifecycle_files = load_lifecycle(research, lifecycle_bundle, market_day, market=adapter)
     assert symbols is not None  # the selection check above refused a selection without universe or symbols
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
-                                       lifecycle_files, fresh, include_quotes=include_quotes,
-                                       include_trades=include_trades, include_metrics=include_metrics,
-                                       include_flow=include_flow, include_index=tuple(include_index),
+                                       lifecycle_files, fresh, tracks=tracks,
                                        split_halts=membership_end is None, terms_day=terms_day)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}
     try:

@@ -15,10 +15,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
-from engine.index_klines import SERIES
 from ledger import db, execution, problems, sealed_runs, strategies, trials
+from market.tracks import FLAGS
 from shared import clock, paths
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, reproduction, seams as registration_seams
@@ -31,29 +30,25 @@ def _iso(moment: datetime) -> str:
 
 
 def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: datetime,
-                       trade_end: datetime) -> tuple[dict, list[str], dict[str, Any]]:
-    """(recorded input identity, runner argv, the include_* keyword arguments of registration.inputs.market_inputs)
+                       trade_end: datetime) -> tuple[dict, list[str], tuple[str, ...]]:
+    """(recorded input identity, runner argv, the tracks registration.inputs.market_inputs exports)
     that replay a stored trial's capture (`stored`: its trial and capture) by its identity over another window."""
     start = stored["capture"]["start"]
     recorded = start.get("input_identity") if isinstance(start.get("input_identity"), Mapping) else {}
     coverage = stored["capture"].get("input_coverage") or {}
     given = execution.recorded_inputs(coverage)
-    selection = given.pop("selection")
+    selection, tracks = given["selection"], given["tracks"]
     runner_argv = ["--start", _iso(input_start), "--trade-start", _iso(trade_start), "--end", _iso(trade_end),
                    *(["--symbols", *selection["symbols"]] if "symbols" in selection else ["--universe", "pool"])]
     if recorded.get("lifecycle_bundle"):
         runner_argv += ["--lifecycle-bundle", recorded["lifecycle_bundle"]]
     account = trials.config_key(coverage.get("effective_config"))["account"]
-    if given["include_quotes"]:
+    if "quote" in tracks:
         runner_argv += ["--execution", "quotes", "--initial-margin", account["initial_margin_rate"],
                         "--maintenance-margin", account["maintenance_margin_rate"]]
-    if given["include_metrics"]:  # the runner is given --metrics again
-        runner_argv.append("--metrics")
-    if given["include_flow"]:
-        runner_argv.append("--kline-flow")
-    runner_argv += [SERIES[name].flag for name in given["include_index"]]
+    runner_argv += [FLAGS[name] for name in tracks if name in FLAGS]
     runner_argv += ["--starting-balance", account["starting_balance_usdt"], "--leverage", account["default_leverage"]]
-    return recorded, runner_argv, given
+    return recorded, runner_argv, tracks
 
 
 def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None) -> dict:
@@ -78,7 +73,7 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                      missing=("fingerprints",))
     window = {"start": clock.moment_ns(trial["input_start"]), "trade_start": clock.moment_ns(trial["trade_start"]),
               "end": clock.moment_ns(trial["trade_end"])}
-    recorded, runner_argv, flags = stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
+    recorded, runner_argv, tracks = stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
                                                       trial["trade_end"])
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
     from runtime import pairing
@@ -96,10 +91,10 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
     try:
         exported = registration_inputs.market_inputs(market, recorded.get("market_day"), window,
                                                      dict(recorded["selection"]), recorded.get("lifecycle_bundle"),
-                                                     True, ledger, **flags)
+                                                     True, ledger, tracks=tracks)
         # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
         fills = (expected.get("fills") or {}).get("rows")
-        need = (entry.reserved(exported, window, flags, fills) if type(fills) is int
+        need = (entry.reserved(exported, window, tracks, fills) if type(fills) is int
                 else container.STAGE_MEMORY_BYTES)
         with entry.admitted(ledger, "the reproduction", need) as held:
             inspection = registration_seams.current.inspect_runtime(identity, runner_argv, exported, None, held)

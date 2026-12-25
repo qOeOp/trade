@@ -11,10 +11,10 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine import index_klines
 from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
 from crosscheck import fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
+from market.tracks import FLAGS
 from shared import paths
 from shared.refusals import refuse
 
@@ -177,8 +177,7 @@ def stage_memory(contracts: int, fills: int, periods: int = 0) -> int:
 
 # What Paper and Live serve every source, and a replay streams only when asked: the refusal of a source that reads it in a
 # replay without it, and the runner argument that asks.
-UNSERVED = {"METRICS_NOT_SERVED": "--metrics", "KLINE_FLOW_NOT_SERVED": "--kline-flow",
-            **{series.not_served: series.flag for series in index_klines.SERIES.values()}}
+UNSERVED = {f"{name.upper()}_NOT_SERVED": flag for name, flag in FLAGS.items()}
 
 
 def unserved(refusals: Collection[str], argv: list[str]) -> str | None:

@@ -344,7 +344,7 @@ class GapFillUseTests(unittest.TestCase):
         profile = self.imported()
         low = day_ms(GAP) * 10**6
         done = export.export_catalogs(profile, None, ['BTCUSDT'], low, low + sources.DAY * 10**6, fresh=True,
-                                      root=Path(self.temp.name), workers=1, include_trades=True, include_quotes=False)
+                                      root=Path(self.temp.name), workers=1, tracks=("trade",))
         ticks = ParquetDataCatalog(str(Path(done['root']) / 'BTCUSDT')).query_trade_ticks()
         expected = [(moment * 10**6, str(identity) if identity > 0 else f't{-identity}')
                     for moment, identity, _, _ in self.merged_rows()]

@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from engine import config
+from market.tracks import TICKS, TRACKS
 from runtime.container import UNSIZED_TICKS
 from shared import clock
 from shared.refusals import refuse
@@ -71,7 +72,7 @@ class _RunnerParser(argparse.ArgumentParser):
 
 
 def runner_inputs(runner_argv: list[str]) -> dict:
-    """Window (UTC ns), selection, lifecycle bundle and exported tracks from existing runner flags. Like the runner's own
+    """Window (UTC ns), selection, lifecycle bundle and tracks (market.tracks) from existing runner flags. Like the runner's own
     parser, no option is read from an abbreviation, and the contracts are chosen explicitly. Refuses an option the replay
     entry writes itself and a window out of order before anything is exported (#4961)."""
     require_unreserved(runner_argv)
@@ -101,29 +102,27 @@ def runner_inputs(runner_argv: list[str]) -> dict:
         raise refuse("WINDOW_INVALID", "runner arguments: the window needs --start <= --trade-start < --end",
                      missing=("--start", "--trade-start", "--end"), expected="--start <= --trade-start < --end")
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
-    # The tracks registration.inputs.market_inputs exports beside the bars, by its keyword arguments.
-    tracks = {"include_quotes": known.execution == "quotes", "include_trades": known.trade_ticks,
-              "include_metrics": known.metrics, "include_flow": known.kline_flow,
-              "include_index": tuple(sorted(set(known.index_series or ())))}
-    return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle, "tracks": tracks}
+    streamed = {"quote": known.execution == "quotes", "trade": known.trade_ticks, "metrics": known.metrics,
+                "kline_flow": known.kline_flow, **dict.fromkeys(known.index_series or (), True)}
+    return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle,
+            "tracks": tuple(name for name in TRACKS if streamed.get(name))}
 
 
-TICKS = ("quotes", "trades")  # the Catalog directories (<contract>/**/data/<kind>) of an export's quotes and trade ticks
 DAY_NS = 86_400 * 10**9
 
 
-def busiest_day(inputs: Mapping, tracks: Mapping) -> int:
+def busiest_day(inputs: Mapping, tracks: tuple[str, ...]) -> int:
     """The most quotes and trade ticks the exported `inputs` (market_inputs) hold in one UTC day, every contract's
     together: what the native stage holds whole (engine.run.market_events). 0 when `tracks` has neither, UNSIZED_TICKS
     when the export holds none of them. A file inside one day counts by its footer, one across days by its stamps."""
-    if not (tracks["include_quotes"] or tracks["include_trades"]):
+    if TICKS.isdisjoint(tracks):
         return 0
     import numpy as np
     import pyarrow as arrow
     import pyarrow.parquet as parquet
     days: dict[int, int] = {}
     for symbol in inputs["symbols"]:
-        for path in (path for kind in TICKS for path in (Path(inputs["root"]) / symbol).rglob(f"data/{kind}/*/*.parquet")):
+        for path in (path for name in TICKS for path in (Path(inputs["root"]) / symbol).rglob(f"data/{name}s/*/*.parquet")):
             with parquet.ParquetFile(path) as file:
                 at, groups = file.schema_arrow.get_field_index("ts_init"), range(file.metadata.num_row_groups)
                 stamps = [file.metadata.row_group(group).column(at).statistics for group in groups]
