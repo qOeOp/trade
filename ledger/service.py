@@ -204,8 +204,8 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
                     say("making a new ledger on this computer" if local else f"{origin} is empty: making a new ledger")
                     cursor.execute(f"CREATE DATABASE `{LEDGER}`")
                     cursor.execute(f"USE `{LEDGER}`")
-                    if looks is None:
-                        say("no earlier line's looks at the market were handed over: right for a first ledger only")
+                    if lacking := generation.uncounted(publish.LINE, {row["line"] for row in looks or ()}):
+                        say(lacking)
                     db.ledger_schema(cursor, looks=looks or ())
                     if not local:
                         cursor.execute("CALL DOLT_REMOTE('add', %s, %s)", (server.REMOTE, origin))

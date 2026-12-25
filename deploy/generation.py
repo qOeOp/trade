@@ -33,7 +33,7 @@ a table of an earlier version), which goes into the archive's `market-retired/`.
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the setup container's.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, UTC
 import json
 import os
@@ -160,6 +160,20 @@ def looks(value: object, before: str) -> list[dict]:
     if len(seen) != len(rows):
         raise ValueError("a window and its contracts are counted twice for one line")
     return rows
+
+
+FIRST_COUNTED = 4  # v0.4, the first line whose ledger can still be counted
+
+
+def uncounted(line: str, counted: Iterable[str]) -> str | None:
+    """What a ledger of `line` that holds looks of the lines `counted` has to say of the earlier lines it holds none of,
+    None when there is none. A count lost at any cutover shows here from then on. From 1.0 the v0 lines are not named:
+    how many there were is not in a line's name."""
+    major, minor = order(line)
+    before = [f"v0.{n}" for n in range(FIRST_COUNTED, minor)] if major == 0 else [f"v{n}" for n in range(1, major)]
+    lacking = [name for name in before if name not in set(counted)]
+    return (f"no looks at the market of {', '.join(lacking)} are counted here: right only for a line whose ledger never held "
+            "this research, or counted none; else the holdout gate is lower than it should be") if lacking else None
 
 
 def archive_name(sha: str, now: datetime | None = None) -> str:
