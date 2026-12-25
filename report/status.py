@@ -18,7 +18,7 @@ from ledger import db, lines
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
 from report import candidates as report_candidates, iteration as report_iteration, measures, seams, splits
-from report.testing import counted_trials, deflated_range, multiple_testing
+from report.testing import carried_looks, counted_trials, deflated_range, multiple_testing
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -82,7 +82,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
     """Research fact counts at a ledger version: trials, versions and registration attempts by outcome; only
     counts, versions and the checker identity. `trials` and
     `multiple_testing` leave out reproductions and trials stopped before the strategy ran, listed in
-    `excluded_trials`. `comparison` is the comparison table and `multiple_testing` the
+    `excluded_trials`. `carried_looks` names the earlier version lines whose looks the holdout gate counts here.
+    `comparison` is the comparison table and `multiple_testing` the
     multiple-testing reading of the line named `line` (default: the only open line; both null when no
     line or several lines are open). The research attempts and their outcomes are those of `lines`: the
     line named, else the open lines (L11: a closed line is read when named); a run is assessed for economic
@@ -94,6 +95,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
         found = counted_trials(conn)
         excluded = {"reproductions": found["reproductions"],
                     "stopped_before_strategy": found["stopped_before_strategy"]}
+        carried = carried_looks(conn)
         opened = [item["name"] for item in lines.lines(conn, open_only=True)]
         scope = [lines.read_line(conn, line)["name"]] if line is not None else opened
         attempts = conn.dicts("SELECT t.research_registration_id, t.trial_id, r.status FROM trial t JOIN research_line l "
@@ -130,7 +132,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
         testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
     return {"ledger_commit": commit, "trials": len(found["counted"]), "multiple_testing": testing,
-            "excluded_trials": excluded, "lines": scope,
+            "excluded_trials": excluded, "carried_looks": carried, "lines": scope,
             "research_attempts": len(attempts), "audit_passed_research_runs": counted["passed"],
             "valid_research_runs": counted["valid"], "diagnostic_only_research_runs": counted["diagnostic"],
             "invalid_research_runs": counted["invalid"], "unfinished_research_attempts": counted["unfinished"],

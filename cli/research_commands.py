@@ -362,6 +362,8 @@ COMMANDS = [
         "mean_squared_correlation)), "
         "daily_sharpe_variance (the variance of their per-day Sharpe ratios); null without a line or before its "
         "first research trial); excluded_trials {reproductions, stopped_before_strategy} (left out of those counts); "
+        "carried_looks {lines [{line, trials}], note} (the earlier version lines whose looks at the market this ledger was "
+        "given, which its holdout gates count; the note says what none means); "
         "lines (the lines whose attempts are counted: --line, else the open lines); research_attempts and their "
         "outcomes (audit_passed, valid, diagnostic_only, invalid, unfinished) on those lines; "
         "unverified_runs; availability_checker; "
@@ -455,7 +457,7 @@ COMMANDS = [
         "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (the parts failing, or all read when it passes), missing [development deflated Sharpe, veto YEAR, "
         "control, holdout, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
         "holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
-        "trials}], earlier_lines [{line, trials}]} (as --holdout says), without_economic_evidence "
+        "trials}], earlier_lines [{line, trials}], carried_looks {lines [{line, trials}], note}} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
@@ -488,7 +490,8 @@ COMMANDS = [
                      "holdout_prior_trials counts the earlier searches of the holdout: counted trials of any purpose "
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
                      "trials left out, plus the looks the ledgers of earlier version lines counted by the same rule "
-                     "(earlier_lines, by version line; excluding before v0.4); other searches do not show; null before "
+                     "(earlier_lines, by version line; excluding before v0.4; carried_looks names every line whose "
+                     "looks this ledger was given, and its note says what none means); other searches do not show; null before "
                      "the line's first research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",

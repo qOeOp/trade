@@ -33,6 +33,12 @@ export const priorGroups = (line: HistoryLine): string[] => {
     ...prior.earlier_lines.map((g) => `ledger of ${g.line}: ${words(g.trials)}`)] : [];
 };
 
+/** Whose looks the ledger was given when it was made, or what it means that it was given none. */
+export const carriedWords = (line: HistoryLine): string | null => {
+  const carried = line.holdout_prior_trials?.carried_looks;
+  return !carried ? null : carried.note ? `Warning: ${carried.note}` : `This ledger counts the looks of ${carried.lines.map((g) => g.line).join(", ")}`;
+};
+
 /** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the
  *  development run's deflated Sharpe, the control run, a countable holdout and its deflated Sharpe; a name this page does not know is shown as it came. */
 export const missingWords = (missing: readonly string[]): string[] =>

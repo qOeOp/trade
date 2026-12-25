@@ -379,7 +379,9 @@ Before Paper stops, the update has the old ledger count them (`ledger looks`, it
 version without that command: update to the last version of its line first. It counts again after the last publish, writes
 the result into `generation.json` before the ledger is archived, and hands it to the first start in
 `$TRADE_DATA/dolt-backups/earlier-looks.json`, which stays there, so that a reset ledger finds it again. A first start that would replace an earlier line's `main` without that file, as on
-another computer, is refused. v0.9's ledger does not hold the looks of v0.4 to v0.8: put them, once, in
+another computer, is refused, and so is any new ledger beside a file made for another line. A new ledger with no file at
+all, which a first installation is, says so in its log, in `research status` and in every holdout reading
+(`carried_looks`). v0.9's ledger does not hold the looks of v0.4 to v0.8: put them, once, in
 `$TRADE_DATA/deploy/earlier-looks.json` (made as the decision says) before the update to the next line; it prints the
 lines the new ledger counts, and removes the file. When `main` already held a ledger of the new line, that ledger's
 count stands, and the update warns of what it lacks.

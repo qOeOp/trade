@@ -31,7 +31,7 @@ import pymysql
 
 from deploy import generation
 from ledger import admin, db, publish, server, service, strategies
-from report import review, testing
+from report import review, status, testing
 from shared import profiles
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
@@ -545,14 +545,24 @@ class RunTests(unittest.TestCase):
         own = {**LOOK, "line": "v9"}
         stale = json.dumps({"line": "v8", "looks": [LOOK]})  # left by the cutover to an earlier line
         for text, code in ((None, "BOOTSTRAP_FAILED"), ("{", "BOOTSTRAP_REFUSED"), ('{"line": "v9"}', "BOOTSTRAP_REFUSED"),
-                           (json.dumps({"line": "v9", "looks": [own]}), "BOOTSTRAP_REFUSED"), (stale, "BOOTSTRAP_FAILED")):
+                           (json.dumps({"line": "v9", "looks": [own]}), "BOOTSTRAP_REFUSED"), (stale, "BOOTSTRAP_REFUSED")):
             with self.subTest(text=text):
                 told.unlink() if text is None else told.write_text(text, encoding="utf-8")
                 self.assertEqual(refused(self.start, origin=origin.as_uri()).code, code)
                 self.assertEqual(self.remote(origin)["branches"], before)
                 self.assertEqual(list(self.data.iterdir()) if self.data.exists() else [], [])
         told.write_text(stale, encoding="utf-8")
-        self.assertEqual(refused(self.start, origin=service.LOCAL).code, "BOOTSTRAP_REFUSED")
+        empty = self.remotes / f"empty-{self.port}"
+        empty.mkdir()
+        self.addCleanup(shutil.rmtree, empty, True)
+        for where in (service.LOCAL, empty.as_uri()):
+            self.assertIn("for line v8, not v9", refused(self.start, origin=where).message)
+        self.assertLessEqual({path.name for path in empty.iterdir()}, {"LOCK"}, "nothing was pushed, only read")
+        told.unlink()  # not told apart from a first installation, so every reading of the ledger says it
+        self.start(origin=service.LOCAL)
+        with db.connect(db.load_profile("research"), "reader") as conn:
+            self.assertEqual(testing.carried_looks(conn)["lines"], [])
+        self.assertIn("right only if this is the first ledger", status.research_status("research")["carried_looks"]["note"])
 
     def test_a_later_line_killed_midway_is_never_served_and_comes_up_once_emptied(self):
         """Killed around its push, a first start left service.json and a profile: later starts then served a ledger

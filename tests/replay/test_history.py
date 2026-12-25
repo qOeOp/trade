@@ -1018,7 +1018,8 @@ class HistoryRunTests(unittest.TestCase):
         with kept(False):
             split = read()
         self.assertEqual(split["holdout_prior_trials"], {
-            **together["holdout_prior_trials"], "by_line": [], "earlier_lines": [{"line": "v0.1", "trials": 1}]})
+            **together["holdout_prior_trials"], "by_line": [], "carried_looks": {"lines": [
+                {"line": "v0.1", "trials": sum(look["trials"] for look in told)}], "note": None}, "earlier_lines": [{"line": "v0.1", "trials": 1}]})
         self.assertEqual({**split, "holdout_prior_trials": None}, {**together, "holdout_prior_trials": None})
 
     def test_a_control_that_does_not_reproduce_the_run_voids_its_row(self):

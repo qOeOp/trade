@@ -366,7 +366,7 @@ def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, en
     """`holdout_prior_trials`: the counted trials on the line's instruments (testing.line_instruments) whose trading
     window overlaps [dev_end, end), the holdout, the line's own history trials (`own`) left out, by line (null for a
     trial on none) and purpose, and the looks of earlier version lines' ledgers that do (testing.earlier_looks), by version
-    line; None before the line's first research trial."""
+    line, beside every line whose looks the ledger was given (testing.carried_looks); None before the line's first research trial."""
     instruments = testing.line_instruments(conn, line_id)
     if instruments is None:
         return None
@@ -380,6 +380,7 @@ def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, en
     for look in testing.overlapping_trials(testing.earlier_looks(conn), instruments, dev_end, end):
         earlier[look["line"]] = earlier.get(look["line"], 0) + look["trials"]
     return {"trials": len(found) + sum(earlier.values()), "instruments": sorted(instruments),
+            "carried_looks": testing.carried_looks(conn),
             "earlier_lines": [{"line": line, "trials": n} for line, n in sorted(earlier.items())],
             "by_line": [{"line": name, "purpose": purpose, "trials": n} for (name, purpose), n in
                         sorted(groups.items(), key=lambda item: (item[0][0] is None, item[0]))]}
