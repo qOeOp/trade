@@ -9,6 +9,7 @@ from nautilus_trader.model import BarType, CustomData
 from nautilus_trader.trading import Strategy
 
 from engine import boundary, flow, strategy as strategy_runtime
+from tests.engine.helpers import subscribe
 
 MINUTE, HOUR = 60_000_000_000, 3_600_000_000_000
 AAA, BBB = "AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE"
@@ -34,7 +35,7 @@ class Source:
         self.seen: list[str] = []
         for kind in ("AAA 1-MINUTE", *kinds):
             iid, period = kind.split()
-            boundary.subscribed(self, BarType.from_str(f"{iid}USDT-PERP.BINANCE-{period}-LAST-EXTERNAL"), since)
+            subscribe(self, f"{iid}USDT-PERP.BINANCE-{period}-LAST-EXTERNAL", since)
 
     def deliver(self, source, value):
         self.seen.append(str(value.bar_type)[:3] + " " + str(value.bar_type).split("BINANCE-")[1].removesuffix(
@@ -153,7 +154,7 @@ class BoundaryTests(unittest.TestCase):
             source.bar(kline("1-HOUR", CLOSE + HOUR))
             source.funding(CLOSE + HOUR)
         self.assertEqual(source.seen, ["funding", "AAA 1-HOUR", "funding"])
-        boundary.unsubscribed(source, BarType.from_str(f"{AAA}-1-HOUR-LAST-EXTERNAL"))
+        strategy_runtime.klines_of(source)["bars"].discard(f"{AAA}-1-HOUR-LAST-EXTERNAL")
         source.bar(kline("1-MINUTE", CLOSE + 2 * HOUR))
         self.assertEqual(source.seen[-1], "AAA 1-MINUTE")
 

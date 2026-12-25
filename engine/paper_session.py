@@ -50,6 +50,7 @@ the seal settles it for the journal's positions.
 from __future__ import annotations
 
 import base64
+import copy
 from contextlib import contextmanager
 from dataclasses import asdict
 import functools
@@ -442,13 +443,13 @@ class Session:
             # handler id; 2026-11-18 native probe).
             for index, (iid, strategy) in enumerate(strategy_runtime.STRATEGIES.items()):
                 minutes = cast(Any, strategy)._warming_state()["expected"]
-                subscribed = cast(Any, strategy)._paper_subscriptions
+                subscribed = strategy_runtime.klines_of(strategy)
                 for order, other in enumerate(contracts):
                     for period in self.since:
                         step = warmup.period_ns(period)
                         kind = self.subscription(other, period)
-                        if other == iid or kind in subscribed:
-                            follows = flows[(other, period)] if kind in strategy_runtime.klines_of(strategy)["flows"] else {}
+                        if other == iid or kind in subscribed["bars"]:
+                            follows = flows[(other, period)] if kind in subscribed["flows"] else {}
                             handed += [(bar.ts_event, order, step, index, deliver, (
                                 f"back-filled {period} bar of the bucket ending at "
                                 f"{history.utc(self.bucket_end(bar))}", self.bucket_end(bar),
@@ -496,8 +497,7 @@ class Session:
                     order = contracts.index(other) if other in contracts else len(contracts)
                     handed.append((due, order, rank, index, functools.partial(self.hand_row, source, state, ts_event, row), (
                         f"back-filled {other} {kind.words} row due at {history.utc(due)}", due, minutes, iid)))
-        fixed = [(source, set(source._paper_subscriptions), dict(source._runner_followed),
-                  set(strategy_runtime.klines_of(source)["flows"]))
+        fixed = [(source, copy.deepcopy(strategy_runtime.klines_of(source)), dict(source._runner_followed))
                  for source in cast(Any, strategy_runtime.STRATEGIES).values()]
         for *_, deliver, handing in sorted(handed, key=lambda item: item[:4]):
             self.handing = handing
@@ -507,9 +507,8 @@ class Session:
                     self.release(None)
             finally:
                 self.handing = None
-            if self.refused or not all(source._paper_subscriptions == bars and source._runner_followed.items()
-                                       <= rows.items() and strategy_runtime.klines_of(source)["flows"] == flows_of
-                                       for source, bars, rows, flows_of in fixed):
+            if self.refused or not all(strategy_runtime.klines_of(source) == followed and source._runner_followed.items()
+                                       <= rows.items() for source, followed, rows in fixed):
                 return self.refused or f"a source changed its subscriptions on the {handing[0]}"
         return None
 
@@ -697,7 +696,7 @@ class Session:
     def cut(self, cache=None) -> dict:
         if self.pause_error:
             raise checkpoint.fail(self.pause_error)
-        if self.depth or strategy_runtime.FAILURES:
+        if self.depth or strategy_runtime.FAILURES or strategy_runtime.BREACHES:
             raise checkpoint.fail("callbacks are active or failed; no consistent checkpoint is available")
         # A paused node dispatches nothing after its stop: the final cut is that instant's, so a bucket ending while
         # the node shuts down is not one whose bar the source should have had (`due`).
@@ -732,7 +731,8 @@ class Session:
             for iid, native in strategy_runtime.STRATEGIES.items():
                 strategy = cast(Any, native)
                 required, allowed = self.subscriptions(iid)
-                if strategy._paper_subscription_changes or not required <= strategy._paper_subscriptions <= allowed:
+                if strategy._paper_subscription_changes or \
+                        not required <= strategy_runtime.klines_of(strategy)["bars"] <= allowed:
                     raise checkpoint.fail("recovery requires fixed subscriptions to the minute bars and every declared "
                                           "period's klines (also of the run's other contracts), without custom routing")
                 if strategy._paper_user_timers:

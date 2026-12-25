@@ -18,7 +18,7 @@ until the fills of the one before are applied (engine.paper_source); Live runs t
 """
 from __future__ import annotations
 
-import re
+import functools
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -28,7 +28,6 @@ from nautilus_trader.trading import Strategy
 from engine import flow, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS
 
-KLINE = re.compile(r"(?P<iid>.+?)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-EXTERNAL")  # engine.strategy.KLINE_BARS
 PASSING = [False]  # a Paper recovery's back-fill: every callback runs as it comes
 
 
@@ -42,34 +41,28 @@ def passing():
 
 
 def _state(source) -> dict:
-    """The source's kline subscriptions (bar type -> (instrument ID, period, from)), the latest close of each type
-    that came, its waiting bars (close -> [(bar, deliver)]) and events ([(close before it, call, held)]), the closes a
-    clock alert is set for, the latest close handed and the latest instant seen; of the klines' trades and taker buys
-    (`flows`), per bar type the latest that waits for its kline (close, data, deliver), and the latest close handed with or
-    without them (`paired`); `until`: when a late kline goes without them."""
-    return source.__dict__.setdefault("_boundary", {"subscribed": {}, "came": {}, "bars": {}, "events": [],
-                                                    "alerts": set(), "handed": -1, "seen": -1, "flows": {}, "paired": {},
-                                                    "until": {}})
+    """Of a source: the latest close of each bar type that came, its waiting bars (close -> [(bar, deliver)]) and events
+    ([(close before it, call, held)]), the closes a clock alert is set for, the latest close handed and the latest instant
+    seen; of the klines' trades and taker buys (`flows`), per bar type the latest that waits for its kline (close, data,
+    deliver), and the latest close handed with or without them (`paired`); `until`: when a late kline goes without them."""
+    return source.__dict__.setdefault("_boundary", {"came": {}, "bars": {}, "events": [], "alerts": set(), "handed": -1,
+                                                    "seen": -1, "flows": {}, "paired": {}, "until": {}})
 
 
-def _parts(bar_type) -> tuple[str | None, str | None]:
+@functools.cache
+def _parts(kind: str) -> tuple[str | None, str | None]:
     """(instrument ID, period) of a Binance kline's bar type; (None, None) for any other."""
-    found = KLINE.fullmatch(str(bar_type))
+    found = strategy_runtime.KLINE_BARS.fullmatch(kind)
     return (found["iid"], found["period"]) if found else (None, None)
 
 
 def subscribed(source, bar_type, now: int) -> None:
-    """A kline subscription of the source from `now` on (engine.strategy.Subscriptions); its close at or before `now`
-    counts as come, so the first close after it is waited for."""
-    iid, period = _parts(bar_type)
+    """The source subscribes to a kline at `now`: its close at or before `now` counts as come, so the first close after
+    it is waited for while the source is subscribed (engine.strategy.klines_of)."""
+    kind, (_, period) = str(bar_type), _parts(str(bar_type))
     if period is not None:
-        state, step = _state(source), warmup.period_ns(period)
-        state["subscribed"][str(bar_type)] = (iid, period, now)
-        state["came"][str(bar_type)] = max(state["came"].get(str(bar_type), -1), now // step * step)
-
-
-def unsubscribed(source, bar_type) -> None:
-    _state(source)["subscribed"].pop(str(bar_type), None)
+        came, step = _state(source)["came"], warmup.period_ns(period)
+        came[kind] = max(came.get(kind, -1), now // step * step)
 
 
 def pending(source) -> bool:
@@ -87,7 +80,7 @@ def bar(source, value, deliver: Callable) -> None:
         now = max(state["seen"], Strategy.clock.__get__(source, type(source)).timestamp_ns())
         if close <= state["handed"] or now >= close + MINUTE_NS:  # late: only what follows it is waited for
             state["until"].setdefault(close, now + MINUTE_NS)
-    elif PASSING[0] or _parts(value.bar_type)[1] is None or close <= state["handed"]:
+    elif PASSING[0] or _parts(kind)[1] is None or close <= state["handed"]:
         # a back-fill, a type the run refuses, or late: its close was handed without it
         _hand(source, [(lambda: deliver(source, value), True)], value)
         return
@@ -120,11 +113,11 @@ def event(source, at: int, call: Callable[[], object], held: bool = True, trigge
     _settle(source, state, at, trigger)
 
 
-def _expected(state: dict, close: int) -> set[str]:
-    """The subscribed types closing at `close` whose close before it came."""
-    return {kind for kind, (_, period, since) in state["subscribed"].items()
-            if close > since and close % (step := warmup.period_ns(period)) == 0
-            and state["came"].get(kind, -1) >= close - step}
+def _expected(source, close: int) -> set[str]:
+    """The klines the source is subscribed to whose latest close to come is the one before `close`."""
+    came = _state(source)["came"]
+    return {kind for kind in strategy_runtime.klines_of(source)["bars"]
+            if (period := _parts(kind)[1]) and came.get(kind) == close - warmup.period_ns(period)}
 
 
 def _settle(source, state: dict, now: int, trigger) -> None:
@@ -132,6 +125,10 @@ def _settle(source, state: dict, now: int, trigger) -> None:
     replay's order, then the events due from it."""
     state["seen"] = max(state["seen"], now)
     rank = {iid: index for index, iid in enumerate(strategy_runtime.STRATEGIES)}
+
+    def place(value) -> tuple[int, int]:  # among the bars of one close
+        iid, period = _parts(str(value.bar_type))
+        return rank.get(str(iid), len(rank)), warmup.period_ns(str(period))
     calls: list[tuple[Callable, bool]] = []
     while True:
         due = [item for item in state["events"] if item[0] <= state["handed"]]
@@ -146,7 +143,7 @@ def _settle(source, state: dict, now: int, trigger) -> None:
         follow = kinds & strategy_runtime.klines_of(source)["flows"]
         alone = {kind for kind in follow if state["flows"].get(kind, (-1,))[0] != close}
         until = close + MINUTE_NS if late is None else late
-        if not ((late is not None or _expected(state, close) <= kinds) and not alone or state["seen"] >= until):
+        if not ((late is not None or not _expected(source, close)) and not alone or state["seen"] >= until):
             _alert(source, state, until)
             break
         for kind in sorted(alone):
@@ -154,8 +151,7 @@ def _settle(source, state: dict, now: int, trigger) -> None:
                   "source gets the bar alone", file=sys.stderr, flush=True)
         state["bars"].pop(close, None)
         state["until"].pop(close, None)
-        for value, deliver in sorted(came, key=lambda item: (rank.get(str(_parts(item[0].bar_type)[0]), len(rank)),
-                                                             warmup.period_ns(str(_parts(item[0].bar_type)[1])))):
+        for value, deliver in sorted(came, key=lambda item: place(item[0])):
             calls.append(((lambda value, deliver: lambda: deliver(source, value))(value, deliver), True))
             kind = str(value.bar_type)
             if kind in follow:
@@ -198,15 +194,11 @@ def _hand(source, calls: list[tuple[Callable, bool]], trigger) -> None:
 
 
 class Ordered:
-    """Paper's and Live's runner side: records the source's kline subscriptions (`subscribed`)."""
+    """Paper's and Live's runner side: notes when the source subscribes to a kline (`subscribed`)."""
 
     def subscribe_bars(self, bar_type, *args, **kwargs):
         subscribed(self, bar_type, Strategy.clock.__get__(self, type(self)).timestamp_ns())
         return super().subscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
-
-    def unsubscribe_bars(self, bar_type, *args, **kwargs):
-        unsubscribed(self, bar_type)
-        return super().unsubscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
 
 
 ORDERED = ("on_bar", "on_funding_rate", "on_data")  # the callbacks `callbacks` hands in the replay's order

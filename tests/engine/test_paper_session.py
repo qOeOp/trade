@@ -88,7 +88,7 @@ class SessionTests(unittest.TestCase):
 
     def strategy(self):
         return SimpleNamespace(_paper_held=[], _paper_subscription_changes=False, _paper_user_timers=False,
-                               _paper_subscriptions={"BTC-1-MINUTE-LAST-EXTERNAL"}, clock=SimpleNamespace(timer_names=list),
+                               _runner_klines={"bars": {"BTC-1-MINUTE-LAST-EXTERNAL"}, "flows": set()}, clock=SimpleNamespace(timer_names=list),
                                _runner_owed=lambda now: [],
                                save=lambda: {"phase": b"1"},
                                _paper_cadence={})
@@ -315,11 +315,26 @@ class SessionTests(unittest.TestCase):
         session = self.session()
         for held, timers in (([object()], []), ([], ["a-user-timer"])):
             strategy = SimpleNamespace(_paper_held=held, _paper_subscription_changes=False, _paper_user_timers=False,
-                                       _paper_subscriptions={"BTC-1-MINUTE-LAST-EXTERNAL"}, _runner_owed=lambda now: [],
+                                       _runner_klines={"bars": {"BTC-1-MINUTE-LAST-EXTERNAL"}, "flows": set()}, _runner_owed=lambda now: [],
                                        clock=SimpleNamespace(timer_names=lambda: timers))
             with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
                 with self.assertRaises(checkpoint.Refusal):
                     session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
+        session.backend.snapshot.assert_not_called()
+
+    def test_a_cut_needs_the_minutes_the_declared_klines_and_no_refused_subscription(self):
+        session, minutes = self.session(), "BTC-1-MINUTE-LAST-EXTERNAL"
+        # The runner stops a source that asked for what no run serves at the next tick; what it asked for is on no record.
+        for name, bars, breaches, reason in (("no minutes", set(), [], "fixed subscriptions"),
+                                             ("another period", {minutes, "BTC-5-MINUTE-LAST-EXTERNAL"}, [], "fixed subscriptions"),
+                                             ("quotes", {minutes}, [("SUBSCRIPTION_OUTSIDE_CONTRACT", "quotes")],
+                                              "no consistent checkpoint")):
+            strategy = self.strategy()
+            strategy._runner_klines["bars"] = bars
+            with self.subTest(name), mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True), \
+                    mock.patch.object(strategy_runtime, "BREACHES", breaches):
+                caught = refused(session.cut, SimpleNamespace(orders=list, **order_indexes(list)), error=checkpoint.Refusal)
+                self.assertIn(reason, str(caught))
         session.backend.snapshot.assert_not_called()
 
     def test_both_id_counters_and_cadence_share_the_native_marker(self):
@@ -493,7 +508,7 @@ class BackfillTests(unittest.TestCase):
         with mock.patch("engine.paper_session.time.time_ns", return_value=warm_at):
             session = self.recovery(warm_at)
         handed: list = []
-        strategy = SimpleNamespace(_paper_subscriptions=set(), _runner_followed={}, _runner_owed=lambda now: [], _warming_state=lambda: {"flows": {}, "expected": {
+        strategy = SimpleNamespace(_runner_klines={"bars": set(), "flows": set()}, _runner_followed={}, _runner_owed=lambda now: [], _warming_state=lambda: {"flows": {}, "expected": {
             ("minutes", "1-MINUTE"): minutes or [minute(close) for close in range(
                 T - 4 * QUARTER + MINUTE_NS, warm_at + 1, MINUTE_NS)], ("backfill", "15-MINUTE"): read(built, warm_at)}})
 
@@ -534,7 +549,7 @@ class BackfillTests(unittest.TestCase):
         quarters = [aggregated(end) for end in (T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T)]
         handed: list = []
         strategy = SimpleNamespace(
-            _paper_subscriptions=set(), _runner_followed={}, _runner_owed=lambda now: [],
+            _runner_klines={"bars": set(), "flows": set()}, _runner_followed={}, _runner_owed=lambda now: [],
             on_bar=lambda bar: handed.append((bar.bar_type, bar.ts_event - DELAY)),
             _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close) for close in range(T - 4 * QUARTER + MINUTE_NS, warm_at + 1,
@@ -560,7 +575,7 @@ class BackfillTests(unittest.TestCase):
                     session = self.recovery(warm_at)
                 handed: list = []
                 strategy = SimpleNamespace(
-                    _runner_klines={"bars": {kind}, "flows": set(follows)}, _paper_subscriptions={kind},
+                    _runner_klines={"bars": {kind}, "flows": set(follows)},
                     _runner_followed={}, _runner_owed=lambda now: [],
                     _warming_state=lambda: {"flows": {("backfill", "15-MINUTE"): flows}, "expected": {
                         ("minutes", "1-MINUTE"): [], ("backfill", "15-MINUTE"): [aggregated(end) for end in ends]}})
@@ -670,7 +685,7 @@ class BackfillTests(unittest.TestCase):
         handed: list = []
 
         def source(iid, subscriptions, orders):
-            strategy = SimpleNamespace(_paper_subscriptions=subscriptions, _runner_followed={}, _runner_owed=lambda now: [],
+            strategy = SimpleNamespace(_runner_klines={"bars": subscriptions, "flows": set()}, _runner_followed={}, _runner_owed=lambda now: [],
                                        _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close, low="99960.0", high="99990.0",
                                                  price="99900.0" if close == T - QUARTER else "99970.0")
@@ -771,8 +786,7 @@ class BackfillTests(unittest.TestCase):
             latest[0] = None
             self.assertIsNone(session.due(cache, T + 2 * MINUTE_NS))
         strategy = SessionTests.strategy(self)  # type: ignore[arg-type]
-        strategy._paper_subscriptions = {f"{IID}-1-MINUTE-LAST-EXTERNAL",
-                                         f"{IID}-15-MINUTE-LAST-EXTERNAL"}
+        strategy._runner_klines["bars"] = {f"{IID}-1-MINUTE-LAST-EXTERNAL", f"{IID}-15-MINUTE-LAST-EXTERNAL"}
         session.ready = True
         cache = SimpleNamespace(bar=lambda _: aggregated(T), orders=list, **order_indexes(list))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
@@ -807,7 +821,6 @@ class Metered(feed.Feed):
     def __init__(self, seen: list, read, minutes: list | None = None, on_row=None, klines: list | None = None):
         self._runner_feed({"Metrics": open_interest(read)})
         self.seen, self.minutes, self.on_row, self.log, self.klines = seen, minutes, on_row, mock.Mock(), klines
-        self._paper_subscriptions: set[str] = set()
 
     def _warming_state(self):
         return {"flows": {}, "expected": {("backfill", "15-MINUTE"): self.klines or [],
@@ -844,7 +857,7 @@ class MetricsRecoveryTests(unittest.TestCase):
             return {name: Decimal("1.5") for name in wanted}
         source = Metered(seen, read or rest, minutes, on_row,
                          [aggregated(end) for end in self.ENDS] if built and dict(warmup).keys() - {"1-MINUTE"} else None)
-        source._paper_subscriptions.update(subscribed)
+        strategy_runtime.klines_of(source)["bars"].update(subscribed)
         clock = mock.Mock(**{"timer_names.return_value": []})
         session.release, session.preread, session.stopped = lambda _: seen.append("released"), preread, stopped
         with mock.patch.object(Metered, "_runner_clock", return_value=clock), \
@@ -944,8 +957,8 @@ class MetricsRecoveryTests(unittest.TestCase):
             "an unfollow": lambda source: source._runner_unfollow(source._runner_kinds["Metrics"], IID),
             "a re-follow": lambda source: (source._runner_unfollow(source._runner_kinds["Metrics"], IID), source._runner_follow(source._runner_kinds["Metrics"], IID)),
             "a follow of another contract": lambda source: source._runner_follow(source._runner_kinds["Metrics"], "ETHUSDT-PERP.BINANCE"),
-            "a bar subscription": lambda source: source._paper_subscriptions.add(Session.subscription(IID, "5-MINUTE")),
-            "a bar unsubscription": lambda source: source._paper_subscriptions.clear(),
+            "a bar subscription": lambda source: strategy_runtime.klines_of(source)["bars"].add(Session.subscription(IID, "5-MINUTE")),
+            "a bar unsubscription": lambda source: strategy_runtime.klines_of(source)["bars"].clear(),
         }
         for name, change in cases.items():
             with self.subTest(name):
