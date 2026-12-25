@@ -41,8 +41,7 @@ from crosscheck import run_journal
 from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
-from engine import klines, paper_checkpoint as checkpoint, signals
-from engine.contract_terms import not_trading
+from engine import paper_checkpoint as checkpoint, signals
 from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
@@ -316,6 +315,8 @@ def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
 def _stopped(symbols: list[str]) -> dict[str, str] | None:
     """The contracts of `symbols` that Binance says are not trading, with its status: Nautilus's loader gives the runner no
     instrument for one, which ends the run TERMS_CHANGED. None when Binance does not answer."""
+    from engine import klines  # loads Nautilus, which the daemon that imports this module does not
+    from engine.contract_terms import not_trading
     try:
         return not_trading(klines.contracts(None), symbols)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the network, or an answer without its contracts

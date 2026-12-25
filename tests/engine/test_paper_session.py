@@ -16,10 +16,10 @@ from nautilus_trader.trading import Strategy
 
 from engine import strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint
-from engine.cadence import Cadence
+from engine.cadence import Cadence, drop_settlements
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine import feed, klines, paper_session, protection, rest_pace
-from engine.paper_session import Session, drop_settlements
+from engine.paper_session import Session
 from tests.engine.helpers import open_interest, order_indexes
 from tests.helpers import refused
 

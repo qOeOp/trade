@@ -247,21 +247,6 @@ def settlement_due(saved: dict | None, due: int) -> bool:
     return any(value is not None and due >= value for value in following)
 
 
-def drop_settlements(saved: dict, ended: frozenset[str], now: int) -> None:
-    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`), all but one
-    between its cut and `now`, which may have fallen while the run was down: one the cut had passed was the contract's
-    last, and one still ahead never comes. rc7 delivers no estimate of such a contract that names a later one, so
-    either would stay due and hold a recovery (`settlement_due`)."""
-    funding = (saved.get("recorder") or {}).get("funding", {})
-    cadences = [source["cadence"] for source in saved.get("sources", {}).values()]
-    for iid in ended:
-        if iid in funding and not saved["cut_ns"] < (funding[iid] or 0) <= now:
-            funding[iid] = None
-        for cadence in cadences:
-            if iid in cadence and not saved["cut_ns"] < (cadence[iid]["next_funding_ns"] or 0) <= now:
-                cadence[iid]["next_funding_ns"] = None
-
-
 def followed(output: Path) -> dict[str, list[str]]:
     """{kind of engine.feed: the contracts} the run's journal shows followed: a row received and no unsubscribe after it."""
     found: dict[str, dict[str, None]] = {name: {} for name in ("metrics", *index_klines.SERIES)}

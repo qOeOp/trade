@@ -107,9 +107,9 @@ from engine.order_rules import MARKET_CAP, set_caps
 from engine.fill import fill_model
 from engine.paper_account import PaperAccount
 from engine.paper_redis import NativeCache
-from engine.paper_session import Session, declares_recovery, drop_settlements, followed, settlement_due
+from engine.paper_session import Session, declares_recovery, followed, settlement_due
 from engine.signals import Signals
-from engine.cadence import Cadence
+from engine.cadence import Cadence, drop_settlements
 from engine.realtime import node_base
 from engine.contract_terms import not_trading
 from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,

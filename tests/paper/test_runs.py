@@ -532,7 +532,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
-                mock.patch.object(runs.klines, "contracts", return_value=[]), \
+                mock.patch("engine.klines.contracts", return_value=[]), \
                 mock.patch.object(runs, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
@@ -682,7 +682,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
-                mock.patch.object(runs.klines, "contracts", side_effect=[rows]), \
+                mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
