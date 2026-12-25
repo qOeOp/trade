@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
-from engine.config import SYMBOL
+from engine.config import SYMBOL, instrument_id
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -179,21 +179,16 @@ def write_lifecycle_events(catalog, episode: Mapping, start: int, end: int) -> d
 
 # Native contracts (market.native_symbol, market.split_episodes)
 
-VENUE = "BINANCE"
-
 
 def native_symbol(symbol: str, episode: int | None = None) -> str:
-    """market.native_symbol: the engine instrument id of a public contract name and an optional episode number; a
-    non-ASCII coin is spelled by its UTF-8 bytes."""
+    """market.native_symbol: the engine instrument id of a public contract name and an optional episode number:
+    without one, the ID Paper and Live give the contract (engine.config.instrument_id)."""
     if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol) or not symbol.endswith("USDT") or symbol == "USDT":
         raise refuse("SYMBOL_SHAPE", f"{symbol!r} is no USDT perpetual name the engine can identify",
                      missing=(str(symbol),))
     if episode is not None and (type(episode) is not int or episode < 1):
         raise refuse("EPISODE_INDEX", f"episode {episode!r} is not a positive integer", missing=(str(episode),))
-    coin = symbol.removesuffix("USDT")
-    ascii_coin = coin if coin.isascii() else "X" + coin.encode().hex().upper()
-    suffix = f"-E{episode}" if episode is not None else ""
-    return f"{ascii_coin}USDT{suffix}-PERP.{VENUE}"
+    return instrument_id(symbol if episode is None else f"{symbol}-E{episode}")
 
 
 def _inside(bars: dict, low: int, high: int | None) -> dict:
