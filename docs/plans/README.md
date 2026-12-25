@@ -8,6 +8,7 @@
 
 已出结论的实验，20 行以上的脚本不留在正文里：正文写判定、读数、脚本的 SHA-256，脚本用固定提交的行号链接指过去。
 
+- [存下的回放为什么重现不了：0.7.0 换代重下了行情（2026-12-25，已查明，补法待定）](stored-replay-reproduction-20261225.zh.md)
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
