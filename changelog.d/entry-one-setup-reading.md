@@ -1,1 +1,0 @@
-- Fixed — plugin: a move of the services to a later version line the user confirmed in the IDE is made while a newer release of their own line is refused; `status` sent the user to that page and the move never came. When the confirmed move itself was refused or failed, `status` says so and why, beside why the move within the line was refused when both were.
