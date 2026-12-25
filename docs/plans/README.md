@@ -27,6 +27,8 @@
 - [紧缩夏普关线门槛能不能回头检验：先算样本量（2026-12-25，不定，运行前停止）](dsr-closing-gate-recheck-sizing-20261225.zh.md)
 - [换账本后"此前看过留出期的次数"归零：诊断与提案（#6378，2026-12-25，待所有者决定）](holdout-looks-across-ledgers-20261225.zh.md)
 - [关线时数旧账本次数的技能文字会不会拖累相邻用例：盲判配对检验（#6386，2026-12-25）](closing-count-paired-check-20261225.zh.md)
+||||||| parent of 0b15df4db (docs(plans): design for carrying the holdout-look count into the next ledger)
+- [升版本线时带上"看过留出期的次数"：设计（#6378，2026-12-25，所有者已批准四项）](carry-holdout-looks-20261225.zh.md)
 - [规则 A 会让多少没有效果的改动通过：预注册模拟（2026-12-25）](rule-a-false-pass-simulation-20261225.zh.md)
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [数据代际随版本发布自动切换（2026-11-23）](data-generation-in-release-20261123.zh.md)
