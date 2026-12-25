@@ -39,3 +39,12 @@ def venue_inactive(row: dict) -> str | None:
         return None
     fields = ", ".join(f"{name} {value}" for name, value in found.items())
     return f"not an active USDT-margined perpetual ({fields})"
+
+
+def not_trading(rows: list[dict], symbols: list[str]) -> dict[str, str]:
+    """The contracts of `symbols` whose Binance fapi/v1/exchangeInfo row says another status than TRADING, with it:
+    Nautilus's loader gives no instrument for one. A contract without a row or a status is not among them: nothing says
+    that it stopped trading."""
+    found = {row.get("symbol"): row.get("status") for row in rows}
+    return {symbol: status for symbol in symbols
+            if isinstance(status := found.get(symbol), str) and status != "TRADING"}

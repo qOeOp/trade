@@ -93,14 +93,15 @@ def _slot(ns: int) -> int:
 
 
 def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=klines.get_json,
-                base: str | None = None) -> tuple[list, list]:
+                base: str | None = None, ended: bool = False) -> tuple[list, list]:
     """The last `count` settlements at or before `at` (engine.klines.settlements), and those stamped after `at` up to a
     minute after it (the settlement of `at`'s hour when Binance stamped it some milliseconds after the hour).
     FundingPending while the latest settlement due at or before `at` by the contract's funding interval now
     (engine.klines.funding_intervals) is after the latest known one but not yet published, so a start at a settlement's
     hour gets it as a replay does; WARMUP_INSUFFICIENT when Binance holds fewer. The interval, not the latest
     settlements' spacing: Binance changes it after a settlement (2026-11 probe: 8 to 1 hours, 1 to 4), and either
-    interval makes that settlement due."""
+    interval makes that settlement due. A contract that `ended` (not trading any more) has none due: Binance settles its
+    funding no more."""
     wanted = max(count, 1) + 1
     end_ms = (at + MINUTE_NS) // klines.NS_PER_MS
     held = TABLE.settled(klines.symbol(instrument_id), (at - wanted * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS,
@@ -109,7 +110,7 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     seen = ([warmup.funding_update(instrument_id, stamp * klines.NS_PER_MS, rate) for stamp, rate in held[-wanted:]]
             if len(held) >= wanted else klines.settlements(instrument_id, at + MINUTE_NS, wanted, proxy_url, get, base))
     known = [update for update in seen if update.ts_event <= at]
-    if known:
+    if known and not ended:
         interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
         due = at // interval * interval
         if due > _slot(known[-1].ts_event) and not any(_slot(update.ts_event) == due for update in seen):
@@ -142,18 +143,19 @@ def published_settlements(instrument_id, settled_ns: int, next_ns: int, at_ns: i
 def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
           get=klines.get_json, funding: int = 0, follow: bool = False,
           since: dict[str, int] | None = None, base: str | None = None, prime: bool = False,
-          flows: dict[tuple[str, str], list] | None = None):
+          flows: dict[tuple[str, str], list] | None = None, ended: bool = False):
     """Read the bars of every request at `at` from Binance's klines into `catalog`, each bar type once over the
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
     Binance lacks a declared history. `since`: see requests. `base`: the REST origin
-    (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again. `flows`: filled with
-    the trades and taker buys (engine.flow) of each longer history's and back-fill's klines, from the rows its bars are of."""
+    (engine.klines.bars). `ended`: see settlements. `prime`: see prime; the one-minute bars it wrote are not written
+    again. `flows`: filled with the trades and taker buys (engine.flow) of each longer history's and back-fill's klines,
+    from the rows its bars are of."""
     since = since or {}
     planned = requests(at, declared, since)
     if prime:
         return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
-    settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
+    settled, following = settlements(instrument_id, at, funding, proxy_url, get, base, ended) if funding or follow else ([], [])
     written, given = {}, dict[str, dict]()
     for period, (first, last) in spans(planned).items():
         found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base,

@@ -159,8 +159,8 @@ class DockerArgvTests(unittest.TestCase):
                 mock.patch.object(runs, "runner_cpus", return_value="2"):
             for child in ("egress", "inputs", "out"):
                 (Path(name) / child).mkdir()
-            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None),
-                             self.named)
+            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None,
+                                                  {"ETHUSDT": "SETTLING"}), self.named)
         calls = docker.calls()
         self.assertEqual([call[:2] for call in calls], [["network", "create"], ["run", "--detach"],
                                                         ["network", "connect"], ["inspect", "--format"],
@@ -172,6 +172,7 @@ class DockerArgvTests(unittest.TestCase):
                          (self.named["network"], self.named["network"]))
         self.assertEqual(runner[runner.index("--memory") + 1], "576m")
         self.assertIn(IDENTITY["image_ref"], runner)
+        self.assertEqual(runner[runner.index("--left-out") + 1:], ["ETHUSDT=SETTLING"])
         self.assertEqual(runner[runner.index("--proxy-url") + 1], f"http://{self.named['egress']}:{runs.EGRESS_PORT}")
 
 
@@ -531,6 +532,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch("engine.klines.contracts", return_value=[]), \
                 mock.patch.object(runs, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
@@ -671,9 +673,10 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
-              symbols=None, checked=None):
+              symbols=None, checked=None, rows=()):
         """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
-        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default."""
+        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default.
+        `rows`: Binance's contract rows, or what reading them raises."""
         membership = membership or MEMBER
         chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
             if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
@@ -682,6 +685,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
+                mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
@@ -754,6 +758,27 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 self.assertEqual(found if found else declare.call_args.args[3], expected)
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
+
+    def test_a_contract_binance_no_longer_trades_is_left_out_of_the_pool_and_refused_when_named(self):
+        """#6322: a pool run with one ended TERMS_CHANGED at once. Only Binance's own status leaves one out: one it
+        does not list, or gives no status of, or a read that failed, is left to the runner's TERMS_CHANGED."""
+        universe = {"universe_rule": "fixed", "membership": {
+            symbol: [[0, 2 ** 63 - 1]] for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT")}}
+        rows = [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "ETHUSDT", "status": "SETTLING"},
+                {"symbol": "XRPUSDT"}]
+        for found, symbols, expected in ((rows, None, ["BTCUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (OSError("no network"), None, ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]),
+                                         (rows, ["BTCUSDT", "SOLUSDT"], ["BTCUSDT", "SOLUSDT"])):
+            declare = mock.Mock(side_effect=RuntimeError("declared"))
+            with self.subTest(found=found, symbols=symbols), self.assertRaisesRegex(RuntimeError, "declared"):
+                self.start(universe=universe, symbols=symbols, rows=found, declared=declare)
+            self.assertEqual(declare.call_args.args[3], expected)
+        for symbols, given in ((["BTCUSDT", "ETHUSDT"], universe),  # named, or the pool holds no other
+                               (None, {**universe, "membership": {"ETHUSDT": [[0, 2 ** 63 - 1]]}})):
+            caught = refused(self.start, universe=given, symbols=symbols, rows=rows,
+                             checked=AssertionError("the recovery check ran"))
+            self.assertEqual((caught.code, caught.write_status, caught.missing),
+                             ("PAPER_INSTRUMENT", "not_written", ("ETHUSDT",)))
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""

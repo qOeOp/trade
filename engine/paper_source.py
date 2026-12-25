@@ -192,7 +192,8 @@ def fetch_at(instrument_id, at: int, declared, precisions: tuple[int, int], *, c
              session: Session, **kwargs):
     """engine.warmup_read.fetch, and for a recovery of a contract with working orders the contract's klines of the
     interruption on the same reader thread (engine.paper_session.Session.read_downtime)."""
-    found = warmup_read.fetch(instrument_id, at, declared, precisions, catalog, proxy_url, **kwargs)
+    found = warmup_read.fetch(instrument_id, at, declared, precisions, catalog, proxy_url,
+                              ended=str(instrument_id) in session.ended, **kwargs)
     if str(instrument_id) in session.working and not kwargs.get("prime"):
         session.read_downtime(instrument_id, at, precisions, proxy_url)
     return found
