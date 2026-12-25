@@ -8,6 +8,7 @@ Usage: python3 .github/scripts/rehearse-host.py CERTIFICATE KEY RELEASES_JSON
 import asyncio
 import ssl
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -54,8 +55,19 @@ async def main(certificate: str, key: str, releases: Path) -> None:
     context.sni_callback = lambda connection, name, _: setattr(connection, "asked", name)
     server = await asyncio.start_server(handle, "0.0.0.0", 443, ssl=context)
     print("serving", flush=True)
+
+    async def said() -> None:
+        """What Binance's stand-in was asked, into this process's log."""
+        requests = subscriptions = 0
+        while True:
+            await asyncio.sleep(1)
+            for item in venue.requests[requests:] + venue.subscriptions[subscriptions:]:
+                print(time.strftime("%H:%M:%S"), item, flush=True)
+            requests, subscriptions = len(venue.requests), len(venue.subscriptions)
+
+    asked = asyncio.create_task(said())
     async with server:
-        await server.serve_forever()
+        await asyncio.gather(server.serve_forever(), asked)
 
 
 if __name__ == "__main__":
