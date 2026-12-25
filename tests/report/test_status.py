@@ -24,8 +24,8 @@ from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
 from report import candidates as report_candidates, correlation, iteration, measures, seams, single, splits, status, testing
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
-                               pinned, prechecked, source)
+from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, close_line, duty_line,
+                               market, pinned, prechecked, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.report.test_reports import CANDIDATE_RETURNS, FINGERPRINT
@@ -57,7 +57,7 @@ class OpenLinesStateTests(unittest.TestCase):
                                                   "dev_end": "2026-03-01", "market_day": MARKET_DAY})
         self.assertEqual(named["line"]["name"], other)
         self.assertIsNone(status.research_status(world.profile)["comparison"])
-        lines.close_line(world.profile, mine, b"rsi root summary", lambda _: MARKET_DAYS)
+        close_line(world.profile, mine, b"rsi root summary")
         self.assertEqual(status.research_state(world.profile)["line"]["name"], other)
         ended = status.research_state(world.profile, mine)
         self.assertEqual(([gate["code"] for gate in ended["gates"]], ended["next_actions"][:1]),
