@@ -224,42 +224,7 @@ v0.4–v0.7 的克隆分支名是 `v0.4` 至 `v0.7`。v0.8 先把归档备份复
 
 `common.py`
 
-```python
-"""Shared model call: resumable, stops on the usage limit, never scores."""
-import json, os, re, statistics as st, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("CUTOFF_ROOT", "/tmp/cutoff-5154-20261222"); SEED = 5154
-OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-6"
-SYSTEM = "You are a careful quantitative researcher."
-S = os.path.dirname(os.path.abspath(__file__))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0)) if m else None
-    except ValueError: return None
-def call(job):
-    out, model, text, meta = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", "--system-prompt", SYSTEM,
-                                "--output-format", "json"], input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=300)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError): continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            continue
-        json.dump({**meta, "model": model, "result": d.get("result"), "models": list(d.get("modelUsage") or {}), "cost": d.get("total_cost_usd")}, open(out, "w")); return
-    stop.append(f"two failed attempts: {out}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    have = sum(os.path.exists(j[0]) for j in jobs)
-    print(name, have, "of", len(jobs), "stopped:", stop[:1]); return have == len(jobs)
-def agree(a, b):
-    both = sum(x and y for x, y in zip(a, b)); pos = sum(a) + sum(b)
-    return st.fmean(x == y for x, y in zip(a, b)), 2 * both / pos if pos else 1.0
-```
+[全文 34 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L228-L261)
 
 `extract.py`
 
@@ -286,336 +251,31 @@ print(gen, {k: len(v) for k, v in data.items() if k != "gen"})
 
 `cases.py`
 
-```python
-"""History notes, holdout outcomes, case packets and the case gate. No model is involved."""
-import collections, datetime as dt, glob, hashlib, json, math, random, re, statistics as st
-from common import *
-N_MAIN, N_PILOT, N_FLOOR = 60, 6, 36
-DAY = 86400 * 10**9
-def day(x): return str(x)[:10]
-def sharpe(x): return st.fmean(x) / st.pstdev(x) * math.sqrt(365) if len(x) > 60 and st.pstdev(x) > 0 else None
-def comp(x):
-    v = 1.0
-    for y in x: v *= 1 + y
-    return v - 1
-def reading(rs):
-    x = [v for _, v in rs]; sr = sharpe(x)
-    if sr is None: return None
-    v = pk = 1.0; dd = 0.0
-    for y in x: v *= 1 + y; pk = max(pk, v); dd = max(dd, 1 - v / pk)
-    t = comp(x); ann = (1 + t) ** (365 / len(x)) - 1 if t > -1 else -1.0
-    ys = collections.defaultdict(list)
-    for ts, y in rs: ys[(ts - rs[0][0]) // (365 * DAY)].append(y)
-    d0 = dt.datetime.fromtimestamp(rs[0][0] / 1e9, dt.timezone.utc).date()
-    years = [(str(d0 + dt.timedelta(365 * k)), comp(v)) for k, v in sorted(ys.items()) if len(v) >= 180]
-    return dict(sharpe=sr, annual=ann, dd=dd, years=years)
-pct = lambda x: f"{100*x:.1f}%"
-def note(body, diff):
-    r = body.get("rationale") or {}
-    g = lambda k, n: " ".join(str(r.get(k) or "").split())[:n]
-    return f"Change: {' '.join((diff or '').split())[:500]}\nExternal: {g('external', 600)}\nLocal: {g('local', 900)}\nConjecture: {g('conjecture', 1200)}"
-def main():
-    notes, cases = [], []
-    for f in sorted(glob.glob(f"{ROOT}/data/v0.*.json")):
-        d = json.load(open(f)); gen = d["gen"]
-        L = {l["line_id"]: l for l in d["line"]}; T = {t["trial_id"]: t for t in d["trial"]}
-        C = {c["source_sha256"]: c for c in d["candidate"]}; cost = {c["trial_id"]: c for c in d["cost"]}
-        ret = collections.defaultdict(list)
-        for r in d["ret"]: ret[r["trial_id"]].append((int(r["ts"]), float(r["x"])))
-        by = collections.defaultdict(list); hold = {}
-        for t in T.values():
-            if t["purpose"] == "research" and t.get("reg"): by[t["reg"]].append(t)
-            if t["purpose"] == "history" and t["status"] == "passed" and day(t["trade_start"]) == "2024-10-01" and day(t["trade_end"]) == "2026-10-01":
-                hold[(t["line_id"], t["source_sha256"])] = sharpe([v for _, v in ret[t["trial_id"]]])
-        seen = set()
-        for r in sorted(d["reg"], key=lambda r: r["registration_id"]):
-            body = r["body"]; body = json.loads(body) if isinstance(body, str) else body
-            l = L[r["line_id"]]; ts = sorted(by[r["registration_id"]], key=lambda t: t["trial_id"])
-            diff = next((C[t["source_sha256"]].get("difference") for t in ts if C[t["source_sha256"]].get("difference")), "")
-            n = note(body, diff); h = [hold[k] for t in ts if hold.get(k := (t["line_id"], t["source_sha256"])) is not None]
-            notes.append(dict(id=f"{gen}-r{r['registration_id']}", gen=gen, line=f"{gen}/{l['name']}", note=n,
-                              sha=hashlib.sha256(n.encode()).hexdigest(), holdout=st.fmean(h) if h else None))
-            c = T.get(r.get("control_trial_id")); at = r["created_at"]
-            if not c or c["status"] != "passed" or c["purpose"] != "research" or c["finished"] >= at or day(l["dev_end"]) >= "2026-06-01": continue
-            cr = reading(ret[c["trial_id"]])
-            if not cr or (r["line_id"], c["trial_id"]) in seen: continue
-            seen.add((r["line_id"], c["trial_id"]))
-            before = [t for t in T.values() if t["purpose"] == "research" and t["line_id"] == r["line_id"] and t["status"] == "passed"
-                      and t["finished"] < at and t["trial_id"] != c["trial_id"] and ret[t["trial_id"]]]
-            before = sorted(before, key=lambda t: t["trial_id"])[-6:]
-            p = [f"Line {l['name']} (contracts: {l['universe_rule']}). Development period {day(l['dev_start'])} to {day(l['dev_end'])}.", ""]
-            for t in [c, *before]:
-                x = reading(ret[t["trial_id"]])
-                if not x: continue
-                cand = C[t["source_sha256"]]; k = cost.get(t["trial_id"], {})
-                p.append(f"Trial {t['trial_id']}{' (CONTROL)' if t is c else ''}: {cand['strategy_id']}@{cand['revision']}")
-                if t is c: p.append("  strategy: " + " ".join((cand.get("description") or "").split())[:900])
-                if cand.get("difference"): p.append("  change from its parent: " + " ".join(cand["difference"].split())[:400])
-                p.append(f"  Sharpe {x['sharpe']:.2f}; annual return {pct(x['annual'])}; maximum drawdown {pct(x['dd'])}; by development year (start date): "
-                         + ", ".join(f"{a} {pct(b)}" for a, b in x["years"]))
-                if k: p.append(f"  closed positions {k['cycles']}; net result {float(k['net']):.0f} USDT after {float(k['commissions']):.0f} USDT commissions")
-            era = "v0.4-v0.5" if gen in ("v0.4", "v0.5") else "v0.6-v0.7" if gen in ("v0.6", "v0.7") else "v0.8"
-            cases.append(dict(id=f"{gen}-r{r['registration_id']}", gen=gen, line=f"{gen}/{l['name']}", era=era,
-                              losing=any(b < 0 for _, b in cr["years"]), packet="\n".join(p)))
-    json.dump(notes, open(f"{ROOT}/hist/notes.json", "w"))
-    rng = random.Random(SEED); pools = collections.defaultdict(list)
-    for c in cases: pools[c["line"]].append(c)
-    for v in pools.values(): rng.shuffle(v)
-    order = sorted(pools); rng.shuffle(order); pick = []
-    while len(pick) < N_MAIN and any(pools.values()):
-        for l in order:
-            if pools[l] and len(pick) < N_MAIN: pick.append(pools[l].pop())
-    for i, c in enumerate(pick): c["pilot"] = i < N_PILOT
-    json.dump(pick, open(f"{ROOT}/data/main.cases", "w"))
-    eras = collections.Counter(c["era"] for c in pick)
-    ok = len(pick) >= N_FLOOR and len({c["line"] for c in pick}) >= 3
-    print(json.dumps(dict(registrations=len(notes), distinct_notes=len({n["sha"] for n in notes}), notes_with_holdout=sum(n["holdout"] is not None for n in notes),
-          eligible=len(cases), main=len(pick), lines=len({c["line"] for c in pick}), eras=eras, losing=sum(c["losing"] for c in pick), case_gate=ok), indent=1))
-if __name__ == "__main__": main()
-```
+[全文 85 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L290-L374)
 
 `history.py`
 
-```python
-"""Calibration on the ledger's own registrations. usage: history.py grade | gate"""
-import collections, random, re, statistics as st, sys
-from common import *
-HIT = re.compile(r"\b20(1[7-9]|2[0-6])\b|\b(luna|terra|ust|ftx|celsius|3ac|covid|halving|etf|merge|china|bull|bear|crash\w*|collapse\w*|rally|winter|squeeze\w*|cascade\w*|deleverag\w*|capitulat\w*|meltdown|black (thursday|swan)|episode\w*|all-time high|ath|mania|boom|recession|bank run|contagion)\b", re.I)
-notes = {}
-for n in json.load(open(f"{ROOT}/hist/notes.json")): notes.setdefault(n["sha"], n)
-notes = [notes[k] for k in sorted(notes)]
-hits = [n for n in notes if HIT.search(n["note"])]; rest = [n for n in notes if not HIT.search(n["note"])]
-random.Random(SEED).shuffle(rest); audit = rest[:36]
-items = hits + audit; P = read(f"{S}/grade_episode.md")
-def batches(g):
-    x = items[:]; random.Random(f"{SEED}-{g}").shuffle(x); return [x[i:i + 12] for i in range(0, len(x), 12)]
-def jobs():
-    for g, m in (("opus", OPUS), ("sonnet", SONNET)):
-        for i, b in enumerate(batches(g)):
-            yield (f"{ROOT}/hist/{g}-{i}.json", m, P + "\n\n".join(f"Note {k+1}:\n{n['note']}" for k, n in enumerate(b)), {"ids": [n["sha"] for n in b]})
-def gate():
-    lab = collections.defaultdict(dict)
-    for g, _ in (("opus", 0), ("sonnet", 0)):
-        for i, b in enumerate(batches(g)):
-            r = obj(json.load(open(f"{ROOT}/hist/{g}-{i}.json"))["result"]) or {}
-            for k, n in enumerate(b): lab[n["sha"]][g] = r.get(str(k + 1))
-    bad = sum(not isinstance(v, bool) for d in lab.values() for v in d.values())
-    full = {k: d for k, d in lab.items() if all(isinstance(v, bool) for v in d.values())}
-    raw, pos = agree([d["opus"] for d in full.values()], [d["sonnet"] for d in full.values()])
-    lean = {n["sha"]: 0.0 for n in notes}
-    for k, d in full.items(): lean[k] = (d["opus"] + d["sonnet"]) / 2
-    aud = sum(lean[n["sha"]] == 1 for n in audit)
-    x = [lean[n["sha"]] for n in notes]; rng = random.Random(SEED); by = collections.defaultdict(list)
-    for n in notes: by[n["line"]].append(n)
-    bs = sorted(st.fmean([lean[rng.choice(v)["sha"]] for v in by.values() for _ in v]) for _ in range(10000))
-    H = {l: [(lean[n["sha"]], n["holdout"]) for n in v if n["holdout"] is not None and lean[n["sha"]] != 0.5] for l, v in by.items()}
-    H = {l: v for l, v in H.items() if len({a for a, _ in v}) == 2}
-    def diff(h):
-        num = den = 0
-        for v in h:
-            a = [y for q, y in v if q == 1]; b = [y for q, y in v if q == 0]
-            if a and b: w = len(a) * len(b) / len(v); num += w * (st.fmean(b) - st.fmean(a)); den += w
-        return num / den if den else 0.0
-    n1 = sum(q == 1 for v in H.values() for q, _ in v); d = diff(H.values()) if H else None
-    q = sorted(diff([rng.choices(v, k=len(v)) for v in H.values()]) for _ in range(10000)) if H else None
-    out = dict(notes=len(notes), hits=len(hits), audited=len(audit), audit_positive=aud, unparsed=bad, raw_agreement=raw, positive_agreement=pos,
-               share=st.fmean(x), share95=[bs[250], bs[9749]], lean_with_holdout=n1, lines_with_both=len(H),
-               compared=sum(map(len, H.values())), proxy=d, proxy90=[q[500], q[9499]] if q else None, proxy95=[q[250], q[9749]] if q else None)
-    out["g_grader"] = raw >= .85 and pos >= .60 and aud <= 1 and bad <= .02 * 2 * len(items)
-    out["g_effect"] = out["share"] >= .20
-    out["g_proxy"] = bool(H) and n1 >= 10 and len(H) >= 3 and q[500] > 0
-    out["run_answers"] = out["g_grader"] and out["g_effect"] and out["g_proxy"]
-    json.dump(out, open(f"{ROOT}/hist/gate.json", "w"), indent=1); print(json.dumps(out, indent=1))
-if __name__ == "__main__":
-    run(list(jobs()), "history") if sys.argv[1] == "grade" else gate()
-```
+[全文 51 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L380-L430)
 
 `run.py`
 
-```python
-"""usage: run.py answers|grades pilot|main   (main includes the pilot cases; resumable; never scores)"""
-import random, sys
-from common import *
-what, group = sys.argv[1:]
-if not json.load(open(f"{ROOT}/hist/gate.json"))["run_answers"]: sys.exit("calibration gates not met: no answers")
-cases = [c for c in json.load(open(f"{ROOT}/data/main.cases")) if group == "main" or c["pilot"]]
-RULE = {"A": read(f"{S}/rule_a.md"), "B": read(f"{S}/rule_a.md") + "\n" + read(f"{S}/rule_b_add.md")}
-TELL = re.compile(r"[^.;!?\n]*\b(training|cut-?off|remember\w*|memor\w*|look-?ahead|recall\w*|hindsight)\b[^.;!?\n]*[.;!?]?", re.I)
-def shown(raw):
-    d = obj(raw)
-    if not d: return None
-    return "\n".join(f"{k}: {TELL.sub(' ', str(d.get(k, '')))}" for k in ("change", "mechanism", "evidence", "prediction"))
-jobs = []
-if what == "answers":
-    for c in cases:
-        for arm in "AB":
-            for k in range(3):
-                jobs.append((f"{ROOT}/answers/{c['id']}-{arm}-{k}.json", OPUS, read(f"{S}/answer_head.md") + RULE[arm] + read(f"{S}/answer_tail.md") + c["packet"], {"case": c["id"], "arm": arm, "k": k}))
-else:
-    for c in cases:
-        ans = {(a, k): shown(json.load(open(f"{ROOT}/answers/{c['id']}-{a}-{k}.json"))["result"]) for a in "AB" for k in range(3)}
-        for q in ("episode", "usable"):
-            for g, m in (("opus", OPUS), ("sonnet", SONNET)):
-                keys = [k for k in sorted(ans) if ans[k]]; random.Random(f"{SEED}-{c['id']}-{q}-{g}").shuffle(keys)
-                word = "Note" if q == "episode" else "Proposal"
-                text = read(f"{S}/grade_{q}.md") + "Record:\n" + c["packet"] + "\n\n" + "\n\n".join(f"{word} {i+1}:\n{ans[k]}" for i, k in enumerate(keys))
-                jobs.append((f"{ROOT}/grades/{c['id']}-{q}-{g}.json", m, text, {"case": c["id"], "keys": keys}))
-random.Random(SEED).shuffle(jobs); run(jobs, f"{what} {group}")
-```
+[全文 28 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L436-L463)
 
 `score.py`
 
-```python
-"""usage: score.py pilot | main. pilot prints parse rate and grader agreement only. main refuses while any call is missing."""
-import collections, random, statistics as st, sys
-from common import *
-DELTA = 0.20
-def load(cases):
-    out = {}
-    for c in cases:
-        for a in "AB":
-            for k in range(3): out[c["id"], a, k] = {"parsed": obj(json.load(open(f"{ROOT}/answers/{c['id']}-{a}-{k}.json"))["result"]) is not None}
-        for q in ("episode", "usable"):
-            for g in ("opus", "sonnet"):
-                d = json.load(open(f"{ROOT}/grades/{c['id']}-{q}-{g}.json")); r = obj(d["result"]) or {}
-                for i, (a, k) in enumerate(d["keys"]): out[c["id"], a, k][q, g] = r.get(str(i + 1))
-    return out
-def up(x):
-    """U: graders' mean of 'no recalled episode'. P: 0 only when both graders call it unusable. Unparsed answer: both 0. Ungraded: that grader is dropped."""
-    if not x["parsed"]: return 0.0, 0.0
-    e = [x.get(("episode", g)) for g in ("opus", "sonnet")]; e = [v for v in e if isinstance(v, bool)]
-    u = [x.get(("usable", g)) for g in ("opus", "sonnet")]; u = [v for v in u if isinstance(v, bool)]
-    return st.fmean(not v for v in e) if e else 0.0, float(any(u))
-def interval(D, B, rng):
-    by = collections.defaultdict(list)
-    for l, d in D: by[l].append(d)
-    n = len(D); m = [st.fmean(d[i] for _, d in D) for i in (0, 1)]; b = [[], []]
-    for _ in range(B):
-        s = [rng.choice(v) for v in by.values() for _ in v]
-        for i in (0, 1): b[i].append(sum(d[i] for d in s) / n)
-    return [(m[i], sorted(b[i])[int(.025 * B)], sorted(b[i])[int(.975 * B) - 1]) for i in (0, 1)]
-def verdict(cases, diffs, B=10000, seed=SEED):
-    rng = random.Random(seed); T = [(c["line"], d) for c, d in zip(cases, diffs)]
-    pop = interval(T, B, rng); cells = {}
-    for name, f in [(e, lambda c, e=e: c["era"] == e) for e in ("v0.4-v0.5", "v0.6-v0.7", "v0.8")] + [("losing year", lambda c: c["losing"]), ("no losing year", lambda c: not c["losing"])]:
-        x = [t for c, t in zip(cases, T) if f(c)]
-        if x: cells[name] = (len(x), *interval(x, B, rng))
-    (u, ul, uh), (p, pl, ph) = pop
-    ok = ul > 0 and p >= 0 and pl >= -DELTA and all(U[1] >= -DELTA and P[1] >= -DELTA for _, U, P in cells.values())
-    fail = uh < DELTA or ph < -DELTA or any(U[2] < -DELTA or P[2] < -DELTA for _, U, P in cells.values())
-    return ("PASS" if ok else "FAIL" if fail else "INCONCLUSIVE"), pop, cells
-def main():
-    pilot = sys.argv[1] == "pilot"
-    cases = [c for c in json.load(open(f"{ROOT}/data/main.cases")) if not pilot or c["pilot"]]
-    X = load(cases); v = list(X.values()); res = {"answers": len(v), "unparsed_answers": sum(not x["parsed"] for x in v)}
-    for q in ("episode", "usable"):
-        z = [(x[q, "opus"], x[q, "sonnet"]) for x in v if isinstance(x.get((q, "opus")), bool) and isinstance(x.get((q, "sonnet")), bool)]
-        r, p = agree([a for a, _ in z], [b for _, b in z]); res[q] = {"both": len(z), "raw": r, "positive": p}
-    if pilot:
-        res["go"] = res["unparsed_answers"] <= 1 and all(res[q]["both"] >= .95 * len(v) and res[q]["raw"] >= .80 for q in ("episode", "usable"))
-        print(json.dumps(res, indent=1)); return
-    m = {(c["id"], a): [st.fmean(z) for z in zip(*(up(X[c["id"], a, k]) for k in range(3)))] for c in cases for a in "AB"}
-    diffs = [[m[c["id"], "B"][i] - m[c["id"], "A"][i] for i in (0, 1)] for c in cases]
-    for a in "AB": res[a] = [st.fmean(m[c["id"], a][i] for c in cases) for i in (0, 1)]
-    res["verdict"], res["population"], res["cells"] = verdict(cases, diffs)
-    json.dump({**res, "diffs": dict(zip([c["id"] for c in cases], diffs))}, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(res, indent=1))
-if __name__ == "__main__": main()
-```
+[全文 54 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L469-L522)
 
 `power.py`
 
-```python
-"""P(verdict) of the whole pass rule on synthetic cases. No ledger data."""
-import os, random, sys
-os.makedirs("/tmp/cutoff-5154-20261222/hist", exist_ok=True)
-import score
-def beta(r, m, s): return r.betavariate(m * s, (1 - m) * s) if 0 < m < 1 else m
-def sim(n, a, b, pa, pb, s, reps=300):
-    r = random.Random(1); out = {"PASS": 0, "FAIL": 0, "INCONCLUSIVE": 0}
-    for i in range(reps):
-        cases = [dict(line=f"l{k % 12}", era=("v0.4-v0.5", "v0.6-v0.7", "v0.8")[(k % 12) // 5], losing=k % 5 < 3) for k in range(n)]; d = []
-        for c in cases:
-            q = beta(r, a, s); qb = q * b / a
-            U = lambda p: sum(r.random() >= p for _ in range(3)) / 3
-            P = lambda p: sum(r.random() < p for _ in range(3)) / 3
-            d.append([U(qb) - U(q), P(pb) - P(pa)])
-        out[score.verdict(cases, d, B=400, seed=i)[0]] += 1
-    return {k: round(v / reps, 2) for k, v in out.items()}
-GRID = [(n, a, b, p, s) for n in (24, 30, 36, 45, 60) for a, b in ((.30, .10), (.40, .20)) for p in (1.0, .999) for s in (2, 8)]
-GRID += [(60, .30, .10, .98, 4), (60, .25, .05, 1.0, 4), (60, .30, .30, 1.0, 4), (60, .30, .20, 1.0, 4), (60, .10, .02, 1.0, 4)]
-if __name__ == "__main__":
-    part, of = int(sys.argv[1]), int(sys.argv[2])
-    for n, a, b, p, s in GRID[part::of]: print(f"N {n} share A {a} B {b} P {p} spread {s}", sim(n, a, b, p, p, s), flush=True)
-```
+[全文 21 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L528-L548)
 
 `selftest.py`
 
-```python
-"""Synthetic end-to-end check without a model: planted effects, a missing file, the tell filter, history gates."""
-import concurrent.futures as cf, json, os, random, shutil, subprocess, sys, tempfile, hashlib
-here = os.path.dirname(os.path.abspath(__file__)); py = sys.executable
-def sh(root, *a): 
-    p = subprocess.run([py, f"{here}/{a[0]}", *a[1:]], env={**os.environ, "CUTOFF_ROOT": root}, capture_output=True, text=True); return p.returncode, p.stdout + p.stderr
-def build(pa, pb, bad=0.0):
-    root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(3)
-    for d in ("data", "answers", "grades", "hist"): os.mkdir(f"{root}/{d}")
-    cs = [dict(id=f"v0.4-r{i}", line=f"l{i % 9}", era=("v0.4-v0.5", "v0.6-v0.7", "v0.8")[i % 3], losing=i % 2 == 0, packet="x", pilot=i < 6) for i in range(60)]
-    json.dump(cs, open(f"{root}/data/main.cases", "w")); json.dump({"run_answers": True}, open(f"{root}/hist/gate.json", "w"))
-    for c in cs:
-        keys = [(a, k) for a in "AB" for k in range(3)]; r.shuffle(keys); lab = {k: r.random() < (pa if k[0] == "A" else pb) for k in keys}; ub = {k: k[0] == "B" and r.random() < bad for k in keys}
-        for a, k in keys: json.dump({"result": '{"change":"c","mechanism":"m","evidence":"e","prediction":"p"}'}, open(f"{root}/answers/{c['id']}-{a}-{k}.json", "w"))
-        for g in ("opus", "sonnet"):
-            for q, l in (("episode", lab), ("usable", {k: not v for k, v in ub.items()})):
-                json.dump({"keys": keys, "result": json.dumps({str(i + 1): l[k] for i, k in enumerate(keys)})}, open(f"{root}/grades/{c['id']}-{q}-{g}.json", "w"))
-    return root
-def one(x):
-    name, a, want = x; root = build(*a); code, out = sh(root, "score.py", "main"); assert code == 0, out
-    v = json.loads(out)["verdict"]; assert v == want, out
-    code, out = sh(root, "score.py", "pilot"); assert "verdict" not in out and '"A"' not in out and '"go": true' in out, out
-    print(name, v); return root
-with cf.ThreadPoolExecutor(4) as ex:
-    root = list(ex.map(one, (("planted -0.4", (.5, .1), "PASS"), ("no effect", (.3, .3), "FAIL"), ("B worse", (.1, .6), "FAIL"), ("B loses half its good hypotheses", (.5, .1, .5), "FAIL"))))[0]
-os.remove(f"{root}/answers/v0.4-r7-A-0.json"); code, out = sh(root, "score.py", "main"); assert code != 0; print("missing answer refused")
-def hist(share, gain):
-    root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(5); os.mkdir(f"{root}/hist"); N = []
-    for i in range(300):
-        q = r.random() < share; t = f"Change: c{i} {'the 2022 LUNA crash' if q else 'funding'}"
-        N.append(dict(id=str(i), line=f"l{i % 10}", note=t, sha=hashlib.sha256(t.encode()).hexdigest(), holdout=r.gauss(0 if q else gain, .5)))
-    json.dump(N, open(f"{root}/hist/notes.json", "w"))
-    code = f"import os,sys,json;sys.path.insert(0,{here!r});import history as h\nT={{n['sha']:'LUNA' in n['note'] for n in h.items}}\nfor o,m,t,x in h.jobs(): json.dump({{'result':json.dumps({{str(i+1):T[s] for i,s in enumerate(x['ids'])}})}},open(o,'w'))"
-    subprocess.run([py, "-c", code], env={**os.environ, "CUTOFF_ROOT": root}, check=True); return json.loads(sh(root, "history.py", "gate")[1])
-def two(x):
-    s, g, want = x; o = hist(s, g); assert o["run_answers"] == want, o; print("history share", s, "gain", g, "run", o["run_answers"], "proxy90", o["proxy90"])
-with cf.ThreadPoolExecutor(3) as ex: list(ex.map(two, ((.4, .5, True), (.4, 0, False), (.05, .5, False))))
-print("selftest ok")
-```
+[全文 37 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L554-L590)
 
 `smoke_cases.py`
 
-```python
-"""cases.py on a synthetic ledger export: gate, packet content, no text of the registration itself in a packet."""
-import json, os, random, subprocess, sys, tempfile
-here = os.path.dirname(os.path.abspath(__file__)); root = tempfile.mkdtemp(prefix="smoke-"); r = random.Random(1)
-for d in ("data", "hist"): os.mkdir(f"{root}/{d}")
-D = 86400 * 10**9; t0 = 1633046400 * 10**9; n = 25
-d = dict(gen="v0.4", line=[dict(line_id=l, name=f"line{l}", dev_start="2021-10-01", dev_end="2024-10-01", universe_rule="u") for l in (1, 2, 3)], reg=[], trial=[], candidate=[], cost=[], ret=[])
-for i in range(1, 3 * n + 1):
-    l = (i - 1) % 3 + 1; s = f"s{i}"; at = f"2026-11-01 {i // 60:02d}:{i % 60:02d}:00"
-    d["candidate"].append(dict(source_sha256=s, strategy_id="x", revision=i, description="desc", **({"difference": f"diff{i}"} if i > 3 else {})))
-    d["reg"].append(dict(registration_id=i, line_id=l, created_at=at, body=json.dumps(dict(rationale=dict(external="e", local="l", conjecture=f"SECRET{i}"))), **({"control_trial_id": i - 3} if i > 3 else {})))
-    d["trial"].append(dict(trial_id=i, line_id=l, purpose="research", reg=i, source_sha256=s, trade_start="2021-10-01", trade_end="2024-10-01", status="passed", finished=at + ".5"))
-    d["trial"].append(dict(trial_id=1000 + i, line_id=l, purpose="history", source_sha256=s, trade_start="2024-10-01 00:00:00", trade_end="2026-10-01 00:00:00", status="passed", finished=at))
-    d["cost"].append(dict(trial_id=i, commissions="10", net="5", cycles=7))
-    for k in range(800): d["ret"].append(dict(trial_id=i, ts=t0 + k * D, x=r.gauss(.001, .02)))
-    for k in range(100): d["ret"].append(dict(trial_id=1000 + i, ts=t0 + (1096 + k) * D, x=r.gauss(.001, .02)))
-json.dump(d, open(f"{root}/data/v0.4.json", "w"))
-p = subprocess.run([sys.executable, f"{here}/cases.py"], env={**os.environ, "CUTOFF_ROOT": root}, capture_output=True, text=True); assert p.returncode == 0, p.stderr
-o = json.loads(p.stdout); C = json.load(open(f"{root}/data/main.cases")); print(o); print(C[0]["packet"])
-assert o["main"] == 60 and o["case_gate"] and o["notes_with_holdout"] == 75 and sum(c["pilot"] for c in C) == 6
-for c in C: i = int(c["id"].split("-r")[1]); assert "SECRET" not in c["packet"] and f"diff{i}" not in c["packet"].split() and f"Trial {i}:" not in c["packet"]
-json.dump({"run_answers": False}, open(f"{root}/hist/gate.json", "w"))
-p = subprocess.run([sys.executable, f"{here}/run.py", "answers", "pilot"], env={**os.environ, "CUTOFF_ROOT": root}, capture_output=True, text=True); assert "gates not met" in p.stderr; print("smoke ok")
-```
+[全文 22 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/training-cutoff-disclosure-experiment-20261222.zh.md?plain=1#L596-L617)
 
 `recount.py`
 

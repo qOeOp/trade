@@ -114,221 +114,13 @@ q lines "SELECT line_id, name, dev_start, dev_end FROM research_line ORDER BY li
 
 SHA-256 `d1798ea603736016afc2466f8df7f6ee1a40e748356c94fcfd59b953412267c4`
 
-```python
-"""Development-side facts of the archived lines for the recommendation model and the closing cost. Reads no holdout
-return. Usage (repository root): PYTHONPATH=. python ledger_facts.py EULER_DATA RECS_DATA OUT.json"""
-import base64, csv, json, math, statistics as st, sys
-from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-import numpy as np
-from report import iteration
-csv.field_size_limit(10**9)
-E, D, OUT = sys.argv[1:4]
-rd = lambda p: list(csv.DictReader(open(p)))
-T = lambda s: datetime.fromisoformat(s.strip()).replace(tzinfo=timezone.utc) if s and s.strip() else None
-sr = lambda x: float(np.mean(x) / np.std(x, ddof=1) * math.sqrt(365)) if len(x) > 2 and np.std(x) > 0 else None
-out = []
-for g in ("v04", "v05", "v06", "v07", "v08"):
-    cands = {c["c"]: c for c in rd(f"{E}/{g}.cands.csv")}; rules = {}
-    def rule(c):
-        if c not in rules:
-            try: rules[c] = iteration.rules_of(base64.b64decode(cands[c]["b64"]))
-            except SyntaxError: rules[c] = c
-        return rules[c]
-    def core(c):
-        while c in cands and cands[c]["parent"] in cands and rule(cands[c]["parent"]) == rule(c): c = cands[c]["parent"]
-        return c
-    recs, al = rd(f"{D}/{g}.recs.csv"), rd(f"{D}/{g}.alltrials.csv")
-    research = {t["trial_id"]: t for t in al if t["purpose"] == "research" and t["status"] == "passed"}
-    ret = defaultdict(list)
-    for r in rd(f"{E}/{g}.ret.csv"):
-        if r["trial_id"] in research: ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
-    for l in rd(f"{D}/{g}.lines.csv"):
-        lid, de = l["line_id"], T(l["dev_end"]); he = de.replace(year=de.year + 2)
-        mine = [t for t in al if t["line_id"] == lid]; dev = {}
-        for t in mine:
-            if t["trial_id"] in research:
-                a, b = T(t["s"]).timestamp() * 1e9, T(t["e"]).timestamp() * 1e9
-                v = [q for ts, q in sorted(ret[t["trial_id"]]) if a <= ts < b]
-                if len(v) >= 180 and sr(v) is not None: dev[t["c"]] = sr(v)
-        best = {}
-        for c, v in dev.items(): best[core(c)] = max(v, best.get(core(c), -9))
-        seq = [r["c"] for r in recs if r["line_id"] == lid and r["role"] == "recommended" and r["c"] in dev]
-        vers = list(dict.fromkeys(core(c) for c in reversed(seq)))
-        hist = [t for t in mine if t["purpose"] == "history" and T(t["sealed"])]
-        prior = sum(1 for t in al if t["line_id"] != lid and t["status"] and T(t["s"]) and T(t["s"]) < he and de < T(t["e"]))
-        m = [(T(t["sealed"]) - T(t["opened"])).total_seconds() / 60 for t in hist]
-        out.append(dict(gen=g, name=l["name"], runs=len(dev), groups=len(best), rec_groups=len(vers), prior=prior,
-                        final_pct=float(np.mean([v < best[vers[0]] - 1e-12 for k, v in best.items() if k != vers[0]])) if vers and len(best) > 1 else None,
-                        segment_minutes=round(st.median(m), 1) if m else None, history_trials=len(hist)))
-        print(json.dumps(out[-1]))
-json.dump(out, open(OUT, "w"), indent=1)
-```
+[全文 48 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L118-L165)
 
 ### closing_sim.py
 
 SHA-256 `bc8ce1179ad635fc4493845a951cf27d7389a2c5af9cc24f282e16785d1c4a9e`
 
-```python
-"""Rule A experiment: which candidates a line's closing history test replays. Specification:
-docs/plans/closing-candidates-experiment-20261224.zh.md. Lines come from euler_sim.sim (arm "hist") unchanged; every
-arm reads the SAME simulated line, so the comparison is paired by construction.
-Usage: python closing_sim.py CMD W [PROCS]
-  recfit W   tolerance of the recommendation model on the accepted vectors -> W/out/recfit.json, recfit.npz
-  pop W TAG  population TAG (measured | zero | p250 | anypass)              -> W/out/pop_TAG.npz
-  cells W I N   cells I::N                                                  -> W/out/cells_I.npz
-  judge W    intervals and verdicts                                        -> W/out/judge.json
-"""
-import itertools, json, math, os, sys
-from concurrent.futures import ProcessPoolExecutor
-import numpy as np
-import euler_sim as S
-
-SEED, DELTA = 202612241, 0.02
-SETS, BARS = ("G", "K5", "K3", "K1"), ("own", "count", "spread", "matched", "same")
-JUDGED = [(s, b) for s in SETS for b in ("own", "matched")]           # 8 settings: Bonferroni
-ALPHA = 0.05 / len(JUDGED); Z = S.ND.inv_cdf(1 - ALPHA / 2)
-TOL = (0.0, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0)                  # tolerance grid, annualized development Sharpe
-R_REC, POP_LINES, CELL_LINES, BOOT, MIN_ACC = 100, 400000, 40000, 2000, 50
-_n = np.arange(2, 2001); FACTOR = np.concatenate([[0, 0], [(1 - S.EG) * S.ND.inv_cdf(1 - 1 / k) + S.EG * S.ND.inv_cdf(1 - 1 / (k * math.e)) for k in _n]])
-bar = lambda V, N: np.maximum(0, np.sqrt(V) * FACTOR[N])               # SR0 at integer trial counts, annualized
-
-
-def plateau(read, sk, xs):
-    """Trials that pass the development gate together with every grid neighbour (as euler_sim.recommend)."""
-    R, T, _ = read.shape; dev = read[..., 0]; r = np.arange(R)[:, None, None]; ms = np.clip(S.msc(sk), 0, 1)
-    dp = dev >= S.floor(dev.var(1, ddof=1), T / (1 + (T - 1) * ms))[:, None]; plat = dp.copy(); at = 0
-    for x in xs:
-        K = x.shape[1]
-        if K > 1: plat[:, at:at + K] &= dp[:, at:at + K][r, S.near(x)].all(2)
-        at += K
-    return plat
-
-
-def versions(dev, plat, sizes, tol):
-    """rep [R, E]: each rule's version (highest development Sharpe among those on a plateau, else among all). back
-    [R, E]: 0 for the finally recommended rule, 1 for the recommended one before it, ...; -1 never recommended. A rule is
-    recommended when its version reads above the recommended one's reading less `tol`."""
-    R = len(dev); key = dev + 100.0 * plat; reps, at = [], 0
-    for K in sizes: reps.append(at + key[:, at:at + K].argmax(1)); at += K
-    rep = np.stack(reps, 1); rd = np.take_along_axis(dev, rep, 1); inc = np.full(R, -np.inf); took = np.zeros(rep.shape, bool)
-    for i in range(rep.shape[1]): took[:, i] = rd[:, i] > inc - tol; inc = np.where(took[:, i], rd[:, i], inc)
-    back = np.where(took, took[:, ::-1].cumsum(1)[:, ::-1] - 1, -1); return rep, back, rd
-
-
-def arms(read, oos, sk, xs, vol, prior, tol, anypass=False):
-    """Per line: columns (u, p, recommended, true <= 0, replayed) for `cur`, then for every set x bar."""
-    R, T, _ = read.shape; dev, hold = read[..., 0], read[..., 1]; r = np.arange(R); plat = plateau(read, sk, xs)
-    rep, back, _ = versions(dev, plat, [x.shape[1] for x in xs], tol); veto = (read[..., 2:] >= vol / 2).all(2)
-    ok = veto if anypass else veto & plat; Vh, Vd = hold.var(1, ddof=1), dev.var(1, ddof=1); full = np.full(R, T + prior)
-    def out(mask, b):
-        k = np.where(mask & ok & (hold >= b[:, None]), dev, -np.inf); i = k.argmax(1); rec = k[r, i] > -np.inf; th = oos[r, i]
-        return [rec * (th - 0.5), rec & (th >= 1), rec, rec & (th <= 0), mask.sum(1)]
-    now = bar(Vh, full); cols = out(np.ones((R, T), bool), now)
-    for s in SETS:
-        keep = back >= -1 if s == "G" else (back >= 0) & (back < int(s[1:])); mask = np.zeros((R, T), bool)
-        np.put_along_axis(mask, rep, keep, 1); n = mask.sum(1); mu = np.where(mask, hold, 0).sum(1) / n
-        with np.errstate(divide="ignore", invalid="ignore"): V = np.where(n > 1, (np.where(mask, hold - mu[:, None], 0) ** 2).sum(1) / (n - 1), np.inf)  # one reading: undefined, never passes
-        for b in (bar(V, n + prior), bar(V, full), bar(Vd, n + prior), bar(Vd, full), now): cols += out(mask, b)
-    return np.stack(cols, 1).astype(np.float32)
-
-
-def batch(job):
-    l, p, R, key, prior, tol, anypass = job; read, oos, sk, xs = S.sim(l, p, R, np.random.default_rng(key), "hist"); return arms(read, oos, sk, xs, l["vol"], prior, tol, anypass)
-
-
-# ------------------------------------------------------------------ recommendation model
-def recjob(job):
-    i, p = job; H = S.G["hist"]; rng = np.random.default_rng([SEED, 1, i]); com = np.stack([rng.standard_normal((R_REC, len(H))) @ S.between(C, p["h"]).T for C in S.G["cross"]], 2)
-    n, pct = np.zeros((len(TOL), R_REC)), np.zeros((len(TOL), R_REC))
-    for li, l in enumerate(H):
-        read, _, sk, xs = S.sim(l, p, R_REC, rng, "hist", com[:, li]); plat = plateau(read, sk, xs)
-        for t, tol in enumerate(TOL):
-            rep, back, _ = versions(read[..., 0], plat, [x.shape[1] for x in xs], tol)
-            best = np.stack([read[:, a:b, 0].max(1) for a, b in itertools.pairwise(np.cumsum([0] + [x.shape[1] for x in xs]))], 1); last = best[np.arange(R_REC), (back == 0).argmax(1)]
-            n[t] += (back >= 0).sum(1); pct[t] += (best < last[:, None] - 1e-12).sum(1) / (best.shape[1] - 1) / len(H)
-    return [[*np.quantile(n[t], [.025, .5, .975]), *np.quantile(pct[t], [.025, .5, .975])] for t in range(len(TOL))]
-
-
-def vectors(W):
-    S.init(W); H = S.G["hist"]; A = np.unique(np.load(f"{W}/out/fit.npz")["accepted"], axis=0); return H, [S.params(v, H, S.G["obs"]["rho_grid"]) for v in A], A
-
-
-def recfit(W, procs):
-    H, ps, A = vectors(W); F = json.load(open(f"{W}/data/facts.json")); assert [f["name"] for f in F] == [l["name"] for l in H]
-    obs = (sum(f["rec_groups"] for f in F), float(np.mean([f["final_pct"] for f in F])))
-    with ProcessPoolExecutor(procs, initializer=S.init, initargs=(W,)) as ex: q = np.array(list(ex.map(recjob, list(enumerate(ps)), chunksize=4)))
-    ok = (q[..., 0] <= obs[0]) & (obs[0] <= q[..., 2]) & (q[..., 3] <= obs[1]) & (obs[1] <= q[..., 5]); pairs = np.argwhere(ok)
-    d = len(np.unique(pairs[:, 0])); np.savez(f"{W}/out/recfit.npz", pairs=pairs)
-    res = dict(observed=dict(recommended_rules=obs[0], final_percentile=obs[1]), per_tolerance={str(t): dict(accepted=int(ok[:, i].sum()), rules=np.median(q[:, i, 1]).item(), percentile=np.median(q[:, i, 4]).item()) for i, t in enumerate(TOL)},
-               pairs=len(pairs), distinct_vectors=d, gate=d >= MIN_ACC); json.dump(res, open(f"{W}/out/recfit.json", "w"), indent=1); print(json.dumps(res, indent=1))
-
-
-# ------------------------------------------------------------------ population and cells
-def population(W, tag, procs):
-    H, ps, _ = vectors(W); F = json.load(open(f"{W}/data/facts.json")); pairs = np.load(f"{W}/out/recfit.npz")["pairs"]; assert json.load(open(f"{W}/out/recfit.json"))["gate"]
-    per = math.ceil(POP_LINES / len(pairs) / len(H)); prior = lambda j: {"zero": 0, "p250": 250}.get(tag, F[j]["prior"])
-    jobs = [(l, ps[i], per, [SEED, 2, a, j], prior(j), TOL[t], tag == "anypass") for a, (i, t) in enumerate(pairs) for j, l in enumerate(H)]
-    with ProcessPoolExecutor(procs) as ex: x = np.stack(list(ex.map(batch, jobs, chunksize=16)))
-    np.savez_compressed(f"{W}/out/pop_{tag}.npz", x=x.reshape(len(pairs), len(H), per, -1), vec=pairs[:, 0]); print(tag, x.shape)
-
-
-def cells(base):
-    """Edge x share kept out of sample x volatility x surface x shape of the search x earlier searches. The edge avoids
-    1, where P's threshold turns on rounding (sizing-constant experiment, section 13.4)."""
-    one = dict(x=[[0.0]], flat=False, eligible=False, D=1); g = lambda K, D: dict(x=S.design(K, D).tolist(), flat=False, eligible=False, D=D); out = {}
-    shapes = dict(rules=[one] * 24, mixed=[one, one, g(5, 1)] * 4 + [one] * 4, grids=[g(5, 1), g(9, 2)] * 3)
-    for edge, keep, vol, (surf, (a, lam)), (sh, eps), prior in itertools.product((0.0, 0.7, 1.3, 2.0), (0.3, 0.9), (0.15, 0.30), dict(plateau=(0.5, 0.5), spike=(0.5, 0.1)).items(), shapes.items(), (0, 150)):
-        out[f"edge={edge} keep={keep} vol={vol} {surf} {sh} prior={prior}"] = (dict(episodes=eps, n_veto=1, dev_days=1096, vol=vol), dict(base, m=edge, s=0.0, a=a, lam=lam, phi_c=keep, phi_g=keep), prior)
-    return out
-
-
-def runcells(W, i, n, procs):
-    f = json.load(open(f"{W}/out/fit.json")); base = {k: f["quantiles"][k][1] for k in [*S.NAMES, "n"]}; pairs = np.load(f"{W}/out/recfit.npz")["pairs"]; tol = float(np.median(np.array(TOL)[pairs[:, 1]]))
-    cs = cells(base); names = list(cs)[i::n]; B = 20; idx = {k: c for c, k in enumerate(cs)}; keep = [0, 1, 2, 3, 4]
-    jobs = [(cs[k][0], cs[k][1], CELL_LINES // B, [SEED, 3, idx[k], b], cs[k][2], tol, False) for k in names for b in range(B)]
-    with ProcessPoolExecutor(procs) as ex: x = np.stack(list(ex.map(batch, jobs, chunksize=1))).reshape(len(names), CELL_LINES, -1)
-    c = lambda s, b: 5 * (1 + SETS.index(s) * len(BARS) + BARS.index(b)); m = lambda v, z=Z: [float(v.mean()), float(v.mean() - z * v.std(ddof=1) / math.sqrt(len(v))), float(v.mean() + z * v.std(ddof=1) / math.sqrt(len(v)))]
-    json.dump({k: dict(cur=y[:, :5].mean(0).tolist(), **{f"{s}/{b}": dict(dU=m(y[:, c(s, b)] - y[:, 0]), dP=m(y[:, c(s, b) + 1] - y[:, 1]), arm=y[:, c(s, b):c(s, b) + 5].mean(0).tolist()) for s in SETS for b in BARS}) for k, y in zip(names, x)}, open(f"{W}/out/cells_{i}.json", "w"))
-    print("cells", i, len(names))
-
-
-# ------------------------------------------------------------------ judging
-def summary(W, tag):
-    """Two-level bootstrap: parameter vectors resampled (all tolerances of a vector together), then the normal error within."""
-    z = np.load(f"{W}/out/pop_{tag}.npz"); x, vec = z["x"].astype(float), z["vec"]; u = np.unique(vec); g = np.random.default_rng([SEED, 4]); res = {}
-    pair_mean = lambda d: (np.array([d[vec == v].mean() for v in u]), np.array([math.sqrt((d[vec == v].reshape(d[vec == v].shape[0], -1).var(1, ddof=1) / d[0].size).mean() / (vec == v).sum()) for v in u]))
-    ii = g.integers(0, len(u), (BOOT, len(u))); e = g.standard_normal(ii.shape)
-    def q(d):
-        m, s = pair_mean(d); b = (m[ii] + s[ii] * e).mean(1); return [float(m.mean()), *map(float, np.quantile(b, [ALPHA / 2, 1 - ALPHA / 2]))]
-    lvl = lambda c: [float(pair_mean(x[..., c + k])[0].mean()) for k in range(5)]; res["cur"] = lvl(0); res["lines"] = int(np.prod(x.shape[:3]))
-    for (a, s), (b, br) in itertools.product(enumerate(SETS), enumerate(BARS)):
-        c = 5 * (1 + a * len(BARS) + b); res[f"{s}/{br}"] = dict(dU=q(x[..., c] - x[..., 0]), dP=q(x[..., c + 1] - x[..., 1]), dNoise=q(x[..., c + 3] - x[..., 3]), arm=lvl(c), differ=float(((x[..., c] != x[..., 0]) | (x[..., c + 2] != x[..., 2])).mean()))
-    return res
-
-
-def judge(W):
-    pop = {t: summary(W, t) for t in ("measured", "zero", "p250", "anypass") if os.path.exists(f"{W}/out/pop_{t}.npz")}; cs = {}; i = 0
-    while os.path.exists(f"{W}/out/cells_{i}.json"): cs.update(json.load(open(f"{W}/out/cells_{i}.json"))); i += 1
-    assert len(cs) == 192, len(cs); main = pop["measured"]; verdict = {}; half = lambda c: (c[2] - c[1]) / 2
-    for s, b in JUDGED:
-        k = f"{s}/{b}"; m = main[k]; bad = []
-        if not m["dU"][1] > 0: bad.append(("rule 1 U", m["dU"][2] < DELTA))
-        if not (m["dP"][0] >= 0 and m["dP"][1] >= -DELTA): bad.append(("rule 1 P", half(m["dP"]) <= DELTA))
-        low = [(n, w, c[k][w]) for n, c in cs.items() for w in ("dU", "dP") if c[k][w][1] < -DELTA]; bad += [(f"rule 2 {w} {n}", half(v) <= DELTA) for n, w, v in low]
-        keep = m["dU"][1] >= -DELTA and m["dP"][1] >= -min(DELTA, 0.1 * main["cur"][1]) and not low
-        verdict[k] = dict(rule_a="PASS" if not bad else "FAIL" if any(r for _, r in bad) else "INCONCLUSIVE", keeps_finding_power=keep, clauses=[n for n, _ in bad if n.startswith("rule 1")], cells_failed=len(low),
-                          worst_dU=min((c[k]["dU"][0], n) for n, c in cs.items()), worst_dP=min((c[k]["dP"][0], n) for n, c in cs.items()))
-    json.dump(dict(population=pop, verdict=verdict, cells=cs), open(f"{W}/out/judge.json", "w"), indent=1); print(json.dumps(dict(population=pop, verdict=verdict), indent=1))
-
-
-if __name__ == "__main__":
-    cmd, W, *a = sys.argv[1:]
-    if cmd == "recfit": recfit(W, int(a[0]))
-    elif cmd == "pop": population(W, a[0], int(a[1]))
-    elif cmd == "cells": runcells(W, int(a[0]), int(a[1]), int(a[2]))
-    else: judge(W)
-```
+[全文 158 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L173-L330)
 
 ### smoke.py
 
@@ -428,99 +220,13 @@ print("ok", round(time.time() - t, 1), "s for", 8 * 3000, "lines")
 
 SHA-256 `ec42b64332589c83aac1ad577ae10b131e0f093ce54d14f57fab25455275aa7e`
 
-```python
-"""Section 7: closed lines' stored holdouts re-read under every setting. Descriptive; run after the verdict is written.
-Usage (repository root): PYTHONPATH=.:SCRIPTS python reread.py EULER_DATA RECS_DATA OUT.json"""
-import base64, csv, json, math, sys
-from collections import defaultdict
-from datetime import datetime, timezone
-import numpy as np
-import closing_sim as C
-from ledger import lines
-from report import iteration, measures
-csv.field_size_limit(10**9)
-E, D, OUT = sys.argv[1:4]; rd = lambda p: list(csv.DictReader(open(p)))
-T = lambda s: datetime.fromisoformat(s.strip()).replace(tzinfo=timezone.utc) if s and s.strip() else None
-sr = lambda x: float(np.mean(x) / np.std(x, ddof=1) * math.sqrt(365)) if len(x) > 2 and np.std(x) > 0 else None
-hist = {(l["gen"], l["name"]): l for l in json.load(open(f"{E}/history.json"))}; out = []
-for g in ("v04", "v05", "v08"):
-    cands = {c["c"]: c for c in rd(f"{E}/{g}.cands.csv")}; rules = {}
-    def rule(c):
-        if c not in rules:
-            try: rules[c] = iteration.rules_of(base64.b64decode(cands[c]["b64"]))
-            except SyntaxError: rules[c] = c
-        return rules[c]
-    def core(c):
-        while c in cands and cands[c]["parent"] in cands and rule(cands[c]["parent"]) == rule(c): c = cands[c]["parent"]
-        return c
-    recs, al, tr = rd(f"{D}/{g}.recs.csv"), rd(f"{D}/{g}.alltrials.csv"), rd(f"{E}/{g}.trials.csv"); ret = defaultdict(list)
-    for r in rd(f"{E}/{g}.ret.csv"): ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
-    for l in rd(f"{E}/{g}.lines.csv"):
-        h = hist.get((g, l["name"]))
-        if not l["closed_at"].strip() or h is None: continue
-        ds, de = T(l["dev_start"]), T(l["dev_end"]); mine = [t for t in tr if t["line_id"] == l["line_id"]]; info = {}
-        for t in mine:
-            a, b = T(t["s"]), T(t["e"]); v = [q for ts, q in sorted(ret[t["trial_id"]]) if a.timestamp() * 1e9 <= ts < b.timestamp() * 1e9]; o = info.setdefault(t["c"], dict(veto={}, hold=None, dev=None))
-            if t["purpose"] == "research" and len(v) >= 180: o["dev"] = sr(v)
-            elif t["purpose"] == "history" and abs((a - de).days) < 5 and (b - a).days >= 700: o["hold"] = sr(v)
-            elif t["purpose"] == "history" and b <= ds and 360 <= (b - a).days <= 370 and len(v) >= 300: o["veto"][t["s"]] = measures.annual_return(float(np.prod([1 + q for q in v])), len(v))
-        info = {c: o for c, o in info.items() if o["dev"] is not None}; held = {c: o["hold"] for c, o in info.items() if o["hold"] is not None}
-        years = max((len(o["veto"]) for o in info.values()), default=0); veto = {c: len(o["veto"]) == years and all(x >= 0 for x in o["veto"].values()) for c, o in info.items()}
-        prior = next(f["prior"] for f in json.load(open(f"{D}/../x/data/facts.json")) if f["gen"] == g and f["name"] == l["name"])
-        # the development gate with its plateau, on the grouping and coordinates of history.json (runs in the same order)
-        first = {}
-        for t in mine:
-            if t["purpose"] == "research" and t["c"] in info: first.setdefault(t["c"], len(first))
-        eps = defaultdict(list)
-        for c in sorted(info, key=first.get): eps[core(c)].append(c)
-        dev = np.array([info[c]["dev"] for c in info]); n = len(dev); ms = min(max(h["msc"], 0), 1); fl = C.S.floor(np.array([dev.var(ddof=1)]), np.array([n / (1 + (n - 1) * ms)]))[0]; plat = {}
-        assert [len(v) for v in eps.values()] == [len(e["x"]) for e in h["episodes"]]
-        for ep, e in zip(eps.values(), h["episodes"]):
-            dp = np.array([info[c]["dev"] >= fl for c in ep]); nb = C.S.near(np.array(e["x"])[None])
-            ok = dp if nb is None else dp & dp[nb[0]].all(1); plat.update(zip(ep, ok.tolist()))
-        seq = [r["c"] for r in recs if r["line_id"] == l["line_id"] and r["role"] == "recommended" and r["c"] in info]; vers = {}
-        for c in reversed(seq): vers.setdefault(core(c), c)
-        G = [max(ep, key=lambda c: (plat[c], info[c]["dev"])) for ep in eps.values()]; sets = dict(all=list(info), G=G, **{f"K{k}": list(vers.values())[:k] for k in (5, 3, 1)})
-        Vd = float(dev.var(ddof=1)); row = dict(gen=g, line=l["name"], candidates=n, rules=len(eps), prior=prior, holdouts=len(held), veto_years=years, sets={})
-        for s, cs in sets.items():
-            hs = [held[c] for c in cs if c in held]; V = float(np.var(hs, ddof=1)) if len(hs) > 1 else float("inf")
-            for b, SR0 in dict(own=C.bar(V, len(cs) + prior), matched=C.bar(Vd, n + prior)).items():
-                if s == "all" and b == "matched": continue
-                falls = [c for c in cs if c in held and veto[c] and held[c] >= SR0]
-                row["sets"][f"{s}/{b}"] = dict(replayed=len(cs), bar=round(float(SR0), 2), pass_history=len(falls), pass_all_gates=sum(plat[c] for c in falls), best_holdout=round(max(hs), 2) if hs else None)
-        out.append(row); print(g, l["name"], n, "runs", {k: (v["replayed"], v["bar"], v["pass_history"], v["pass_all_gates"]) for k, v in row["sets"].items()})
-json.dump(out, open(OUT, "w"), indent=1)
-```
+[全文 61 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L432-L492)
 
 ### posthoc.py
 
 SHA-256 `b09a49bc4626510704342b42a83ce14a24acc1e744e5420e815346c755658fa9`
 
-```python
-"""POST HOC, reported only: where the best development run and the really good candidates sit in a line; the K5 loss by
-tolerance; how many participants would still need their other segments if every holdout were replayed first."""
-import json, sys, numpy as np
-from concurrent.futures import ProcessPoolExecutor
-import closing_sim as C
-S = C.S
-def one(job):
-    l, p, R, key, prior = job; read, oos, sk, xs = S.sim(l, p, R, np.random.default_rng(key), "hist"); T = read.shape[1]; dev, hold = read[..., 0], read[..., 1]
-    b = C.bar(hold.var(1, ddof=1), np.full(R, T + prior)); return [((dev.argmax(1) + 0.5) / T).mean(), (hold >= b[:, None]).sum(1).mean(), T, (oos >= 1).any(1).mean()]
-if __name__ == "__main__":
-    W = sys.argv[1]; H, ps, _ = C.vectors(W); F = json.load(open(f"{W}/data/facts.json")); pairs = np.load(f"{W}/out/recfit.npz")["pairs"]
-    with ProcessPoolExecutor(3) as ex: y = np.array(list(ex.map(one, [(l, p, 40, [C.SEED, 5, i, j], F[j]["prior"]) for i, p in enumerate(ps) for j, l in enumerate(H)], chunksize=32))).reshape(len(ps), len(H), 4)
-    obs = [(int(np.argmax([v for e in l["episodes"] for v in e["dev"]])) + 0.5) / sum(len(e["dev"]) for e in l["episodes"]) for l in H]
-    acc = np.unique(pairs[:, 0]); pos = y[acc, :, 0].mean(1)
-    print("best run position: ledger", round(float(np.mean(obs)), 3), np.round(obs, 2).tolist(), "simulated mean over lines, vectors 2.5/50/97.5%", np.quantile(pos, [.025, .5, .975]).round(3).tolist())
-    print("lines holding any candidate with true Sharpe >= 1:", round(float(y[acc, :, 3].mean()), 3))
-    hp = y[acc, :, 1].mean(0); n = y[0, :, 2]; seg = np.array([l["n_veto"] + 3 for l in H]); print("participants passing the holdout bar per line", round(float(hp.mean()), 2), "of", round(float(n.mean()), 1))
-    print("segments per line: all", round(float((n * seg).mean()), 1), "holdout first", round(float((n + hp * (seg - 1)).mean()), 1))
-    m = np.array([f["segment_minutes"] or 0 for f in F]); print("segment hours per line, by line: all", (n * seg * m / 60).round(1).tolist(), "holdout first", ((n + hp * (seg - 1)) * m / 60).round(1).tolist())
-    z = np.load(f"{W}/out/pop_measured.npz")["x"]; c = lambda s, b: 5 * (1 + C.SETS.index(s) * 5 + C.BARS.index(b))
-    for t in range(len(C.TOL)):
-        q = z[pairs[:, 1] == t]
-        if len(q) > 5: print("tolerance", C.TOL[t], len(q), {k: round(float((q[..., c(*k.split("/")) + 1] - q[..., 1]).mean()), 4) for k in ("K5/own", "K5/matched", "K5/same", "K3/matched")}, "K5 replayed", round(float(q[..., c("K5", "own") + 4].mean()), 2))
-```
+[全文 23 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L500-L522)
 
 ### order.py
 
@@ -548,37 +254,7 @@ if __name__ == "__main__":
 
 SHA-256 `1d7d451af22405b699826472a6e7e46ad958fc843540e3a7a42badbce38e505f`
 
-```python
-"""Second attempt: the calibration with two readings of ORDER added. Same model, prior box and tolerance rule; the particles
-start from the first calibration's (its region contains the new one). Usage: python refit.py fit|smoke W [PROCS]"""
-import inspect, sys
-import numpy as np
-import euler_sim as S
-
-S.SEED = 202612242; S.GATED = [*S.GATED, "late_best", "late_hold"]; _stats = S.stats
-
-
-def stats(dev, hold, ix):
-    """late_best: position (0 to 1) of the rule holding a line's best development run among the line's rules in order of
-    first run, averaged over lines. late_hold: pooled within-line slope of the holdout Sharpe on that position."""
-    o = _stats(dev, hold, ix); pos = np.zeros(len(ix["line"])); late = []
-    for l in np.unique(ix["line"]):
-        q = np.flatnonzero(ix["line"] == l); e = ix["ep"][q]; n = e.max() - e.min() + 1; pos[q] = (e - e.min() + 0.5) / n; late.append(pos[q][dev[:, q].argmax(1)])
-    hl = np.isin(ix["line"], ix["holdlines"]) & ix["hold"]; x = np.broadcast_to(pos[hl], (len(dev), int(hl.sum()))); g = ix["line"][hl]
-    o["late_best"] = np.mean(late, 0); o["late_hold"] = S.within(x, hold[:, hl], g)[0] / S.within(x, x, g)[0]; return o
-
-
-S.stats = stats
-src = inspect.getsource(S.fit); old = "X = LO + (HI - LO) * g.random((INIT * N_PART, dim)); D, Q = run(X, R_FIT);"; assert old in src
-exec(src.replace(old, "X = np.load(f\"{W}/data/start.npz\")[\"X\"]; D, Q = run(X, R_FIT);"), S.__dict__)
-
-if __name__ == "__main__":
-    cmd, W, *a = sys.argv[1:]
-    if cmd == "fit": S.fit(W, int(a[0]))
-    else:                                   # smoke: invented vector, no ledger value printed
-        S.init(W); v = (S.LO + S.HI) / 2; p = S.params(v, S.G["hist"], S.G["obs"]["rho_grid"]); p["n"] = min(p["n"], 1.0); o = S.ledgers(S.G["hist"], S.G["ix"], p, 50, np.random.default_rng(1))
-        assert all(k in o and np.isfinite(o[k]).all() and len(o[k]) == 50 for k in S.GATED) and (0 < o["late_best"]).all() and (o["late_best"] < 1).all() and all(k in S.G["obs"] for k in S.GATED); print("ok")
-```
+[全文 29 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L552-L580)
 
 
 ## 15. 第二次尝试的结果：INCONCLUSIVE，没有比较
@@ -629,33 +305,4 @@ if __name__ == "__main__":
 
 SHA-256 `275a0b5ac7f13089d3f7cc1153e6e9900379ba6b6d806549d457f252495c3e0e`
 
-```python
-"""POST HOC, ledger only: replay time by segment kind, and closed-line participants whose stored holdout reaches today's
-bar. Those are the only ones whose veto years can still change a verdict. PYTHONPATH=.:SCRIPTS python holdout_first.py EULER_DATA RECS_DATA"""
-import csv, json, math, sys
-from collections import defaultdict
-from datetime import datetime
-import numpy as np
-import closing_sim as C
-csv.field_size_limit(10**9); E, D = sys.argv[1:3]; rd = lambda p: list(csv.DictReader(open(p))); T = lambda s: datetime.fromisoformat(s.strip())
-F = {(f["gen"], f["name"]): f for f in json.load(open(f"{D}/../x/data/facts.json"))}; tot = defaultdict(float); saved = []
-for g in ("v04", "v05", "v06", "v07", "v08"):
-    al = rd(f"{D}/{g}.alltrials.csv"); closed = {l["name"] for l in rd(f"{E}/{g}.lines.csv") if l["closed_at"].strip()}; held = {t["trial_id"] for t in al if t["purpose"] == "history"}; ret = defaultdict(list)
-    for r in rd(f"{E}/{g}.ret.csv"):
-        if r["trial_id"] in held: ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
-    for l in rd(f"{D}/{g}.lines.csv"):
-        ds, de = T(l["dev_start"]), T(l["dev_end"]); best, hold, parts = {}, {}, set()
-        for t in al:
-            if t["line_id"] != l["line_id"] or t["purpose"] != "history" or t["status"] != "passed": continue
-            a, b = T(t["s"]), T(t["e"]); kind = "forward" if (a - de).days >= 725 else "holdout" if a >= de else "control" if b == de and a >= ds else "veto"
-            best[t["c"], kind, b if kind == "veto" else 0] = (T(t["sealed"]) - T(t["opened"])).total_seconds() / 3600; parts.add(t["c"])
-            if kind == "holdout" and (b - a).days >= 700:
-                v = [q for _, q in sorted(ret[t["trial_id"]])]
-                if len(v) > 2 and np.std(v) > 0: hold[t["c"]] = np.mean(v) / np.std(v, ddof=1) * math.sqrt(365)
-        h = defaultdict(float)
-        for (c, k, _), x in best.items(): h[k] += x
-        if l["name"] in closed and len(hold) > 1:
-            bar = float(C.bar(np.var(list(hold.values()), ddof=1), len(hold) + F[g, l["name"]]["prior"])); ok = {c for c, v in hold.items() if v >= bar}
-            need = h["holdout"] + h["control"] + sum(x for (c, k, _), x in best.items() if c in ok and k in ("veto", "forward"))
-            row = dict(line=l["name"], participants=len(parts), reach_bar=len(ok), hours={k: round(v, 1) for k, v in h.items()}, kept_with_control=round(need / sum(h.values()), 2), kept_holdout_only=round((need - sum(x for (c, k, _), x in best.items() if k == "control" and c not in ok)) / sum(h.values()), 2)); print(g, row)
-```
+[全文 28 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/closing-candidates-experiment-20261224.zh.md?plain=1#L633-L660)

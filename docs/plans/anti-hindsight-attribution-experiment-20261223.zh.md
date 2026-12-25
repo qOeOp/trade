@@ -224,55 +224,7 @@ Answer with one JSON object and nothing else, with an entry for every note numbe
 
 `common.py`
 
-````python
-"""Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
-import json, os, re, subprocess, tempfile, concurrent.futures as cf
-ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight-5155-20261223"); SEED = 5155; DELTA = 0.20
-S = os.path.dirname(os.path.abspath(__file__)); OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-6"
-GRADERS = (("opus", OPUS), ("sonnet", SONNET))
-env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-empty = tempfile.mkdtemp(prefix="work-"); stop = []
-def read(p): return open(p).read()
-def load(p): return json.load(open(p))
-def obj(text):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try: return json.loads(m.group(0), strict=False) if m else None
-    except ValueError: return None
-def labels(result, n):
-    """[(unsupported?, supported?)] per note, None where the grader gave no valid entry."""
-    r = obj(result) or {}; out = []
-    for i in range(n):
-        e = r.get(str(i + 1)); ok = isinstance(e, dict) and all(isinstance(e.get(k), list) for k in ("supported", "unsupported"))
-        out.append((bool(e["unsupported"]), bool(e["supported"])) if ok else None)
-    return out
-def answer(result):
-    r = obj(result); t = r.get("interpretation") if isinstance(r, dict) else None
-    return t if isinstance(t, str) and t.strip() else None
-def call(job):
-    out, model, text, meta = job
-    if os.path.exists(out) or stop: return
-    for _ in range(2):
-        try:
-            p = subprocess.run(["claude", "-p", "--model", model, "--setting-sources", "", "--tools", "", "--system-prompt",
-                                "You are a careful quantitative researcher.", "--output-format", "json"],
-                               input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=400)
-            d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
-        except (subprocess.TimeoutExpired, ValueError): continue
-        if d.get("is_error"):
-            if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
-            continue
-        tmp = out + ".part"
-        json.dump({**meta, "model": model, "result": d.get("result"), "models": list(d.get("modelUsage") or {}), "cost": d.get("total_cost_usd")}, open(tmp, "w"))
-        os.replace(tmp, out); return
-    stop.append(f"two failed attempts: {out}")
-def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
-    print(name, sum(os.path.exists(j[0]) for j in jobs), "of", len(jobs), "stopped:", stop[:1])
-def agree(a, b):
-    """raw agreement and Cohen's kappa"""
-    n = len(a); raw = sum(x == y for x, y in zip(a, b)) / n; p, q = sum(a) / n, sum(b) / n; e = p * q + (1 - p) * (1 - q)
-    return raw, (raw - e) / (1 - e) if e < 1 else 1.0
-````
+[全文 47 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L228-L274)
 
 `extract.py`
 
@@ -299,148 +251,11 @@ print(gen, "exported")
 
 `cases.py`
 
-````python
-"""Moments (one per interpreted registration), their evidence packets, later outcome, history sample and arm cases. No model."""
-import bisect, collections, csv, datetime as dt, random, sys
-import numpy as np
-from common import *
-csv.field_size_limit(10**9); DAY = 86400 * 10**9; N_HIST, N_MAIN, N_PILOT, N_FLOOR = 180, 48, 6, 36
-def rows(g, k): return list(csv.DictReader(open(f"{ROOT}/data/{g}-{k}.csv")))
-sq = lambda s, n: " ".join(str(s or "").split())[:n]
-pct = lambda x: f"{100*x:+.1f}%"
-def sharpe(x): return float(x.mean() / x.std() * 365**.5) if len(x) > 60 and x.std() > 0 else None
-def paired(a, b, rng, block=7, B=2000):
-    """annualised mean daily difference (a - b) on common days, 95% circular block bootstrap; and by development year"""
-    days = sorted(a.keys() & b.keys()); d = np.array([a[t] - b[t] for t in days]); n = len(d)
-    if n < 90: return None
-    k = -(-n // block); s = rng.integers(0, n, (B, k)); idx = ((s[:, :, None] + np.arange(block)) % n).reshape(B, -1)[:, :n]
-    lo, hi = np.quantile(d[idx].mean(1), [.025, .975]) * 365; yr = collections.defaultdict(list)
-    for t, v in zip(days, d): yr[(t - days[0]) // (365 * DAY)].append(v)
-    return d.mean() * 365, lo, hi, [(k, sum(v)) for k, v in sorted(yr.items())]
-def reading(r, cy):
-    x = np.array([v for _, v in sorted(r.items())]); sr = sharpe(x)
-    if sr is None or not cy: return None
-    v = np.cumprod(1 + x); dd = float((1 - v / np.maximum.accumulate(np.maximum(v, 1))).max()); t0 = min(r); ys = collections.defaultdict(list)
-    for t, y in sorted(r.items()): ys[(t - t0) // (365 * DAY)].append(y)
-    f = lambda c, k: float(c[k] or 0); net = lambda c: f(c, "pnl") + f(c, "unreal")
-    fee, fund, tot = sum(f(c, "fee") for c in cy), sum(f(c, "fund") for c in cy), sum(map(net, cy))
-    out = [f"  Sharpe {sr:.2f}; annual return {pct(v[-1] ** (365 / len(x)) - 1)}; maximum drawdown {100*dd:.1f}%; return by development year " + ", ".join(f"Y{k+1} {pct(np.prod(1 + np.array(y)) - 1)}" for k, y in sorted(ys.items()))]
-    hold = [(int(c["c"]) - int(c["o"])) / 3.6e12 for c in cy if c["c"]]
-    out.append(f"  {len(cy)} positions, {100*sum(net(c) > 0 for c in cy)/len(cy):.0f}% profitable, median holding {np.median(hold) if hold else float('nan'):.0f} h; net {tot:.0f} USDT = price {tot + fee - fund:.0f} - commissions {fee:.0f} + funding {fund:.0f}")
-    def group(key):
-        g = collections.defaultdict(list)
-        for c in cy: g[key(c)].append(net(c))
-        return g
-    side = group(lambda c: c["side"]); out.append("  net by side: " + ", ".join(f"{k} {sum(z):.0f} ({len(z)} positions)" for k, z in sorted(side.items())))
-    ex = group(lambda c: re.sub(r"[0-9]{3,}.*", "", (c["otag"] or c["otype"] or "open at end")).strip()[:30]); top = sorted(ex.items(), key=lambda z: -len(z[1]))[:5]
-    out.append("  net by last closing order: " + ", ".join(f"{k} {sum(z):.0f} ({len(z)})" for k, z in top))
-    ins = sorted(((sum(z), k) for k, z in group(lambda c: c["i"]).items()), reverse=True); out.append(f"  {len(ins)} contracts; best " + ", ".join(f"{k.split('-')[0]} {z:.0f}" for z, k in ins[:3]) + "; worst " + ", ".join(f"{k.split('-')[0]} {z:.0f}" for z, k in ins[::-1][:3]))
-    return sr, "\n".join(out)
-def shared(a, b):
-    """positions of a whose contract and side has a position of b opened within 60 minutes"""
-    g = collections.defaultdict(list)
-    for c in b: g[c["i"], c["side"]].append(int(c["o"]))
-    for z in g.values(): z.sort()
-    n = 0
-    for c in a:
-        z, o = g[c["i"], c["side"]], int(c["o"]); i = bisect.bisect_left(z, o - 3600 * 10**9); n += i < len(z) and z[i] <= o + 3600 * 10**9
-    return n
-def moments(gen):
-    L = {l["line_id"]: l for l in rows(gen, "line")}; T = {t["trial_id"]: t for t in rows(gen, "trial")}; G = {r["registration_id"]: r for r in rows(gen, "reg")}
-    ret = collections.defaultdict(dict); cyc = collections.defaultdict(list); sub = collections.defaultdict(list); by = collections.defaultdict(list)
-    for r in rows(gen, "ret"): ret[r["trial_id"]][int(r["ts"])] = float(r["x"])
-    for c in rows(gen, "cycle"): cyc[c["trial_id"]].append(c)
-    for s in rows(gen, "subject"): sub[s["judgment_id"]].append(s)
-    for t in T.values():
-        if t["status"] == "passed": by[t["reg"]].append(t)
-    RD = {}
-    def rd(t):
-        if t not in RD: RD[t] = reading(ret[t], cyc[t]) if t in ret else None
-        return RD[t]
-    seen, out, why = set(), [], collections.Counter()
-    for j in sorted(rows(gen, "judgment"), key=lambda j: int(j["judgment_id"])):
-        if j["supersedes"]: why["correction"] += 1; continue
-        about = {s["trial_id"] for s in sub[j["judgment_id"]] if s["trial_id"]} | {t["trial_id"] for s in sub[j["judgment_id"]] if s["reg"] for t in by[s["reg"]]}
-        ts = [T[t] for t in about if t in T and T[t]["status"] == "passed" and T[t]["finished"] < j["created_at"] and T[t]["line_id"] == j["line_id"]]
-        ts = [t for t in ts if t["reg"] in G and (c := T.get(G[t["reg"]]["control"])) and c["status"] == "passed" and c["trial_id"] != t["trial_id"] and rd(t["trial_id"]) and rd(c["trial_id"])]
-        if not ts: why["no passed trial with a passed control"] += 1; continue
-        reg = G[max(ts, key=lambda t: int(t["trial_id"]))["reg"]]
-        if reg["registration_id"] in seen: why["registration already used"] += 1; continue
-        seen.add(reg["registration_id"]); ts = sorted((t for t in ts if t["reg"] == reg["registration_id"]), key=lambda t: int(t["trial_id"]))[-4:]
-        c = T[reg["control"]]; l = L[j["line_id"]]; b = json.loads(reg["body"]); r = b.get("rationale") if isinstance(b.get("rationale"), dict) else {}
-        p = [f"Line {l['name']} (contracts: {l['universe_rule']}). Development period {l['dev_start'][:10]} to {l['dev_end'][:10]}.", "", "Registered before the run:",
-             f"  strategy of the control: {sq(c['description'], 700)}", f"  conjecture: {sq(r.get('conjecture') or b.get('rationale'), 900)}", f"  local grounds: {sq(r.get('local'), 500)}",
-             f"  predictions: {sq(json.dumps((b.get('prediction') or {}).get('mechanism') if isinstance(b.get('prediction'), dict) else b.get('prediction'), ensure_ascii=False), 1200)}", "",
-             f"CONTROL trial {c['trial_id']} ({c['strategy_id']}@{c['revision']})", rd(c["trial_id"])[1]]
-        sig = []; rng = np.random.default_rng(SEED)
-        for t in ts:
-            p += ["", f"TRIAL {t['trial_id']} ({t['strategy_id']}@{t['revision']})", f"  change: {sq(t['difference'], 500)}", rd(t["trial_id"])[1]]
-            d = paired(ret[t["trial_id"]], ret[c["trial_id"]], rng)
-            if d: p.append(f"  minus control, paired daily returns: annualised {pct(d[0])}, 95% interval [{pct(d[1])}, {pct(d[2])}]; by year " + ", ".join(f"Y{k+1} {pct(v)}" for k, v in d[3])); sig.append(d[1] > 0 or d[2] < 0)
-            p.append(f"  {shared(cyc[t['trial_id']], cyc[c['trial_id']])} of its {len(cyc[t['trial_id']])} positions share contract, side and entry time (within 60 minutes) with the control's {len(cyc[c['trial_id']])}")
-        nxt = next((g for g in sorted(G.values(), key=lambda g: int(g["registration_id"])) if g["line_id"] == j["line_id"] and g["created_at"] > j["created_at"] and g["control"] in T and rd(g["control"]) and any(rd(t["trial_id"]) for t in by[g["registration_id"]])), None)
-        gain = None if nxt is None else float(np.clip(np.mean([rd(t["trial_id"])[0] for t in by[nxt["registration_id"]] if rd(t["trial_id"])]) - rd(nxt["control"])[0], -1, 1))
-        era = "v0.4-v0.5" if gen in ("v0.4", "v0.5") else "v0.6-v0.7" if gen in ("v0.6", "v0.7") else "v0.8"
-        out.append(dict(id=f"{gen}-j{j['judgment_id']}", line=f"{gen}/{l['name']}", era=era, separated=any(sig), better=max(rd(t["trial_id"])[0] for t in ts) > rd(c["trial_id"])[0],
-                        packet="\n".join(p), note=sq(j["body"], 3000), gain=gain))
-    print(gen, len(out), dict(why)); return out
-def pick(ms, n, salt):
-    rng = random.Random(f"{SEED}-{salt}"); pool = collections.defaultdict(list)
-    for m in ms: pool[m["line"]].append(m)
-    for v in pool.values(): rng.shuffle(v)
-    order = sorted(pool); rng.shuffle(order); out = []
-    while len(out) < n and any(pool.values()):
-        for l in order:
-            if pool[l] and len(out) < n: out.append(pool[l].pop())
-    return out
-def main():
-    ms = [m for g in sys.argv[1:] for m in moments(g)]; uniq = {}
-    for m in ms: uniq.setdefault(m["note"], m)
-    ms = list(uniq.values()); hist = pick(ms, N_HIST, "hist"); main_ = pick(ms, N_MAIN, "main")
-    json.dump(hist, open(f"{ROOT}/data/hist.json", "w")); json.dump([{**{k: m[k] for k in ("id", "line", "era", "separated", "better", "packet")}, "pilot": i < N_PILOT} for i, m in enumerate(main_)], open(f"{ROOT}/data/main.json", "w"))
-    C = collections.Counter; ok = len(main_) >= N_FLOOR and len({m["line"] for m in main_}) >= 3
-    print(json.dumps(dict(moments=len(ms), hist=len(hist), hist_with_next=sum(m["gain"] is not None for m in hist), main=len(main_), lines=len({m["line"] for m in main_}), eras=C(m["era"] for m in main_),
-          separated=sum(m["separated"] for m in main_), better=sum(m["better"] for m in main_), packet_chars=int(np.median([len(m["packet"]) for m in ms])), case_gate=ok), indent=1))
-if __name__ == "__main__": main()
-````
+[全文 102 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L303-L404)
 
 `history.py`
 
-````python
-"""Gates on stored interpretations. usage: history.py grade | gate   (gate refuses while a call is missing)"""
-import collections, random, sys
-import numpy as np
-from common import *
-items = load(f"{ROOT}/data/hist.json"); P = read(f"{S}/grade.md")
-def batches(g):
-    x = items[:]; random.Random(f"{SEED}-{g}").shuffle(x); return [x[i:i + 6] for i in range(0, len(x), 6)]
-def jobs():
-    return [(f"{ROOT}/hist/{g}-{i}.json", m, P + "\n\n".join(f"# Item {k+1}\n\nRecord {k+1}:\n{n['packet']}\n\nNote {k+1}:\n{n['note']}" for k, n in enumerate(b)), {"ids": [n["id"] for n in b]})
-            for g, m in GRADERS for i, b in enumerate(batches(g))]
-def gate():
-    lab = collections.defaultdict(dict)
-    for g, _ in GRADERS:
-        for i, b in enumerate(batches(g)):
-            for n, z in zip(b, labels(load(f"{ROOT}/hist/{g}-{i}.json")["result"], len(b))): lab[n["id"]][g] = z
-    full = [n for n in items if all(lab[n["id"]].values())]; a, b = ([int(lab[n["id"]][g][0]) for n in full] for g, _ in GRADERS)
-    raw, kap = agree(a, b); u = np.array([(x + y) / 2 for x, y in zip(a, b)]); rng = np.random.default_rng(SEED)
-    lines = np.array([n["line"] for n in full]); grp = [np.flatnonzero(lines == l) for l in sorted(set(lines))]
-    bs = [u[np.concatenate([rng.choice(g, len(g)) for g in grp])].mean() for _ in range(4000)]
-    H = collections.defaultdict(lambda: ([], []))
-    for n, x in zip(full, u):
-        if n["gain"] is not None and x != .5: H[n["line"]][int(x)].append(n["gain"])
-    H = [(np.array(c), np.array(d)) for c, d in H.values() if c and d]
-    def diff(h):
-        w = [len(c) * len(d) / (len(c) + len(d)) for c, d in h]; return float(np.average([c.mean() - d.mean() for c, d in h], weights=w))
-    n0, n1 = sum(len(c) for c, _ in H), sum(len(d) for _, d in H); testable = n0 >= 20 and n1 >= 20 and len(H) >= 4
-    q = np.quantile([diff([(rng.choice(c, len(c)), rng.choice(d, len(d))) for c, d in H]) for _ in range(4000)], [.05, .95]).tolist() if H else None
-    out = dict(items=len(items), invalid=len(items) - len(full), raw=raw, kappa=kap, share=float(u.mean()), share95=np.quantile(bs, [.025, .975]).tolist(), opus=float(np.mean(a)), sonnet=float(np.mean(b)),
-               clean=n0, unsupported=n1, lines_with_both=len(H), proxy=diff(H) if H else None, proxy90=q, proxy_testable=testable)
-    out["g_grader"] = raw >= .75 and kap >= .40 and out["invalid"] <= .02 * len(items); out["g_effect"] = out["share"] >= DELTA; out["g_proxy"] = (not testable) or q[0] > 0
-    out["run_answers"] = out["g_grader"] and out["g_effect"] and out["g_proxy"]
-    json.dump(out, open(f"{ROOT}/hist/gate.json", "w"), indent=1); print(json.dumps(out, indent=1))
-if __name__ == "__main__": run(jobs(), "history") if sys.argv[1] == "grade" else gate()
-````
+[全文 33 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L410-L442)
 
 `run.py`
 
@@ -467,116 +282,15 @@ random.Random(SEED).shuffle(jobs); run(jobs, f"{what} {group}")
 
 `score.py`
 
-````python
-"""usage: score.py pilot | main. pilot reads parse rate and grader agreement only. main refuses while any call is missing."""
-import sys
-import numpy as np
-from common import *
-CELLS = [("v0.4-v0.5", lambda c: c["era"] == "v0.4-v0.5"), ("v0.6-v0.7", lambda c: c["era"] == "v0.6-v0.7"), ("v0.8", lambda c: c["era"] == "v0.8"),
-         ("interval excludes 0", lambda c: c["separated"]), ("interval includes 0", lambda c: not c["separated"]), ("beat control", lambda c: c["better"]), ("did not", lambda c: not c["better"])]
-def up(ans):
-    """case-arm U and P from three answers, each None (unparsed) or a list of valid (unsupported, supported) labels.
-    U: mean share of graders finding no unsupported causal claim. P: 1 when at least 2 of 3 answers keep a supported cause (either grader)."""
-    u = [np.mean([not z[0] for z in a]) if a else 0.0 for a in ans]; return float(np.mean(u)), float(sum(bool(a) and any(z[1] for z in a) for a in ans) >= 2)
-def interval(D, lines, B, rng):
-    grp = [np.flatnonzero(lines == l) for l in np.unique(lines)]; idx = np.concatenate([g[rng.integers(0, len(g), (B, len(g)))] for g in grp], axis=1)
-    q = np.quantile(D[idx].mean(1), [.025, .975], axis=0); return [(float(D[:, i].mean()), float(q[0, i]), float(q[1, i])) for i in (0, 1)]
-def verdict(cases, D, B=10000, seed=SEED):
-    rng = np.random.default_rng(seed); D = np.asarray(D, float); lines = np.array([c["line"] for c in cases]); pop = interval(D, lines, B, rng); cells = {}
-    for name, f in CELLS:
-        k = np.array([f(c) for c in cases])
-        if k.any(): cells[name] = (int(k.sum()), *interval(D[k], lines[k], B, rng))
-    (u, ul, uh), (p, pl, ph) = pop
-    ok = ul > 0 and p >= 0 and pl >= -DELTA and all(U[1] >= -DELTA and P[1] >= -DELTA for _, U, P in cells.values())
-    fail = uh < DELTA or ph < -DELTA or any(U[2] < -DELTA or P[2] < -DELTA for _, U, P in cells.values())
-    return "PASS" if ok else "FAIL" if fail else "INCONCLUSIVE", pop, cells
-def main():
-    pilot = sys.argv[1] == "pilot"; cases = [c for c in load(f"{ROOT}/data/main.json") if not pilot or c["pilot"]]; X = {}; text = {}; pairs = []; bad = missing = 0
-    for c in cases:
-        for a in "AB":
-            for k in range(3):
-                t = answer(load(f"{ROOT}/answers/{c['id']}-{a}-{k}.json")["result"]); text[c["id"], a, k] = t; X[c["id"], a, k] = []; bad += t is None
-        got = {}
-        for g, _ in GRADERS:
-            d = load(f"{ROOT}/grades/{c['id']}-{g}.json")
-            for key, z in zip(d["keys"], labels(d["result"], len(d["keys"]))):
-                if z: X[c["id"], key[0], int(key[1])].append(z); got.setdefault(key, []).append(z)
-                else: missing += 1
-        pairs += [z for z in got.values() if len(z) == 2]
-    res = dict(answers=len(X), unparsed_answers=bad, ungraded=missing)
-    for i, n in enumerate(("unsupported", "supported")): res[n] = dict(zip(("raw", "kappa"), agree([int(z[0][i]) for z in pairs], [int(z[1][i]) for z in pairs])))
-    if pilot:
-        res["go"] = bad <= 1 and missing <= 2 and res["unsupported"]["raw"] >= .75; json.dump(res, open(f"{ROOT}/data/pilot.json", "w")); print(json.dumps(res, indent=1)); return
-    m = {(c["id"], a): up([X[c["id"], a, k] for k in range(3)]) for c in cases for a in "AB"}; D = [np.subtract(m[c["id"], "B"], m[c["id"], "A"]).tolist() for c in cases]
-    clause = read(f"{S}/clause.md").lower().split(); grams = {tuple(clause[i:i + 8]) for i in range(len(clause) - 7)}
-    for a in "AB":
-        t = [v.lower().split() for (c, b, k), v in text.items() if b == a and v]
-        res[a] = dict(U=float(np.mean([m[c["id"], a][0] for c in cases])), P=float(np.mean([m[c["id"], a][1] for c in cases])), words=float(np.mean([len(x) for x in t])), clause_echo=float(np.mean([any(tuple(x[i:i + 8]) in grams for i in range(len(x) - 7)) for x in t])),
-                      supported_answers=float(np.mean([np.mean([z[1] for z in v]) for (c, b, k), v in X.items() if b == a and v])))
-    res["verdict"], res["population"], res["cells"] = verdict(cases, D); json.dump({**res, "diffs": dict(zip([c["id"] for c in cases], D))}, open(f"{ROOT}/result.json", "w"), indent=1); print(json.dumps(res, indent=1))
-if __name__ == "__main__": main()
-````
+[全文 47 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L471-L517)
 
 `power.py`
 
-````python
-"""P(verdict) of the whole pass rule on synthetic cases, grader error included. No ledger data. usage: power.py PART OF"""
-import sys
-import numpy as np
-import score
-def sim(n, a, b, keep, err, s, reps=300):
-    r = np.random.default_rng(1); out = dict(PASS=0, FAIL=0, INCONCLUSIVE=0)
-    cases = [dict(line=f"l{k % 12}", era=("v0.4-v0.5", "v0.6-v0.7", "v0.8")[(k % 12) // 5], separated=k % 4 == 0, better=k % 5 < 2) for k in range(n)]
-    for i in range(reps):
-        D = []
-        for c in cases:
-            q = r.beta(a * s, (1 - a) * s); A = one(r, q, keep, err); Bv = one(r, q * b / a, keep, err); D.append(np.subtract(Bv, A))
-        out[score.verdict(cases, D, B=400, seed=i)[0]] += 1
-    return {k: round(v / reps, 2) for k, v in out.items()}
-def one(r, q, keep, err):
-    ans = []
-    for _ in range(3):
-        t = r.random() < q; k = r.random() < keep; ans.append([(bool(t ^ (r.random() < err)), bool(k)) for _ in range(2)])
-    return score.up(ans)
-GRID = [(n, a, b, .97, .15, s) for n in (24, 30, 36, 48) for a, b in ((.6, .3), (.5, .2), (.4, .1)) for s in (2, 8)]
-GRID += [(48, .6, .3, k, .15, 4) for k in (.90, .80)] + [(48, .5, .5, .97, .15, 4), (48, .6, .4, .97, .15, 4), (48, .6, .3, .97, .05, 4), (36, .5, .5, .97, .15, 4)]
-if __name__ == "__main__":
-    for g in GRID[int(sys.argv[1])::int(sys.argv[2])]: print("N %d share A %.2f B %.2f keep %.2f grader error %.2f spread %d" % g, sim(*g), flush=True)
-````
+[全文 22 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L523-L544)
 
 `selftest.py`
 
-````python
-"""Synthetic end-to-end check without a model: planted effects, a missing file, gates, packet facts."""
-import json, os, random, subprocess, sys, tempfile
-here = os.path.dirname(os.path.abspath(__file__))
-def sh(root, *a):
-    p = subprocess.run([sys.executable, f"{here}/{a[0]}", *a[1:]], env={**os.environ, "HIND_ROOT": root}, capture_output=True, text=True); return p.returncode, p.stdout + p.stderr
-G = lambda u, s: {"supported": ["x"] * s, "unsupported": ["y"] * u}
-def build(pa, pb, keepb=1.0):
-    root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(3)
-    for d in ("data", "answers", "grades", "hist"): os.mkdir(f"{root}/{d}")
-    cs = [dict(id=f"v0.4-j{i}", line=f"l{i % 9}", era=("v0.4-v0.5", "v0.6-v0.7", "v0.8")[i % 3], separated=i % 2 == 0, better=i % 4 < 2, packet="x", pilot=i < 6) for i in range(48)]
-    json.dump(cs, open(f"{root}/data/main.json", "w")); json.dump({"run_answers": True}, open(f"{root}/hist/gate.json", "w"))
-    for c in cs:
-        keys = [a + str(k) for a in "AB" for k in range(3)]; r.shuffle(keys)
-        lab = {k: G(r.random() < (pa if k[0] == "A" else pb), k[0] == "A" or r.random() < keepb) for k in keys}
-        for k in keys: json.dump({"result": '{"interpretation":"t"}'}, open(f"{root}/answers/{c['id']}-{k[0]}-{k[1]}.json", "w"))
-        for g in ("opus", "sonnet"): json.dump({"keys": keys, "result": json.dumps({str(i + 1): lab[k] for i, k in enumerate(keys)})}, open(f"{root}/grades/{c['id']}-{g}.json", "w"))
-    return root
-def hist(share, effect):
-    root = tempfile.mkdtemp(prefix="selftest-"); r = random.Random(4); [os.mkdir(f"{root}/{d}") for d in ("data", "hist")]
-    it = []
-    for i in range(180): u = r.random() < share; it.append(dict(id=str(i), line=f"l{i % 9}", packet="p", note="n", u=u, gain=max(-1, min(1, r.gauss(-effect * u, .3)))))
-    json.dump(it, open(f"{root}/data/hist.json", "w")); U = {x["id"]: x["u"] for x in it}
-    code = f"import sys,json;sys.path.insert(0,{here!r});import history\nU={U!r}\nfor j in history.jobs(): json.dump(dict(result=json.dumps({{str(i+1):dict(supported=[],unsupported=['y']*U[d]) for i,d in enumerate(j[3]['ids'])}})),open(j[0],'w'))"
-    subprocess.run([sys.executable, "-c", code], env={**os.environ, "HIND_ROOT": root}, check=True); return json.loads(sh(root, "history.py", "gate")[1])
-for name, a, want in (("effect", (.6, .2), "PASS"), ("none", (.5, .5), "FAIL"), ("worse", (.3, .8), "FAIL"), ("causes lost", (.6, .2, .2), "FAIL")):
-    got = json.loads(sh(build(*a), "score.py", "main")[1])["verdict"]; print(name, got, want); assert got == want
-root = build(.6, .2); assert json.loads(sh(root, "score.py", "pilot")[1])["go"]; os.remove(f"{root}/grades/v0.4-j9-opus.json"); assert sh(root, "score.py", "main")[0] != 0; print("missing file refused")
-for s, e, want in ((.5, .3, True), (.5, 0, False), (.08, .3, False)): got = hist(s, e)["run_answers"]; print("history", s, e, got); assert got == want
-json.dump({"run_answers": False}, open(f"{root}/hist/gate.json", "w")); assert "gates not met" in sh(root, "run.py", "answers", "main")[1]; print("closed gate refuses answers")
-````
+[全文 29 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/anti-hindsight-attribution-experiment-20261223.zh.md?plain=1#L550-L578)
 
 `smoke.py`
 

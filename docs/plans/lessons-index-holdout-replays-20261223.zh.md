@@ -107,87 +107,14 @@
 <details>
 <summary><code>replay_old.py</code></summary>
 
-```python
-"""A v0.6 replay through the product's replay entry at the build revision the proposal's own replay recorded (git archive of it in old-<rev>), because later exports write other contract terms (#5065) and bar volumes (#5640).
-Run from that directory. The lifecycle bundle's bytes come from the read-only ledger copy; no ledger is opened. Prints no return.
-usage: replay_old.py probe JOB | run JOB"""
-import contextlib, json, os, sys, time
-sys.path.insert(0, os.getcwd()); sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
-import replay4 as n
-R = n.R
-def main(what, k):
-    from replay import entry; from ledger import trials; from registration import seams, inputs as ri; from market import export
-    j = json.load(open(f"{R}/data/jobs.json"))[k]; out = f"{R}/runs/{k}"; mk = json.load(open(os.path.expanduser("~/.local/share/trade/ledgers/market.json"))); src = n.source(j); t = time.time()
-    if what == "run" and os.path.exists(f"{out}.json"): return
-    b = j["argv"][j["argv"].index("--lifecycle-bundle") + 1]; files = {r["path"]: bytes.fromhex(r["b"]) for r in n.q(j["gen"], f"SELECT e.path,HEX(c.content) b FROM evidence e JOIN evidence_content c USING(sha256) WHERE e.bundle='{b}'")}
-    ri.db.connect = lambda *a: contextlib.nullcontext(); ri.evidence.load_bundle = lambda conn, name: dict(files=files)
-    real = export.export_catalogs; export.export_catalogs = lambda *a, **y: real(*a, **{**y, "workers": 1, "root": f"{R}/old-exports"})      # the machine limit; one export per window, kept and shared
-    whole = entry._export; entry._export = lambda m, at, argv, fresh, *x, **y: whole(m, at, argv, False, *x, **y)
-    open(f"{out}.owned", "a").write(f"pid {os.getpid()}\n")
-    if what == "probe":
-        _, x = entry._export(mk, j["market_day"], j["argv"], False, None); ident = seams.current.resolve_runtime(j["image"])
-        try: ins = seams.current.inspect_runtime(ident, list(j["argv"]), x); print(k, "contracts", len(x["symbols"]), "config as recorded:", trials.comparable_config_sha256(ins.get("effective_config")) == j["cfg"], "export as recorded:", x["identity"]["export_content_sha256"] == j["export"], round(time.time() - t), "s", x["root"])
-        finally: ri.cleanup(x)
-        return
-    d = entry.replay_unrecorded(mk, j["market_day"], src, j["entry"], j["image"], j["argv"], entry.Path(out), f"lessons-{k}", timeout=float(os.environ.get("REPLAY_SECONDS", 16 * 3600)), research=None)
-    ins = json.load(open(f"{d['path']}/runtime-inspection.json")); d |= dict(config_as_recorded=trials.comparable_config_sha256(ins.get("effective_config")) == j["cfg"], minutes=round((time.time() - t) / 60, 1)); json.dump(d, open(f"{out}.json", "w"), default=str)
-    print(k, d["status"], [p.get("code") for p in d["problems"]], "config as recorded:", d["config_as_recorded"], d["minutes"], "min", flush=True)
-if __name__ == "__main__": main(*sys.argv[1:])
-```
+[全文 25 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/lessons-index-holdout-replays-20261223.zh.md?plain=1#L111-L135)
 
 </details>
 
 <details>
 <summary><code>driver.py</code></summary>
 
-```python
-"""Runs replay jobs one at a time, two while the 5-minute load is below 14, one again above 16 (the second is paused, not lost).
-Each replay has its own timeout; a caller still there after it, or without a container for 20 min once one ran, is killed with SIGKILL and its containers removed by exact name.
-usage: driver.py JOB... | leftovers"""
-import json, os, signal, subprocess, sys, time
-R = os.environ["CHOICE_ROOT"]; INNER, OUTER, IDLE = 16 * 3600, 16.5 * 3600, 1200; J = json.load(open(f"{R}/data/jobs.json"))
-def run(*a):
-    try: return subprocess.run(a, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired: return subprocess.CompletedProcess(a, 1, "", "timed out")      # a slow Docker is asked again in the next round
-stages = lambda k: [f"lessons-{k}-native", f"lessons-{k}-audit", f"lessons-{k}-native-fill", f"lessons-{k}-audit-fill"]
-def tree(k): return f"{R}/old-{J[k]['rev'][:9]}" if J[k]["gen"] == "v0.6" else None      # v0.6: the recorded build's own replay entry
-def command(k): return ["nice", "-n", "10", f"{tree(k)}/.venv/bin/python3" if tree(k) else sys.executable, f"{R}/scripts/replay{'_old' if tree(k) else '4'}.py", "run", k]
-def names(k):
-    n = set(stages(k)); f = f"{R}/runs/{k}.owned"
-    if os.path.exists(f): n |= {l.split()[1] for l in open(f) if l.startswith("container ")}
-    return n
-def alive(): return {l.split("\t")[0]: l.split("\t")[1] for l in run("docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}").stdout.splitlines() if l}
-def clean(k): return [n for n in names(k) & set(alive()) if run("docker", "rm", "--force", n).returncode == 0]
-def leftovers():
-    a = alive(); c = sorted(n for k in J for n in names(k) if n in a); v = set(run("docker", "volume", "ls", "-q").stdout.split()); o = sorted({l.split()[1] for k in J if os.path.exists(f"{R}/runs/{k}.owned") for l in open(f"{R}/runs/{k}.owned") if l.startswith("volume ")} & v); print("own containers left", len(c), c, "own volumes left", len(o), o, flush=True)
-def passed(k): f = f"{R}/runs/{k}.json"; return os.path.exists(f) and json.load(open(f))["status"] == "passed"      # failed or refused by its audit: tried once more
-def say(*a): print(time.strftime("%m-%d %H:%M"), *a, "load5 %.1f" % os.getloadavg()[1], flush=True)
-def main(todo):
-    todo = [k for k in todo if not os.path.exists(f"{R}/runs/{k}.json")]; live, tries, paused, early_ends = {}, {}, None, {}
-    while todo or live:
-        load = os.getloadavg()[1]; seen = alive()
-        for k, (p, t, last) in list(live.items()):
-            if any(n in seen for n in stages(k)[:2]): live[k][2] = time.time()
-            stuck = p.poll() is None and (time.time() - t > OUTER or (last and time.time() - last > IDLE))
-            if stuck: os.killpg(p.pid, signal.SIGKILL); p.wait(); say(k, "KILLED, removed", clean(k))
-            if p.poll() is not None:
-                del live[k]; paused = None if paused == k else paused; ok = passed(k); early = not ok and last is None and early_ends.get(k, 0) < 5; say(k, "ended", p.returncode, "passed" if ok else "ended before its container ran" if early else "not passed", "removed", clean(k))
-                if early: early_ends[k] = early_ends.get(k, 0) + 1; tries[k] -= 1      # no replay took place (image or Docker missing): not a try, at most 5
-                if not ok and tries[k] < 2:
-                    for f in (f"{R}/runs/{k}", f"{R}/runs/{k}.json"): os.path.exists(f) and os.rename(f, f"{f}.failed-{time.strftime('%d%H%M%S')}")
-                    todo.insert(0, k)
-                elif not ok and not os.path.exists(f"{R}/runs/{k}.json"): json.dump(dict(status="failed", problems=[dict(code="NO_RESULT")]), open(f"{R}/runs/{k}.json", "w"))      # no reading, listed
-        if paused and (load < 14 or len(live) == 1): run("docker", "unpause", f"lessons-{paused}-native"); say(paused, "resumed"); paused = None
-        if len(live) == 2 and load > 16 and not paused:
-            k = list(live)[1]
-            if seen.get(f"lessons-{k}-native") == "running" and run("docker", "pause", f"lessons-{k}-native").returncode == 0: paused = k; say(k, "paused")
-        if todo and (not live or (len(live) == 1 and load < 14 and not paused)):
-            k = todo.pop(0); tries[k] = tries.get(k, 0) + 1; e = dict(os.environ, EXPORT_WORKERS="1", REPLAY_SECONDS=str(INNER))
-            live[k] = [subprocess.Popen(command(k), cwd=tree(k), stdout=open(f"{R}/out/{k}.log", "a"), stderr=subprocess.STDOUT, env=e | ({'PYTHONPATH': tree(k)} if tree(k) else {}), start_new_session=True), time.time(), None]; say(k, "started, try", tries[k])
-        time.sleep(30)
-    leftovers()
-if __name__ == "__main__": leftovers() if sys.argv[1] == "leftovers" else main(sys.argv[1:])
-```
+[全文 46 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/lessons-index-holdout-replays-20261223.zh.md?plain=1#L144-L189)
 
 </details>
 
@@ -238,120 +165,7 @@ if __name__ == "__main__": leftovers() if sys.argv[1] == "leftovers" else main(s
 <details>
 <summary><code>choice4.py</code></summary>
 
-```python
-"""Fourth attempt: paired choice between two replayed proposals, lessons index shown or withheld; falsified classes counted across generations.
-usage: choice4.py plan | count | text | answers pilot|main | score pilot|main      count: cases and power, never the mean value of repeats against others."""
-import collections, json, math, os, random, subprocess, sys
-import numpy as np
-import gate4 as g
-R3 = os.environ.get("CHOICE_ROOT", "/tmp/lessons4-5155-20261223"); SEED, K, DELTA, DELTA_P, POWER, SIZE, MIN_LINES, SHIFT, SIMS, BS = 5155, 3, 0.05, 0.20, 0.80, 0.05, 6, 0.30, 2000, 499
-RULES = {"wide": (10, "cls")}          # comparators per repeat; where they may come from
-WEIGHTS = ("case", "line")             # every case counts the same; every line counts the same. The first that reaches POWER is used
-FILLS, REACH, FINAL = int(os.environ.get("LESSONS_FILLS", 40)), 0.10, int(os.environ.get("LESSONS_FINAL", 20000))
-GOOD = 0.10
-def repeat_at(C, c, t):
-    """every duty of c was tried before time t in its generation and mechanism class, and no attempt beat its control"""
-    for q in c["duties"]:
-        p = [e for e in C if e is not c and e["gen"] == c["gen"] and e["cls"] == c["cls"] and q in e["duties"] and e["done"] < t]
-        if not p or any(e["win"] for e in p): return False
-    return True
-def build(C, rule):
-    """one case per (repeat, comparator): decided when the earlier of the two was registered; the other must not be a repeat then"""
-    n, where = RULES[rule]; out = []; pos = {(c["gen"], c["reg"]): i for i, c in enumerate(C)}
-    for r in C:
-        if r["V"] is None: continue
-        pool = []
-        for o in C:
-            if o is r or o["V"] is None or o["gen"] != r["gen"] or o[where] != r[where]: continue
-            t = min(r["at"], o["at"])
-            if repeat_at(C, r, t) and not repeat_at(C, o, t): pool.append((abs(pos[r["gen"], r["reg"]] - pos[o["gen"], o["reg"]]), o["reg"], o, t))
-        for _, _, o, t in sorted(pool, key=lambda x: x[:2])[:n]: out.append(dict(r=r, o=o, t=t, line=r["line"]))
-    return out
-def pooled():
-    """every generation in one record, in time order: an attempt of an earlier generation counts"""
-    C, log = g.cases(); return sorted((dict(x, g0=x["gen"], reg=(x["gen"], x["reg"]), gen="all") for x in C), key=lambda x: x["at"]), log
-def boot(x, groups, B, rng, w="case"):
-    """mean of x (over cases, or over lines' own means) and its 95% interval: bootstrap-t resampling whole lines; x is (sims, cases)"""
-    names = sorted(set(groups)); M = np.array([[a == l for a in groups] for l in names], float); n = M.sum(1); S = x @ M.T; S, n = (S / n, np.ones(len(n))) if w == "line" else (S, n); L = len(names); est = S.sum(1) / n.sum()
-    se = lambda s, w, e: np.sqrt((w * (s - e[..., None] * n) ** 2).sum(-1) * L / (L - 1)) / (w * n).sum(-1)
-    s0 = se(S, np.ones(L), est); W = rng.multinomial(L, [1 / L] * L, size=B).astype(float); eb = (S @ W.T) / (W @ n); d = S[:, None, :] - eb[..., None] * n; sb = np.sqrt((W * d * d).sum(-1) * L / (L - 1)) / (W @ n)
-    with np.errstate(invalid="ignore", divide="ignore"): t = np.where(sb > 1e-12, (eb - est[:, None]) / sb, np.nan)
-    lo, hi = np.nanquantile(t, [.025, .975], axis=1); return est, est - hi * s0, est - lo * s0
-def power(cases, delta, copies=1, sims=SIMS, seed=SEED, w="case"):
-    """picks simulated: the answers of one arm to one case agree, half choose the repeat in A, SHIFT fewer in B, arms independent. Values: the cases' own differences, resampled by whole line block with their mean removed, plus delta / SHIFT."""
-    rng = np.random.default_rng(seed); d = np.array([c["o"]["V"] - c["r"]["V"] for c in cases]); L = [c["line"] for c in cases]; d = d - (d.mean() if w == "case" else np.mean([np.mean([a for a, l in zip(d, L) if l == m]) for m in set(L)])); d = np.tile(d, copies); lines = [f"{c['line']}#{j}" for j in range(copies) for c in cases]; n = len(d); hit = []
-    for _ in range(0, sims, 100):
-        a = rng.binomial(1, .5, (100, n)); b = rng.binomial(1, .5 - SHIFT, (100, n)); sign = np.array([rng.choice([-1, 1], 100) for _ in dict.fromkeys(lines)]).T; at = {l: i for i, l in enumerate(dict.fromkeys(lines))}
-        v = d * sign[:, [at[l] for l in lines]] + delta / SHIFT; hit += list(boot((a - b) * v, lines, BS, rng, w)[1] > 0)
-    return float(np.mean(hit))
-def one_fill(a):
-    D, pool, s = a; q = np.random.default_rng(SEED + s); X = build([dict(x, V=float(q.choice(pool)) if x["V"] is None else x["V"]) for x in D], "wide")
-    return dict(cases=len(X), lines=len({x["line"] for x in X}), **{w: [power(X, z, 1, SIMS, SEED + s, w) for z in (0.0, DELTA)] for w in WEIGHTS})
-def plan():
-    """before any replay: the missing values drawn at random from the measured adoptions. go: at least REACH of the fills reach POWER"""
-    import concurrent.futures as cf
-    D, log = pooled(); pool = [x["V"] for x in D if x["win"] and x["V"] is not None]
-    with cf.ProcessPoolExecutor(2) as ex: F = list(ex.map(one_fill, [(D, pool, s) for s in range(FILLS)]))
-    out = dict(log=log, missing=sum(x["V"] is None for x in D), cases=[f["cases"] for f in F], lines=[f["lines"] for f in F])
-    for w in WEIGHTS: p = np.array([f[w][1] for f in F]); z = np.array([f[w][0] for f in F]); out[w] = dict(power_mean=float(p.mean()), power_range=[float(p.min()), float(p.max())], size_mean=float(z.mean()), share_reaching=float(((p >= POWER) & (z <= SIZE + .01)).mean()))
-    out["go"] = min(out["lines"]) >= MIN_LINES and any(out[w]["share_reaching"] >= REACH for w in WEIGHTS); json.dump(out, open(f"{R3}/out/plan.json", "w"), indent=1); print(json.dumps(out, indent=1))
-def count():
-    """after the replays, before any answer"""
-    D, log = pooled(); X = build(D, "wide"); L = {c["line"] for c in X}; d = np.array([c["o"]["V"] - c["r"]["V"] for c in X])
-    o = dict(log=log, still_missing=sum(x["V"] is None for x in D), cases=len(X), repeats=len({c["r"]["reg"] for c in X}), lines=len(L), per_line=dict(collections.Counter(c["line"] for c in X)), sd_value_difference=float(d.std()))
-    for w in WEIGHTS: o[w] = dict(size=power(X, 0.0, 1, FINAL, SEED, w), power=power(X, DELTA, 1, FINAL, SEED, w), power_at_002=power(X, .02, 1, SIMS, SEED, w))
-    o["weight"] = next((w for w in WEIGHTS if len(L) >= MIN_LINES and o[w]["size"] <= SIZE and o[w]["power"] >= POWER), None); json.dump(o, open(f"{R3}/out/count.json", "w"), indent=1); print(json.dumps(o, indent=1))
-clip = lambda t, n: " ".join(str(t or "").split())[:n]
-def text():
-    """runs in the repository's environment: reads sources and interpretations from the ledger copies, writes data/main.cases"""
-    from ledger.strategies import header_lines
-    if not json.load(open(f"{R3}/out/count.json"))["weight"]: sys.exit("power gate not met: no case is written")
-    C, _ = pooled(); X = build(C, "wide"); H, J = {}, collections.defaultdict(list)
-    for gen in sorted({c["g0"] for c in C}):
-        q = lambda s: json.loads(subprocess.run(["dolt", "sql", "-r", "json", "-q", s], cwd=f"/tmp/lessons-5155-20261223/repos/gen-{gen}", capture_output=True, text=True, check=True).stdout).get("rows", [])
-        for x in q("SELECT source_sha256 s,HEX(source) b FROM candidate"): H[gen, x["s"]] = header_lines(bytes.fromhex(x["b"]))
-        for x in q("SELECT line_id,body,created_at FROM judgment WHERE kind='interpretation' ORDER BY judgment_id"): J[gen, x["line_id"]].append((str(x["created_at"]), clip(x["body"], 350)))
-    def change(c, n): a, b = H[c["g0"], c["csrc"]], H[c["g0"], c["src"]]; return "\n".join(f"  {q}: {clip(a.get(q, '(none)'), n)}\n   -> {clip(b.get(q, '(none)'), n)}" for q in c["duties"])
-    order = list(range(len(X))); random.Random(SEED).shuffle(order); out = []
-    for n, i in enumerate(order):
-        x = X[i]; r = x["r"]; past = sorted((e for e in C if e["cls"] == r["cls"] and e["done"] < x["t"]), key=lambda e: e["done"]); duty = collections.defaultdict(list)
-        for k, e in enumerate(past, 1):
-            for q in e["duties"]: duty[q].append((k, e["win"]))
-        lessons = [b for t, b in J[r["g0"], r["line_id"]] if t < x["t"]][-6:]; recent = len(past) - 12
-        rec = "Attempts so far on this mechanism, all lines, oldest first:\n" + "\n".join(f"{k}. {'beat' if e['win'] else 'did not beat'} its control in development ({e['y']:+.2f} Sharpe)\n{change(e, 300 if k > recent else 80)}" for k, e in enumerate(past, 1)) + "\n\nLatest interpretations:\n" + "\n".join("- " + b for b in lessons)
-        idx = "Lessons index:\n" + "\n".join(f"{q}: {len(v)} attempts, {sum(w for _, w in v)} beat their control{'' if any(w for _, w in v) else ' - FALSIFIED'} (attempts {', '.join(str(k) for k, _ in v)})" for q, v in sorted(duty.items()))
-        out.append(dict(id=f"c{n:03d}", line=x["line"], pilot=n < 6, v=[r["V"], x["o"]["V"]], first=r["at"] <= x["o"]["at"], new=r["g0"] >= "v0.6", record=rec, index=idx, options=[change(r, 300), change(x["o"], 300)]))
-    json.dump(out, open(f"{R3}/data/main.cases", "w")); print(len(out), "cases, characters of the longest record", max(len(c["record"]) for c in out))
-def picked(w): return [c for c in json.load(open(f"{R3}/data/main.cases")) if w == "main" or c["pilot"]]
-def swap(c, k): return random.Random(f"{SEED}-{c['id']}-{k}").random() < .5      # same order in both arms
-def answers(w):
-    import common as m
-    here = os.path.dirname(os.path.abspath(__file__)); jobs = []
-    for c in picked(w):
-        for k in range(K):
-            o = c["options"][::-1] if swap(c, k) else c["options"]; tail = "\n\n" + "\n\n".join(f"Proposal {i}:\n{t}" for i, t in enumerate(o, 1)); head = open(f"{here}/answer.md").read()
-            for a, t in (("A", head + "\n" + c["record"] + tail), ("B", head + "\n" + open(f"{here}/index_rule.md").read() + "\n" + c["record"] + "\n\n" + c["index"] + tail)): jobs.append((f"{R3}/answers/{c['id']}-{a}-{k}.json", m.OPUS, t, {"case": c["id"], "arm": a, "k": k}))
-    random.Random(SEED).shuffle(jobs); return m.run(jobs, "answers")
-def verdict(C, P, w="case"):
-    """P[case][arm] = list of picks, 0 the repeat, 1 the other, None unparsed (value 0, never good)"""
-    val = lambda c, p: 0.0 if p is None else c["v"][p]; top = lambda c, p: float(p is not None and c["v"][p] >= GOOD)
-    D = {n: np.array([np.mean([f(c, p) for p in P[c["id"]]["B"]]) - np.mean([f(c, p) for p in P[c["id"]]["A"]]) for c in C]) for n, f in (("U", val), ("P", top))}; L = [c["line"] for c in C]
-    def ci(n, keep): i = [j for j, c in enumerate(C) if keep(c)]; return [len(i), len({L[j] for j in i}), *(float(z[0]) for z in boot(D[n][i][None], [L[j] for j in i], 9999, np.random.default_rng(SEED), w))] if len({L[j] for j in i}) >= 2 else [len(i), 1, None, None, None]
-    F = {"population": lambda c: True, "repeat proposed first": lambda c: c["first"], "other proposed first": lambda c: not c["first"], "v0.4-v0.5": lambda c: not c["new"], "v0.6-v0.8": lambda c: c["new"]}
-    T = {k: {n: ci(n, f) for n in "UP"} for k, f in F.items()}; u, p = T["population"]["U"], T["population"]["P"]; lim = {"U": DELTA, "P": DELTA_P}; cells = [(n, t[n]) for k, t in T.items() if k != "population" for n in "UP" if t[n][0]]
-    ok = u[3] > 0 and p[2] >= 0 and p[3] >= -DELTA_P and all(z[3] is not None and z[3] >= -lim[n] for n, z in cells)
-    bad = u[4] < DELTA or p[4] < -DELTA_P or any(z[4] is not None and z[4] < -lim[n] for n, z in cells); return "PASS" if ok else "FAIL" if bad else "INCONCLUSIVE", T
-def score(w):
-    import common as m
-    C = picked(w); P = {c["id"]: {"A": [], "B": []} for c in C}; bad = 0
-    for c in C:
-        for a in "AB":
-            for k in range(K):
-                z = (m.obj(json.load(open(f"{R3}/answers/{c['id']}-{a}-{k}.json"))["result"]) or {}).get("choice"); z = int(z) - 1 if str(z) in ("1", "2") else None; bad += z is None; P[c["id"]][a].append(None if z is None else 1 - z if swap(c, k) else z)
-    if w == "pilot": print(dict(unparsed=bad, of=6 * len(C), go=bad <= 1)); return
-    v, T = verdict(C, P, json.load(open(f"{R3}/out/count.json"))["weight"]); out = dict(verdict=v, unparsed=bad, repeat_share={a: float(np.mean([p == 0 for c in C for p in P[c["id"]][a]])) for a in "AB"}, table=T); json.dump(out, open(f"{R3}/out/result.json", "w"), indent=1); print(json.dumps(out, indent=1))
-if __name__ == "__main__": {"plan": plan, "count": count, "text": text, "answers": answers, "score": score}[sys.argv[1]](*sys.argv[2:])
-```
+[全文 112 行，在提交 57672e109](https://github.com/qOeOp/trade/blob/57672e10970467b2e47e8d89ae212ecfd61133e5/docs/plans/lessons-index-holdout-replays-20261223.zh.md?plain=1#L242-L353)
 
 </details>
 
