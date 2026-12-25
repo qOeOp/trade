@@ -164,18 +164,19 @@ export function partReadings(row: HistoryRow, part: Part): { ret: number | null;
     : { ret: s.holdout.annual_return, dd: s.holdout.mark_max_drawdown, day: s.holdout.worst_day_return };
 }
 
-/** A summary's `missing` as short words: a veto year by its label, the control run as "control replay", the holdout's
- *  deflated Sharpe as "holdout DSR". */
+/** A summary's `missing` as short words: a veto year by its label, the control run as "control replay", the
+ *  development run's and the holdout's deflated Sharpe as "development DSR" and "holdout DSR". */
 export const needWords = (missing: readonly string[]): string[] =>
-  missing.map((m) => m.startsWith("veto ") ? m.slice(5) : m === "control" ? "control replay" : m === "holdout deflated Sharpe" ? "holdout DSR" : m);
+  missing.map((m) => m.startsWith("veto ") ? m.slice(5) : m === "control" ? "control replay" : m.replace("deflated Sharpe", "DSR"));
 
 /** The small line under a verdict: the parts it read (passes), the parts failing (fails) or what it waits on. */
 export function verdictNote(row: HistoryRow): string {
   const s = row.summary;
   if (!s) return "control replay differs";
-  if (s.passes === true) return s.judged_on === "holdout" ? "holdout" : "veto + holdout";
-  if (s.passes === false) return (["veto", "holdout"] as const).filter((p) => s[p].passes === false).join(", ");
-  return [...new Set(s.missing.map((m) => m.startsWith("veto ") ? "veto" : m === "holdout deflated Sharpe" ? "holdout DSR" : m))].join(", ");
+  const short = (words: string) => words.replace("development", "dev");
+  if (s.passes === true) return short((s.judged_on ?? "").replaceAll(" and ", " + "));
+  if (s.passes === false) return short((["development", "veto", "holdout"] as const).filter((p) => s[p].passes === false).join(", "));
+  return [...new Set(s.missing.map((m) => m.startsWith("veto ") ? "veto" : short(m.replace("deflated Sharpe", "DSR"))))].join(", ");
 }
 
 /** A column's invalid runs over the line's rows, as the line's replay count counts them, with their causes' words,

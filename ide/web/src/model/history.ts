@@ -29,11 +29,11 @@ export const priorTrials = (line: HistoryLine): number | null => line.holdout_pr
 export const priorGroups = (line: HistoryLine): string[] =>
   (line.holdout_prior_trials?.by_line ?? []).map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${g.trials} ${g.trials === 1 ? "trial" : "trials"}`);
 
-/** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the control run, a
- *  countable holdout and its deflated Sharpe; a name this page does not know is shown as it came. */
+/** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the
+ *  development run's deflated Sharpe, the control run, a countable holdout and its deflated Sharpe; a name this page does not know is shown as it came. */
 export const missingWords = (missing: readonly string[]): string[] =>
   missing.map((m) => m.startsWith("veto ") ? `the ${m.slice(5)} veto year` : m === "control" ? "the control run"
-    : m === "holdout" ? "a countable holdout" : m === "holdout deflated Sharpe" ? "the holdout's deflated Sharpe" : m);
+    : m === "development deflated Sharpe" ? "the development run's deflated Sharpe" : m === "holdout" ? "a countable holdout" : m === "holdout deflated Sharpe" ? "the holdout's deflated Sharpe" : m);
 /** The veto years among `missing`, as "the 2022 veto year". */
 export const missingYears = (missing: readonly string[]): string[] => missingWords(missing.filter((m) => m.startsWith("veto ")));
 /** "a", "a and b", "a, b and c". */
@@ -59,14 +59,17 @@ export function vetoTip(s: HistorySummary): string {
 export const supersededWords = (cell: HistoryCell): string | null =>
   cell.superseded?.length ? `Other trial${cell.superseded.length === 1 ? "" : "s"} of this segment: ${listed(cell.superseded.map(String))}, kept in the ledger` : null;
 
+/** A verdict's `judged_on` in words: "the development gate, the veto years and the holdout". */
+const judgedWords = (on: string | null): string => listed((on ?? "").split(" and ").map((p) => p === "development" ? "the development gate" : p === "veto" ? "the veto years" : `the ${p}`));
+
 /** The combined verdict's hover: what it read, or, with readings missing (`missing`), the failing part that decides
  *  it (#3895), else that it is undecided: the holdout's own pass then does not make the row pass; `skipped` when its veto years or control were not run. */
 export function combinedTip(s: HistorySummary, skipped = false): string {
-  if (skipped && s.passes === false) return `Fails the closing rule on the ${s.judged_on === "holdout" ? "holdout" : "veto years and the holdout"}; the other segments were not run once the holdout failed`;
+  if (skipped && s.passes === false) return `Fails the closing rule on ${judgedWords(s.judged_on)}; the other segments were not run once the holdout failed`;
   const lacks = missingWords(s.missing);
-  if (lacks.length && s.passes === false) return `Fails the closing rule on the ${s.judged_on === "holdout" ? "holdout" : s.judged_on === "veto" ? "veto years" : "veto years and the holdout"}, which no reading of ${listed(lacks)} can change`;
+  if (s.passes === false) return `Fails the closing rule on ${judgedWords(s.judged_on)}${lacks.length ? `, which no reading of ${listed(lacks)} can change` : ""}`;
   if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a part already fails`;
-  return s.judged_on === "holdout" ? "On the holdout alone: no whole veto year counts" : s.judged_on ? "On the veto years and the holdout" : "Nothing countable to judge";
+  return s.judged_on ? `On ${judgedWords(s.judged_on)}${s.veto.whole_years ? "" : ": no whole veto year counts"}` : "Nothing countable to judge";
 }
 
 const EDGES = [0.02, 0.15, 0.4] as const, DRAWDOWN_EDGES = [0.05, 0.15, 0.3] as const, SHARPE_EDGES = [0.25, 1, 2] as const;
