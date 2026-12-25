@@ -219,9 +219,9 @@ from tests.market.directory import seed
 root, first, last, today = sys.argv[1], *map(dt.date.fromisoformat, sys.argv[2:])
 MINUTE, DAY = 60_000, 86_400_000
 ms = lambda day: (day - dt.date(1970, 1, 1)).days * DAY
-def bars(start, end, price):
-    count = (ms(end) - ms(start)) // MINUTE
-    i = np.arange(count)
+def bars(start, end, price, every=1):
+    i = np.arange(0, (ms(end) - ms(start)) // MINUTE, every)
+    count = len(i)
     value = ((price + (i % 997) / 10) * 10**8).round().astype(np.int64)
     columns = {"ts_open": ms(start) + i * MINUTE, **{name: value for name in ("open", "high", "low", "close")}}
     return {("BTCUSDT", "LAST"): {**columns, "volume": np.full(count, 1_500_000, np.int64)},
@@ -236,6 +236,8 @@ terms = [("BTCUSDT", {"price_increment": "0.10", "size_increment": "0.001"})]
 near = today - dt.timedelta(days=4)
 seed({"root": root}, month="", through=last.isoformat(), terms=terms, bars=bars(first, last, 30000), funding=funding(first, last),
      members=[item for item in months if item[0] <= today])
+# An hourly minute between them: the product reads days without a trade as a contract halted and listed again.
+seed({"root": root}, month="", through=near.isoformat(), terms=[], bars=bars(last, near, 30000, 60), funding=funding(last, near))
 print(seed({"root": root}, month="", through=today.isoformat(), terms=[], bars=bars(near, today, 100000), funding=funding(near, today)))
 '''
 
@@ -295,6 +297,15 @@ def seeded(agent: Agent, release: str) -> int:
     return review
 
 
+def researched(agent: Agent, release: str) -> int:
+    """A registered and sealed research replay in the ledger, its precheck, review and line; the registration."""
+    registration = registered(agent, seeded(agent, release))
+    ran = agent.result(replay(agent, registration))
+    check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
+          {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
+    return registration
+
+
 def registered(agent: Agent, review: int, retry_of: int | None = None) -> int:
     first, last, _ = quarters()
     outcomes = dict.fromkeys(("improved", "not_significant", "loss", "zero_activity", "invalid"), "The rehearsal goes on.")
@@ -313,11 +324,11 @@ def replay(agent: Agent, registration: int) -> str:
         "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])
 
 
-def researches(agent: Agent, release: str) -> None:
-    """Research runs on `release`, registration and a sealed replay included: what the entry holds back while the
-    services are behind."""
+def researches(agent: Agent, release: str, before: int) -> None:
+    """Research runs on `release`, registration `before` retried on its image and replayed: what the entry holds back
+    while the services are behind."""
     with noted(f"registration and a research replay pass on {RELEASES[release]['version']}"):
-        ran = agent.result(replay(agent, registered(agent, reviewed(agent, release, f"after-{release}", "rehearsal"))))
+        ran = agent.result(replay(agent, registered(agent, reviewed(agent, release, f"after-{release}", "rehearsal"), before)))
         check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
               {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
 
@@ -359,11 +370,6 @@ class Paper:
             self.id = page("/api/paper/runs", {"candidate": "rehearsal@1", "symbols": ["BTCUSDT"]})["paper_id"]
         except RuntimeError as error:
             check("a Paper run starts", False, error)
-            day = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=2)
-            with noted("a precheck of the recovery check's window"):  # its verdict names what the refusal leaves out
-                say(agent.run("replay_precheck", market_day="head", candidate="rehearsal@1", output=f"paper-{time.time():.0f}",
-                              runner=["--symbols", "BTCUSDT", "--start", f"{day}T00:00:00Z", "--trade-start", f"{day}T00:00:00Z",
-                                      "--end", f"{day + dt.timedelta(days=1)}T01:00:00Z"])["status"])
             return
         self.journal = next((DATA / "dolt/paper").glob(f"*/{self.id}")) / "out/events.jsonl"
         self.runner = docker("ps", "--filter", f"label=trade.paper.id={self.id}", "--filter", "label=trade.paper.role=runner",
@@ -447,7 +453,7 @@ def install(agent: Agent, version: str) -> None:
           f"services {status.get('services')}, {time.monotonic() - started:.0f} s from an empty host")
 
 
-def upgraded(agent: Agent, rows: dict[str, int], paper: Paper | None, how: str) -> None:
+def upgraded(agent: Agent, rows: dict[str, int], paper: Paper, before: int, how: str) -> None:
     """What an upgrade must leave: the new version in use, every ledger row, the Paper run, research allowed."""
     status = agent.ready(NEW, 180)
     check(f"research is ready on {NEW} after {how}", status.get("research") == "ready" and installed() == NEW,
@@ -456,9 +462,8 @@ def upgraded(agent: Agent, rows: dict[str, int], paper: Paper | None, how: str) 
     check("every service runs", set(states.values()) == {"running"}, states)
     now = agent.rows()
     check("the ledger kept its rows", now == rows, now)
-    if paper:
-        paper.went_on(f"through {how}")
-    researches(agent, "new")
+    paper.went_on(f"through {how}")
+    researches(agent, "new", before)
 
 
 class Availability:
@@ -493,7 +498,7 @@ def upgrade() -> None:
     listed("old")
     agent = Agent("old")
     install(agent, OLD)
-    seeded(agent, "old")
+    before = researched(agent, "old")
     paper = Paper(agent)
     rows = agent.rows()
     agent.close()
@@ -501,14 +506,15 @@ def upgrade() -> None:
     # A session with the plugin the user has: the released entry, whose status reads the list and whose watch upgrades.
     agent, started = Agent("old"), time.monotonic()
     status, _ = agent.call("status")
-    check("`status` says the services are behind", (status.get("upgrade_refusal") or {}).get("code") == "UPGRADE_REQUIRED",
-          status.get("upgrade_refusal"))
+    while "release_refusal" in status and time.monotonic() - started < 30:
+        status, _ = agent.call("status")
+    check("`status` says a newer release is out", (status.get("services"), status.get("newest_in_line")) == (OLD, NEW), status)
     refused, error = agent.call("replay_run", candidate="rehearsal@1", registration=1)
     check("research writes wait for the upgrade", error or refused.get("code") == "UPGRADING", refused.get("code"))
     with Availability() as page_:
         status = agent.ready(NEW, 900)
     say(f"upgraded in {time.monotonic() - started:.0f} s; the page did not answer for about {page_.down:.0f} s")
-    upgraded(agent, rows, paper, f"the session's own upgrade ({time.monotonic() - started:.0f} s, page away {page_.down:.0f} s)")
+    upgraded(agent, rows, paper, before, f"the session's own upgrade ({time.monotonic() - started:.0f} s, page away {page_.down:.0f} s)")
     agent.close()
     agent = Agent("new")  # the plugin updated later
     again = agent.prepare()
@@ -524,6 +530,8 @@ def upgrade() -> None:
 def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
     """Start `prepare` and kill the setup container once `reached` its log; whether that happened before it ended."""
     answer, _ = agent.call("prepare")
+    if answer.get("code") == "SETUP_FAILED":  # the outcome of the one killed before is said once
+        answer, _ = agent.call("prepare")
     while answer.get("state") in ("starting", "running"):
         if reached(docker("logs", "trade-setup", check=False)):
             hit = subprocess.run(["docker", "kill", "trade-setup"], check=False, capture_output=True).returncode == 0
@@ -541,17 +549,17 @@ def interrupted() -> None:
     listed("old")
     agent = Agent("old")
     install(agent, OLD)
-    seeded(agent, "old")
+    before = researched(agent, "old")
     paper = Paper(agent)
     rows = agent.rows()
     agent.close()
     listed("old", "new")
     new = RELEASES["new"]
-    env = DATA / "deploy/.env"
     moments: dict[str, Callable[[str], bool]] = {
         "while it pulls": lambda log: '"step": "pull"' in log,
-        "once the env file names the new images": lambda log: new["TRADE_SERVICE_IMAGE"] in env.read_text(),
-        "once the ledger is replaced": lambda log: services().get("ledger") == new["TRADE_SERVICE_IMAGE"]}
+        "as it starts the services": lambda log: '"step": "start"' in log,
+        "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "trade-ide-ledger-1",
+                                                          check=False) == new["TRADE_SERVICE_IMAGE"]}
     for moment, reached in moments.items():
         agent = Agent("new")
         with noted(f"the upgrade is killed {moment}"):
@@ -570,7 +578,7 @@ def interrupted() -> None:
         check("with the services down `prepare` names the directory", str(DATA) in json.dumps(answer), answer.get("next_actions"))
         answer = agent.prepare(**OWNER)
     check("`prepare` finishes the upgrade", (answer.get("state"), installed()) == ("done", NEW), answer)
-    upgraded(agent, rows, paper, "the finished upgrade")
+    upgraded(agent, rows, paper, before, "the finished upgrade")
     agent.close()
 
 
@@ -585,7 +593,7 @@ def down() -> None:
     listed("old")
     agent = Agent("old")
     install(agent, OLD)
-    seeded(agent, "old")
+    before = researched(agent, "old")
     paper = Paper(agent)
     rows = agent.rows()
     agent.close()
@@ -612,7 +620,7 @@ def down() -> None:
             paper.went_on(f"through the services stopped and started {what}")
         agent.close()
     agent = Agent("new")
-    upgraded(agent, rows, paper, "three stops and starts")
+    upgraded(agent, rows, paper, before, "three stops and starts")
     agent.close()
 
 
