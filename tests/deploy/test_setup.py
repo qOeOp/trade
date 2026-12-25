@@ -632,6 +632,24 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual(state["code"], None if health == "healthy" else "SERVICES_FAILED", state)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
+    def test_names_an_interrupted_compose_left_changed_are_given_back(self):
+        """As Compose leaves them: the new container beside the old one, or alone, still under its first name."""
+        ledger, ide, paper = (f"{PROJECT}-{name}-1" for name in ("ledger", "ide", "paper"))
+        for held, wanted in (({ledger: "exited", f"0a1b_{ledger}": "created", paper: "running"}, [("rm", f"0a1b_{ledger}")]),
+                             ({f"0a1b_{ledger}": "running", f"2c3d_{ide}": "exited"},
+                              [("rename", f"0a1b_{ledger}", ledger), ("rename", f"2c3d_{ide}", ide)]),
+                             ({ledger: "running", ide: "running"}, [])):
+            with self.subTest(held=held):
+                docker = Mock(return_value="")
+                docker.inspect.return_value = [{"Name": f"/{name}", "State": {"Status": state}} for name, state in held.items()]
+                self.assertEqual(setup.renamed(docker), bool(wanted))
+                self.assertEqual([call.args for call in docker.call_args_list if call.args[0] != "ps"], wanted)
+        with patch.object(setup, "renamed", return_value=False) as renamed:
+            self.prepare(check=True)
+            renamed.assert_not_called()
+            self.prepare()
+            renamed.assert_called_once()
+
     def test_a_cutover_without_a_ledger_container_waits_while_paper_runs(self):
         """It could not seal the open runs in the ledger it archives."""
         self.prepare()
