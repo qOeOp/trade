@@ -33,13 +33,12 @@ class FootprintTests(unittest.TestCase):
             "class Reached(Exception): pass\n"
             "def reached(*_a, **_k): raise Reached\n"
             "runs._credentials = lambda *_a, **_k: 'binding'\n"
-            "from live import dossier; dossier.candidate = lambda *_a, **_k: {'source_sha256': '0' * 64}\n"
             "runs.image.resolve = reached\n"
             "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
             "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
-            "try: runs.stage(root, 'run', None, '0' * 32, 's@1', ['BTCUSDT'], universe, root / 'c', 'image', "
+            "try: runs.stage(root, 'run', universe, ['BTCUSDT'], root / 'c', 'image', None, "
             "environment='demo', drawdown_brake='0.1', duration_seconds=None, memory='1g', leverage='3', "
-            "market_root=root, credential_ref='c', request_id='r')\n"
+            "credential_ref='c', request_id='r')\n"
             "except Reached: pass\n"
             "else: raise SystemExit('preparation did not reach the image')\n")
         for script in ("import live.serve\n", "import live.serve\n" + prepare):
@@ -502,9 +501,9 @@ class LiveWebControlTests(unittest.TestCase):
             status, conflict = self.execute("prepare", None, {**body, "candidate": "example@1"})
             self.assertEqual((status, conflict["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"), conflict)
             # Sent again as it was, it is the original preparation, never read again at a new head.
-            self.HEAD = "e" * 32
+            self.HEAD, read = "e" * 32, self.read_candidate.call_count
             status, repeated = self.execute("prepare", None, body)
-            self.assertEqual(status, 200, repeated)
+            self.assertEqual((status, self.read_candidate.call_count), (200, read), repeated)
             self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), stored)
             # Another request naming the prepared run is refused: a run ID is prepared once.
             status, conflict = self.execute("prepare", None, {**body, "request_id": "prepare-choices-two"})

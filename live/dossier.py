@@ -1,13 +1,13 @@
 """A Live run's research material (docs/plans/remote-execution-ssh-20261220.zh.md §4.2): what preparation reads from
 the research ledger and the market directory. One function builds it wherever it is read: a full control (a
-workstation's, or a release host's that is not execution only) builds and stages it itself (runs.stage), and the
-workstation builds it for an execution-only control, which has no ledger or market directory and stages it after
-checking what it can (check). Either stages it the same way (runs.staged): its source, membership and manifest. Its
+workstation's, or a release host's that is not execution only) builds and stages it itself, and the workstation builds
+it for an execution-only control, which has no ledger or market directory and stages it after checking what it can
+(check). Either stages it the same way (runs.stage): its source, membership and manifest. Its
 closing history verdict is checked here and kept nowhere, as a full control keeps it nowhere."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -51,14 +51,15 @@ def candidate(research: db.LedgerProfile, research_at: str, ref: str) -> dict:
 
 
 def evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-              inspection: dict, runner_args: list[str], leverage: str, rescaled=([], "")) -> list[dict]:
+              probe: admission.Probe, leverage: str, rescaled: Sequence[dict] = ()) -> list[dict]:
     """The replays at research_at that back running this source live: on exactly Live's instruments, in the bars
     environment, either a passed sealed run or a completed explore whose audit passed (`replay explore` of the
     candidate at the wallet's balance) trading only inside the window of a research trial of this source in any
     environment (a window it already saw: no new exposure, no holdout spent), on an image whose replay code
-    (admission.REPLAY_CODE) equals this execution image's. A sealed run on other replay code still counts through an
+    (admission.REPLAY_CODE) equals this execution image's (`probe`). A sealed run on other replay code still counts through an
     explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083).
-    `rescaled`: the control's passed replays at a wallet and their image (live.wallet_replay), for a passed sealed run."""
+    `rescaled`: the control's passed replays at a wallet on this execution image (live.wallet_replay), for a passed
+    sealed run."""
     from ledger import execution
     from registration import reproduction
     with db.read_as_of(research, research_at) as reader:
@@ -86,8 +87,7 @@ def evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, s
 
     def same_code(image_ref: str) -> bool:
         if image_ref not in described:
-            described[image_ref] = (admission.replay_code(image_ref, runner_args)
-                                  == {name: inspection[name] for name in admission.REPLAY_CODE})
+            described[image_ref] = admission.replay_code(image_ref, probe.argv) == probe.replay_code
         return described[image_ref]
 
     result = []
@@ -100,17 +100,18 @@ def evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, s
             balance = format(Decimal(row["starting_balance"]).normalize(), "f")
             result.append({"trial_id": row["trial_id"], "starting_balance_usdt": balance, "image_ref": matching})
         if row["status"] == "passed" and leverage == traded:  # {trial_id, starting_balance_usdt} each (live.wallet_replay.ask)
-            result += [{**item, "image_ref": rescaled[1]} for item in rescaled[0] if item["trial_id"] == row["trial_id"]]
+            result += [{**item, "image_ref": probe.identity["image_ref"]} for item in rescaled
+                       if item["trial_id"] == row["trial_id"]]
     return result
 
 
 def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
                     runtime: str, leverage: str) -> list[dict]:
-    """The replays stage would record for this source at `leverage` (_evidence), read ahead so the page can
+    """The replays a preparation would record for this source at `leverage` (evidence), read ahead so the page can
     show them before a run is prepared. Read only; preparation still checks again and refuses as before."""
-    describe = admission.describe(symbols)
-    inspection = image.inspect_runtime(image.resolve(runtime), describe)
-    return evidence(research, research_at, source_sha256, symbols, inspection, describe, leverage)
+    identity, argv = image.resolve(runtime), admission.describe(symbols)
+    probe = admission.Probe(identity, image.inspect_runtime(identity, argv), argv)
+    return evidence(research, research_at, source_sha256, symbols, probe, leverage)
 
 
 def market_terms(market_root: Path, symbols: list[str]) -> dict:
@@ -127,16 +128,15 @@ def market_terms(market_root: Path, symbols: list[str]) -> dict:
 
 
 def build(research: db.LedgerProfile, research_at: str, found: dict, symbols: list[str], universe: dict, runtime: str,
-          inspection: dict, describe: list[str], leverage: str, market_root: Path, rescaled: Callable,
-          image_ref: str) -> dict:
+          probe: admission.Probe, leverage: str, market_root: Path,
+          rescaled: Callable[[str, list[str]], Sequence[dict]] = lambda *_: ()) -> dict:
     """The material of a run of the candidate `found` (candidate(), read first: an unloadable source is refused
     before any image is probed) at research_at on `symbols` with membership `universe` at `leverage`: its source, its
     closing history test (admission.unfalsified, which refuses one it did not pass), the replays that back it on the
-    execution image `runtime`, whose --describe probe (`describe`) reported `inspection` (evidence(), with
-    `rescaled`'s replays at a wallet on `image_ref`), and the market's terms."""
+    execution image `runtime` (`probe`; evidence(), with `rescaled`'s replays at a wallet), and the market's terms."""
     history = admission.unfalsified(research, research_at, found["source_sha256"], market_root)
-    wallet = (rescaled(found["source_sha256"], symbols), image_ref)
-    backing = evidence(research, research_at, found["source_sha256"], symbols, inspection, describe, leverage, wallet)
+    backing = evidence(research, research_at, found["source_sha256"], symbols, probe, leverage,
+                       rescaled(found["source_sha256"], symbols))
     return {"research_at": research_at, "candidate": {name: found[name] for name in ("strategy_id", "revision")},
             "source": {name: found[name] for name in ("source_sha256", "entry_class")},
             "source_text": found["source"].decode(), "universe": universe, "market": market_terms(market_root, symbols),
@@ -212,21 +212,9 @@ def check(value, ref: str, symbols: list[str], leverage: str, runtime: str, now:
     return value
 
 
-def on_image(value: dict, inspection: dict, describe: list[str]) -> dict:
-    """The material with only the evidence whose image runs this execution image's replay code, as its --describe
-    probe (`describe`) reported it (`inspection`): what evidence() keeps on a full control. Without any, a run can
-    still check the account but never starts (LIVE_EVIDENCE_MISSING)."""
-    wanted = {name: inspection[name] for name in admission.REPLAY_CODE}
-    codes = {ref: admission.replay_code(ref, describe) for ref in {row["image_ref"] for row in value["evidence"]}}
-    return {**value, "evidence": [row for row in value["evidence"] if codes[row["image_ref"]] == wanted]}
-
-
-def review(directory: Path, manifest: dict) -> dict:
-    """An execution-only control's review before preflight: the run's own inputs, its source checked against the hash
-    it was prepared with (there is no ledger to read the candidate from)."""
-    if hashlib.sha256((directory / "inputs" / "strategy.py").read_bytes()).hexdigest() != manifest["source"]["source_sha256"]:
-        raise state.fail("LIVE_IDENTITY_CHANGED", "the prepared source is not this run's")
-    source = manifest["source"]
-    return {"research_at": manifest["research_at"], "candidate": manifest["candidate"],
-            "source_sha256": source["source_sha256"], "entry_class": source["entry_class"],
-            "image_ref": manifest["runtime"]["image_ref"], "evidence": manifest["evidence"]}
+def on_image(value: dict, probe: admission.Probe) -> dict:
+    """The material with only the evidence whose image runs this execution image's (`probe`'s) replay code: what
+    evidence() keeps on a full control. Without any, a run can still check the account but never starts
+    (LIVE_EVIDENCE_MISSING)."""
+    codes = {ref: admission.replay_code(ref, probe.argv) for ref in {row["image_ref"] for row in value["evidence"]}}
+    return {**value, "evidence": [row for row in value["evidence"] if codes[row["image_ref"]] == probe.replay_code]}

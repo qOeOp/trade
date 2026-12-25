@@ -1,9 +1,10 @@
-"""Live admission's research checks that preparation (live.runs.stage) makes, and the replay code a replay
+"""Live admission's research checks that preparation (live.dossier.build) makes, and the replay code a replay
 or Paper run must share with the execution image to back a run."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 from ledger import db
 from live import state
@@ -12,6 +13,17 @@ from shared.errors import Refusal
 
 # What --describe reports of the replay closure: equal values mean the same replay code (R2, user 2026-11-12).
 REPLAY_CODE = ("source_files_sha256", "audit_source_sha256", "dependency_lock_sha256")
+
+
+class Probe(NamedTuple):
+    """An execution image: its identity, and what its --describe probe (`argv`) reported of it."""
+    identity: dict
+    inspection: dict
+    argv: list[str]
+
+    @property
+    def replay_code(self) -> dict:
+        return {name: self.inspection[name] for name in REPLAY_CODE}
 
 
 def replay_code(image_ref: str, runner_args: list[str]) -> dict | None:

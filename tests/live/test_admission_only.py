@@ -84,22 +84,29 @@ class AdmissionOnlyTests(unittest.TestCase):
                                         (control.db, "read_as_of", head),
                                         (control.dossier, "candidate", lambda *a: {"strategy_id": "s"}),
                                         (control, "_universe", lambda config, symbols: b'{"u": 1}'),
+                                        (control.wallet_replay, "ask", lambda config, *asked: asked),
                                         (control.admission, "describe", lambda symbols: ["describe"]),
-                                        (control, "_rescaled", lambda config, ref, leverage: "rescaled"),
                                         (control.dossier, "build", build)):
                 stack.enter_context(patch.object(target, name, value))
             image = stack.enter_context(patch("runtime.image.resolve", return_value={"image_ref": RUNTIME}))
             stack.enter_context(patch("runtime.image.inspect_runtime", return_value={"code": 1}))
-            stack.enter_context(patch("runtime.image.require_main_build"))
+            main_build = stack.enter_context(patch("runtime.image.require_main_build"))
             status, answer = control.execute(self.config, "material", "s@2", {"symbols": ["BTCUSDT"], "leverage": "3"})
             self.assertEqual((status, answer["data"]), (200, {"format": "material"}))
             self.assertEqual(image.call_args.args, (RUNTIME,))
-            self.assertEqual(calls["build"][1:9], ("c" * 32, {"strategy_id": "s"}, ["BTCUSDT"], {"u": 1}, RUNTIME,
-                                                    {"code": 1}, ["describe"], "3"))
+            main_build.assert_called_once_with({"image_ref": RUNTIME}, {"code": 1}, execution=True)
+            self.assertEqual(calls["build"][1:8], ("c" * 32, {"strategy_id": "s"}, ["BTCUSDT"], {"u": 1}, RUNTIME,
+                                                   ({"image_ref": RUNTIME}, {"code": 1}, ["describe"]), "3"))
+            self.assertEqual(calls["build"][9]("0" * 64, ["BTCUSDT"]), ("s@2", "0" * 64, ["BTCUSDT"], "3"))
             for body in ({"symbols": ["BTCUSDT"], "leverage": "0"}, {"symbols": ["BTCUSDT"]},
                          {"symbols": [], "leverage": "3"}, {"symbols": ["BTCUSDT"], "leverage": "3", "x": 1}):
                 with self.subTest(body=body):
                     self.assertEqual(control.execute(self.config, "material", "s@2", body)[0], 400)
+
+    def test_a_read_that_fails_without_a_refusal_says_live_cannot_read_now(self):
+        with patch.object(control, "material", side_effect=RuntimeError("ledger gone")):
+            status, answer = control.execute(self.config, "material", "s@2", {"symbols": ["BTCUSDT"], "leverage": "3"})
+        self.assertEqual((status, answer["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"))
 
     def test_only_a_research_only_control_reads_material(self):
         other = snapshot(self.directory, format=installed.LOCAL)
