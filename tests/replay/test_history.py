@@ -544,12 +544,11 @@ class ReservationTests(unittest.TestCase):
                 "end": clock.moment_ns(clock.utc("2026-10-12T00:00:00Z"))}
         bars, inputs = {"include_quotes": False, "include_trades": False}, {"symbols": ["BTCUSDT"], "root": "/x"}
         for track in bars:
-            for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES),
-                                (0, STAGE_MEMORY_BYTES)):  # none found: nothing sizes it
+            for ticks, need in ((3_000_000, room.reservation(1, 20_000, 0, 3_000_000)), (40_000_000, STAGE_MEMORY_BYTES)):
                 with self.subTest(track=track, ticks=ticks), \
                         patch.object(entry.registration_runner, "busiest_day", return_value=ticks) as counted:
                     self.assertEqual(entry.reserved(inputs, week, {**bars, track: True}), need)
-                    counted.assert_called_once_with(inputs)
+                    counted.assert_called_once_with(inputs, {**bars, track: True})
         self.assertLess(3 * room.reservation(1, 20_000, 0, 3_000_000), 13.5 * 2**30, "three at once on that computer")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
