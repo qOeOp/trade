@@ -3,15 +3,12 @@
 import copy
 import unittest
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
-from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId, TraderId, TriggerType
+from nautilus_trader.model import OrderSide, Price, Quantity, StrategyId, TriggerType
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine.audit import submission_findings
-from engine.config import ACCOUNT_CONTRACT, utc_text
-from engine.run import add_venue
-from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
+from engine.config import utc_text
+from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT_ID, START, minute, native_engine
 
 
 TRADE_START = START + 2 * BAR_NS
@@ -62,23 +59,10 @@ class SubmissionProbe(Strategy):
 
 
 def native_events(case):
-    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
-                                                logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-    try:
-        add_venue(engine, fees())
-        engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(SubmissionProbe(case))
-        data = []
-        for index in range(6):
-            ts = START + index * BAR_NS
-            prices = [Price.from_str(value) for value in FLAT]
-            data += [MarkPriceUpdate(INSTRUMENT_ID, prices[-1], ts, ts),
-                     Bar(BAR_TYPE, *prices, Quantity.from_str("40.000"), ts, ts)]
-        engine.add_data(data)
+    with native_engine(SubmissionProbe(case)) as engine:
+        engine.add_data([item for index in range(6) for item in minute(START + index * BAR_NS)])
         engine.run()
         return [event.to_dict() for order in engine.cache.orders() for event in order.events()]
-    finally:
-        engine.dispose()
 
 
 class WarmupSubmissionTests(unittest.TestCase):

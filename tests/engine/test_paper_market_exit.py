@@ -7,9 +7,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import mock
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
-from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, TimeInForce, TraderId
+from nautilus_trader.model import OrderSide, Price, Quantity, TimeInForce
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
 from engine import order_rules, paper_journal, paper_source, paper_terms, run
@@ -48,18 +46,11 @@ class MarketExitTests(Clocked):
         inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
                                           paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN, None, None,
                                           lambda ids: [(None, self.changed)] * len(ids))
-        self.engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
-                                                          logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        self.addCleanup(self.engine.dispose)
-        run.add_venue(self.engine, fixture.fees())
-        self.engine.add_instrument(fixture.INSTRUMENT)
         commander = Strategy(strategy_runtime.source_config(paper_terms.CANCELLER_ID))
-        self.engine.add_strategy(commander)
+        self.engine = self.enterContext(fixture.native_engine(commander))
         self.engine.add_exec_algorithm(ExecutionAlgorithm(ExecutionAlgorithmConfig(
             exec_algorithm_id=paper_terms.ENTRY_GATE)))
-        patcher = mock.patch.object(paper_terms, "CANCELLER", commander)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(paper_terms, "CANCELLER", commander))
         self.source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
         self.engine.add_strategy(self.source)
         order_rules.WARMING.discard("SOURCE-001")  # the runner's warm-up has ended
@@ -69,10 +60,7 @@ class MarketExitTests(Clocked):
         self.feed(self.now + MINUTE)
 
     def feed(self, until: int) -> None:
-        price = Price.from_str("100.00")
-        self.engine.add_data([item for ts in range(self.now + MINUTE, until + 1, MINUTE) for item in (
-            Bar(fixture.BAR_TYPE, price, Price.from_str("101.00"), Price.from_str("99.00"), price,
-                Quantity.from_str("40.000"), ts, ts), MarkPriceUpdate(fixture.INSTRUMENT_ID, price, ts, ts))])
+        self.engine.add_data([item for ts in range(self.now + MINUTE, until + 1, MINUTE) for item in fixture.minute(ts)])
         self.engine.run(None, until, None, True)
         self.engine.clear_data()
         self.now = until

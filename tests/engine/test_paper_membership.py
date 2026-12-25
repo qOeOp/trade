@@ -10,9 +10,7 @@ import types
 import unittest
 from unittest import mock
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import LoggerConfig, LogLevel
-from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, TraderId
+from nautilus_trader.model import OrderSide, Price, Quantity
 
 from engine import order_rules, paper, paper_journal, paper_source, paper_terms, run
 from engine import strategy as strategy_runtime
@@ -106,23 +104,15 @@ class RunningPaperTests(Clocked):
         membership = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
         inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
                                           lambda ids: [(None, [])] * len(ids))
-        engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
-                                                     logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
-        self.addCleanup(engine.dispose)
-        run.add_venue(engine, fixture.fees())
-        engine.add_instrument(fixture.INSTRUMENT)
         source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
-        engine.add_strategy(source)
+        engine = self.enterContext(fixture.native_engine(source))
         order_rules.WARMING.discard("SOURCE-001")  # the runner's warm-up has ended
         self.now = FEB - 10 * MINUTE
         self.assertIs(source.universe_membership, membership)
 
         def feed(until: int) -> None:
-            stamps = range(self.now + MINUTE - 1_000_000, until, MINUTE)
-            price = Price.from_str("100.00")
-            engine.add_data([item for ts in stamps for item in (
-                Bar(fixture.BAR_TYPE, price, Price.from_str("101.00"), Price.from_str("99.00"), price,
-                    Quantity.from_str("40.000"), ts, ts), MarkPriceUpdate(fixture.INSTRUMENT_ID, price, ts, ts))])
+            engine.add_data([item for ts in range(self.now + MINUTE - 1_000_000, until, MINUTE)
+                             for item in fixture.minute(ts)])
             engine.run(None, until, None, True)
             engine.clear_data()
             self.now = until

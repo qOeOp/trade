@@ -597,10 +597,8 @@ class StrategyLoaderTests(unittest.TestCase):
     def test_a_raising_clock_callback_leaves_a_receipt_though_the_engine_goes_on(self):
         from datetime import datetime
         from datetime import timedelta
-        from decimal import Decimal
         from nautilus_trader.model import (
-            AccountType, Bar, BookType, Currency, MarkPriceUpdate, Money, OmsType, Price, Quantity, StrategyId, TraderId,
-            Venue,
+            StrategyId,
         )
         from nautilus_trader.trading import StrategyConfig
         from tests.engine import test_fill_model as native
@@ -631,21 +629,8 @@ class StrategyLoaderTests(unittest.TestCase):
 
         strategy_runtime.FAILURES.clear()
         guarded = type("GuardedTimed", (Timed,), strategy_runtime.guarded_callbacks(Timed))
-        engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
-                                                     logging=LoggerConfig(stdout_level=LogLevel.OFF)))
-        self.addCleanup(engine.dispose)
-        engine.add_venue(Venue("BINANCE"), OmsType.NETTING, AccountType.MARGIN, [Money(100000, Currency.from_str("USDT"))],
-                         base_currency=Currency.from_str("USDT"), default_leverage=Decimal(1), book_type=BookType.L1_MBP,
-                         bar_execution=True, fee_model=native.fees())
-        engine.add_instrument(native.INSTRUMENT)
-        engine.add_strategy(guarded())
-        data = []
-        for index in range(12):
-            ts = native.START + (index + 1) * native.BAR_NS - 1_000_000
-            price = Price.from_str("100.00")
-            data += [Bar(native.BAR_TYPE, price, price, price, price, Quantity.from_str("1000.000"), ts, ts),
-                     MarkPriceUpdate(native.INSTRUMENT_ID, price, ts, ts)]
-        engine.add_data(data)
+        engine = self.enterContext(native.native_engine(guarded()))
+        engine.add_data([item for ts in native.closes(12) for item in native.minute(ts)])
         engine.run()  # the engine logs and swallows a time event callback's exception
         stages = {(item["stage"], item["exception_type"], item["instrument_id"]) for item in strategy_runtime.FAILURES}
         self.assertEqual(stages, {("set_timer:tick", "ValueError", "unconstructed"),
