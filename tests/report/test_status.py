@@ -17,8 +17,10 @@ from unittest import mock
 
 import numpy as np
 
+from deploy import generation
 from shared import clock, refusals
 from shared.errors import Refusal
+from shared.version import product_version
 from ledger import db, evidence, judgments, lines, metrics, problems, sealed_runs, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
@@ -216,8 +218,15 @@ class TrialCountTests(unittest.TestCase):
         again = world.open_precheck(data, effective_config=base, purpose="explore")
         with db.connect(world.profile, "reader") as conn:
             found = testing.counted_trials(conn)
+            looks = testing.looks(conn)
         counted = {row["trial_id"] for row in found["counted"]}
         self.assertEqual((first in counted, other in counted, found["reproductions"]), (True, True, [again]))
+        # What the next version line's ledger is told: the counted trials alone, one row per window and contracts.
+        self.assertEqual([look for look in looks if look["symbols"] == ["AAAUSDT"]
+                          and look["trade_start"] == datetime(2026, 1, 6)],
+                         [{"line": generation.line(product_version()), "trade_start": datetime(2026, 1, 6),
+                           "trade_end": datetime(2026, 1, 8), "symbols": ["AAAUSDT"], "trials": 2}])
+        self.assertEqual(sum(look["trials"] for look in looks), len(found["counted"]))
 
 def trial(start: str, end: str, instruments=("BTCUSDT",), purpose="research") -> dict:
     return {"trade_start": datetime.fromisoformat(start), "trade_end": datetime.fromisoformat(end),

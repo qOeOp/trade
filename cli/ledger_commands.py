@@ -1,5 +1,5 @@
-"""ledger: the research ledger's administration and reads (init, service, temp, sql, review, export,
-publish, mirror, sync)."""
+"""ledger: the research ledger's administration and reads (init, service, temp, sql, looks, review,
+export, publish, mirror, sync)."""
 
 from __future__ import annotations
 
@@ -67,6 +67,13 @@ def ledger_sync(args):
 
 def ledger_temp(args):
     return control.temp(args.root)
+
+
+def ledger_looks(args):
+    """What a later version line's ledger is told of this one: its counted trials by window and contracts."""
+    from report import testing
+    with db.read_as_of(research_profile(args), args.at) as conn:
+        return {"ledger_commit": db.head_commit(conn), "looks": testing.looks(conn)}
 
 
 def ledger_review(args):
@@ -195,6 +202,12 @@ COMMANDS = [
                               "word), naming no GET_LOCK"), AT,
          option("--line", help="an earlier version line (v0.5) to read instead: the head of its archive branch on the "
                                "ledger's DoltHub copy, which the ledger service fetches; its own schema, unchecked")),
+    command(ledger_looks, "ledger", "looks", "the trials that count as looks, by trading window and contracts", (
+        "nothing",
+        "ledger_commit, looks [{line (this ledger's version line), trade_start, trade_end, symbols, trials}]: every "
+        "trial `research status` counts as a test, whatever its purpose"), LEDGER, AT,
+         epilog="For the ledger of the next version line, which cannot read this one's tables: the trials that already "
+                "looked at a holdout stay counted there."),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "

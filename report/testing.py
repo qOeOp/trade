@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 import hashlib
@@ -9,10 +10,11 @@ import json
 import math
 import statistics
 
-from ledger import db, evidence, lines, problems
+from ledger import db, evidence, lines, problems, publish
 from registration import availability, precheck, reproduction
 from report import candidates as report_candidates, closing_rule, correlation, measures
 from shared import clock
+from shared.refusals import refuse
 
 
 def failure_receipts(data: bytes) -> list[dict] | None:
@@ -142,6 +144,19 @@ def overlapping_trials(trials: Iterable[Mapping], instruments: set[str], start: 
     every purpose, market day and line, since each looked at the same contract and period."""
     return [trial for trial in trials if trial["trade_start"] < end and start < trial["trade_end"]
             and _contracts(trial["instruments"]) & instruments]
+
+
+def looks(conn: db.LedgerConnection) -> list[dict]:
+    """The counted trials (counted_trials) by trading window and contracts, for a later version line's ledger, which
+    reads no table of this one (docs/plans/carry-holdout-looks-20261225.zh.md): each row the version line of this
+    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`."""
+    line = publish.ledger_line(conn.rows)
+    if line is None:
+        raise refuse("LEDGER_UNKNOWN", f"{conn.database} names no version line (no line tag), so its looks have no owner")
+    groups = Counter((trial["trade_start"], trial["trade_end"], tuple(sorted(trial["instruments"])))
+                     for trial in counted_trials(conn)["counted"])
+    return [{"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
+            for (start, end, symbols), n in sorted(groups.items())]
 
 
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:
