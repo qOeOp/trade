@@ -30,7 +30,7 @@ from nautilus_trader.trading import Strategy
 
 from engine.delisting import UNSCHEDULED_MS
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_records import contract, strategy_ids
+from engine.live_records import contract, keep, strategy_ids
 
 SETTLEMENTS = ("settlement_autoclose-", "delivery_autoclose-")  # rc7 futures OrderUpdateData.is_settlement
 LEAD_NS = 5 * 10**9  # the first of 32 delistings read on 2026-12-25 settled in the second of the delisting time
@@ -97,8 +97,8 @@ def positions(session, cache, symbol: str) -> list:
 
 
 def prove(session, cache, snapshot: Mapping) -> None:
-    """Journal each contract whose every open position an account read shows closed whole by Binance's settlement, and
-    claim it where the engine can book that."""
+    """Journal each contract whose every open position an account read shows closed whole by Binance's settlement, with
+    that read, which holds the orders and their trades; claim it where the engine can book that."""
     state = session.settlement
     for symbol, rows in snapshot.get("settlements", {}).items():
         try:
@@ -108,30 +108,18 @@ def prove(session, cache, snapshot: Mapping) -> None:
                     or time.time_ns() - max(row["updateTime"] for row in rows) * 1_000_000 < HEARD_NS \
                     or [sum(found) for found in fills] != [Decimal(row["executedQty"]) for row in rows]:
                 continue
-            events = [_event(symbol, row, state.delivery[symbol]) for row in rows]
         except (KeyError, TypeError, ValueError, ArithmeticError):
             continue  # an answer that cannot be judged proves nothing
         if closed != sorted(("SELL" if position.side == PositionSide.LONG else "BUY", position.quantity.as_decimal())
                             for position in positions(session, cache, symbol)):
             continue
         state.settled.add(symbol)
-        for event in events:
-            session.event("contract_settled", strict=False, **event)
+        session.event("contract_settled", strict=False, symbol=symbol,
+                      observation=keep(session.output, "settlement-account", dict(snapshot)))
         if all(len(found) == 1 for found in fills):
             state.claimed.add(symbol)
             state.since = time.monotonic()
             claim(session, symbol)
-
-
-def _event(symbol: str, row: Mapping, delivery: int) -> dict:
-    """Binance's own account of the settlement order; rc7 books its trade under the venue order ID."""
-    fees: dict[str, Decimal] = {}
-    for trade in row["trades"]:
-        fees[trade["commissionAsset"]] = fees.get(trade["commissionAsset"], Decimal(0)) + Decimal(trade["commission"])
-    return {"symbol": symbol, "client_order_id": str(row["orderId"]), "cause": row["clientOrderId"],
-            "delisted_ns": delivery * 1_000_000,
-            "side": row["side"], "quantity": row["executedQty"], "price": row["avgPrice"], "trades": len(row["trades"]),
-            "commission": [f"{fee} {asset}" for asset, fee in fees.items()]}
 
 
 def follow(session, cache) -> None:

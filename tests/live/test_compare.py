@@ -320,11 +320,15 @@ class Compare(unittest.TestCase):
         pack = Pack(self.root, reports=False)
         path = self.root / "runs" / pack.run_id / "out" / "events.jsonl"
         kept = [row for line in path.read_text().splitlines()[:-1] if (row := json.loads(line))["event"] != "order"]
+        symbol = closed["instrument_id"].split("-")[0]
+        (path.parent / "settlement-account-1.json").write_text(json.dumps({
+            "symbols": {symbol: {"instrument": {"deliveryDate": delisted // 10**6}}},
+            "settlements": {symbol: [{"orderId": 77}]}}))
         for name, replayed in replays.items():
             for journalled, cause in ((True, "settlement"), (False, "unexplained")):
                 with self.subTest(replay=name, journalled=journalled):
                     rows = [*kept, *({"event": "order", "native": event} for event in settled)]
-                    rows += [{"event": "contract_settled", "client_order_id": "77", "delisted_ns": delisted}] if journalled else []
+                    rows += [{"event": "contract_settled", "symbol": symbol, "observation": "settlement-account-1.json"}] if journalled else []
                     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
                     shutil.rmtree(self.root / "out", ignore_errors=True)
                     [group] = self.compared(pack, replayed)[1]["groups"]

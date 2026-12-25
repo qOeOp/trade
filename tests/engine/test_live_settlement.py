@@ -1,5 +1,5 @@
 """What proves that Binance settled a delisted contract (engine.live_settlement, #6394). The runs themselves are in
-tests/live_loopback/test_settlement.py."""
+tests/live_loopback/test_settlement*.py."""
 
 from decimal import Decimal
 import time
@@ -37,8 +37,8 @@ class SettlementTests(unittest.TestCase):
 
         snapshot = {"positions": [{"symbol": A, "positionAmt": at_venue}], "symbols": {A: {"instrument": {"status": status}}}}
         snapshot["settlements"] = live_settlement.read(SimpleNamespace(get=get), snapshot, {A: 1})
-        session = SimpleNamespace(settlement=live_settlement.Settlement(delivery={A: 1}), event=mock.Mock())
-        with mock.patch.object(live_settlement, "claim") as claim, \
+        session = SimpleNamespace(settlement=live_settlement.Settlement(delivery={A: 1}), event=mock.Mock(), output=None)
+        with mock.patch.object(live_settlement, "claim") as claim, mock.patch.object(live_settlement, "keep"), \
                 mock.patch.object(live_settlement, "positions", return_value=[held()] if positions is None else positions):
             live_settlement.prove(session, None, snapshot)
             live_settlement.prove(session, None, snapshot)  # once
@@ -50,7 +50,7 @@ class SettlementTests(unittest.TestCase):
         for name, expected, case in (
                 ("settled", (1, True), {"rows": [row()]}),
                 ("a dated contract's name", (1, True), {"rows": [row("delivery_autoclose-1")]}),
-                ("both legs", (2, True), {"rows": both, "positions": [held("SHORT", "0.003"), held()]}),
+                ("both legs", (1, True), {"rows": both, "positions": [held("SHORT", "0.003"), held()]}),
                 ("beside orders of the run", (1, True), {"rows": [row("x-1", order=4), row()]}),
                 ("a liquidation", (0, False), {"rows": [row("autoclose-1")]}),
                 ("an ADL", (0, False), {"rows": [row("adl_autoclose-1")]}),

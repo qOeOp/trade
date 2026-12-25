@@ -174,8 +174,9 @@ One close Binance makes is not such an ending: the settlement of a delisted cont
 (`contract_status`), and while its instance holds a position there the account is read every ten seconds. Once Binance
 holds no position on it, the read also takes Binance's orders on the contract and their trades. It is a settlement only
 when the contract is `SETTLING` and each of its positions was closed whole by an order Binance names one
-(`settlement_autoclose-`, `delivery_autoclose-`). The run journals it (`contract_settled`: Binance's order, its name as
-`cause`, side, quantity, exact price, trades and commission). Where each order is one trade, the instance then claims
+(`settlement_autoclose-`, `delivery_autoclose-`). The run journals it (`contract_settled`) with
+that account read (`settlement-account-<ns>.json`, whose `settlements` holds Binance's orders and trades: their name,
+exact price and commission). Where each order is one trade, the instance then claims
 the contract's external orders natively, and native reconciliation books the trade within about 30 seconds at its fee
 and its price rounded to the contract's tick; no entry is sent in between, the contract takes no more, and the others
 go on. `live compare` gives the difference it makes the cause `settlement`.
