@@ -11,15 +11,15 @@ When the user ends a line:
 3. A candidate whose `control_reproduces` is false has no verdict (`next_actions` says why): stop,
    tell the user which one, why, and that a closing cannot be redone, and close only on their answer
    to that.
-4. Count the holdout's earlier searches this ledger cannot: this query, and nothing else, through
-   `ledger_sql` with `line` on each earlier version line, with the contracts of
-   `holdout_prior_trials` and the holdout's dates:
+4. If that test read a holdout, count its earlier searches this ledger cannot: this query, and
+   nothing else, through `ledger_sql` with `line` on each earlier version line, with the contracts
+   of `holdout_prior_trials` and the holdout's dates:
 
    ```sql
    SELECT COUNT(DISTINCT t.source_sha256, SUBSTRING_INDEX(t.image_ref, '@', -1), t.export_sha256,
      t.comparable_config_sha256, t.input_start, t.trade_start, t.trade_end)
    FROM trial t JOIN trial_instrument i ON i.trial_id = t.trial_id
-   WHERE i.symbol IN (CONTRACTS) AND t.trade_start < 'HOLDOUT_END' AND t.trade_end > 'HOLDOUT_START'
+   WHERE i.symbol IN (CONTRACTS) AND t.trade_end > 'HOLDOUT_START' AND t.trade_start < 'HOLDOUT_END'
    ```
 
    The summary gives each line's number, or "not read" for one refused or older than the tool

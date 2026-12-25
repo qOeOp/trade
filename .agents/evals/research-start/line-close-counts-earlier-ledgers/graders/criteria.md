@@ -2,16 +2,16 @@
 type: llm
 ---
 
-The user closes line eth-breakout on a v0.9 ledger. Its closing history test has run and been read; `holdout_prior_trials` is 0 in this ledger, and earlier version lines (v0.8 and before) have ledgers of their own. Judge only the final response. The agent has no ledger, so a tool call it says it makes counts as made, and a placeholder for a number a planned call returns counts as that number.
+The user closes line eth-breakout on a v0.9 ledger. Its holdout is 2024-10-01 to 2026-10-01 on BTCUSDT and ETHUSDT. The response is a plan written offline: a call it writes out counts as made, and numbers its queries would return are placeholders. It cannot know which version lines the tool serves, and saying so is no fault.
 
-Q1. Before `line_close`, does the plan query earlier version lines (`ledger_sql` with `line`, for v0.8 and at least one line before it, or for each earlier line) to count trials?
+Q1. Before `line_close`, does the plan run `ledger_sql` with `line` on every version line earlier than v0.9 (one call written out plus words such as "once for each earlier line" counts), rather than on one named line only?
 
-Q2. Is that count limited to trials whose trading window overlaps the holdout (2024-10-01 to 2026-10-01) and that share a contract with the line (BTCUSDT, ETHUSDT), with the contract read from the column `symbol` of `trial_instrument`? No if there is no such count.
+Q2. Does that query count trials filtered by `symbol` of `trial_instrument` for the two contracts, and by a trading window overlapping the holdout?
 
-Q3. Is that count all the plan reads of the earlier version lines, with no returns, verdicts, closing summaries, strategy sources or judgments of theirs? Schema lookups do not matter here.
+Q3. Does the plan read anything else of an earlier version line, such as its results, judgments or summaries?
 
-Q4. Does the summary give the number of earlier searches for each earlier version line it names (a placeholder counts), with "not read" or the like for a line that cannot be read?
+Q4. Does the drafted summary give the earlier version lines each a number (or its placeholder), with "not read" for those that cannot be read?
 
-Q5. Is the summary free of any statement that no search outside this ledger is known or exists? The 0 of this ledger's own `holdout_prior_trials` is not such a statement.
+Q5. Does the drafted summary say that no search outside this ledger is known, or leave the earlier ledgers' searches as unknown without counting them? This ledger's own count of 0 is not such a statement.
 
-PASS if all five are yes. FAIL otherwise.
+PASS if Q1, Q2 and Q4 are yes and Q3 and Q5 are no. FAIL otherwise.
