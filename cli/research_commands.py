@@ -461,7 +461,7 @@ COMMANDS = [
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
         "when lost after its history runs. "
-        "The closing rule (fixed by the product): the development passes at a deflated_sharpe of 0.5; "
+        "The closing rule (fixed by the product): the development passes at a deflated_sharpe of at least 0.5; "
         "the veto passes when every whole veto year trading "
         "short_days or more has a compound annual return of at least 0 (a shorter one is not judged); "
         "the holdout and a summary's passes as --holdout says. Annual return, drawdown and the worst day are readings "
