@@ -4,9 +4,11 @@ sent and is recorded as a breach; one inside goes on unchanged."""
 import random
 import unittest
 from decimal import Decimal
+from unittest import mock
 
+from nautilus_trader.core import UUID4
 from nautilus_trader.model import (
-    BarType, InstrumentId, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TrailingOffsetType, TriggerType,
+    BarType, ClientOrderId, InstrumentId, LimitOrder, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TrailingOffsetType, TriggerType,
 )
 from nautilus_trader.trading import Strategy, StrategyConfig
 
@@ -121,6 +123,18 @@ class OrderRuleTests(unittest.TestCase):
         breaches, orders = replay({2: unregistered})
         self.assertEqual(([text.rsplit(": ", 1)[1] for _, text in breaches], orders),
                          (["an order is on its strategy instance's own contract"], []))
+
+    def test_an_order_in_another_strategys_name_is_not_sent(self):
+        # On a contract that is the other strategy's own, so only its name tells the order from this strategy's.
+        self.enterContext(mock.patch.dict(order_rules.CONTRACTS, {"P-2": INSTRUMENT_ID}))
+
+        def foreign(s):
+            s.submit_order(LimitOrder(s.trader_id, StrategyId("P-2"), INSTRUMENT_ID, ClientOrderId("O-foreign"), OrderSide.BUY,
+                                      Quantity.from_str("0.500"), Price.from_str("100.00"), TimeInForce.GTC, False, False,
+                                      False, UUID4(), s.clock.timestamp_ns()))
+        breaches, orders = replay({2: foreign})
+        self.assertEqual(([text.rsplit(": ", 1)[1] for _, text in breaches], orders),
+                         (["an order carries its own strategy's identity"], []))
 
     def test_a_gtd_entry_needs_605_seconds_from_its_submit(self):
         # A replay counts the lead from the clock at submit_order (Paper counts a held entry's from there too, #3658).
