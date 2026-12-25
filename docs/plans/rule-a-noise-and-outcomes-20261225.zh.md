@@ -1,6 +1,6 @@
 # 规则 A 的两处空白：模拟噪声怎么处理，没过时算 FAIL 还是 INCONCLUSIVE（2026-12-25）
 
-状态：**预注册，还没有结果。** 第 1–7 节在算出任何比例之前写定并推送，之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。规则正文只在 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)；要不要合并由协调会话决定。
+状态：**第一轮已算，第二轮预注册（第 8 节）。** 第 1–7 节在算出任何比例之前写定并推送（提交 `4bd8584b5`），之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。规则正文只在 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)；要不要合并由协调会话决定。
 
 所有者 2026-12-25：「我不懂了 你现在的修改超出我认知了 总之足够的研究社区论文和做法还有实验后你自己决定吧」；本轮：「完成的会话就清理并归档 继续派发新实验 或者重拾老实验」。
 
@@ -296,3 +296,54 @@ if __name__ == "__main__":
 </details>
 
 `rule_a.py` 与[误判率模拟](rule-a-false-pass-simulation-20261225.zh.md)的相同。
+
+## 8. 第二处的第二轮（看过第一轮存下的账本之后写定，新账本一份都没有算）
+
+**第一轮：提议没有过事先定的线。** 真实 ΔU = δ 且没有一格真实损失超过 δ 时，提议仍判 FAIL：E14 0.120 [0.073, 0.183]，H14 0.171 [0.114, 0.242]，H56 0.226 [0.161, 0.303]，要求上端 ≤ 0.10。原因与条款 1 当初的问题相同：格子的损失用蒙特卡洛区间"确认"，这个区间看不见历史把参数定得多松。只看 ΔU 范围低于 δ 时是 0.013、0.027、0.055。"bad" 与 "big" 两组写本节时还没有看。
+
+不从看过的数据里换一个读法，用新账本再试一次：
+
+- **甲**：损失也按各向量均值的 2.5%–97.5% 范围确认（总体与各格，ΔU 与 ΔP），范围整体低于 −δ 才算；其余同提议。格子的逐向量值以前没有存，只能重算。
+- **乙**：只有 ΔU 的历史范围整体低于 δ 才是 FAIL，不看损失。
+- 每个向量在每格只有 100 条线，范围因噪声偏宽；按第一处的结果只会更难确认，不会更松。
+- **账本**：新种子（编号从 1000 起），E14δ、H14δ、H56δ 各 100 份，E14 "bad" 60 份。模拟器、向量个数、线数与存下的相同。
+
+**事先定的线**：误称排除（同第 5 节）三组合计的 95% 上端 ≤ 10%，且没有一组的下端 > 5%；另外 "bad" 里判 FAIL 的比例 95% 下端 > 10%，说明它认得出坏改动。甲达到就用甲；甲没有达到、乙达到前一条就用乙；都没有达到，第二处就不提议正文，照实写。
+
+**预测**：甲合计约 0.04，"bad" 里约 0.5；乙合计约 0.03。
+
+`scripts/round2.py`，SHA-256 `1579bd50370a4fb251d45f632e8b8943abf7fd1c407873d928e9cbfe1bc4a774`。
+
+<details>
+<summary>round2.py</summary>
+
+```python
+"""Round 2 of point 2: fresh ledgers with the range over vectors kept for every cell too. In w2/scripts or w3/scripts: round2.py run WORLD FIRST LAST OUT ; anywhere: round2.py read TRUTH.json OUT..."""
+import json, sys
+import numpy as np
+D = .02
+def run(name, a, b, out):
+    from world_sim import world, mean, train, ledgers, posterior, pool, fits, ci, S, BASE_SEED, V, NL, NC, CELLS
+    em = train()
+    with open(out, "a") as f:
+        for k in range(a, b):
+            obs = ledgers(world(name, k), 1, pool(1, BASE_SEED + k, S[0]), *S)[0]; vec, ess = posterior(obs, em, BASE_SEED + k, out=V); r = 20000 * (k + 1); gate = float(np.mean([fits(v, obs, S)[0] >= .05 for v in vec[::5]]))
+            X = [np.array([mean(v, r + i, NL)[2] for i, v in enumerate(vec)])] + [np.array([mean(v, r + 1000 * (c + 1) + i, NC, *CELLS[c])[2] for i, v in enumerate(vec)]) for c in range(len(CELLS))]     # full compliance only
+            f.write(json.dumps(dict(world=name, k=k, lines=len(S[0]), gate=gate, ci=[np.array(ci(x)).tolist() for x in X], range=[np.quantile(x, [.025, .975], axis=0).tolist() for x in X])) + "\n"); f.flush()   # [0] population, then 18 cells; ci (m,lo,hi) x (U,P)
+def verdicts(r):
+    c, q = np.array(r["ci"]), np.array(r["range"]); ok = c[0, 1, 0] > 0 and q[0, 0, 0] > 0 and c[0, 0, 1] >= 0 and c[0, 1, 1] >= -D and (c[1:, 1] >= -D).all(); below = q[0, 1, 0] < D
+    f = lambda bad: "INCONCLUSIVE" if r["gate"] < .5 else "PASS" if ok else "FAIL" if bad else "INCONCLUSIVE"
+    return {"A: losses by the range over vectors": f(below or (q[:, 1] < -D).any()), "B: range of U below delta only": f(below), "round 1's: losses by the interval": f(below or (c[:, 2] < -D).any())}
+if __name__ == "__main__":
+    if sys.argv[1] == "run": run(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]); sys.exit()
+    sys.path.insert(0, "/tmp/rule-a-gaps-5352-20261225/scripts"); from rule_a import exact
+    T = json.load(open(sys.argv[2])); pool_ = {}; e = lambda a, b: f"{a}/{b} = {a / b:.3f} [{exact(a, b)[0]:.3f}, {exact(a, b)[1]:.3f}]"
+    for f in sys.argv[3:]:
+        n = f.split("/")[-1].split(".")[0]; R = [json.loads(l) for l in open(f)]; t = T[n[0] + n[3:]]; H = [min(min(a) for a in t[r["k"] % len(t)]["cells"]) < -D for r in R]; Z = [verdicts(r) for r in R]; print("##", n, len(R), "lines", R[0]["lines"], "worlds with a true cell loss beyond delta", sum(H))
+        for k in Z[0]:
+            v = [z[k] for z in Z]; print("  ", k, "|", " ".join(f"{w} {e(v.count(w), len(v))}" for w in ("PASS", "FAIL", "INCONCLUSIVE")))
+            if "delta" in n: g = [x == "FAIL" for x, h in zip(v, H) if not h]; pool_.setdefault(k, []).extend(g); print("      false FAIL", e(sum(g), len(g)))
+    for k, g in pool_.items(): print("pooled false FAIL |", k, "|", e(sum(g), len(g)))
+```
+
+</details>
