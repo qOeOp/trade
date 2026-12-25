@@ -1,7 +1,8 @@
 -- Research ledger schema, its generation ledger.db.SCHEMA_VERSION. Applied once by `ledger.init` on the
 -- research branch. Until 1.0 a later schema starts a new ledger and migrates no data (AGENTS.md).
 --
--- Two tiers: commitments (every table but ledger_head; the writer has SELECT and INSERT) and the write
+-- Two tiers: commitments (every table but ledger_head; the writer has SELECT and INSERT, in earlier_look SELECT alone)
+-- and the write
 -- coordination row ledger_head (UPDATE). Every write has exactly one head row carrying its op_id; times that
 -- prove order are server UTC from BEFORE INSERT triggers; content hashes are generated columns.
 --
@@ -17,6 +18,22 @@ CREATE TABLE ledger_schema (
   version INT NOT NULL,
   CHECK (singleton = 1),
   CHECK (version > 0)
+);
+
+-- The looks at the market that earlier version lines' ledgers counted (report/testing.py looks), by trading window and
+-- contracts (`symbols`: sorted, comma-separated), for the holdout gate (report/history.py). Written once, with the schema,
+-- from what the outgoing version's own code counted; the writer may not insert here
+-- (docs/plans/carry-holdout-looks-20261225.zh.md, an exception to "nothing derived" the owner approved).
+CREATE TABLE earlier_look (
+  line VARCHAR(16) NOT NULL,
+  trade_start DATETIME(6) NOT NULL,
+  trade_end DATETIME(6) NOT NULL,
+  symbols LONGTEXT NOT NULL,
+  symbols_sha256 CHAR(64) AS (SHA2(symbols, 256)) STORED NOT NULL,
+  trials INT NOT NULL,
+  PRIMARY KEY (line, trade_start, trade_end, symbols_sha256),
+  CHECK (trade_start < trade_end),
+  CHECK (trials > 0)
 );
 
 -- Every write sets op_id to its own value: two transactions that set the row to identical values are

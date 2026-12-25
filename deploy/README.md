@@ -372,6 +372,16 @@ finishes the cutover from its step, instead of starting a service by hand. The
 release host waits for this publication before its own cutover
 ([remote/README.md](remote/README.md#a-version-that-starts-a-new-data-generation)).
 
+The new ledger starts empty while a line's holdout stays the same two years, so it takes over how often the earlier
+ledgers looked at the market (table `earlier_look`, [the decision](../docs/plans/carry-holdout-looks-20261225.zh.md)).
+Before Paper stops, the update has the old ledger count them (`ledger looks`, its own version's code) and refuses a
+version without that command: update to the last version of its line first. It counts again after the last publish, writes
+the result into `generation.json` before the ledger is archived, and hands it to the first start in
+`$TRADE_DATA/ledgers/earlier-looks`. A first start that would replace an earlier line's `main` without that file, as on
+another computer, is refused. v0.9's ledger does not hold the looks of v0.4 to v0.8: put them, once, in
+`$TRADE_DATA/deploy/earlier-looks.json` (made as the decision says) before the update to the next line; it prints the
+lines the new ledger counts, and removes the file.
+
 DoltHub shows a repository's default branch first: `main`, the ledger in use. Keep it so; the earlier lines' branches
 are listed beside it.
 

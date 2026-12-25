@@ -66,9 +66,13 @@ export type HistoryLine = {
   /** The corrected runtime image the whole test moved to (`line history --runtime`); null while each run replays on its own. */
   image?: string | null;
   discount?: { trials: number; trials_with_prior?: number | null; holdouts_with_returns: number; daily_sharpe_variance: number | null };
-  /** The earlier searches of the holdout in this ledger (counted trials on the line's instruments overlapping it, the
-   *  line's own history trials left out); null before the line's first research trial. */
-  holdout_prior_trials?: { trials: number; instruments: string[]; by_line: { line: string | null; purpose: string; trials: number }[] } | null;
+  /** The earlier searches of the holdout (counted trials on the line's instruments overlapping it, the line's own
+   *  history trials left out): those of this ledger by research line, those the ledgers of earlier version lines counted
+   *  by version line; null before the line's first research trial. */
+  holdout_prior_trials?: {
+    trials: number; instruments: string[]; by_line: { line: string | null; purpose: string; trials: number }[];
+    earlier_lines: { line: string; trials: number }[];
+  } | null;
   rows: HistoryRow[];
   /** The participants left out for want of economic evidence now (a failed source review, no real activity): no row, no
    *  reading, the reasons as `research status` gives them. Absent from a server before 20261114-13. */

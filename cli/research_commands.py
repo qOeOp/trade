@@ -301,8 +301,7 @@ COMMANDS = [
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
                      "copying each candidate's verdicts (`research history` gives them); the holdout's earlier "
-                     "searches (its holdout_prior_trials, and any this ledger cannot count, such as those of an earlier "
-                     "ledger, when known); the date the closing history test read the forward segment, after which only "
+                     "searches (its holdout_prior_trials, and any it cannot count, when known); the date the closing history test read the forward segment, after which only "
                      "Paper and later data are unseen; other numbers stay in the reports"),
          epilog="Needs a history run for every segment of the closing history test, except those of a candidate whose own "
                 "holdout has its reading and fails its gate; only the "
@@ -456,7 +455,7 @@ COMMANDS = [
         "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (the parts failing, or all read when it passes), missing [development deflated Sharpe, veto YEAR, "
         "control, holdout, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
         "holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
-        "trials}]} (as --holdout says), without_economic_evidence "
+        "trials}], earlier_lines [{line, trials}]} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
@@ -488,8 +487,9 @@ COMMANDS = [
                      "participants plus holdout_prior_trials, same variance, null without that count. "
                      "holdout_prior_trials counts the earlier searches of the holdout: counted trials of any purpose "
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
-                     "trials left out; searches outside this ledger do not show; null before the line's first "
-                     "research trial"), AT),
+                     "trials left out, plus the looks the ledgers of earlier version lines counted by the same rule "
+                     "(earlier_lines, by version line; excluding before v0.4); other searches do not show; null before "
+                     "the line's first research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",
         "unchanged, reason (what reaches the line, or null), since, ledger_commit"),

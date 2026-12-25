@@ -12,6 +12,7 @@ it starts stops the server it launched. Throwaway services only, never the activ
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import json
 import os
 import random
@@ -28,13 +29,18 @@ from unittest.mock import patch
 
 import pymysql
 
+from deploy import generation
 from ledger import admin, db, publish, server, service, strategies
-from report import review
+from report import review, testing
 from shared import profiles
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
 from tests.helpers import bind_mounted, refused, scratch, tempdir
 
+
+# What an earlier line's ledger counted of its looks at the market (deploy/generation.py looks).
+LOOK = {"line": "v0.0", "trade_start": "2024-10-01T00:00:00", "trade_end": "2026-10-01T00:00:00",
+        "symbols": ["BTCUSDT", "ETHUSDT"], "trials": 7}
 
 # A first start of line v9 in its own process, which kills itself at one point: argv is that point, then
 # service.start's. Its Dolt server is in the same process group, killed by the test (a container takes it along).
@@ -456,8 +462,14 @@ class RunTests(unittest.TestCase):
                     "SELECT name, hash FROM dolt_remote_branches").items()},
                 "tags": rows("SELECT tag_name, tag_hash FROM dolt_tags")}
 
+    def tell(self) -> None:
+        """What a cutover leaves for the new line's first start: how often the old ledger looked at the market."""
+        profiles.home().mkdir(exist_ok=True)
+        (profiles.home() / generation.EARLIER_LOOKS).write_text(json.dumps({"looks": [LOOK]}), encoding="utf-8")
+
     def later(self, line: str = "v9"):
         """This code as a version of `line`: the ledgers it makes carry that line's tag."""
+        self.tell()
         patches = [patch.object(publish, "LINE", line), patch.object(publish, "TAG", f"line/{line}"),
                    patch.object(db, "line_tag", return_value=f"line/{line}")]
         for each in patches:
@@ -507,6 +519,33 @@ class RunTests(unittest.TestCase):
             "main": head, "v0.0": self.other, publish.line(publish.product_version()): self.published})
         server.stop(process)
 
+    def test_a_new_line_s_ledger_holds_the_looks_it_was_told(self):
+        """#6378: a line's ledger starts empty while its holdout does not change, so the count comes with it."""
+        for origin in (self.copy("told").as_uri(), service.LOCAL):
+            with self.subTest(origin=origin):
+                self.later()
+                process, _ = self.start(origin=origin)
+                with db.connect(db.load_profile("research"), "reader") as conn:
+                    self.assertEqual(testing.looks(conn), [{**LOOK, **{at: datetime.fromisoformat(LOOK[at]) for at in (
+                        "trade_start", "trade_end")}}], "written with the schema, and told on to the next line")
+                    self.assertEqual(conn.rows("SELECT COUNT(*) FROM dolt_status"), [(0,)])
+                server.stop(process)
+                self.reset()
+
+    def test_a_new_line_told_nothing_or_nonsense_is_refused_before_main_changes(self):
+        origin = self.copy("untold")
+        before = self.remote(origin)["branches"]
+        self.later()
+        told = profiles.home() / generation.EARLIER_LOOKS
+        own = {**LOOK, "line": "v9"}
+        for text, code in ((None, "BOOTSTRAP_FAILED"), ("{", "BOOTSTRAP_REFUSED"), ("{}", "BOOTSTRAP_REFUSED"),
+                           (json.dumps({"looks": [own]}), "BOOTSTRAP_REFUSED")):
+            with self.subTest(text=text):
+                told.unlink() if text is None else told.write_text(text, encoding="utf-8")
+                self.assertEqual(refused(self.start, origin=origin.as_uri()).code, code)
+                self.assertEqual(self.remote(origin)["branches"], before)
+                self.assertEqual(list(self.data.iterdir()) if self.data.exists() else [], [])
+
     def test_a_later_line_killed_midway_is_never_served_and_comes_up_once_emptied(self):
         """Killed around its push, a first start left service.json and a profile: later starts then served a ledger
         that could never publish."""
@@ -544,6 +583,7 @@ class RunTests(unittest.TestCase):
         """The documented reset (deploy/README.md, First start)."""
         for directory in (self.service_root, self.data, profiles.home()):
             shutil.rmtree(directory, True)  # a killed start may not have made it
+        self.tell()  # as the update that starts the ledger again does
 
     def test_a_later_line_whose_push_fails_is_not_healthy_meanwhile_and_the_next_start_resumes(self):
         self.later()
@@ -629,6 +669,7 @@ class RunTests(unittest.TestCase):
         origin = self.copy("guard")
         before = self.remote(origin)["branches"]
         self.later("v0.0")  # main holds a later line than this code's
+        (profiles.home() / generation.EARLIER_LOOKS).unlink()
         self.assertEqual(refused(self.start, origin=origin.as_uri()).code, "BOOTSTRAP_FAILED")
         self.assertEqual(self.remote(origin)["branches"], before)
         self.assertEqual(list(self.data.iterdir()), [], "nothing is kept")

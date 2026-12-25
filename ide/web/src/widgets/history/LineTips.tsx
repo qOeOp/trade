@@ -14,8 +14,8 @@ const instrumentWords = (names: readonly string[]) => {
   return sorted.length > 6 ? `${shown} +${sorted.length - 6} more` : shown;
 };
 
-/** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
- *  with, counted by line and purpose and by instrument. The deflated Sharpe counts only this line's participants. */
+/** The holdout's earlier searches in this ledger and those of earlier version lines, which the holdout verdict and the deflated Sharpe are to be read
+ *  with, counted by line and purpose and by version line. The deflated Sharpe counts only this line's participants. */
 export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
   const n = priorTrials(line), groups = priorGroups(line), p = line.holdout_prior_trials;
   return (
@@ -23,10 +23,10 @@ export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
       {lead && <p>{lead}</p>}
       <p className="font-semibold">Earlier searches of this holdout</p>
       {n == null ? <p>Not read: the history test gave no count for this line</p>
-        : <p>{n === 0 ? "No counted trial in this ledger overlapped the holdout" : `${plural(n, "counted trial")} on the line's instruments overlapped the holdout`}
+        : <p>{n === 0 ? "No counted trial overlapped the holdout" : `${plural(n, "counted trial")} on the line's instruments overlapped the holdout`}
             {p && p.instruments.length > 0 && ` (${instrumentWords(p.instruments)})`}; its own history trials are left out</p>}
       {groups.map((g) => <p key={g}>{g}</p>)}
-      <p>Searches outside this ledger are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to the participants as trials.</p>
+      <p>Searches before v0.4, or outside these ledgers, are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to the participants as trials.</p>
     </div>
   );
 }

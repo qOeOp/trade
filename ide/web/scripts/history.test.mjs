@@ -143,11 +143,12 @@ test("a row hides only when the verdict rejects it and neither the veto years no
 });
 
 test("the holdout's earlier searches: a count when the API gave one, zero is a count, no field is unknown", () => {
-  const shared = { ...line([]), holdout_prior_trials: { trials: 3, instruments: ["BTCUSDT"], by_line: [
-    { line: "rsi-twin", purpose: "history", trials: 2 }, { line: null, purpose: "explore", trials: 1 }] } };
-  assert.equal(h.priorTrials(shared), 3);
-  assert.deepEqual(h.priorGroups(shared), ["rsi-twin, history: 2 trials", "no line, explore: 1 trial"]);
-  const none = { ...line([]), holdout_prior_trials: { trials: 0, instruments: ["BTCUSDT"], by_line: [] } };
+  const shared = { ...line([]), holdout_prior_trials: { trials: 185, instruments: ["BTCUSDT"], by_line: [
+    { line: "rsi-twin", purpose: "history", trials: 2 }, { line: null, purpose: "explore", trials: 1 }],
+    earlier_lines: [{ line: "v0.8", trials: 182 }] } };
+  assert.equal(h.priorTrials(shared), 185);
+  assert.deepEqual(h.priorGroups(shared), ["rsi-twin, history: 2 trials", "no line, explore: 1 trial", "ledger of v0.8: 182 trials"]);
+  const none = { ...line([]), holdout_prior_trials: { trials: 0, instruments: ["BTCUSDT"], by_line: [], earlier_lines: [] } };
   assert.equal(h.priorTrials(none), 0, "none counted here, not unknown");
   assert.deepEqual(h.priorGroups(none), []);
   assert.equal(h.priorTrials({ ...line([]), holdout_prior_trials: null }), null, "before the line's first research trial");

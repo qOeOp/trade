@@ -149,14 +149,25 @@ def overlapping_trials(trials: Iterable[Mapping], instruments: set[str], start: 
 def looks(conn: db.LedgerConnection) -> list[dict]:
     """The counted trials (counted_trials) by trading window and contracts, for a later version line's ledger, which
     reads no table of this one (docs/plans/carry-holdout-looks-20261225.zh.md): each row the version line of this
-    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`."""
+    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`; first the rows it holds of earlier lines
+    (earlier_looks), as they are."""
     line = publish.ledger_line(conn.rows)
     if line is None:
         raise refuse("LEDGER_UNKNOWN", f"{conn.database} names no version line (no line tag), so its looks have no owner")
     groups = Counter((trial["trade_start"], trial["trade_end"], tuple(sorted(trial["instruments"])))
                      for trial in counted_trials(conn)["counted"])
-    return [{"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
-            for (start, end, symbols), n in sorted(groups.items())]
+    carried = [{**{name: look[name] for name in ("line", "trade_start", "trade_end")}, "symbols": look["instruments"],
+                "trials": look["trials"]} for look in earlier_looks(conn)]
+    return [*carried, *({"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
+                        for (start, end, symbols), n in sorted(groups.items()))]
+
+
+def earlier_looks(conn: db.LedgerConnection) -> list[dict]:
+    """The looks earlier version lines' ledgers counted (table earlier_look), each with its contracts as `instruments`,
+    so that overlapping_trials reads a row as it reads a trial."""
+    return [{**row, "instruments": row["symbols"].split(",")} for row in conn.dicts(
+        "SELECT line, trade_start, trade_end, symbols, trials FROM earlier_look ORDER BY line, trade_start, trade_end, "
+        "symbols")]
 
 
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:

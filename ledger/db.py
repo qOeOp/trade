@@ -20,7 +20,7 @@ returns it to the caller.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 import copy
@@ -46,7 +46,7 @@ from shared import paths, profiles as profile_directory, version as product
 from shared.refusals import refuse
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PAPER_SCHEMA_VERSION = 3
 ROLES = ("writer", "reader")
 SCHEMA = Path(__file__).with_name("schema.sql")
@@ -277,9 +277,10 @@ def _remove(service_root: Path, config: dict, database: str, accounts: dict, rec
         profile_directory.private_write(service_root / "service.json", config)
 
 
-def ledger_schema(cursor, holds: str = "research") -> None:
+def ledger_schema(cursor, holds: str = "research", looks: Iterable[Mapping] = ()) -> None:
     """The tables of a new database holding `holds`, on the selected database, committed. A research ledger's first
-    commit (Dolt's own, made with the database) gets the tag of this version's line (deploy/generation.py)."""
+    commit (Dolt's own, made with the database) gets the tag of this version's line (deploy/generation.py), and its
+    schema commit the `looks` earlier lines' ledgers counted (generation.looks)."""
     schema, version = SCHEMAS[holds]
     if holds == "research":
         cursor.execute("CALL DOLT_TAG(%s, 'HEAD')", (line_tag(),))
@@ -287,6 +288,10 @@ def ledger_schema(cursor, holds: str = "research") -> None:
         cursor.execute(statement)
     cursor.execute("INSERT INTO ledger_schema VALUES (1, %s)", (version,))
     cursor.execute("INSERT INTO ledger_head VALUES (1, 0, 'schema')")
+    for look in looks:
+        cursor.execute("INSERT INTO earlier_look (line, trade_start, trade_end, symbols, trials) VALUES (%s, %s, %s, "
+                       "%s, %s)", (look["line"], look["trade_start"], look["trade_end"], ",".join(look["symbols"]),
+                                   look["trials"]))
     cursor.execute("CALL DOLT_COMMIT('-A', '-m', %s)", (f"schema:{version}",))
 
 
@@ -295,6 +300,7 @@ def _ledger_tables(cursor, database: str, accounts: dict, holds: str = "research
     ledger_accounts(cursor, database, accounts, holds)
 
 
+ADMINISTERED = "earlier_look"  # the research table only ledger_schema writes
 PAPER_DELETED = ("paper_file", "paper_seal", "paper_run")  # in the order `paper delete` removes a run's rows
 
 
@@ -308,7 +314,10 @@ def ledger_accounts(cursor, database: str, accounts: dict, holds: str = "researc
     # per table, not per column); no database-wide EXECUTE (it
     # would allow reset, tagging and branching), only DOLT_COMMIT by name. Known limit (measured on Dolt 2.7.2):
     # DOLT_COMMIT itself still accepts --amend and --date from the writer; `ledger review` finds it.
-    cursor.execute(f"GRANT SELECT, INSERT ON `{database}`.* TO '{writer}'@'%'")
+    cursor.execute(f"GRANT SELECT ON `{database}`.* TO '{writer}'@'%'")
+    cursor.execute("SHOW FULL TABLES WHERE table_type = 'BASE TABLE'")
+    for table in sorted({row[0] for row in cursor.fetchall()} - {ADMINISTERED}):
+        cursor.execute(f"GRANT INSERT ON `{database}`.`{table}` TO '{writer}'@'%'")
     for table in PAPER_DELETED if holds == "paper" else ():
         cursor.execute(f"GRANT DELETE ON `{database}`.{table} TO '{writer}'@'%'")
     cursor.execute(f"GRANT UPDATE ON `{database}`.ledger_head TO '{writer}'@'%'")
