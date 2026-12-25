@@ -205,6 +205,12 @@ STRATEGY = '''
             return
         self.submit_order(self.order_factory.limit(self.instrument_id, OrderSide.BUY, self.order_quantity("0.010"),
                                                    bar.close))
+
+    def on_position_opened(self, event):
+        position = self.cache.position(event.position_id)
+        trigger = self.cache.instrument(self.instrument_id).make_price(round(position.avg_px_open * 0.95))
+        self.submit_order(self.order_factory.stop_market(self.instrument_id, OrderSide.SELL, position.quantity, trigger,
+                                                         reduce_only=True), position_id=position.id)
 '''
 MARKET = '''
 import datetime as dt, json, sys
