@@ -391,16 +391,23 @@ class LiveViewTests(LiveViewFixture):
             "fill has no stop: cancel them at Binance now."), views.HELD_COVERED])
 
     def test_a_hold_beside_a_settlement_does_not_promise_to_trade_again(self):
-        self.native("contract_settled", symbol="BTCUSDT", observation="settlement-account-1.json")
-        self.native("resuming", held=True)
-        self.native("held_covered", holding=1, observation="held-account-2.json")
-        covered = [row["text"] for row in views.run_view(self.root, self.run_id)["restarts"] if row["event"] == "held_covered"]
-        self.native("contract_settled", symbol="BTCUSDT", observation="settlement-account-3.json")
-        result = views.run_view(self.root, self.run_id)
-        covered += [row["text"] for row in result["restarts"] if row["event"] == "held_covered"]
-        self.assertEqual([("trades again by itself" in text, "ends once the account is flat" in text) for text in covered],
-                         [(True, False), (False, True)])
-        self.assertEqual([row["held"] for row in result["gate"]], [False, True])
+        def held():
+            self.native("resuming", held=True)
+            self.native("held_covered", holding=0)
+            result = views.run_view(self.root, self.run_id)
+            return [("trades again by itself" in row["text"], "the run ends" in row["text"], row["settled"])
+                    for row in result["restarts"][-2:]], [row["held"] for row in result["gate"]]
+
+        self.native("contract_settled", symbol="BTCUSDT")
+        self.native("position", native={"type": "PositionClosed", "instrument_id": "BTCUSDT-PERP.BINANCE"})  # booked
+        self.assertEqual(held(), ([(True, False, False)] * 2, [False]))
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual(held(), ([(False, True, True)] * 2, [False, True]))
+        self.native("resuming", held=False)
+        self.native("stopping", reason="requested")
+        self.native("resuming", held=True)  # finishes that stop: it closes what is open
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual([row["held"] for row in views.run_view(self.root, self.run_id)["gate"]], [False, True, False])
 
     def test_missing_native_and_account_are_unknown_not_zero_or_flat(self):
         (self.directory / "out" / "events.jsonl").unlink()

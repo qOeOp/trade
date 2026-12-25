@@ -257,6 +257,8 @@ class Session:
         try:
             uncovered = {}
             for position in owned(cache.positions_open, self.manifest):
+                if symbol_of(position.instrument_id) in self.settlement.unbooked:
+                    continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
                 orders = protection.of_position(cache, position, self.matching)

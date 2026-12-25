@@ -186,13 +186,16 @@ Nautilus 2.0.0rc7 cannot book the other settlements, and the run closes no other
 - one of several trades: rc7 books only the first trade of an order the run did not send (the trades after 32
   delistings read on 2026-12-25 were of about 800 USDT each, so a larger position is likely to be split);
 - one made while the run was down, or before the adapter's hourly reload of its contracts had it booked: rc7 loads no
-  contract that is not `TRADING`; and a claimed one not booked within 45 seconds.
+  contract that is not `TRADING`; and a claimed one not booked within 60 seconds.
 
-The start that finds one ends as an interruption does: nothing is closed and every stop stays at Binance. The control
+Its position, which Binance no longer holds, needs no stop from the read that proves the settlement. The start that
+finds one ends as an interruption does, once every other position has its stop (the 90-second rule still judges them):
+nothing is closed and every stop stays at Binance. The control
 starts the run again, and it holds around the other positions (a held start, below): no source, no entries, their stops
 at Binance read every 30 seconds, the strategy's own exits no longer managed. Once the account is flat the run ends
-`venue_flat` instead of trading again. A hold has no time limit: it lasts until each of those positions is closed by
-its stop, or by the user at Binance, which ends it sooner; then start a new run. STOP during it closes nothing.
+`venue_flat` instead of trading again. A hold can last long: until each of those positions is closed by its stop, or by
+the user at Binance, which ends it sooner; then start a new run. STOP, or the run's set duration passing, ends it too
+but closes nothing: the positions and their stops stay at Binance.
 
 The rest is no settlement to the run and ends it as before: a liquidation, an ADL or a close by hand; a settlement's
 name on a contract that is not `SETTLING`; an entry Binance rejects because the contract stopped trading; and a stop

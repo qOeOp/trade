@@ -22,8 +22,9 @@ closed at market and every stop stays at Binance. The next start holds around th
 loads no contract that is not TRADING and drops its trades).
 
 Whatever is not proven so ends the run as before: a close under any other name (a liquidation, an ADL, by hand), a
-settlement Binance never scheduled. No check on a position still open changes (engine.protection, the 90 seconds
-without a stop)."""
+settlement Binance never scheduled. The 90 seconds without a stop (engine.protection) are checked as before for every
+position but a proven settlement's, which Binance no longer holds; while another position is without its stop the start
+does not end, so that check still decides."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -41,7 +42,7 @@ from engine.live_records import contract, keep, strategy_ids
 SETTLEMENTS = ("settlement_autoclose-", "delivery_autoclose-")  # rc7 futures OrderUpdateData.is_settlement
 LEAD_NS = 5 * 10**9  # the first of 32 delistings read on 2026-12-25 settled in the second of the delisting time
 HEARD_NS = 5 * 10**9  # age of a settlement order before it counts: its user-stream report must meet no claim
-BOOK_SECONDS = 45  # the position check books a claimed one within 30; the 90 s without a stop began up to 20 s before
+BOOK_SECONDS = 60  # the engine books a claimed settlement at its next position check, which runs every 30 s
 
 
 @dataclass

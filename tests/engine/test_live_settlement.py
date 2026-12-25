@@ -2,6 +2,7 @@
 tests/live_loopback/test_settlement*.py."""
 
 from decimal import Decimal
+from pathlib import Path
 import time
 from types import SimpleNamespace
 import unittest
@@ -9,12 +10,13 @@ from unittest import mock
 
 from nautilus_trader.model import PositionSide
 
-from engine import live_settlement
+from engine import live_connection, live_settlement
 from engine.delisting import UNSCHEDULED_MS
 from engine.live_errors import LiveRefusal
+from engine.live_session import Session
 from engine.live_venue import BinanceReadOnly
 
-A = "AAAUSDT"
+A, B = "AAAUSDT", "BBBUSDT"
 
 
 def row(client_id="settlement_autoclose-1", side="SELL", quantity="0.002", status="FILLED", order=5) -> dict:
@@ -102,13 +104,46 @@ class SettlementTests(unittest.TestCase):
 
     def test_a_claimed_settlement_not_booked_in_time_ends_the_start(self):
         session = SimpleNamespace(settlement=live_settlement.Settlement(unbooked={A}, claimed={A}, since=100.0))
-        for now, over in ((144.0, False), (145.0, True)):
+        for now, over in ((159.0, False), (160.0, True)):
             with mock.patch.object(live_settlement.time, "monotonic", return_value=now):
                 self.assertEqual((live_settlement.booking(session), live_settlement.unbookable(session)), (True, over))
         with mock.patch.object(live_settlement, "positions", return_value=[]), \
                 mock.patch.object(live_settlement, "claim") as claim:
             live_settlement.follow(session, None)
         self.assertEqual((live_settlement.booking(session), claim.call_args.args), (False, (session, A, False)))
+
+    def tick(self, unprotected: set[str], *, unbooked: set[str]) -> tuple[bool, list[str]]:
+        """200 seconds of a run holding A and B, the `unprotected` without a stop from the start, A's settlement
+        proven after 50: whether it ends as an interrupt, and what it journals."""
+        session = Session({"symbols": [A, B], "config": {"duration_seconds": None}}, Path("/nowhere"), "run")
+        session.event = mock.Mock()  # type: ignore[method-assign]
+        session.connection.last_compare = 1e12
+        found = {name: SimpleNamespace(**vars(held()), id=name, instrument_id=live_settlement.contract(name)) for name in (A, B)}
+        observer = mock.Mock()
+        with mock.patch.object(live_settlement, "positions", lambda _s, _c, symbol: [found[symbol]]), \
+                mock.patch("engine.live_session.owned", lambda *_: list(found.values())), \
+                mock.patch("engine.live_session.protection.of_position", lambda _c, position, _m: position.id), \
+                mock.patch("engine.live_session.protection.covered", lambda _h, name: name not in unprotected), \
+                mock.patch("engine.live_session.protection.filling", return_value=(Decimal(0), False)), \
+                mock.patch.object(live_connection, "rewarm_pending", return_value=False), \
+                mock.patch.object(live_connection, "renew"):
+            for now in range(200):
+                if now == 50:
+                    session.settlement.unbooked |= unbooked
+                live_connection.tick(session, observer, float(now))
+                session.check_protection(observer.cache, float(now))
+                if session.stopping or session.interrupt_requested.is_set():
+                    break
+        return session.interrupt_requested.is_set(), [call.args[0] for call in session.event.call_args_list
+                                                      if call.args[0] == "protection_missing"]
+
+    def test_only_a_proven_settlement_needs_no_stop(self):
+        for name, expected, case in (
+                ("proven, others protected", (True, []), ({A}, {A})),
+                ("not proven", (False, ["protection_missing"]), ({A}, set())),
+                ("proven, another without its stop", (False, ["protection_missing"]), ({A, B}, {A}))):
+            with self.subTest(name):
+                self.assertEqual(self.tick(case[0], unbooked=case[1]), expected)
 
 
 if __name__ == "__main__":

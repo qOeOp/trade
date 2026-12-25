@@ -559,7 +559,7 @@ class Sending(Base):
 
     def test_a_settlement_names_its_contract_and_cause(self):
         for held, said in ((False, "takes no more entries on that contract and closes no other position because of it"),
-                           (True, "ends once the account is flat, without trading again")):
+                           (True, "and then ends without trading again")):
             gate = [{"event": "contract_settled", "observed_ns": "1", "reasons": [], "symbol": "ETHUSDT", "held": held}]
             [text] = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
             self.assertIn("Binance settled ETHUSDT, which it delisted", text)
@@ -676,6 +676,14 @@ class Sending(Base):
             self.assertIn("The run trades again by itself once the account is flat", text)
         for text in (texts[2], texts[3], texts[4], texts[6], texts[7]):
             self.assertNotIn("NO STOP", text)
+
+    def test_a_run_that_cannot_book_a_settlement_says_it_ends(self):
+        for settled in (False, True):
+            restarts = [{"event": "venue_flat_while_held", "observed_ns": "1", "settled": settled},
+                        {"event": "resuming", "observed_ns": "2", "held": False, "settled": settled}]
+            texts = [text for key, text in notify.messages(run(restarts=restarts)) if ":restart:" in key]
+            self.assertEqual(["It now ends" in text for text in texts], [settled] * 2)
+            self.assertEqual(["trades" in text for text in texts], [not settled] * 2)
 
     def test_a_closed_run_stays_read_until_the_summary_after_its_last_fill_and_while_it_holds_the_newest_wallet(self):
         self.tick(DAY)

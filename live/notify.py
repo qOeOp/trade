@@ -448,13 +448,13 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
         elif event == "contract_settled":
             what = f"{name}: Binance settled {row.get('symbol') or 'a contract'}, which it delisted"
             result.append((key, f"{what}, and the run cannot book that. It closes no other position because of it: it "
-                                "holds them with their stops at Binance and opens nothing, for as long as they stay "
-                                "open, and ends once the account is flat, without trading again. Close them at "
-                                "Binance to end it sooner, then start a new run." if row.get("held") else
+                                "holds them with their stops at Binance and opens nothing until the account is flat "
+                                "or the run's set duration has passed, and then ends without trading again. Close "
+                                "them at Binance to end it sooner, then start a new run." if row.get("held") else
                                 f"{what}, and closed the run's position there itself. The run takes no more entries "
                                 "on that contract and closes no other position because of it. If it cannot book the "
-                                "settlement (one of several trades), it stops trading and starts again to hold its "
-                                "other positions; the next notices say so."))
+                                "settlement (one of several trades), it starts again, only to hold its other "
+                                "positions; the next notices say so."))
         elif event == "orphan_orders":
             # The user's decision of 2026-11-13: told, never canceled by the run.
             result.append((key, f"{name}: it holds no position, but Binance has kept its reduce-only orders for over "
@@ -540,6 +540,9 @@ def _compared(run: dict, last: str | None, newest: str) -> bool:
     return DAILY + (date.fromisoformat(last) + timedelta(days=COMPARE_GRACE_DAYS)).isoformat() < newest
 
 
+SETTLED = "It now ends, since it cannot book Binance's settlement of a delisted contract: start a new run to trade on."
+
+
 def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """An interruption, each start again of the same run (trading, or holding around an open position), what a held
     start's reads show of the stops at Binance, the account flat while held, and the control's limit on automatic
@@ -563,8 +566,11 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
             text, rewarming = "warmed up again after the missing bar; entries are open." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
+        elif event == "venue_flat_while_held" and row.get("settled"):
+            text = f"is flat at Binance again. {SETTLED}"
         elif event == "resuming" and not row.get("held"):
-            text = "started again on a flat account; it warms up and trades."
+            text = (f"started again on a flat account. {SETTLED}" if row.get("settled") else
+                    "started again on a flat account; it warms up and trades.")
         elif event in ("resuming", "held_covered", "held_uncovered"):
             text = row["text"]  # live.views held_text
         elif event == "rewarming" and row.get("retry"):

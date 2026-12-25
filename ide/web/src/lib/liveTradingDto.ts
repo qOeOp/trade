@@ -82,7 +82,7 @@ export type LiveRunDto = {
    *  (held_covered, held_uncovered) also say what its account read shows of the stops at Binance (_held_verdict).
    *  `text` is what a held start and each verdict tell the user, after the run's name; a control of another release may
    *  send none. */
-  restarts: { event: string; observed_ns: string; held: boolean | null; text?: string; holding?: number | null;
+  restarts: { event: string; observed_ns: string; held: boolean | null; settled?: boolean; text?: string; holding?: number | null;
     uncovered?: { symbol: string | null; side: string | null; position: string | null; stops: string | null }[];
     entries?: number; entries_kept?: boolean; unreadable?: boolean }[] | null;
   /** The entry gate's events (live/views.py _gate): when entries closed, why, and when they reopened. */

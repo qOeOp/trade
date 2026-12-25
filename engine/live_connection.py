@@ -500,7 +500,7 @@ def tick(session, observer, now: float) -> None:
         if live_settlement.due(session, symbol):
             halt(session, symbol, None)
     live_settlement.follow(session, observer.cache)
-    if live_settlement.unbookable(session):
+    if live_settlement.unbookable(session) and not session.gaps.since:
         session.interrupt_requested.set()  # nothing is closed: the next start holds around the other positions
         return
     for key, since in list(state.disconnected.items()):
