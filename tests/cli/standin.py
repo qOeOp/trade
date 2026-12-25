@@ -35,7 +35,7 @@ def main() -> int:
                                 require_ci_build=lambda identity, inspection: world.BUILD_REVISION,
                                 checkout=lambda: checkout), january(), \
             replay_seams.use(container_command=_command, stop=lambda name: None,
-                             inputs=lambda identity, host, stage: host, memory=lambda _: (0, 0, 0)):
+                             inputs=lambda identity, host, stage: host, memory=lambda _: (0, 0, 0, 0)):
         return cli.main(sys.argv[1:])
 
 

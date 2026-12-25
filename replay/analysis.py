@@ -4,7 +4,7 @@ plan §5.5, decision 12.6; native probes, research-round's scenarios.py, the rec
 The container is a replay stage's (runtime.container.analysis_command): the paired runtime image in a product image
 (runtime.pairing), else the one --runtime names; no network, a read-only root, every capability dropped, the stage's
 process limits and memory limit, for which it holds room among the host's replays as one of them does
-(replay.entry.admitted, #6187). It reads a private copy of the script, of --inputs and of the product's own `market` and
+(replay.entry.admitted, #6187); it ends with this process, killed or not (replay.seams.guarded). It reads a private copy of the script, of --inputs and of the product's own `market` and
 `shared` packages, which the runtime image lacks, at /work (read-only), and writes only /reports, which is --output.
 The service image and the paired runtime share uv.lock (a replay input), so those packages run on the libraries they
 were written for. Nothing it writes reaches the ledger. Its stdout and stderr are kept in --output.
@@ -83,7 +83,8 @@ def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: l
             command = container.analysis_command(
                 identity, [(work, "/work", True), (output, container.REPORTS, False)], list(argv), name, memory, held)
             try:
-                code = seams.run(command, stdout, stderr, SECONDS)
+                with seams.guarded(name) if held else contextlib.nullcontext():
+                    code = seams.run(command, stdout, stderr, SECONDS)
             except subprocess.TimeoutExpired:
                 code = None
             except seams.MemoryLimit:
