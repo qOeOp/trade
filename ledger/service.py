@@ -165,7 +165,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             if paths.inside(path, paths.REPOSITORY) or paths.is_temporary(path):
                 raise refuse("ISOLATION_BREACH", "an active service keeps its data and backups outside the source "
                                                  "checkout and temporary roots", missing=(str(path),))
-    looks = _earlier_looks()
+    looks = _earlier_looks(backup_root)
     profile = profiles.home() / f"{LEDGER}.json"
     kept = {path: frozenset(path.iterdir() if path.is_dir() else ()) for path in (service_root, data_dir)}
     process = None
@@ -250,10 +250,10 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         raise
 
 
-def _earlier_looks() -> list[dict] | None:
+def _earlier_looks(backup_root: Path) -> list[dict] | None:
     """What the update that archived the earlier line's ledger left of its looks (deploy/update.py Cutover); None
     without one: a first installation, or a ledger fetched as it is."""
-    path = profiles.home() / generation.EARLIER_LOOKS
+    path = backup_root / generation.EARLIER_LOOKS
     if not path.exists():
         return None
     try:

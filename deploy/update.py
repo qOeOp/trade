@@ -404,6 +404,25 @@ class Cutover:
                                f"needs ({error}); update to the last version of its own line first, then to this one. "
                                "Its data was not archived") from error
 
+    def told(self, looks: list[dict]) -> None:
+        """Say what the new ledger counts, by its own `ledger looks`, and remove SEED once it holds it. A ledger fetched
+        from `main`, which another computer's cutover made, keeps its own count whatever this one was told."""
+        result = self.docker.result("exec", LEDGER, "python", "-m", "cli.main", "ledger", "looks", "--ledger", "research")
+        if result.returncode:
+            raise RuntimeError(f"the new ledger did not say what it counts ({result.stderr.strip()[-300:]}); prepare "
+                               "again (the cutover resumes here)")
+        held = json.loads(result.stdout)["looks"]
+        lost = [row for row in looks if row not in held]
+        print(f"The new ledger counts {sum(row['trials'] for row in held)} looks at the market of lines "
+              f"{', '.join(sorted({row['line'] for row in held})) or 'none'}", flush=True)
+        if lost:
+            print(f"WARNING: it does not count {sum(row['trials'] for row in lost)} looks of lines "
+                  f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave: "
+                  "main already held a ledger of this line, and its count was fixed when it was made. Its holdout gate is "
+                  "lower than it should be; report it", flush=True)
+        else:
+            (self.data / "deploy" / SEED).unlink(missing_ok=True)  # it would count its lines twice at the next cutover
+
     def seed(self, line: str, counted: list[dict]) -> list[dict]:
         """The rows of SEED, none without it; refused when `counted` holds one of its lines."""
         path = self.data / "deploy" / SEED
@@ -619,7 +638,8 @@ class Cutover:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and prepare again (the cutover resumes here)")
             if state is not None:  # in the journal before the ledger goes, for a later step to find
-                journal = {**journal, "looks": [*journal.get("seed", []), *self.looks(journal["line"])]}
+                own = self.looks(journal["line"])  # a SEED put there since the cutover began counts too
+                journal = {**journal, "looks": [*(self.seed(journal["line"], own) or journal.get("seed", [])), *own]}
                 write_file(self.journal, json.dumps(journal) + "\n")
             self.counted(journal)
             self.docker(*base, "stop")
@@ -630,9 +650,7 @@ class Cutover:
             print(f"Archived the ledger's data in {archive}", flush=True)
         looks = self.counted(journal)
         # After the archive, which takes what the directory holds.
-        write_file(self.data / "ledgers" / generation.EARLIER_LOOKS, json.dumps({"looks": looks}) + "\n")
-        print(f"The new ledger counts {sum(row['trials'] for row in looks)} looks at the market of lines "
-              f"{', '.join(sorted({row['line'] for row in looks})) or 'none'}", flush=True)
+        write_file(self.data / "dolt-backups" / generation.EARLIER_LOOKS, json.dumps({"looks": looks}) + "\n")
         self.docker(*base, "pull", "--quiet")
         # The ledger alone first: its first start refuses a profile directory holding any profile, and the other
         # services read market.json, which goes back once it is up.
@@ -648,8 +666,7 @@ class Cutover:
             write_file(market, journal["market"])
         kept = local or (self.data / "deploy" / ARCHIVES_KEPT).exists()
         removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, kept)).strip()
-        for told in (self.data / "deploy" / SEED, self.data / "ledgers" / generation.EARLIER_LOOKS):
-            told.unlink(missing_ok=True)  # the new ledger holds them, and tells the next line of them itself
+        self.told(looks)
         self.journal.unlink()
         print(f"New data generation started; old data in {archive}"
               + (f"; removed {'the market data of older archives' if kept else 'older archives'} {removed}"

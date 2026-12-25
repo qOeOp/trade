@@ -130,7 +130,8 @@ and reload:
   `docker compose -p trade-ide down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
   trade-ide_trade-dolt-data`, and make the directories again. Move `$D/dolt-backups/paper` aside when it
   exists, and keep it: it belongs to the Paper database that went with the volume, and backing the new one up into it
-  is refused (`BACKUP_DIVERGED`, only in the ledger service's log).
+  is refused (`BACKUP_DIVERGED`, only in the ledger service's log). Leave `$D/dolt-backups/earlier-looks.json` where it is:
+  it says how often earlier lines' ledgers looked at the market.
 
 The other first-start refusals are in [Troubleshooting](../docs/operator/troubleshooting.md#first-start).
 
@@ -377,10 +378,11 @@ ledgers looked at the market (table `earlier_look`, [the decision](../docs/plans
 Before Paper stops, the update has the old ledger count them (`ledger looks`, its own version's code) and refuses a
 version without that command: update to the last version of its line first. It counts again after the last publish, writes
 the result into `generation.json` before the ledger is archived, and hands it to the first start in
-`$TRADE_DATA/ledgers/earlier-looks`. A first start that would replace an earlier line's `main` without that file, as on
+`$TRADE_DATA/dolt-backups/earlier-looks.json`, which stays there, so that a reset ledger finds it again. A first start that would replace an earlier line's `main` without that file, as on
 another computer, is refused. v0.9's ledger does not hold the looks of v0.4 to v0.8: put them, once, in
 `$TRADE_DATA/deploy/earlier-looks.json` (made as the decision says) before the update to the next line; it prints the
-lines the new ledger counts, and removes the file.
+lines the new ledger counts, and removes the file. When `main` already held a ledger of the new line, that ledger's
+count stands, and the update warns of what it lacks.
 
 DoltHub shows a repository's default branch first: `main`, the ledger in use. Keep it so; the earlier lines' branches
 are listed beside it.
