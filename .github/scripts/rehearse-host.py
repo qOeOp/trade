@@ -6,12 +6,12 @@ Usage: python3 .github/scripts/rehearse-host.py CERTIFICATE KEY RELEASES_JSON
 """
 
 import asyncio
-from pathlib import Path
 import ssl
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.live_loopback.venue import Venue  # noqa: E402
+from tests.live_loopback.venue import Venue
 
 REGISTRY = ("127.0.0.1", 5000)
 

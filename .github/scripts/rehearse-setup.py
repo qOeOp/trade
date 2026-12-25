@@ -9,21 +9,21 @@ Each check is a line of DIRECTORY/logs/checks.md, a failed one fails the run; DI
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import contextlib
 import datetime as dt
 import json
 import os
-from pathlib import Path
 import re
 import selectors
 import subprocess
 import sys
 import threading
 import time
-from typing import Any
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Self
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path.home() / ".local/share/trade"
@@ -59,7 +59,7 @@ def check(what: str, passed: bool, detail: Any = "") -> bool:
 
 
 def docker(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    done = subprocess.run(["docker", *args], check=False, capture_output=True, text=True)
     if check and done.returncode:
         raise RuntimeError(f"docker {' '.join(args)[:300]}: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -443,7 +443,7 @@ def upgraded(agent: Agent, rows: dict[str, int], paper: Paper | None, how: str) 
 class Availability:
     """How long the IDE's page did not answer while something moved it."""
 
-    def __enter__(self) -> Availability:
+    def __enter__(self) -> Self:
         self.ended, self.down, self.answered = threading.Event(), 0.0, True
         self.thread = threading.Thread(target=self._watch, daemon=True)
         self.thread.start()
@@ -460,7 +460,7 @@ class Availability:
             else:
                 self.ended.wait(0.5)
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.ended.set()
         self.thread.join()
 
@@ -503,7 +503,7 @@ def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
     answer, _ = agent.call("prepare")
     while answer.get("state") in ("starting", "running"):
         if reached(docker("logs", "trade-setup", check=False)):
-            hit = subprocess.run(["docker", "kill", "trade-setup"], capture_output=True).returncode == 0
+            hit = subprocess.run(["docker", "kill", "trade-setup"], check=False, capture_output=True).returncode == 0
             (LOGS / f"killed-{moment}.log").write_text(docker("logs", "trade-setup", check=False) + "\n" + json.dumps(services()))
             say(f"killed {moment}: {services(states=True)}")
             return hit
@@ -660,12 +660,12 @@ def collect() -> None:
     for line in docker("ps", "-a", "--format", "{{.Names}}", check=False).splitlines():
         if line != "rehearsal-registry":
             with (LOGS / f"container-{line}.log").open("w") as file:
-                subprocess.run(["docker", "logs", "--timestamps", line], stdout=file, stderr=subprocess.STDOUT)
+                subprocess.run(["docker", "logs", "--timestamps", line], check=False, stdout=file, stderr=subprocess.STDOUT)
     (LOGS / "ps.txt").write_text(docker("ps", "-a", "--no-trunc", check=False) + "\n" + docker("system", "df", "-v", check=False))
     subprocess.run(f"cp -r '{DATA}/deploy' '{LOGS}/deploy'; for run in '{DATA}'/dolt/paper/*/*; do "
                    f"mkdir -p '{LOGS}/paper/'$(basename $run) && cp -r $run/out/events.jsonl $run/egress $run/out/summary.json "
                    f"'{LOGS}/paper/'$(basename $run)/; done; cp '{DIRECTORY}'/*.log '{DIRECTORY}/releases.json' '{LOGS}/'",
-                   shell=True, capture_output=True)
+                   check=False, shell=True, capture_output=True)
     passwords = {found for path in DATA.glob("dolt/**/service.json") for found in
                  re.findall(r'password"\s*:\s*"([^"]+)"', path.read_text())}
     for path in (path for path in LOGS.rglob("*") if path.is_file()):
