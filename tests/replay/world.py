@@ -244,7 +244,7 @@ class ReplayWorld(World):
         self.said: list = []  # the reservation each probe's container is to say (#6265)
 
         def probe(*args):
-            held.append(room.Reservations(self.profile).held())
+            held.append(room.Reservations(self.profile, seams.current.memory).held())
             self.said.append(args[4])
             return inner(*args)
         with registration_seams.use(inspect_runtime=probe):
