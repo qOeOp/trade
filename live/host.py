@@ -57,9 +57,9 @@ def _bytes(memory: str) -> int:
 def _growth(root: Path, run_id: str) -> int:
     """What the running Paper and Live containers but this run's own may still grow to their limits, in MiB."""
     listed = checked("ps", "--filter", "status=running", "--format",
-                     f'{{{{.Names}}}} {{{{.Label "trade.paper.role"}}}}{{{{.Label "{LABEL}.role"}}}} {{{{.Label "{LABEL}.run"}}}}')
+                     f'{{{{.Names}}}}|{{{{.Label "trade.paper.role"}}}}{{{{.Label "{LABEL}.role"}}}}|{{{{.Label "{LABEL}.run"}}}}')
     base = resource_names(root, run_id)["network"] + "-"
-    running = [name for name, role, run in (line.split(" ", 2) for line in listed.splitlines())
+    running = [name for name, role, run in (line.split("|") for line in listed.splitlines())
                if role and not (run == run_id and name.startswith(base))]
     if not running:
         return 0
@@ -75,8 +75,7 @@ def require_room(root: Path, run_id: str, manifest: dict) -> None:
     """Refuses this run's runner and its egress where the host's available memory, less what the other running Paper
     and Live containers may still grow to their limits, does not hold them: a pool's runner grows for days, and a
     host that runs out of memory kills one with a position open (#6510). So does a run prepared with less than its
-    contracts take. What a release's handover, a daily comparison or a held replay takes is not counted: each waits
-    for its own room. A host whose memory cannot be read (a macOS shell, whose Docker runs in a VM) is not judged."""
+    contracts take. What a release's handover, a daily comparison or a held replay may take is not counted. A host whose memory cannot be read (a macOS shell, whose Docker runs in a VM) is not judged."""
     memory, contracts = manifest["config"]["memory"], len(manifest["symbols"])
     least = configuration.runner_memory(contracts)
     if _bytes(memory) < _bytes(least):

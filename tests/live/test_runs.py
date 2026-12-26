@@ -966,21 +966,19 @@ class LiveCustodyTests(LiveFixture):
         position, is started again whatever the host has."""
         write_run(self.root, "probe-pool", config={**self.manifest["config"], "memory": "4672m"})
         own = host_runtime.resource_names(self.root, "probe-pool")["egress"]
-        answers = {"ps": f"trade-paper-1-runner runner \n{own} egress probe-pool\nelsewhere  \n",
+        answers = {"ps": f"trade-paper-1-runner|runner|\n{own}|egress|probe-pool\nelsewhere||\n",
                    "container": "/trade-paper-1-runner 734003200\n", "stats": "trade-paper-1-runner 100MiB / 700MiB\n"}
         asked = []
-        def checked(*argv):
+        def docker(*argv):
             if argv[0] not in answers:
                 raise Reached
             asked.append(argv)
             if isinstance(answer := answers[argv[0]], list):
                 answer = answer.pop(0)
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
+            return subprocess.CompletedProcess(argv, int(answer is None), answer or "", "No such container")
         need = 4672 + 256 + 600  # the runner, its egress and what the Paper runner may still take
         def start(available, mode="run"):
-            with patch.object(host_runtime, "checked", checked), patch.object(
+            with patch.object(host_runtime, "docker", docker), patch.object(
                     host_runtime.container, "host_memory", return_value={"MemTotal": 9000, "MemAvailable": available}):
                 launch(self.root, "probe-pool", self.credentials, mode, scope=self.scope)
         for mode in ("preflight", "run"):
@@ -992,15 +990,14 @@ class LiveCustodyTests(LiveFixture):
         self.key_limits.assert_not_called()
         self.assertRaises(Reached, start, need)
         with self.subTest("another run whose name begins with this one's is counted"):
-            answers["ps"] += host_runtime.resource_names(self.root, "probe-pool-2")["network"] + "-preflight-1 runner probe-pool-2\n"
+            answers["ps"] += host_runtime.resource_names(self.root, "probe-pool-2")["network"] + "-preflight-1|runner|probe-pool-2\n"
             self.assertRaises(Reached, start, need)
             self.assertEqual(asked[-1][-1].partition("-probe-")[2], "pool-2-preflight-1")
         with self.subTest("a container that ends while it is read refuses nothing"):
-            gone = LiveRefusal("LIVE_DOCKER_UNAVAILABLE", "No such container")
-            answers["container"] = [gone, answers["container"], answers["container"]]
+            answers["container"] = [None, answers["container"], answers["container"]]
             answers["stats"] = ["trade-paper-1-runner -- / --\n", answers["stats"]]
             self.assertRaises(Reached, start, need)
-            answers["container"] = [gone] * 3
+            answers["container"] = [None] * 3
             self.assertEqual(refused(start, need, error=LiveRefusal).code, "LIVE_DOCKER_UNAVAILABLE")
         with self.subTest("a run prepared with less than its contracts take"):
             write_run(self.root, "probe-old", config={**self.manifest["config"], "memory": "2g"},
