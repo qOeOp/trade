@@ -1,0 +1,1 @@
+- Fixed — Replay: the audit's `FILL_BEYOND_MARKET` prints a fill's price and the market's bounds with the same number of decimals, so a one-tick difference shows (#6435).

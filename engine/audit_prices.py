@@ -70,6 +70,12 @@ def commission_findings(fills: list[dict], coverage: dict) -> list[str]:
     return findings
 
 
+def _alike(*prices: str | Decimal) -> list[str]:
+    """The prices with the same number of decimals, so that 0.0511100 beside 0.0511 reads as the higher one it is."""
+    places = max(len(f"{Decimal(price).normalize():f}".partition(".")[2]) for price in prices)
+    return [f"{Decimal(price):.{places}f}" for price in prices]
+
+
 def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple[str, int]],
                         orders: list[dict]) -> list[str]:
     """engine.audit_prices.fill_price_findings: no replay fill is better than the market the replay offered it, a buy
@@ -97,12 +103,14 @@ def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple
             findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}) has no market "
                             f"price in {FILL_VOLUMES}")
         elif (price < Decimal(low)) if fill["order_side"] == "BUY" else (price > Decimal(high)):
+            shown, low, high = _alike(price, low, high)
             findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}, {fill['order_side']} "
-                            f"{fill['order_type']}) at {price} at {fill['ts_event']}, the market offered {low} to {high}")
+                            f"{fill['order_type']}) at {shown} at {fill['ts_event']}, the market offered {low} to {high}")
         elif (limit := limits.get(fill["client_order_id"])) and Decimal(limit) != price and (
                 (price > Decimal(high)) if fill["order_side"] == "BUY" else (price < Decimal(low))):
+            limit, shown, low, high = _alike(limit, price, low, high)
             findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}, {fill['order_side']} "
-                            f"{fill['order_type']} at {limit}) at {price} at {fill['ts_event']}, past the market's "
+                            f"{fill['order_type']} at {limit}) at {shown} at {fill['ts_event']}, past the market's "
                             f"{low} to {high} and not at its limit")
     return findings
 

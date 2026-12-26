@@ -348,6 +348,11 @@ class NativeAuditTests(unittest.TestCase):
             with self.subTest(side=side, market=market):
                 self.assertEqual(bool(found), refused, found)
         values = reports()
+        values["markets"] = {"event-entry": ("100", "100"), "event-close": ("109", "109.99")}
+        found, = [item for item in self.check(values)["findings"] if item.startswith("FILL_BEYOND_MARKET")]
+        self.assertIn("at 110.00 at", found)  # #6435: with the decimals of the market's bounds
+        self.assertIn("offered 109.00 to 109.99", found)
+        values = reports()
         values["markets"] = {"event-entry": ("100", "100")}
         self.assertIn("FILL_BEYOND_MARKET", codes(self.check(values)))  # the close has no market
 
