@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 import hashlib
 
 from ledger import db, execution, problems, review_activity, strategies
@@ -135,7 +135,7 @@ _DIGESTS: dict[str, str] = {}  # source_sha256: the digest of its syntax tree (a
 
 def code_digests(conn: db.LedgerConnection, shas: Iterable[str]) -> dict[str, str]:
     """The digest of the syntax tree (ast.dump, docstrings included) of each stored source named, by source hash: two
-    sources have the same code when their digests are equal; bytes that do not parse are only equal to themselves. An
+    sources have the same code when their digests are equal; bytes that do not parse, or nest too deep to, are only equal to themselves. An
     exploration's unpublished source is read from its start bundle's content. Each source is read and parsed once per
     process, the missing ones in one read."""
     named = set(shas)
@@ -146,7 +146,7 @@ def code_digests(conn: db.LedgerConnection, shas: Iterable[str]) -> dict[str, st
             sha = row["source_sha256"]
             try:
                 _DIGESTS[sha] = hashlib.sha256(ast.dump(ast.parse(bytes(row["source"]))).encode()).hexdigest()
-            except (SyntaxError, ValueError):
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
                 _DIGESTS[sha] = sha
     return {sha: _DIGESTS[sha] for sha in named if sha in _DIGESTS}
 
@@ -156,9 +156,10 @@ def failed_sources(conn: db.LedgerConnection) -> set[str]:
     return {sha for sha, in conn.rows("SELECT DISTINCT source_sha256 FROM source_review WHERE verdict = 'failed'")}
 
 
-def tried_sources(conn: db.LedgerConnection) -> set[str]:
-    """The source hashes with a trial."""
-    return {sha for sha, in conn.rows("SELECT DISTINCT source_sha256 FROM trial")}
+def tried_sources(conn: db.LedgerConnection, since: datetime | None = None) -> set[str]:
+    """The source hashes with a trial, or with an unregistered one opened after `since`."""
+    after = " WHERE research_registration_id IS NULL AND created_at > %s" if since else ""
+    return {sha for sha, in conn.rows("SELECT DISTINCT source_sha256 FROM trial" + after, (since,) if since else ())}
 
 
 def same_code(conn: db.LedgerConnection, source_sha256: str, among: set[str] | None = None) -> list[str]:

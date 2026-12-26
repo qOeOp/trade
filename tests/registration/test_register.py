@@ -379,7 +379,7 @@ class RegisterTests(unittest.TestCase):
         body = self.derived(grid=[explored["candidate"]], prechecks={explored["candidate"]: review})
         self.assertEqual(self.code(body), "SOURCE_ALREADY_EXPOSED")
         unpublished = source("explored as a file")
-        for data in (explored["source"], unpublished, b"def broken(:\n"):
+        for data in (explored["source"], unpublished, b"def broken(:\n", b"x = " + b"+".join([b"1"] * 5000)):
             trials.open_trial(self.world.conn, "explore", sha(data), RUNTIME,
                               coverage(effective_config=config(symbols=["AAAUSDT"]), symbols=["AAAUSDT"]), LINE_WINDOW,
                               self.world.start(data))

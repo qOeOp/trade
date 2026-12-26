@@ -319,19 +319,27 @@ class ContinuityTests(unittest.TestCase):
                     self.assertEqual(len(bound), 2)
 
     def test_a_copy_registered_before_the_code_rule_still_runs_and_is_retried(self):
-        """#6448: its original's trials do not count against a source once it is registered; the original's run does
-        against a new copy, and a copy shares the original's one more precheck."""
+        """#6448: its original's earlier trials do not count against a source once it is registered; they do against a
+        new copy, and a copy tried after the registration counts against both the run and the retry."""
         data = self.data + b"# the same code\n"
         ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
         body = self.world.body([ref], {ref: self.review_on(data, RUNTIME)}, comparison=None)
         self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
-        with patch.object(precheck, "tried_sources", lambda conn: set()):
+        with patch.object(precheck, "tried_sources", lambda conn, since=None: set()):
             stored = self.register(body)
         self.assertTrue(self.world.register(body)["replayed"])
+        capture(self.world.conn, self.world.open_precheck(self.data, days=4), self.data, fingerprint={
+            name: {"rows": 0, "sha256": "0" * 64} for name in ("fills", "positions")})  # it showed nothing
         self.world.seal_run(self.world.research_trial(stored, data), "invalid")
         self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": stored}])
-        again = self.register({**body, "retry_of": stored})
-        self.world.research_trial(again, data)
+        retry = {**body, "retry_of": stored}
+        again = self.register(retry)
+        late = data + b"# seen after the registration\n"
+        strategies.publish_candidate(self.world.profile, late, "rsi", "Fixture", "a late copy")
+        capture(self.world.conn, self.world.open_precheck(late, days=3), late)
+        self.assertEqual(refused(self.world.research_trial, again, data).code, "SOURCE_ALREADY_EXPOSED")
+        self.assertEqual(refused(self.world.register, {
+            **retry, "rationale": {**body["rationale"], "local": "said again"}}).code, "SOURCE_ALREADY_EXPOSED")
 
     def test_a_copy_is_judged_by_the_prechecks_of_its_original(self):
         """#6448: the original's one more precheck is the copy's; one that traded nothing exposes neither."""
