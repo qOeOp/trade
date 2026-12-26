@@ -94,7 +94,7 @@ Live 的对账和 Paper 的运行中对账共用这一个函数，这就是 Live
   Live 每日对账用子容器（`live/daily.py` `launch_argv`，`--volumes-from`）。Paper 控制器的 Docker 代理拒绝 `VolumesFrom` 和 `Binds`（`deploy/docker-api/check.go`）；放开它是放宽安全检查，需要所有者授权，所以这次不做。
 - 每个运行在第 1、2、4、8、16……个运行日各比一次（运行日 1 是输入开始之后的第一个 UTC 零点；`paper.parity.due`）。每次都从运行开始重放，逐日对账的累计重放天数随运行时长平方增长，按指数间隔只随时长线性增长。所有者 2026-12-13 选定「按天数指数间隔比对」（#5367），接受分歧最晚要到下一个比对日才发现。池规模的运行随窗口线性增长，`COMPARE_SECONDS` 照旧限时。
   实测数据写在 PR 里：沙箱反例运行的 `docker stats` 峰值。
-- REST：对账进程里 `market.sources.REST_INTERVAL` 翻倍，只用导入一半的 klines 配额，同一 IP 上留出余量给运行器和封存（`published_settlements`）。遇到第一次限流就停，记为 `failed`。
+- REST：对账、导入和封存（`published_settlements`）共用 `market.sources` 的配速，每项限额按 IP 合计，不分路径，K 线最多用权重限额的四分之一，同一 IP 上留出余量给运行器（#6408）。遇到第一次限流就停，记为 `failed`。
 
 ## 闸 A：实时路径预演
 

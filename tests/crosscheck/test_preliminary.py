@@ -7,14 +7,18 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import urllib.parse
 
 import numpy as np
 
+from engine.config import METRICS_RHYTHMS, MINUTE_NS
+from engine.metrics import PUBLISHED_NS
 from market import export, files, index_klines, kline_flow, klines, read, series, sources
 from registration import seams as registration_seams
 from crosscheck import fed, preliminary, rerun
@@ -47,6 +51,9 @@ def digests(root: Path) -> dict[str, str]:
 
 class Overlay(unittest.TestCase):
     def setUp(self):
+        hourly = mock.patch.object(preliminary, "_hourly_reads_left", return_value=0)  # whatever the minute the test runs at
+        hourly.start()
+        self.addCleanup(hourly.stop)
         self.market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
         directory.seed(self.market, month="2026-11", through="2026-11-02",
                        terms=[("BTCUSDT", {"price_increment": "0.1", "size_increment": "0.001"})],
@@ -230,6 +237,56 @@ class Overlay(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
+        """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's reads
+        (engine.metrics) find the whole of theirs, and the comparison reads the rest meanwhile."""
+        for minute, answer in (15, 0.05), (42, 0.5):  # as Gate B's, soon after midnight; late, from a slow exchange
+            with self.subTest(minute):
+                self._leaves_room(DAY_MS / 1000 + minute * 60, answer)
+
+    def _leaves_room(self, begun, answer):
+        now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(700)], 8
+
+        def get(url, path=None, patient=True):
+            parts = urllib.parse.urlsplit(url)
+            query = dict(urllib.parse.parse_qsl(parts.query))
+            limit, kline = int(query["limit"]), "klines" in parts.path.lower()
+            asked.append((now[0], parts.path, 0 if not kline else 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10))
+            now[0] += answer
+            return b"[]" if not kline else json.dumps([[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(
+                int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
+
+        def sleep(seconds):
+            now[0] += seconds
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0] + 86_400, sleep=sleep, time_ns=lambda: int(now[0] * 1e9))
+        market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "_get", get), \
+                mock.patch.object(sources, "time", clock), mock.patch.object(preliminary, "time", clock, create=True), \
+                mock.patch.object(sources, "_NEXT_REST", {}, create=True), mock.patch.object(preliminary, "_last", return_value=None), \
+                mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
+                mock.patch.object(files, "place"):
+            _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6,
+                                          ["metrics", "premium_index", "index_price"], Path(temporary) / "market")
+
+        def most(window, drawn):
+            held, used, top = [], 0, 0
+            for at, path, weight in asked:
+                held.append((at, drawn(path, weight)))
+                used += held[-1][1]
+                while held[0][0] <= at - window:
+                    used -= held.pop(0)[1]
+                top = max(top, used)
+            return top
+        self.assertLessEqual(most(60, lambda path, weight: weight), 600)
+        self.assertLessEqual(most(300, lambda path, weight: path.startswith("/futures/data")), 501)
+        rhythm = METRICS_RHYTHMS["1-HOUR"]
+        first = rhythm.offset_ns + PUBLISHED_NS - 5 * MINUTE_NS  # what is asked from here still counts at the run's first read
+        self.assertFalse([at for at, path, _ in asked if path.startswith("/futures/data")
+                          and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
+        self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
+        self.assertTrue(all({"metrics", "premium_index", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
+        self.assertLess(now[0] - begun, 55 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
+
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)
         connection = SimpleNamespace(request=lambda *args, **kwargs: None, getresponse=lambda: response)

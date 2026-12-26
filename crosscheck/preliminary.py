@@ -9,8 +9,8 @@ klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.in
 new directory, and a link is replaced, never written through. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
-The requests are paced (market.sources) and the first refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends
-the comparison instead of being waited out.
+The requests are paced to leave open runs on the same IP their room (market.sources, _hourly_reads_left), and the first
+refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends the comparison instead of being waited out.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ from collections.abc import Callable, Collection, Iterable
 from datetime import date
 import os
 from pathlib import Path
+import time
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from engine.config import utc_text
+from engine.config import METRICS_RHYTHMS, MINUTE_NS, utc_text
 from engine.index_klines import STEP_NS, VISIBLE_NS
 from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
@@ -76,7 +77,7 @@ def _whole(market: files.Market, table: str, month: date, symbol: str | None, ne
     return files.write_file(market, table, month, symbol, _sorted(table, [*stored, *new]))
 
 
-def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     new: dict[date, list[pa.RecordBatch]] = {}
     for symbol in symbols:
         for price_type in series.PRICE_TYPES:
@@ -91,7 +92,7 @@ def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetche
     return [_whole(market, "bar", month, None, batches) for month, batches in sorted(new.items())]
 
 
-def _klines(market: files.Market, symbols: list[str], intervals: list[str], start: int, end: int,
+def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], start: int, end: int,
             fetched: dict) -> list[files.Written]:
     """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
     an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD).
@@ -147,11 +148,28 @@ def _funding(market: files.Market, symbols: list[str], start: int, end: int, fet
             for month, rows in sorted(new.items())]
 
 
-def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _hourly_reads_left() -> float:
+    """The seconds left of the minutes in which open runs on several hundred contracts take all of futures/data's requests
+    in 5 minutes for the hour's row (engine.metrics, from 4 minutes after it until its delivery) and of the 5 minutes
+    before, whose requests still count then; not above 0 outside them. A run on the 5-minute rhythm has no such pause:
+    beside one on over 125 contracts a comparison may still meet the limit."""
+    rhythm = METRICS_RHYTHMS["1-HOUR"]
+    now = time.time_ns() % rhythm.period_ns
+    return (rhythm.offset_ns + rhythm.visible_ns - now) / 1e9 if now >= rhythm.offset_ns - 2 * MINUTE_NS else 0
+
+
+def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: bool) -> list[files.Written]:
+    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`)."""
     written = []
     for symbol in symbols:
+        if "metrics" in fetched.get(symbol, {}):
+            continue
+        if not wait and _hourly_reads_left() > 0:
+            break
         last = _last(market, "metrics", symbol, "create_time", start - SEARCH_MS, end)
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
+        if wait and low < end and (left := _hourly_reads_left()) > 0:
+            time.sleep(left)
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
         fetched.setdefault(symbol, {})["metrics"] = len(rows)
         # A month REST gives no row of gets its file too: a replay runs through a contract without metrics.
@@ -161,7 +179,7 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
     return written
 
 
-def _index_klines(market: files.Market, table: str, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _index_klines(market: files.Market, table: str, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     """Each contract's closes of `table` after its last stored one that reach a source before `end`: by then each has settled."""
     written, step = [], STEP_NS // MS
     end -= (STEP_NS + VISIBLE_NS) // MS
@@ -194,11 +212,22 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
-        written = _funding(copy, symbols, low, high, fetched) + _klines(copy, symbols, list(intervals), low, high, fetched)
+        written = _funding(copy, symbols, low, high, fetched)
+
+        def in_turn() -> Iterable[str]:
+            """The contracts, before each the metrics that may be read by then: an hourly run's minutes go to the other reads."""
+            for symbol in symbols:
+                if "metrics" in received:
+                    written.extend(_metrics(copy, symbols, low, high, fetched, wait=False))
+                yield symbol
+        written += _klines(copy, in_turn(), list(intervals), low, high, fetched)
         for table in received:
-            written += (_metrics(copy, symbols, low, high, fetched) if table == "metrics"
-                        else _index_klines(copy, table, symbols, low, high, fetched))
-        written += _bars(copy, symbols, low, high, fetched)  # bars last: the newest day comes from them
+            if table != "metrics":
+                written += _index_klines(copy, table, in_turn(), low, high, fetched)
+        bars = _bars(copy, in_turn(), low, high, fetched)
+        if "metrics" in received:
+            written += _metrics(copy, symbols, low, high, fetched, wait=True)
+        written += bars  # placed last: the newest day comes from them
         for item in written:
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):
                 raise AssertionError(f"{item.temporary} lies outside the preliminary market")

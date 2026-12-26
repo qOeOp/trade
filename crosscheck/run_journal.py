@@ -145,7 +145,7 @@ class _Gzip:
 
 
 MARK_LOOKBACK_MS = 10 * 60_000  # how far before a settlement its MARK minute is looked for
-MARK_PAGE_MS = 1500 * 60_000  # the MARK minutes one markPriceKlines request gives (market.sources.PAGE)
+MARK_PAGE_MS = 499 * 60_000  # the MARK minutes one markPriceKlines request gives (market.sources.PAGE)
 SIDES = {"LONG": 1, "SHORT": -1, "FLAT": 0}  # a position side's sign
 
 
