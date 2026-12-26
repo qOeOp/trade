@@ -18,13 +18,14 @@ U = E[ 1{the line recommends a candidate} × (that candidate's true out-of-sampl
 ## Pass rule (rule A)
 
 New and current process run on the same random numbers; each difference (new − current) has a Monte Carlo interval,
-clustered on the distinct parameter vector.
+clustered on the distinct parameter vector, from enough draws to resolve its level.
 
 **Written before the run, not changed after:** objective, cells, and
 
 - **L = 0.02**, the loss tolerated.
 - **g**, the gain in U this experiment can detect. On the calibrated population: 1.96 × the standard deviation of the
   vectors' means + 0.84 × that of their true effects. For paired cases and cells: 2.8 × the standard error.
+  These are the values expected before the run, their source stated, not the run's own.
 - **w**, the smallest gain worth adopting: 0.02 on the Sharpe scale; a proxy states its own.
 - **s**, the number of settings, and **j**, the attempt: 1 + the earlier attempts at the same question that computed the
   arms' difference, or were stopped or redesigned on a reading related to the outcome.
