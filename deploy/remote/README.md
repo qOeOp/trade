@@ -545,8 +545,9 @@ passphrase are typed here, never on the workstation (the owner, 2026-12-20: ã€Œå
    Live is idle, and only then do Live actions over SSH stop answering `EXEC_LIVE_READ_ONLY`; a running run keeps its control
    until then. From then on this host's Web page can no longer prepare a run or change a key.
 
-Then choose this host on the workstation's Live page. The workstation does not send a run's later monthly membership yet, so a
-run that crosses a month denies new entries on its contracts, as it does when the market directory lacks the month.
+Then choose this host on the workstation's Live page. A run goes on across months without the workstation: this
+host computes each next month's contract list from Binance's public daily klines, from 12 hours before the month on. Should
+Binance not answer until the month has begun, the run opens no new position until it does.
 
 ## Live on this host
 

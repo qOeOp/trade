@@ -15,8 +15,6 @@ import binascii
 from collections.abc import Callable
 from datetime import date
 import hashlib
-import json
-import re
 from typing import Any
 import uuid
 
@@ -29,7 +27,6 @@ from shared.errors import Refusal, WriteStatus
 from shared.refusals import CATALOGUE, refuse
 
 FORMAT = "paper-start-v1"  # what a machine's listing says it takes (`start`), and what the request says it is
-MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])\Z")
 RUNS = "/api/paper/runs"
 Send = Callable[[str, str, dict | None], tuple[int, dict]]  # shared.exec_ssh.send to one machine
 # A prepared start's fields and their JSON types (paper.preparation.prepare).
@@ -38,31 +35,19 @@ FIELDS: dict[str, Any] = {"candidate": str, "source_sha256": str, "entry_class":
                           "leverage": str, "scope": str}
 
 
-def written(given: dict, image_ref: str, months: dict[str, bytes]) -> dict:
+def written(given: dict, image_ref: str) -> dict:
     """A prepared start as the request carries it."""
     return {"format": FORMAT, "image_ref": image_ref, "source": base64.b64encode(given["source"]).decode(),
-            "months": {month: json.loads(data) for month, data in months.items()},
             **{name: given[name] for name in FIELDS}}
 
 
-def month_bytes(value: Any, symbols: list[str]) -> dict[str, bytes]:
-    """The month files of a request ({YYYY-MM: {market_day, members}}) for a run of `symbols`."""
-    if not isinstance(value, dict) or not all(
-            isinstance(month, str) and MONTH.fullmatch(month) and isinstance(found, dict)
-            and set(found) == {"market_day", "members"} and isinstance(found["market_day"], str)
-            and isinstance(found["members"], list) and set(found["members"]) <= set(symbols)
-            for month, found in value.items()):
-        raise refuse("USAGE_ERROR", "the month files are {YYYY-MM: {market_day, members}} of the run's contracts")
-    return {month: json.dumps(found, sort_keys=True).encode() for month, found in value.items()}
-
-
-def read(value: Any) -> tuple[dict, str, dict[str, bytes]]:
-    """A request's prepared start (written), its runtime image and month files; USAGE_ERROR for anything else."""
+def read(value: Any) -> tuple[dict, str]:
+    """A request's prepared start (written) and its runtime image; USAGE_ERROR for anything else."""
     def malformed(why: str):
         return refuse("USAGE_ERROR", f"the prepared start is malformed: {why}")
     if not isinstance(value, dict) or value.get("format") != FORMAT:
         raise refuse("EXEC_MACHINE_VERSION", f"this machine takes a start prepared as {FORMAT}")
-    if set(value) != {*FIELDS, "format", "image_ref", "source", "months"} or not isinstance(value["image_ref"], str) \
+    if set(value) != {*FIELDS, "format", "image_ref", "source"} or not isinstance(value["image_ref"], str) \
             or not all(isinstance(value[name], kind) for name, kind in FIELDS.items()):
         raise malformed("its fields")
     try:
@@ -80,14 +65,13 @@ def read(value: Any) -> tuple[dict, str, dict[str, bytes]]:
             or not isinstance(value["membership"].get("universe_rule"), str) \
             or not all(isinstance(both, str) for pair in (value["not_trading"] or {}).items() for both in pair):
         raise malformed("its membership or how its contracts were chosen")
-    return {**{name: value[name] for name in FIELDS}, "source": source}, value["image_ref"], \
-        month_bytes(value["months"], symbols)
+    return {**{name: value[name] for name in FIELDS}, "source": source}, value["image_ref"]
 
 
 def receive(profile: db.LedgerProfile, value: Any, runtime: str | None, op_id: str) -> dict:
     """paper start --prepared, on the machine: declare and start what another computer prepared."""
-    given, image_ref, months = read(value)
-    return runs.start_prepared(profile, given, image_ref, runtime, op_id, months)
+    given, image_ref = read(value)
+    return runs.start_prepared(profile, given, image_ref, runtime, op_id)
 
 
 class Room:
@@ -168,30 +152,5 @@ def start(send: Send, name: str, market: dict, at: str | None, candidate: str, s
     identity, given = preparation.prepare(market, at, candidate, symbols, listed["start"]["runtime"],
                                    Room(name, listed, candidate), research=research, research_at=research_at,
                                    leverage=leverage, pool=pool)
-    body = {"op_id": operation, "prepared": written(given, identity["image_ref"], runs.later_months(market, given["symbols"]))}
+    body = {"op_id": operation, "prepared": written(given, identity["image_ref"])}
     return {**_sent(send, name, "POST", RUNS, body, operation), "machine": name}
-
-
-def months(send: Send, name: str, market: dict) -> dict:
-    """paper months --remote: give each running run this computer's market prepared there the month files it lacks."""
-    from market import universe
-    sent = {}
-    for run in listing(send, name)["runs"]:
-        if run.get("state") != "running" or not isinstance(run.get("months"), list):
-            continue
-        found = universe.month_files(market, run["symbols"], str(run["created_at"])[:7])
-        if missing := {month: json.loads(data) for month, data in found.items() if month not in run["months"]}:
-            sent[run["paper_id"]] = _sent(send, name, "POST", f"{RUNS}/{run['paper_id']}/months", {"months": missing})["written"]
-    return {"machine": name, "written": sent}
-
-
-def take_months(profile: db.LedgerProfile, paper_id: int, value: Any) -> dict:
-    """paper months --prepared, on the machine: the month files another computer read, for a run it prepared."""
-    from ledger import paper as records
-    with db.connect(profile, "reader") as conn:
-        row = records.read_paper_run(conn, paper_id)
-        sealed = records.seal_of(conn, paper_id) is not None
-    directory = runs.run_dir(profile, paper_id)
-    if sealed or runs.prepared_months(directory) is None:
-        raise refuse("USAGE_ERROR", f"paper run {paper_id} takes no month files from another computer")
-    return {"paper_id": paper_id, "written": runs.put_months(directory, month_bytes(value, list(row["symbols"])))}

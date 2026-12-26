@@ -52,7 +52,7 @@ The runner takes the strategy reference, the inputs, the window and the account,
   intervals, cut at the listing and at the first PRE_CLOSE or termination of its lifecycle
   episode); the source manages exits, and the independent audit requires only-reduce orders
   outside those intervals and checks that old entry residuals have ended. A contract whose episode does not intersect the window gets no instance.
-  In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`
+  In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
   (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md): an entry outside it is not sent in
   Paper and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
 - **Window.** `--start`, `--trade-start` and `--end` need an explicit `Z` or UTC offset (whole

@@ -93,10 +93,10 @@ class FootprintTests(unittest.TestCase):
     def test_the_controller_loads_neither_nautilus_nor_the_markets_readers(self):
         # Measured in the release image: Nautilus held ~62 MiB of the idle controller, pyarrow, numpy and pandas
         # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself; then the 15 s
-        # seal pass's check for a run's new months (runs.months_due).
+        # seal pass's check for a run's new months (engine.membership.month_due).
         heavy = repr({"nautilus_trader", "pyarrow", "numpy", "pandas"})
-        for script in ("import paper.serve", "import pathlib, paper.serve; paper.runs.months_due({'root': '/'}, "
-                                             "pathlib.Path('/'), '2026-11')"):
+        for script in ("import paper.serve", "import pathlib, paper.serve; "
+                                             "paper.serve.month_due(pathlib.Path('/'), '2026-11', 0)"):
             with self.subTest(script=script):
                 loaded = subprocess.run([sys.executable, "-B", "-c", f"{script}; import sys; "
                                          f"print(sorted(m for m in sys.modules if m in {heavy}))"],
@@ -162,34 +162,30 @@ class GateTests(unittest.TestCase):
                                                      "--market", "m"))
         self.assertIs(daemon.cli.call_args.kwargs["paper"], False, "defaults reads no Paper database (#4971)")
 
-    def test_a_running_runs_months_are_written_by_a_child_only_once_the_market_has_one_it_lacks(self):
+    def test_a_running_runs_month_is_written_by_a_child_once_it_is_due(self):
         with tempfile.TemporaryDirectory() as root:
-            market, directory = Path(root) / "market", Path(root) / "run"
-            (market / "universe_month").mkdir(parents=True)
-            (directory / "inputs" / "membership").mkdir(parents=True)
-            (market / "universe_month" / "2026-11.parquet").touch()
+            folder = Path(root) / "inputs" / "membership"
+            folder.mkdir(parents=True)
             daemon = new_daemon(cli=mock.Mock(return_value={}))
             run = {"paper_id": 4, "created_at": datetime(2026, 11, 3)}
-            clock = [1000.0]
-            with mock.patch.object(serve.profiles, "market", return_value={"root": str(market)}), \
-                    mock.patch.object(runs, "run_dir", return_value=directory), \
-                    mock.patch.object(serve.time, "monotonic", side_effect=lambda: clock[0]):
-                daemon.write_months(run)  # no month after the run's start month
-                (market / "universe_month" / "2026-12.parquet").touch()
+            clock, wall = [1000.0], [datetime(2026, 11, 30, 11, tzinfo=UTC)]
+            with mock.patch.object(runs, "run_dir", return_value=Path(root)), \
+                    mock.patch.object(serve.time, "monotonic", side_effect=lambda: clock[0]), \
+                    mock.patch.object(serve.time, "time_ns", side_effect=lambda: int(wall[0].timestamp()) * 10**9), \
+                    redirect_stderr(io.StringIO()) as said:
                 daemon.write_months(run)
-                daemon.write_months(run)  # the market day does not hold it yet: asked again only MONTHS_SECONDS later
+                daemon.cli.assert_not_called()
+                wall[0] = datetime(2026, 11, 30, 12, tzinfo=UTC)
+                daemon.cli.side_effect = serve.Failure(500, "SOURCE_UNREACHABLE", "Binance")
+                daemon.write_months(run)
+                daemon.write_months(run)  # asked again only MONTHS_SECONDS later
                 clock[0] += serve.MONTHS_SECONDS
                 daemon.write_months(run)
-                (directory / "inputs" / "membership" / "2026-12.json").touch()
+                (folder / "2026-12.json").touch()
                 clock[0] += serve.MONTHS_SECONDS
                 daemon.write_months(run)
             self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--paper-id", "4")] * 2)
-            # A market directory that is not there is said once, as the in-process read did (MARKET_UNREACHABLE).
-            with mock.patch.object(serve.profiles, "market", return_value={"root": str(Path(root) / "gone")}), \
-                    mock.patch.object(runs, "run_dir", return_value=directory), redirect_stderr(io.StringIO()) as said:
-                daemon.write_months(run)
-                daemon.write_months(run)
-            self.assertEqual(said.getvalue().count("MARKET_UNREACHABLE"), 1)
+            self.assertEqual(said.getvalue().count("SOURCE_UNREACHABLE"), 1)
 
     def test_a_length_that_is_not_plain_digits_is_refused_before_the_daemon(self):
         oversized = b'{"x": "' + b"a" * serve.BODY_LIMIT + b'"}'  # -1 would read it all, past BODY_LIMIT

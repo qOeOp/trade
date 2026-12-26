@@ -710,14 +710,12 @@ class PartStreamTests(Sockets):
             self.read([([["lines", "c1", [1]]], True), ([["lines", "c2", [1]]], True), ([], True), ([], True), lost])
         self.assertEqual(slept.call_count, 2)
 
-    def test_the_page_never_sends_a_machine_a_prepared_start_or_month_files(self):
+    def test_the_page_never_sends_a_machine_a_prepared_start(self):
         server = page_server(self, remote=registered(self.directory))
         with patch.object(exec_remote, "send") as sent:
-            for path in ("runs", "runs/3/months"):
-                with self.subTest(path=path):
-                    answer = ask(self, server, "POST", f"/api/exec/remote/box/paper/{path}", b"{}",
-                                 **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
-                    self.assertEqual((answer.status, sent.called), (400, False))
+            answer = ask(self, server, "POST", "/api/exec/remote/box/paper/runs", b"{}",
+                         **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+            self.assertEqual((answer.status, sent.called), (400, False))
 
     def test_a_machine_that_stops_answering_ends_it(self):
         lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")

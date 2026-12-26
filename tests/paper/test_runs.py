@@ -561,7 +561,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(preparation, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
-                mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
+                mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
                 mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
@@ -849,19 +849,24 @@ class Fixture(Base):
 
 
 class MonthFileTests(unittest.TestCase):
-    def test_each_held_month_after_the_start_gets_its_members_once(self):
-        from datetime import date
-        import json
-        from market import files, universe
-        rows = [(date(2026, 1, 1), "AAAUSDT"), (date(2026, 1, 1), "BBBUSDT"), (date(2026, 2, 1), "AAAUSDT"),
-                (date(2026, 2, 1), "CCCUSDT")]
-        with tempfile.TemporaryDirectory() as name, mock.patch.object(files, "open_market"), \
-                mock.patch.object(files, "resolve_day", return_value="c" * 32), \
-                mock.patch.object(universe, "months_of", return_value=rows):
-            directory = Path(name)
-            (directory / "inputs").mkdir()
-            self.assertEqual(runs.write_months({}, directory, ["AAAUSDT", "BBBUSDT"], "2026-01"), ["2026-02"])
-            written = directory / "inputs" / "membership" / "2026-02.json"
-            self.assertEqual(json.loads(written.read_text()), {"market_day": "c" * 32, "members": ["AAAUSDT"]})
-            self.assertEqual(sorted(path.name for path in written.parent.iterdir()), ["2026-02.json"])
-            self.assertEqual(runs.write_months({}, directory, ["AAAUSDT", "BBBUSDT"], "2026-01"), [])  # never rewritten
+    def test_a_month_is_written_once_when_due(self):
+        profile, row = mock.Mock(), {"symbols": ["AAAUSDT"], "created_at": datetime(2026, 1, 3)}
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(runs.db, "connect"), \
+                mock.patch.object(runs.records, "read_paper_run", return_value=row), \
+                mock.patch.object(runs, "run_dir", return_value=Path(name)), mock.patch.object(runs.time, "time_ns") as clock, \
+                mock.patch("market.universe.month_file", return_value=None) as computed:
+            (Path(name) / "inputs").mkdir()
+
+            def at(day):
+                clock.return_value = int(datetime.fromisoformat(day + "+00:00").timestamp()) * 10**9
+                return runs.months(profile, 4)["written"]
+            self.assertEqual(at("2026-01-31T11:59:59"), [])
+            computed.assert_not_called()
+            self.assertEqual(at("2026-01-31T12:00:00"), [])  # not certain yet
+            self.assertEqual(list((Path(name) / "inputs").iterdir()), [])
+            computed.return_value = b"{}"
+            self.assertEqual(at("2026-03-02T00:00:00"), ["2026-02"])  # a host that was off: each month in turn
+            self.assertEqual(at("2026-03-02T00:00:00"), ["2026-03"])
+            self.assertEqual(at("2026-03-02T00:00:00"), [])
+            self.assertEqual([call.args[:2] for call in computed.call_args_list],
+                             [(["AAAUSDT"], month) for month in ("2026-02", "2026-02", "2026-03")])

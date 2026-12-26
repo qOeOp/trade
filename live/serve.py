@@ -27,6 +27,7 @@ from shared.exec_ssh import MATERIAL_BODY
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
 from live import wallet_replay
+from market import universe
 
 
 MAX_BODY = 64 * 1024  # but an execution-only control's preparation, which carries the run's material (MATERIAL_BODY)
@@ -326,6 +327,29 @@ def _passed(step: str) -> None:
         print(f"live run {step} passes again", file=sys.stderr)
 
 
+_MONTH_TRIED: dict[str, float] = {}  # run ID -> monotonic time this control last tried to write its next month
+MONTH_SECONDS = 600
+
+
+def _next_month(scope: authority.Authority | authority.Local | authority.Admission, run_id: str) -> None:
+    """Write the run's next month of membership once it is due, trying again after MONTH_SECONDS until it is; the runner
+    denies entries on its contracts in a month it has no file of (engine.membership). Binance is read with no account lock,
+    which STOP waits for."""
+    if time.monotonic() - _MONTH_TRIED.get(run_id, float("-inf")) < MONTH_SECONDS:
+        return
+    with scope.mutation(maintenance=True) as root:
+        due = runs.month_due_locked(root, run_id, time.time_ns())
+    if due is None:
+        return
+    _MONTH_TRIED[run_id] = time.monotonic()
+    if (data := universe.month_file(due[1], due[0], time.time_ns())) is None:
+        return
+    with scope.mutation(maintenance=True) as root:
+        runs.write_month_locked(root, run_id, due[0], data)
+    del _MONTH_TRIED[run_id]
+    _passed(f"{run_id}: membership write")
+
+
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
@@ -335,22 +359,18 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
             due = False
             with scope.mutation(maintenance=True) as root:
                 observed = runs.observe_locked(root, run_id)
-                if (observed["state"] in ("running", "interrupted") and observed.get("mode") == "run"
-                        and not config.execution_only):  # no market here: the workstation sends them (design §8.5)
-                    # the next month's membership, before a start reads it (engine.membership); until it is written
-                    # the runner denies entries on the contract, and the next pass retries
-                    try:
-                        runs.write_months_locked(root, run_id, config.market_root, time.time_ns())
-                    except Exception as exc:
-                        _failed(f"{run_id}: membership write", exc)
-                    else:
-                        _passed(f"{run_id}: membership write")
+                enters = observed["state"] in ("running", "interrupted") and observed.get("mode") == "run"
                 if observed["state"] == "interrupted":
                     control.restart_interrupted_locked(root, run_id, time.time_ns())
                 elif observed["state"] == "running" and observed["mode"] == "run":
                     due = control.key_check_due(run_id, time.monotonic())
                 elif observed["state"] != "running":
                     runs.maintain_locked(root, run_id)
+            if enters:
+                try:
+                    _next_month(scope, run_id)
+                except Exception as exc:
+                    _failed(f"{run_id}: membership write", exc)
             if due:  # read outside the lock, journalled under it if the run still trades (control.read_key)
                 code = control.read_key(config.root, run_id)
                 with scope.mutation(maintenance=True) as root:

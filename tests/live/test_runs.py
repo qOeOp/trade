@@ -580,7 +580,7 @@ class LiveCustodyTests(LiveFixture):
                 patch.object(serve.state, "listed", return_value=[self.run_id]), \
                 patch.object(serve.authority, "retained", return_value=SimpleNamespace(mutation=mutation)), \
                 patch.object(serve.runs, "observe_locked", side_effect=observe), \
-                patch.object(serve.runs, "write_months_locked"):
+                patch.object(serve, "_next_month"):
             self.key_limits.side_effect, refusing = read, True
             for now in (0.0, 10.0, 3600.0):  # the second is within the hour: no read
                 check(now)
@@ -932,7 +932,7 @@ class LiveCustodyTests(LiveFixture):
         def start(mode):
             return launch(self.root, self.run_id, self.credentials, mode, scope=self.scope)
         def months():
-            return runs.write_months_locked(self.root, self.run_id, self.root / "market", 0)
+            return runs.month_due_locked(self.root, self.run_id, 0)
         def compared():
             with patch.object(compare, "read_pack"), patch.object(compare, "segment", return_value=({"manifest": whole}, {})):
                 return compare.compare(self.root, self.run_id, {}, None, self.root / "compared")
@@ -1535,50 +1535,24 @@ class LiveMonthFileTests(LiveFixture):
 
     def setUp(self):
         super().setUp()
-        manifest = {**self.manifest, "market": MARKET}
-        (self.directory / "inputs" / "manifest.json").write_bytes(state.encode(manifest))
-        patcher = patch("market.universe.month_files", return_value={"2026-12": b'{"members":["BTCUSDT"]}'})
-        self.month_files = patcher.start()
-        self.addCleanup(patcher.stop)
+        (self.directory / "inputs" / "manifest.json").write_bytes(state.encode({**self.manifest, "market": MARKET}))
 
-    def at(self, day):
-        return int(datetime.fromisoformat(day + "T00:00:00+00:00").timestamp()) * 10**9
+    def due(self, moment):
+        return runs.month_due_locked(self.root, self.run_id, int(datetime.fromisoformat(moment + "+00:00").timestamp()) * 10**9)
 
-    def test_a_month_is_written_once_it_has_begun_whole_and_the_market_is_read_once_a_month(self):
+    def test_each_month_is_due_once_in_turn_and_written_whole_durably_and_privately(self):
+        self.assertIsNone(self.due("2026-11-30T11:59:59"))  # the market day's month: the universe file holds it
+        self.assertEqual(self.due("2026-11-30T12:00:00"), ("2026-12", ["BTCUSDT"]))
+        self.assertEqual(self.due("2027-01-05T00:00:00"), ("2026-12", ["BTCUSDT"]))
         folder = self.directory / "inputs" / "membership"
-        self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market", self.at("2026-11-30")), [])
-        self.month_files.assert_not_called()  # the market day's month: the universe file holds it
-        self.assertFalse(folder.exists())
         state.private_directory(folder)
         (folder / ".2026-12.json.partial").write_bytes(b"left by a write that died")
-        self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market", self.at("2026-12-01")),
-                         ["2026-12"])
-        self.month_files.assert_called_once_with({"holds": "market", "root": str(self.root / "market")}, ["BTCUSDT"],
-                                                 "2026-11")
-        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["2026-12.json"])
-        self.assertEqual((folder / "2026-12.json").read_bytes(), b'{"members":["BTCUSDT"]}')
+        assert_durable_replace(self, folder / "2026-12.json",
+                               lambda: runs.write_month_locked(self.root, self.run_id, "2026-12", b"{}"))
+        self.assertEqual([path.name for path in folder.iterdir()], ["2026-12.json"])
         self.assertEqual((folder / "2026-12.json").stat().st_mode & 0o777, 0o600)
-        # Written: not read again, nor rewritten, until the next month begins.
-        self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market", self.at("2026-12-31")), [])
-        self.assertEqual(self.month_files.call_count, 1)
-        self.month_files.return_value = {"2027-01": b'{"members":[]}'}
-        self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market", self.at("2027-01-01")),
-                         ["2027-01"])
-        self.assertEqual(self.month_files.call_args.args[2], "2026-12")
-        self.assertEqual((folder / "2026-12.json").read_bytes(), b'{"members":["BTCUSDT"]}')
-
-    def test_a_month_is_written_durably(self):
-        state.private_directory(self.directory / "inputs" / "membership")
-        assert_durable_replace(self, self.directory / "inputs" / "membership" / "2026-12.json",
-                               lambda: runs.write_months_locked(self.root, self.run_id, self.root / "market",
-                                                                self.at("2026-12-01")))
-
-    def test_a_month_the_market_does_not_hold_yet_is_read_again_on_the_next_pass(self):
-        self.month_files.return_value = {}
-        for _ in range(2):
-            self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market",
-                                                      self.at("2026-12-02")), [])
-        self.assertEqual(self.month_files.call_count, 2)
+        self.assertIsNone(self.due("2026-12-31T11:59:59"))
+        self.assertEqual(self.due("2027-01-05T00:00:00"), ("2027-01", ["BTCUSDT"]))
 
 
 class RunnerSinceLabel(unittest.TestCase):

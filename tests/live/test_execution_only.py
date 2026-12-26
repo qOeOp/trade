@@ -138,6 +138,29 @@ class ExecutionOnlyTests(unittest.TestCase):
         manifest = json.loads((state.directory(self.root, "exec") / "inputs" / "manifest.json").read_bytes())
         self.assertEqual(manifest["evidence"], rows[:1])
 
+    def test_the_host_computes_a_running_runs_next_month_itself(self):
+        """A15: with no market, off the account lock, and again MONTH_SECONDS later while it is not known."""
+        self.prepare()
+        observed = {"state": "running", "mode": "run"}
+        months = state.directory(self.root, "exec") / "inputs" / "membership"
+
+        def computed(symbols, month, _now):
+            self.assertEqual((symbols, month), (["BTCUSDT"], "2027-01"))
+            with state.lock(self.root / "account.lock", blocking=False) as held:
+                self.assertTrue(held, "a STOP would wait for Binance")
+            return answers.pop(0)
+        answers, clock = [None, b"{}"], [10_000.0]
+        with patch.object(serve.runs, "month_due_locked", side_effect=lambda root, run_id, _: None if months.exists() else ("2027-01", ["BTCUSDT"])), \
+                patch.object(serve.universe, "month_file", side_effect=computed) as asked, \
+                patch.object(serve.runs, "observe_locked", return_value=observed), \
+                patch.object(serve.control, "key_check_due", return_value=False), \
+                patch.object(serve.time, "monotonic", side_effect=lambda: clock[0]):
+            for calls, after in ((1, 0), (1, serve.MONTH_SECONDS - 1), (2, 1), (2, serve.MONTH_SECONDS)):
+                clock[0] += after
+                serve.maintain_existing(self.config, binding=self.binding)
+                self.assertEqual(asked.call_count, calls)
+        self.assertEqual((months / "2027-01.json").read_bytes(), b"{}")
+
     def test_a_first_start_names_the_passphrase_and_the_reconciled_paper_run(self):
         self.prepare()
         status, body = self.execute("preflight", "exec", {"request_id": "preflight-exec-one"})  # no passphrase (P5)

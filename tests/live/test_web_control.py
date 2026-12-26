@@ -573,19 +573,15 @@ class LiveWebControlTests(unittest.TestCase):
                 serve.maintain_existing(self.config, binding=self.binding)
                 serve.maintain_existing(self.config, binding=self.binding)
             self.assertEqual(serve.refusal("logged-once"), "OSError", "what a notice of the run names")
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
-                serve.maintain_existing(self.config, binding=self.binding)
-            self.assertIsNone(serve.refusal("logged-once"))
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
-                serve.maintain_existing(self.config, binding=self.binding)
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked"):
-                serve.maintain_existing(self.config, binding=self.binding)
+            for answer in (OSError("Binance silent"), OSError("Binance silent"), b"{}"):
+                serve._MONTH_TRIED.clear()  # each pass MONTH_SECONDS after the last
+                with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                        patch.object(serve.runs, "month_due_locked", return_value=("2027-01", ["BTCUSDT"])), \
+                        patch.object(serve.universe, "month_file", side_effect=[answer]):
+                    serve.maintain_existing(self.config, binding=self.binding)
         self.assertEqual([line for line in said.getvalue().splitlines() if "logged-once" in line], [
             "live run logged-once: maintenance failed (OSError: disk gone); the next pass retries",
-            "live run logged-once: membership write failed (OSError: market unreadable); the next pass retries",
+            "live run logged-once: membership write failed (OSError: Binance silent); the next pass retries",
             "live run logged-once: maintenance passes again",
             "live run logged-once: membership write passes again"])
 
@@ -599,11 +595,11 @@ class LiveWebControlTests(unittest.TestCase):
                     patch.object(serve.runs, "observe_locked", return_value=observed), \
                     patch.object(serve.control, "restart_interrupted_locked") as restart, \
                     patch.object(serve.control, "check_key_locked"), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")) as months:
+                    patch.object(serve, "_next_month", side_effect=OSError("market unreadable")) as months:
                 serve.maintain_existing(self.config, binding=self.binding)  # a failed write is retried next pass
                 self.assertEqual(months.call_count, calls)
                 if calls:
-                    self.assertEqual(months.call_args.args[:3], (self.root.resolve(), "retained", self.config.market_root))
+                    self.assertEqual(months.call_args.args[1], "retained")
                 self.assertEqual(restart.call_count, int(observed["state"] == "interrupted"))  # the pass goes on
 
     def test_second_listener_cannot_replace_the_existing_socket(self):

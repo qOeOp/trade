@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
+import json
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import pyarrow as pa
 
 from market import coverage, instrument, lifecycle, read, series, sources, store, universe, writers
 from shared import clock
+from shared.refusals import refuse
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, serving
 from tests.helpers import assert_refused, tempdir
 
@@ -462,6 +464,32 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual(universe.monthly_universe(classes, trading, date(2021, 6, 1)),
                          ["NEWUSDT", "OLDUSDT", "RELISTUSDT"])
         assert_refused(self, "MONTH_NOT_FIRST_DAY", universe.monthly_universe, classes, trading, date(2021, 5, 2))
+
+    def test_a_running_runs_month_is_the_rules_from_daily_klines_and_certain_before_it_is_given(self):
+        first, eve = date(2026, 12, 2), date(2026, 12, 31)
+
+        def rows(*, untraded=(), until=eve, begins=first):
+            return [(clock.day_ms(begins + timedelta(days=n)), "1", "1", "1", "1",
+                     "0.000" if begins + timedelta(days=n) in untraded else "3") for n in range((until - begins).days + 1)]
+        answers = {"OLDUSDT": rows(), "NEWUSDT": rows(begins=date(2026, 12, 3)), "GAPUSDT": rows(untraded=(date(2026, 12, 9),)),
+                   "STOPPEDUSDT": rows(until=date(2026, 12, 20)), "GONEUSDT": refuse("SOURCE_UNKNOWN_SYMBOL", "gone")}
+
+        def klines(price_type, symbol, interval, low, high, now_ms, patient):
+            self.assertEqual((price_type, interval, low, high, now_ms, patient),
+                             ("LAST", "1d", clock.day_ms(first), clock.day_ms(date(2027, 1, 1)), clock.day_ms(date(2027, 1, 1)) + 1, False))
+            if isinstance(answers[symbol], Exception):
+                raise answers[symbol]
+            return answers[symbol]
+        during, after = clock.day_ns(eve) + 12 * 3600 * 10**9, clock.day_ns(date(2027, 1, 1))
+        with mock.patch.object(sources, "rest_klines", klines):
+            for now in (during, after):
+                self.assertEqual(json.loads(universe.month_file(list(answers), "2027-01", now)),
+                                 {"market_day": "2026-12-31", "members": ["OLDUSDT"]})
+            answers["QUIETUSDT"] = rows(untraded=(eve,))  # it may still trade today
+            self.assertIsNone(universe.month_file(list(answers), "2027-01", during))
+            self.assertEqual(json.loads(universe.month_file(list(answers), "2027-01", after))["members"], ["OLDUSDT"])
+            answers["OLDUSDT"] = refuse("SOURCE_UNREACHABLE", "no answer")  # never taken for a delisting
+            assert_refused(self, "SOURCE_UNREACHABLE", universe.month_file, list(answers), "2027-01", after)
 
     def test_member_months_merge_into_intervals(self):
         paths = universe.merge_months([(date(2025, 12, 1), "A"), (date(2026, 1, 1), "A"), (date(2026, 3, 1), "A"),
