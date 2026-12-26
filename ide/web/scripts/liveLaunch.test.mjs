@@ -117,6 +117,11 @@ test("contracts are typed as words, default to the last research replay's, and i
   assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);
 });
 
+test("a refusal for memory says how much is needed and free, as the host said it", () => {
+  assert.equal(model.refusalText("LIVE_MEMORY", "This run needs 4928 MiB"), "This run needs 4928 MiB");
+  assert.match(model.refusalText("LIVE_MEMORY"), /too little free memory/);
+});
+
 test("leverage is a whole number from 1 to 125, its default from the Live settings", () => {
   const leverage = (value) => row(columns(view(), checked(), { edits: { leverage: value } }), "leverage");
   assert.deepEqual(["1", "20", "125", "0", "126", "2.5", "x"].map((value) => leverage(value).mark), ["pass", "pass", "pass", "fail", "fail", "fail", "fail"]);

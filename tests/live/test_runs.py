@@ -20,7 +20,7 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, compare, configuration, dossier, inventory, release, runs, state
+from live import authority, compare, configuration, control, dossier, inventory, release, runs, state
 from tests.live.authority_fixture import (EVIDENCE, IDENTITY, docker_shows, fake_host, fake_image, install, launch,
                                           maintain, prepare, prepare_locked, runner, write_run)
 from tests.live.durable import assert_durable_replace
@@ -966,14 +966,18 @@ class LiveCustodyTests(LiveFixture):
         position, is started again whatever the host has."""
         write_run(self.root, "probe-pool", config={**self.manifest["config"], "memory": "4672m"})
         own = host_runtime.resource_names(self.root, "probe-pool")["egress"]
-        answers = {"ps": f"trade-paper-1-runner runner\n{own} egress\nelsewhere \n",
+        answers = {"ps": f"trade-paper-1-runner runner \n{own} egress probe-pool\nelsewhere  \n",
                    "container": "/trade-paper-1-runner 734003200\n", "stats": "trade-paper-1-runner 100MiB / 700MiB\n"}
         asked = []
         def checked(*argv):
             if argv[0] not in answers:
                 raise Reached
             asked.append(argv)
-            return answers[argv[0]]
+            if isinstance(answer := answers[argv[0]], list):
+                answer = answer.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         need = 4672 + 256 + 600  # the runner, its egress and what the Paper runner may still take
         def start(available, mode="run"):
             with patch.object(host_runtime, "checked", checked), patch.object(
@@ -982,11 +986,29 @@ class LiveCustodyTests(LiveFixture):
         for mode in ("preflight", "run"):
             caught = refused(start, need - 1, mode, error=LiveRefusal)
             self.assertEqual(caught.code, "LIVE_MEMORY")
-            self.assertIn(f"needs 4928 MiB; the host has {need - 1} MiB available", caught.message)
+            self.assertIn(f"needs 4928 MiB of memory and the host has 4927 MiB for it: {need - 1} MiB available", caught.message)
         self.assertEqual({argv[-1] for argv in asked if argv[0] != "ps"}, {"trade-paper-1-runner"})
         self.assertIsNone(runs.active_run(self.root))
         self.key_limits.assert_not_called()
         self.assertRaises(Reached, start, need)
+        with self.subTest("another run whose name begins with this one's is counted"):
+            answers["ps"] += host_runtime.resource_names(self.root, "probe-pool-2")["network"] + "-preflight-1 runner probe-pool-2\n"
+            self.assertRaises(Reached, start, need)
+            self.assertEqual(asked[-1][-1].partition("-probe-")[2], "pool-2-preflight-1")
+        with self.subTest("a container that ends while it is read refuses nothing"):
+            gone = LiveRefusal("LIVE_DOCKER_UNAVAILABLE", "No such container")
+            answers["container"] = [gone, answers["container"], answers["container"]]
+            answers["stats"] = ["trade-paper-1-runner -- / --\n", answers["stats"]]
+            self.assertRaises(Reached, start, need)
+            answers["container"] = [gone] * 3
+            self.assertEqual(refused(start, need, error=LiveRefusal).code, "LIVE_DOCKER_UNAVAILABLE")
+        with self.subTest("a run prepared with less than its contracts take"):
+            write_run(self.root, "probe-old", config={**self.manifest["config"], "memory": "2g"},
+                      symbols=[f"A{n}USDT" for n in range(513)])
+            with patch.object(host_runtime.container, "host_memory", return_value=None):
+                caught = refused(launch, self.root, "probe-old", self.credentials, "preflight", scope=self.scope, error=LiveRefusal)
+            self.assertIn("prepared with 2048 MiB of memory, and its 513 contracts take 4672 MiB", caught.message)
+            self.assertEqual(control.error(caught.code, None, caught)["error"]["message"], caught.message)
         asked.clear()
         state.append(self.root / "runs" / "probe-pool" / "lifecycle.jsonl", "launch_requested", "probe-pool", mode="run",
                      container="runner", credentials_path=str(self.credentials))

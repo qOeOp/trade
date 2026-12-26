@@ -12,9 +12,10 @@ from pathlib import Path
 import subprocess
 import time
 
+from engine.live_errors import LiveRefusal
 from engine.live_stop import MODES
 from runtime import container
-from live import state
+from live import configuration, state
 
 
 LABEL = "trade.live"
@@ -53,32 +54,49 @@ def _bytes(memory: str) -> int:
     return container.size_bytes(memory.upper() + "iB")
 
 
-def require_room(root: Path, run_id: str, memory: str) -> None:
-    """Refuses this run's runner limited to `memory` and its egress where the host's available memory, less what the other running
-    Paper and Live containers may still grow to their limits, does not hold them: a pool's runner grows for days, and
-    a host that runs out of memory kills one with a position open (#6510). A release's handover is not counted: it
-    waits for its own room (deploy/release_host.py memory_available). A host whose memory cannot be read (a macOS
-    shell, whose Docker runs in a VM) is not judged."""
+def _growth(root: Path, run_id: str) -> int:
+    """What the running Paper and Live containers but this run's own may still grow to their limits, in MiB."""
+    listed = checked("ps", "--filter", "status=running", "--format",
+                     f'{{{{.Names}}}} {{{{.Label "trade.paper.role"}}}}{{{{.Label "{LABEL}.role"}}}} {{{{.Label "{LABEL}.run"}}}}')
+    base = resource_names(root, run_id)["network"] + "-"
+    running = [name for name, role, run in (line.split(" ", 2) for line in listed.splitlines())
+               if role and not (run == run_id and name.startswith(base))]
+    if not running:
+        return 0
+    limits = checked("container", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *running)
+    usage = checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *running)
+    used = {name: container.size_bytes(size.split("/")[0])
+            for name, _, size in (line.partition(" ") for line in usage.splitlines())}
+    return sum(max(int(limit) - used.get(name.lstrip("/"), 0), 0)
+               for name, limit in (line.split() for line in limits.splitlines())) // 2**20
+
+
+def require_room(root: Path, run_id: str, manifest: dict) -> None:
+    """Refuses this run's runner and its egress where the host's available memory, less what the other running Paper
+    and Live containers may still grow to their limits, does not hold them: a pool's runner grows for days, and a
+    host that runs out of memory kills one with a position open (#6510). So does a run prepared with less than its
+    contracts take. What a release's handover, a daily comparison or a held replay takes is not counted: each waits
+    for its own room. A host whose memory cannot be read (a macOS shell, whose Docker runs in a VM) is not judged."""
+    memory, contracts = manifest["config"]["memory"], len(manifest["symbols"])
+    least = configuration.runner_memory(contracts)
+    if _bytes(memory) < _bytes(least):
+        raise state.fail("LIVE_MEMORY", f"This run was prepared with {_bytes(memory) // 2**20} MiB of memory, and its {contracts} "
+                                        f"contracts take {_bytes(least) // 2**20} MiB. Nothing was started. Prepare it again.")
     host = container.host_memory()
     if host is None:
         return
-    listed = checked("ps", "--filter", "status=running", "--format",
-                     '{{.Names}} {{.Label "trade.paper.role"}}{{.Label "trade.live.role"}}')
-    running = [name for name, _, role in (line.partition(" ") for line in listed.splitlines())
-               if role and not name.startswith(resource_names(root, run_id)["network"])]
-    growth = 0
-    if running:
-        limits = checked("container", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *running)
-        usage = checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *running)
-        used = {name: container.size_bytes(size.split("/")[0])
-                for name, _, size in (line.partition(" ") for line in usage.splitlines())}
-        growth = sum(max(int(limit) - used.get(name.lstrip("/"), 0), 0)
-                     for name, limit in (line.split() for line in limits.splitlines())) // 2**20
-    need, free = (_bytes(memory) + _bytes(EGRESS_MEMORY)) // 2**20, host["MemAvailable"] - growth
+    for again in (True, True, False):
+        try:
+            growth = _growth(root, run_id)
+            break
+        except (LiveRefusal, ValueError):  # a container that ended since it was listed (#6384, #6426): listed anew
+            if not again:
+                raise state.fail("LIVE_DOCKER_UNAVAILABLE", "Docker did not say what the running containers use") from None
+    need, free = (_bytes(memory) + _bytes(EGRESS_MEMORY)) // 2**20, max(host["MemAvailable"] - growth, 0)
     if need > free:
-        raise state.fail("LIVE_MEMORY", f"this run needs {need} MiB; the host has {host['MemAvailable']} MiB available, of "
-                                        f"which running Paper and Live containers may still take {growth} MiB; nothing "
-                                        "was started: stop a run there or choose fewer contracts")
+        raise state.fail("LIVE_MEMORY", f"This run needs {need} MiB of memory and the host has {free} MiB for it: "
+                                        f"{host['MemAvailable']} MiB available, of which the runs there may still take {growth} MiB. "
+                                        "Nothing was started. Stop another run there, or give the host more memory.")
 
 
 def resource_names(root: Path, run_id: str) -> dict[str, str]:

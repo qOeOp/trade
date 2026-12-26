@@ -32,7 +32,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
 
 /** A refused launch step's code in plain words, with who can change it; `message`: what the server said with it. */
 export function refusalText(code: string | undefined, message?: string): string {
-  if (message && code?.startsWith("EXEC_ACCOUNT_")) return message;  // it names the machine and its run
+  if (message && (code?.startsWith("EXEC_ACCOUNT_") || code === "LIVE_MEMORY")) return message;  // it names the machine and its run, or how much memory
   return (code && {
     LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. The Agent runs a replay of it at your wallet's balance on Live's contracts.",
     LIVE_EVIDENCE_BALANCE: "No replay started near your wallet's balance. The Agent replays the candidate at the wallet.",
@@ -42,7 +42,7 @@ export function refusalText(code: string | undefined, message?: string): string 
     LIVE_CREDENTIAL_UNAVAILABLE: "The saved API key is no longer on the server. Save it again in Settings.",
     LIVE_CREDENTIAL_CHANGED: "The API key changed since the account was checked. Check the account again.",
     LIVE_CREDENTIAL_BUSY: "A Live run that has not ended still uses the saved API key. Stop or reconcile it first.",
-    LIVE_MEMORY: "The machine has too little free memory for this run's contracts. Stop a Paper run there or choose fewer contracts.",
+    LIVE_MEMORY: "The machine has too little free memory for this run. Stop another run there, or give it more memory.",
     LIVE_ACCOUNT_OWNED: "Another Live run still holds the account. Stop or reconcile it first.",
     LIVE_ACCOUNT_NOT_FLAT: "The account holds positions or orders. Close them at Binance first.",
     LIVE_ACCOUNT_MODE: "The account's modes do not match what Live needs. Change them at Binance.",

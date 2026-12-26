@@ -37,7 +37,6 @@ MESSAGES = {
     "LIVE_CREDENTIAL_BUSY": "An active or unresolved execution still requires its credential version.",
     "LIVE_CREDENTIAL_UNAVAILABLE": "The required local credential version is unavailable.",
     "LIVE_CREDENTIAL_UNMANAGED": "This run has no managed credential version and cannot launch.",
-    "LIVE_MEMORY": "This host has too little free memory for this run's contracts. Nothing was started. Stop a Paper run there or choose fewer contracts.",
     "LIVE_ACCOUNT_OWNED": "Another Live execution is active or cannot yet be verified as resolved.",
     "LIVE_KEY_WITHDRAWAL": "This API key permits withdrawals and cannot start this Live run.",
     "LIVE_KEY_IP_UNRESTRICTED": "A Live run needs an API key restricted to this host's IP at Binance.",
@@ -72,10 +71,11 @@ def code_of(exc: Exception) -> str:
     return exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
 
 
-def error(code: str, request_id: str | None = None) -> dict:
+def error(code: str, request_id: str | None = None, exc: Exception | None = None) -> dict:
     known = code if code in REFUSALS else "LIVE_RECORD_UNAVAILABLE"
     body = {"ok": False, "error": {"code": known, "message": MESSAGES.get(
-        known, "Live could not confirm this operation. Check the run or key, then send the same request again.")}}
+        known, exc.message if known == "LIVE_MEMORY" and isinstance(exc, LiveRefusal) else  # it says how much
+        "Live could not confirm this operation. Check the run or key, then send the same request again.")}}
     if isinstance(request_id, str) and REQUEST_ID.fullmatch(request_id):
         body["request_id"] = request_id
     return body
@@ -585,4 +585,4 @@ def execute(config: configuration.Configuration, action: str, target: str | None
                   409 if code in {"LIVE_REQUEST_CONFLICT", "LIVE_CREDENTIAL_BUSY",
                                  "LIVE_CREDENTIAL_CHANGED", "LIVE_ACCOUNT_OWNED"}
                   else 400 if isinstance(exc, LiveRefusal) else 500)
-        return status, error(code, request_id if isinstance(request_id, str) else None)
+        return status, error(code, request_id if isinstance(request_id, str) else None, exc)
