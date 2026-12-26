@@ -247,24 +247,30 @@ minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's 
 macOS keep it awake while runs run, by the Energy settings for a machine on power or with `caffeinate -s` (on power,
 lid open); a lid closed without an external display still sleeps.
 
-### Remote execution
+### Remote machines
 
-A release host can run Paper and Live for this workstation over SSH ([Execution over
-SSH](remote/README.md#execution-over-ssh)). Register it once:
+Other machines can run Paper and Live for this workstation over SSH ([Execution over
+SSH](remote/README.md#execution-over-ssh)). The page registers them, each under a name of its own; the `paper` service writes
+`$TRADE_DATA/remote/<name>/` (the host key, a login key made for this machine alone, and its address), which the IDE mounts
+read-only:
 
-```bash
-python3 -m deploy.exec_register --data "$TRADE_DATA" --host <host>
-```
+1. `POST /api/paper/machines` with a name, an address and a port reads the machine's ed25519 host key, makes the login key and
+   answers one line. Nothing is registered yet.
+2. Run that line on the machine from your own administration account. It adds the login key to
+   `/etc/trade-exec/authorized_keys` and prints the machine's own fingerprint.
+3. `POST /api/paper/machines/<name>/confirm` with what it printed registers the machine if that is the key read in step 1, and
+   refuses with `EXEC_REMOTE_HOST_KEY`, naming both, otherwise.
 
-It reads the host's ed25519 key, prints its fingerprint for you to compare with the one the host prints, and only
-after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for the host's `trade-exec` account and
-`host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
-`/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
-`EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
-Register before the IDE's first start, or run `docker compose -p trade-ide restart ide` after the first registration: Docker makes an
-empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
-IDE keeps the directory it mounted. Registering again
-replaces the files inside that directory, which a running IDE reads.
+The IDE sends `/api/exec/remote/<name>/live/*` and `/api/exec/remote/<name>/paper/*` there, and `/api/exec/machines` lists every
+machine with what it last said, so one that cannot be reached neither slows nor hides the others. A machine whose host key
+changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent: check it on the machine, then remove and register it again.
+Nothing is changed in place. `POST /api/paper/machines/<name>/remove` forgets a machine and answers the line that takes its login
+key off it; one that still has an unsealed Paper run or a Live run holding its account is kept (`EXEC_MACHINE_BUSY`), and one
+that cannot be read goes only when you say so.
+
+Each machine lets one Live run hold its Binance account and knows nothing of the others, so a start on the real account first
+reads the other machines: it is refused while one of them holds the real account (`EXEC_ACCOUNT_BUSY`), and one that cannot be
+read must be confirmed as not trading.
 
 ## Image versions
 

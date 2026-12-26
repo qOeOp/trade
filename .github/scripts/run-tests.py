@@ -56,17 +56,12 @@ SKIPPED_ELSEWHERE = {
 
 
 def modules(root: Path) -> list[str]:
-    """Discovery's modules: test_*.py files in packages reachable from tests/ through __init__.py."""
-    found = []
-    for directory, subdirectories, files in os.walk(root):
-        if not (Path(directory) / "__init__.py").exists():
-            subdirectories.clear()
-            continue
-        subdirectories.sort()
-        relative = Path(directory).relative_to(root.parent)
-        found += [".".join((*relative.parts, name[:-3])) for name in sorted(files)
-                  if name.startswith("test_") and name.endswith(".py")]
-    return found
+    """Discovery's modules: every test_*.py under tests/, refused outside a package, where discovery would miss it."""
+    files = sorted(root.rglob("test_*.py"))
+    if missed := [str(path) for path in files if any(
+            not (root / directory / "__init__.py").exists() for directory in path.relative_to(root).parents)]:
+        raise SystemExit("a directory above these lacks __init__.py, so no run would find them: " + ", ".join(missed))
+    return [".".join(path.relative_to(root.parent).with_suffix("").parts) for path in files]
 
 
 def run(module: str) -> tuple[str, int, float, str]:

@@ -396,6 +396,7 @@ class CommandTests(unittest.TestCase):
             told = self.ok("judgment", "add", *ledger, "--kind", kind, "--line", line["line"], "--based-on", head,
                            "--body", self.write(f"{kind}.md", kind), *(("--subject", subject) if subject else ()))
             self.assertEqual(told["next_actions"], [GO_ON])
+            self.assertEqual("deflated Sharpe of fixture@1 (trial " in told.get("tell_user", ""), kind == "recommendation")
 
         # The child, registered against the root run as its control
         child_file = self.write("child.py", SOURCE.replace("pass", "WIDER = True").replace("2%", "4%"))

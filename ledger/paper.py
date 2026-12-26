@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ledger import db, strategies
+from ledger import db
 from shared.refusals import refuse
 
 
@@ -29,11 +29,9 @@ def _row(row: dict) -> dict:
             "config": json.loads(row["config"]) if isinstance(row["config"], str) else row["config"]}
 
 
-def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candidate: str) -> dict:
-    """The research candidate `candidate` (read on `research`), its source copied into the Paper database
-    `profile` once; a later copy of the same source writes nothing."""
-    found = strategies.read_runnable(research, candidate)
-
+def copy_source(profile: db.LedgerProfile, found: dict) -> None:
+    """Copy a research candidate's source (strategies.read_runnable: source, source_sha256, entry_class) into the Paper
+    database `profile` once; a later copy of the same source writes nothing."""
     def same(conn, prior):
         if prior["entry_class"] != found["entry_class"]:
             raise refuse("OP_ID_CONFLICT", f"the Paper database holds source {found['source_sha256']} with another "
@@ -48,7 +46,6 @@ def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candid
         db.write(conn, "paper_source", {"source_sha256": found["source_sha256"]}, "paper_source", insert, same,
                  op_id=f"paper-source:{found['source_sha256']}", attempts=db.WRITE_ATTEMPTS,
                  key=("source_sha256", found["source_sha256"]))
-    return found
 
 
 def read_source(conn: db.LedgerConnection, source_sha256: str) -> dict:
@@ -112,12 +109,13 @@ def paper_files(conn: db.LedgerConnection, paper_id: int, *wanted: str) -> dict[
 
 
 def paper_file_part(conn: db.LedgerConnection, paper_id: int, path: str, offset: int, size: int) -> tuple[bytes, int]:
-    """`size` bytes of a sealed run's file from `offset`, and its whole length: a part is read without the rest."""
-    rows = conn.dicts("SELECT SUBSTRING(content, %s, %s) AS part, LENGTH(content) AS size FROM paper_file "
-                      "WHERE paper_id = %s AND path = %s", (offset + 1, size, paper_id, path))
+    """`size` bytes of a sealed run's file from `offset`, and its whole length: a part is read without the rest. Cut
+    from the bytes' hexadecimal text: Dolt's SUBSTRING takes a blob for text and refuses one that is not UTF-8."""
+    rows = conn.dicts("SELECT SUBSTRING(HEX(content), %s, %s) AS part, LENGTH(content) AS size FROM paper_file "
+                      "WHERE paper_id = %s AND path = %s", (2 * offset + 1, 2 * size, paper_id, path))
     if not rows:
         raise KeyError(path)
-    return bytes(rows[0]["part"] or b""), int(rows[0]["size"])
+    return bytes.fromhex(rows[0]["part"] or ""), int(rows[0]["size"])
 
 
 def paper_paths(conn: db.LedgerConnection, paper_id: int, *wanted: str) -> list[str]:

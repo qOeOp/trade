@@ -48,7 +48,7 @@ services:
       - ${TRADE_DATA:?set TRADE_DATA in .env}/market:${TRADE_DATA}/market:ro
       # market-import's status file, for the status bar (its archive cache beside it is read by nothing).
       - trade-market-import:/run/trade/market-import:ro
-      # The remote execution host python3 -m deploy.exec_register registered, if any (README.md, Remote execution).
+      # The remote machines the page registered through paper, a directory each (README.md, Remote machines).
       - ${TRADE_DATA}/remote:/run/trade/remote:ro
       # live's socket, which it reaches by TRADE_GID (group_add): remote Live's research reads and a run's material.
       - trade-live-socket:/run/trade/live-socket:ro
@@ -272,8 +272,8 @@ services:
       - ${TRADE_DATA}/dolt/paper:${TRADE_DATA}/dolt/paper
       - ${TRADE_DATA}/paper-tmp:${TRADE_DATA}/paper-tmp
       - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
-      # The remote execution host deploy.exec_register registered, if any: a sealed run there is compared here.
-      - ${TRADE_DATA}/remote:/run/trade/remote:ro
+      # The remote machines, which this service alone writes, for the page (paper/machines.py; README.md, Remote machines).
+      - ${TRADE_DATA}/remote:/run/trade/remote
     networks: [default, docker-api]
     depends_on:
       ledger:

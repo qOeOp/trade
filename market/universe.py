@@ -228,8 +228,8 @@ def selection(market: dict, at: str | None, symbols: list[str] | None, now_ns: i
 def outside(membership: dict, symbols: list[str], *instants: int) -> list[str]:
     """The contracts of `symbols` the universe `membership` ({symbol: [[start_ns, end_ns], ...]}) does not hold at
     every one of `instants`: a Paper runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE), and
-    neither Paper nor Live offers them (paper.runs.defaults, live.control.candidate). The universe changes only at month
-    starts, so two instants at most a month apart stand for every one between."""
+    neither Paper nor Live offers them (paper.preparation.defaults, live.control.candidate). The universe changes only at
+    month starts, so two instants at most a month apart stand for every one between."""
     return [symbol for symbol in symbols
             if not all(any(low <= at < high for low, high in membership.get(symbol, [])) for at in instants)]
 

@@ -43,9 +43,9 @@ With a setup URL (`ledger service run --setup`, open only until the deployment's
 under `/api/setup/` are forwarded with the same checks as a paper action, the token included: this container holds
 no key and writes nothing, and it passes on what the page asks for.
 
-With a remote registration (`--remote`, deploy/exec_register.py), requests under `/api/exec/remote/live` and
-`/api/exec/remote/paper/` pass the checks of a paper action and go to the remote execution host over SSH as the same
-request under `/api/` (exec_remote). The release host answers its `trade-exec` SSH account apart from this service
+With registered remote machines (`--remote`, paper/machines.py), requests under `/api/exec/remote/<machine>/live` and
+`/api/exec/remote/<machine>/paper/` pass the checks of a paper action and go to that machine over SSH as the same
+request under `/api/` (exec_remote), and `/api/exec/machines` lists them with what each last said (machines). A release host answers its `trade-exec` SSH account apart from this service
 (`ide.py exec`, exec_listener).
 
 With an overview URL (the Market page's data, `ide/overview`), GETs under `/api/overview/` are forwarded the
@@ -91,6 +91,7 @@ from shared.http import Server, body_length, trusted
 
 from .released import Released
 from . import exec_remote, live_proxy, render
+from .machines import Fleet
 from .hub import Client, Hub
 from .product import COMMIT, Product, ProductError, _failure, mirror_head
 
@@ -170,7 +171,7 @@ def _takes_gzip(accepted: str | None) -> bool:
 @dataclass(frozen=True)
 class Options:
     """What a deployment adds to the graph, each `ide.py serve` option of that name (cli.py): the services forwarded
-    to, the market-import status file, Live's socket and router, the remote execution host, the dev server, and
+    to, the market-import status file, Live's socket and router, the registered remote machines, the dev server, and
     whether this is the execution plane (the release host)."""
 
     paper: str | None = None
@@ -191,6 +192,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
     if (options.live_socket is None) != (options.live_router is None):
         raise ValueError("Live needs both its private socket and trusted router name")
     token = secrets.token_urlsafe(24)
+    fleet = Fleet(options.remote)
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
@@ -198,7 +200,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if options.execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
-        if options.remote and not options.live_socket:  # this page's Live is the remote host's (exec_remote; ide/web
+        if options.remote and not options.live_socket:  # this page's Live is a remote machine's (exec_remote; ide/web
             # lib/plane.ts)
             page = page.replace(b"</head>", b'<meta name="trade-live" content="remote"></head>', 1)
         return page
@@ -390,14 +392,14 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
                 self.close_connection = True
 
         def handle_any(self) -> None:
-            """Every method: the page's checks, then Live and the remote execution host (each admits its own
+            """Every method: the page's checks, then Live and the remote machines (each admits its own
             methods), then a GET or another method."""
             if not self.admitted():
                 return
             if live_proxy.matches(self.path):
                 live_proxy.forward(self, options.live_socket, options.live_router, token, PAPER_TOKEN)
             elif exec_remote.matches(self.path):
-                exec_remote.forward(self, options.remote, token, PAPER_TOKEN, options.admission)
+                exec_remote.forward(self, fleet, token, PAPER_TOKEN, options.admission)
             elif self.command == "GET":
                 self.get()
             else:

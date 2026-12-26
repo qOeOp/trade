@@ -51,9 +51,10 @@ reruns it under `quotes` execution or states that those fills are not credible.
 
 Before recommending a candidate, unless lines wait on the user's choice (research-start), replay a buy-and-hold reference with `replay_explore`: a workspace
 draft that buys the candidate's contracts at trade start in equal parts of the starting equity
-and holds them to the end, under the candidate's runner arguments, so the runner charges its fees
+and holds them to the end, each under a working stop too far away to fill (without one the run is
+invalid, `UNPROTECTED_POSITION`), under the candidate's runner arguments, so the runner charges its fees
 and funding. A changed image alone does not repeat it: cite the earlier trial. Give its annual
-return and MARK maximum drawdown beside the candidate's under Market exposure, named as an unverified exploration. It is never a registration's control or economic
+return and MARK maximum drawdown beside the candidate's, named as an unverified exploration. It is never a registration's control or economic
 evidence; return beyond market exposure is read from the candidate's market intercepts
 (`alpha_basket`, `alpha_btc`) and their standard errors, `alpha_btc` first for a candidate trading
 BTC alone.

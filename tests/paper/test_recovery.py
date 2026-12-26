@@ -12,7 +12,7 @@ from unittest import mock
 
 from engine import paper_checkpoint as checkpoint
 from ledger import db, paper as records
-from paper import memory, recovery, runs
+from paper import memory, preparation, recovery, runs
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
 from tests.helpers import refused
@@ -56,7 +56,7 @@ class ResumePolicyTests(unittest.TestCase):
                    mock.patch.object(runs, "containers", return_value=[]),
                    mock.patch.object(runs, "limits", return_value=768),
                    mock.patch.object(runs, "_meminfo", return_value=None),
-                   mock.patch.object(runs, "_terms", side_effect=lambda market, commit, symbols: self.terms),
+                   mock.patch.object(preparation, "terms_of", side_effect=lambda market, commit, symbols: self.terms),
                    mock.patch.object(runs, "_docker", return_value=SimpleNamespace(returncode=0, stdout=json.dumps(
                        {"Image": self.row["image_ref"]}).encode())), mock.patch.object(runs, "_checked")]
         self.started = []
@@ -150,6 +150,18 @@ class ResumePolicyTests(unittest.TestCase):
         (self.root / "inputs/terms.json").unlink()
         self.refused()
         (self.root / "inputs/terms.json").write_bytes(original)
+        self.assertEqual(self.resume()["state"], "resuming")
+
+    def test_a_run_another_computer_prepared_is_held_to_the_terms_bound_at_its_start(self):
+        """This host has no market to export them again (paper.remote_start), so the hash bound then stands for it."""
+        self.terms = {}  # this host's market, were it read, has other terms
+        self.refused()
+        terms = self.root / "inputs/terms.json"
+        recovery.bind(self.row, self.root, True)
+        original = terms.read_bytes()
+        terms.write_text(json.dumps({"BTCUSDT": {}}))
+        self.refused()
+        terms.write_bytes(original)
         self.assertEqual(self.resume()["state"], "resuming")
 
     def test_missing_universe_or_strategy_input_refuses(self):

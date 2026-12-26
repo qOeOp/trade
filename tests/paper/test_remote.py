@@ -1,4 +1,4 @@
-"""A sealed Paper run's records read back from the remote execution host (paper.remote): what the host serves,
+"""A sealed Paper run's records read back from a remote machine (paper.remote): what the host serves,
 and that a comparison here gets every byte the host's Paper database holds, or a refusal."""
 
 import base64
@@ -59,7 +59,7 @@ class Host:
 class RemoteRecordsTests(unittest.TestCase):
     def test_every_record_arrives_whole_in_parts(self):
         host = Host()
-        found = remote.fetch(host.send, "exec.example", 7)
+        found = remote.fetch(host.send, "box", "SHA256:x", 7)
         self.assertEqual(found.files, FILES)
         self.assertEqual(found.source, {"source_sha256": ROW["source_sha256"], "source": SOURCE,
                                         "entry_class": "Strategy"})
@@ -73,7 +73,7 @@ class RemoteRecordsTests(unittest.TestCase):
 
     def test_an_unsealed_run_is_not_read_back(self):
         with self.assertRaises(Refusal) as refused:
-            remote.fetch(Host(seal=False).send, "exec.example", 7)
+            remote.fetch(Host(seal=False).send, "box", "SHA256:x", 7)
         self.assertEqual(refused.exception.code, "PAPER_REMOTE_UNREAD")
         self.assertIn("PAPER_RUN_ACTIVE", refused.exception.message)
 
@@ -105,7 +105,7 @@ class RemoteRecordsTests(unittest.TestCase):
 
         for send in (changed, moved, renamed, unreadable, failing):
             with self.subTest(send=send.__name__), self.assertRaises(Refusal) as refused:
-                remote.fetch(send, "exec.example", 7)
+                remote.fetch(send, "box", "SHA256:x", 7)
             self.assertEqual(refused.exception.code, "PAPER_REMOTE_UNREAD")
 
     def test_a_listing_outside_what_a_comparison_reads_or_another_source_is_refused(self):
@@ -134,10 +134,10 @@ class RemoteRecordsTests(unittest.TestCase):
         ]
         for change in changes:
             with self.subTest(change=change), self.assertRaises(Refusal) as refused:
-                remote.fetch(edited(change), "exec.example", 7)
+                remote.fetch(edited(change), "box", "SHA256:x", 7)
             self.assertEqual(refused.exception.code, "PAPER_REMOTE_UNREAD")
         with self.assertRaises(Refusal) as refused:
-            remote.fetch(Host(source=b"another source").send, "exec.example", 7)
+            remote.fetch(Host(source=b"another source").send, "box", "SHA256:x", 7)
         self.assertEqual(refused.exception.code, "PAPER_REMOTE_UNREAD")
 
     def test_the_host_serves_no_part_past_a_records_end(self):

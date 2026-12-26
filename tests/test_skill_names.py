@@ -156,6 +156,7 @@ class RepositoryTests(RepositoryCase):
         for change, refused in (({**new, grader: "Q1. New?\n"}, True), ({**new, grader: None}, True),
                                 ({**new, ".agents/evals/x/skill-fired.md": "new\n"}, True),
                                 ({**new, grader: "Q1. New?\n", "report/a.py": "A = 2\n"}, False),
+                                ({**new, grader: "Q1. New?\n", "ruff.toml": "# a comment\n"}, True),
                                 ({**new, ".agents/evals/x/b/graders/criteria.md": "Q1. New?\n"}, False),
                                 ({**new, grader: None, ".agents/evals/x/c/graders/criteria.md": before[grader]}, False),
                                 ({grader: "Q1. New?\n"}, False)):

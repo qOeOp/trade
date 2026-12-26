@@ -129,6 +129,27 @@ Whether a source declares the protocol is the runner's own verdict on the class 
 (`engine.paper_session.declares_recovery`), journalled on the `started` line as `recovery_declared`; the page and `paper compare`
 read it from there. A run without that key is never marked or taken as held.
 
+## Starting on a remote machine
+
+`POST /api/paper/remote/<machine>/runs` on this workstation's `paper serve` takes the body of a start here and runs
+`paper start --remote <root>/<machine>` ([plan](../docs/plans/remote-machines-20261226.zh.md) §3). It prepares the start on this
+workstation as for a run here, the recovery check included, on the runtime image the machine says it runs, then sends source,
+universe membership and contract terms once. The machine reads no research ledger and no market for it: it checks what it was sent, its
+memory and that the source has no run there, declares the run and starts it. The runner reads its warm-up from Binance itself.
+
+- A machine whose version takes another form of start is refused before the check (`EXEC_MACHINE_VERSION`).
+- Every start has an operation ID, and a machine declares one ID once. If the answer is lost, ask
+  `GET /api/paper/remote/<machine>/starts?op_id=<id>`: `run` is its run, `starting` says it is still under way. Nothing sends it again.
+  A start that failed after it was given an operation answers with its `operation_id`, also when the request named none; one
+  refused before that (the version is already starting there, no such machine) names none, and nothing was sent.
+- Only a machine takes what another computer prepared. A computer that registers machines refuses it, and the IDE sends a machine
+  no such request of the page's.
+- Each half hour the workstation gives these runs the month files they lack (`paper months --remote`). Until a new month's file
+  arrives the runner opens nothing, as for a run here.
+- A resume there compares the terms with the hash bound at the start (`inputs/recovery.json`).
+- `/api/exec/remote/<machine>/paper/runs/<id>/stream` is the run's stream, which the IDE reads over SSH in parts
+  (`/api/paper/runs/<id>/part`).
+
 ## Comparing with the replay
 
 - **While it runs (Gate B, [plan](../docs/plans/paper-parity-gates-20261207.zh.md)).** After the UTC day boundary of each run
@@ -139,8 +160,8 @@ read it from there. A run without that key is never marked or taken as held.
   from the market's files and adds what Binance's public REST gives for the missing minutes, stopping at the first rate limit
   instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest`; the comparison on the
   archive stays the one that counts, so replay again once the market covers the run.
-- **A sealed run of the remote execution host**
+- **A sealed run of a registered remote machine**
   ([plan](../docs/plans/remote-execution-ssh-20261220.zh.md) §5) is compared on this workstation:
-  `POST /api/paper/remote/runs/<id>/compare` on its `paper serve` (registered with `--remote`, `deploy/exec_register.py`) runs
-  `paper compare --remote <dir> --paper-id <id>`, which reads the run's records back over SSH (`paper/remote.py`), checks every
+  `POST /api/paper/remote/<machine>/runs/<id>/compare` on its `paper serve` (`--remote`, where machines are registered:
+  [Remote machines](../deploy/README.md#remote-machines)) runs `paper compare --remote <root>/<machine> --paper-id <id>`, which reads the run's records back over SSH (`paper/remote.py`), checks every
   size and SHA-256 (`PAPER_REMOTE_UNREAD` otherwise) and compares them on this workstation's market. Nothing reaches a ledger.

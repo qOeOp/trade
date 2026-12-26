@@ -158,7 +158,7 @@ def _head(config: configuration.Configuration, ref: str) -> dict:
 def candidate(config: configuration.Configuration, ref: str) -> dict:
     """The candidate `ref` at the research head (_head) and the contracts the page offers: those of its last research
     replay (ledger.paper.last_research_symbols) the market's current month holds (`last_symbols`), and the rest
-    (`outside`), as Paper offers them (paper.runs.defaults); both None without a research replay. Until the market holds
+    (`outside`), as Paper offers them (paper.preparation.defaults); both None without a research replay. Until the market holds
     the current month's universe (a month's first hours), every contract is offered and `outside` is None: a preparation
     then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import outside, selection

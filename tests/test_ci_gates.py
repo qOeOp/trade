@@ -238,6 +238,17 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertEqual(sorted(itertools.chain(*parts)), names, n)
         self.assertEqual(module.part(names, 1, 2), ["m0", "m3", "m4"], "the slowest pair's slower module goes to part 1 only once")
 
+    def test_a_test_no_run_would_find_is_refused_by_name(self):
+        module = load_script(".github/scripts/run-tests.py")
+        tests = tempdir(self.addCleanup) / "tests"
+        for name in ("__init__.py", "test_a.py", "kept/__init__.py", "kept/test_b.py", "kept/fixtures/helper.py"):
+            (tests / name).parent.mkdir(parents=True, exist_ok=True)
+            (tests / name).touch()
+        self.assertEqual(sorted(module.modules(tests)), ["tests.kept.test_b", "tests.test_a"])
+        (tests / "kept/fixtures/test_c.py").touch()
+        with self.assertRaisesRegex(SystemExit, "kept/fixtures/test_c.py"):
+            module.modules(tests)
+
     def test_each_test_quality_leaves_to_a_workflow_runs_there_when_its_imports_change(self):
         module = load_script(".github/scripts/ci-paths.py")
         skipped = module.skipped_elsewhere((ROOT / ".github/scripts/run-tests.py").read_text())

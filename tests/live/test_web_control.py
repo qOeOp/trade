@@ -468,7 +468,7 @@ class LiveWebControlTests(unittest.TestCase):
         last = self.enterContext(patch.object(control.paper_records, "last_research_symbols",
                                                 return_value={"trial_id": 4, "symbols": ["ETHUSDT", "OLDUSDT"]}))
         held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
-        # #4911: the page offers what the current month's universe holds, as Paper does (paper.runs.defaults)
+        # #4911: the page offers what the current month's universe holds, as Paper does (paper.preparation.defaults)
         with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "OLDUSDT"])) as universe:
             status, body = self.call("GET", "/api/live/candidates/example/2")
         self.assertEqual(status, 200, body)

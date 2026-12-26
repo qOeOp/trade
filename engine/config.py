@@ -531,7 +531,7 @@ def margin_rates_of(execution: str, initial: str | None, maintenance: str | None
     < 1 (the Binance bracket of the strategy's largest position); None for bars, which take none."""
     if execution == "bars":
         if initial is not None or maintenance is not None:
-            raise Refusal("MARGIN_RATES_INVALID", "--execution bars takes no margin rates: the Catalog instrument's apply")
+            raise Refusal("MARGIN_RATES_INVALID", "--execution bars takes no margin rates: its account contract fixes both at 1")
         return None
     values = []
     for name, text in (("--initial-margin", initial), ("--maintenance-margin", maintenance)):
