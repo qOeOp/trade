@@ -211,9 +211,9 @@ class ThinMinuteTests(unittest.TestCase):
         breaches: list = []
         source._runner_breach = lambda *found: breaches.append(found)
         for name in ("BinanceBar", "BinanceFuturesTicker", "BinanceFuturesLiquidation", "QuoteTick", "Bar",
-                     "MarkPriceUpdate", "OrderBookDeltas", "TradeTick", "MySignal", "BinancePremium"):
+                     "MarkPriceUpdate", "OrderBookDeltas", "TradeTick", "MySignal", "BinancePremium", "YieldCurve"):
             source.subscribe_data(DataType(name))
-        self.assertEqual(([code for code, _ in breaches], asked), ([strategy.OUTSIDE] * 7 + ["TRADES_NOT_SERVED"], ["MySignal", "BinancePremium"]))
+        self.assertEqual(([code for code, _ in breaches], asked), ([strategy.OUTSIDE] * 7 + ["TRADES_NOT_SERVED"], ["MySignal", "BinancePremium", "YieldCurve"]))
 
     def test_a_flat_minute_fills_only_what_was_sent_at_its_close(self):
         """A remainder does not fill there because some command made the venue match again (#5209)."""

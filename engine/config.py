@@ -255,7 +255,8 @@ REFUSALS: dict[str, str] = {
     "TRADES_NOT_SERVED": "A strategy subscribed to trades the run does not stream (no --trade-ticks, native "
                          "subscribe_trades, or paper trading); it would see none.",
     "SUBSCRIPTION_OUTSIDE_CONTRACT": "A strategy subscribed to data no run serves (quotes, books, subscribe_index_prices, "
-                                     "option data, the Binance client's own custom data other than a subscribed kline's BinanceBar, or bars "
+                                     "option data, a native type through subscribe_data, the Binance client's own custom data "
+                                     "other than a subscribed kline's BinanceBar, or bars "
                                      "other than Binance's LAST klines, 1-MINUTE or a period "
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
