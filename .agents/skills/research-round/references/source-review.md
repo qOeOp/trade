@@ -34,9 +34,10 @@ Api, causal and readiness are source properties, activity this precheck's; each 
      paths ran, never returns. Stop it (`ledger_temp_stop`) once the probe is done.
   2. When only activity is `unresolved` in the first one's review, precheck the same source once more
      where the paths run: at most 7 trading days, contracts the registration trades, the same
-     configuration and market day; cite its passed review. When it fails too, or no such window runs
-     them, drop the revision with a priority judgment (a root before its line: tell the user). Neither
-     precheck it a third time nor change a rule or constant to get a new source past the refusal.
+     configuration and market day; cite its passed review. When it fails too, no such window runs them,
+     or the source already had a second traded precheck, on any contract, drop the revision with a
+     priority judgment (a root before its line: tell the user). Neither precheck it a third time nor
+     change a rule or constant to get a new source past the refusal.
   3. Only after a completed precheck that sealed no fill and no position does a later one, where
      the paths run and whose review passes, lift the failure.
 - **Readiness:** no decision before each indicator has converged on its warm-up history, not

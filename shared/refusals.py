@@ -152,8 +152,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "When the review failed only because activity is unresolved and its precheck sealed a "
                                "fill or a position, precheck the same source once more, at most 7 trading days on "
                                "contracts it registers with the same configuration and market day, where its order "
-                               "paths run, and cite that precheck's passed review. When that one failed too, drop the source: no third "
-                               "precheck makes it registrable on those contracts."),
+                               "paths run, and cite that precheck's passed review. When that one failed too, or the source "
+                               "already had a second traded precheck on any contract, drop the source: no third makes it "
+                               "registrable on those contracts."),
     "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
                                "invalid is tried again by a new registration naming its own in `retry_of`.",),
     # Execution captures (ledger/execution.py)

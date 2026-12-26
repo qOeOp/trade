@@ -26,13 +26,15 @@ def _repeats_elsewhere(conn: db.LedgerConnection, trial_id: int, anchors: list[i
                         and not reproduction.matches(conn, other, trial_id) for other in same))
 
 
-def _prechecked_again(conn: db.LedgerConnection, execution: Mapping, source: str, ran: Mapping[int, Mapping]) -> int | None:
+def _prechecked_again(conn: db.LedgerConnection, execution: Mapping, source: str, ran: Mapping[int, Mapping],
+                      registered: bool) -> int | None:
     """Condition (6) of check: the source's first trial, when it is a precheck like (3) but for its image and window,
     no other trial has a failed review and its own failed before the next precheck ran. That review failed on activity
-    alone: precheck.require_precheck refused any other failure for the cited precheck. A precheck that sealed a result
-    on other contracts only was the one more already (#6448)."""
-    if any(trial_id not in ran and not precheck.sealed_no_result(conn, trial_id, source) for trial_id, in conn.rows(
-            "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (source,))):
+    alone: precheck.require_precheck refused any other failure for the cited precheck. For a source not `registered`
+    yet, a precheck on other contracts only was the one more already, unless it sealed no result (#6448)."""
+    if not registered and any(
+            trial_id not in ran and not precheck.sealed_no_result(conn, trial_id, source) for trial_id, in conn.rows(
+                "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (source,))):
         return None
     first, *later = sorted(trial_id for trial_id in ran if trial_id == min(ran) or ran[trial_id]["purpose"] == "precheck")
     failed = [record for record in precheck.review_records(conn, source)
@@ -58,6 +60,7 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
     configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure
     (#6446); (6) the precheck whose failed review the source was prechecked once more for (_prechecked_again)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
+    rebuilt = {item["source_sha256"] for prior in chain for item in prior["grid"]}
     for point in points:
         source = point["source_sha256"]
         cited: dict[int, list[Mapping]] = {point["precheck_trial"]: [execution]}
@@ -90,7 +93,7 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
             if purpose == "explore" and any(reproduction.matches(conn, trial_id, original) for original in uncounted):
                 continue
             if (registration is None and _repeats_elsewhere(conn, trial_id, anchors, ran)
-                    or trial_id == _prechecked_again(conn, execution, source, ran)):
+                    or trial_id == _prechecked_again(conn, execution, source, ran, exclude is not None or source in rebuilt)):
                 uncounted.append(trial_id)
                 continue
             detail = (f"consumed by registration {registration}" if registration is not None else

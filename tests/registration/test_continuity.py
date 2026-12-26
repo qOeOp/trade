@@ -255,6 +255,8 @@ class ContinuityTests(unittest.TestCase):
                                                                  exposed),
                  "once more after a reproduction came before the review": (
                      [at(new, 3, None), at(new, 3, (never,), purpose="explore")], None),
+                 "a third time after passing on such a contract": ([at(new, 3, {}, identity_overrides=outside), at(new, 4)],
+                                                                   exposed),
                  "a third time after passing": ([at(new, 3), at(new, 4, {})], exposed),
                  "once more for eight days": ([at(new, 3)], exposed, 8),
                  "once more after eight days": ([at(new, 8)], exposed),
@@ -300,6 +302,15 @@ class ContinuityTests(unittest.TestCase):
                 except Refusal as exc:
                     outcome = exc.code
                 self.assertEqual(outcome, code)
+            if label == "once more, then both on the new image":
+                with self.subTest(label="a later precheck on another contract"), self.on_new_runtime():
+                    stored = self.world.body([ref], {ref: cited})
+                    first = self.world.register(stored)["registration_id"]
+                    seal(data, *at(new, 5, identity_overrides=outside)[:2])
+                    self.world.seal_run(self.world.research_trial(first, data, runtime=OTHER_RUNTIME), "invalid")
+                    self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": first}])
+                    again = self.register({**stored, "retry_of": first})
+                    self.world.research_trial(again, data, runtime=OTHER_RUNTIME)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
