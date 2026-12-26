@@ -144,7 +144,7 @@
 - [研究验收不再用用户目标（#5177，2026-12-12；机制部分已结束，不实现）](research-acceptance-without-user-targets-20261212.zh.md)
 - [研究技能的评测用例与评分标准修正（#6117、#5644，2026-12-19 至 12-23）](research-new-cases-20261223.zh.md)
 - [8 条研究流程预注册实验（#5352，2026-12-13，5 PASS、3 FAIL，附后来的处置）](research-process-experiments-20261213.zh.md)
-- [平台可以由哪些运行组成（#6449，2026-12-27）：关线前补跑邻点 PASS，待所有者决定；每个新最好者都查 FAIL](plateau-any-registration-20261227.zh.md)
+- [平台可以由哪些运行组成（#6449，2026-12-27）：FAIL，不改；产品关线从不要求平台](plateau-any-registration-20261227.zh.md)
 - [#5352 各行的可行性清点（2026-12-22，六行等待数据或预算）](research-process-rows-feasibility-20261222.zh.md)
 - [滚动 90 天稳定性作开发期读数（#5352，2026-12-22；FAIL，不改）](rolling-stability-dev-reading-20261222.zh.md)
 - [规则 A 的重写方案：整体模拟（#6454，2026-12-26）：比旧规则好，已带四处改动采用](rule-a-restatement-simulation-20261226.zh.md)
