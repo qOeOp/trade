@@ -69,8 +69,8 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
         source = point["source_sha256"]
         held = [prior["registration_id"] for prior in chain if source in {item["source_sha256"] for item in prior["grid"]}]
         held += [exclude] if exclude is not None else []
-        since = conn.one("SELECT MIN(created_at) since FROM research_registration WHERE registration_id IN ("
-                         + db.marks(held) + ")", held)["since"] if held else None
+        since = min((at for at, in conn.rows("SELECT created_at FROM research_registration WHERE registration_id IN ("
+                                             + db.marks(held) + ")", held)), default=None) if held else None
         sources = (source, *precheck.same_code(conn, source, precheck.tried_sources(conn, since)))
         cited: dict[int, list[Mapping]] = {point["precheck_trial"]: [execution]}
         for prior in transitions:
