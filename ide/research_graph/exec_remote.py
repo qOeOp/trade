@@ -1,12 +1,18 @@
-"""The page's way to the remote execution host: /api/exec/remote/live/* and /api/exec/remote/paper/* go, after the
-page's checks of a local Paper or Live action (Host, cross-site, and for a POST same-origin and the page token), to
-the host as the same request under /api, one request per SSH connection (shared.exec_ssh).
+"""The page's way to a registered remote machine: /api/exec/remote/<machine>/live/* and
+/api/exec/remote/<machine>/paper/* go, after the page's checks of a local Paper or Live action (Host, cross-site, and
+for a POST same-origin and the page token), to that machine as the same request under /api, one request per SSH
+connection (shared.exec_ssh); /api/exec/machines and /api/exec/machines/<machine> are the machines themselves
+(machines.Fleet).
 
 Remote Live's research is this computer's (docs/plans/remote-execution-ssh-20261220.zh.md §4): its candidate reads
 (/live/candidates/*, the replays at a wallet included) go to this computer's research-only Live control
 (`admission`, deploy/compose.yaml `live`) instead. A preparation sent to the host carries the material that control
 reads for it (`dossier`), and a start the Paper run it reconciled (`paper`): this service adds both and refuses a page
 that sends either itself, so no script reaches the host with research checks it wrote.
+
+Each host lets one run hold its Binance account, and knows nothing of the others: before a start on the real account
+of a run that does not hold it already, this service reads every other registered machine, and refuses while one of
+them holds the real account; one it cannot read must be named by the user (`unread`) as not trading.
 """
 
 from __future__ import annotations
@@ -15,15 +21,21 @@ from contextlib import suppress
 import json
 from pathlib import Path
 import re
+import threading
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from shared.exec_ssh import MATERIAL_BODY, Remote, RemoteRefusal, send
+from shared.exec_ssh import MATERIAL_BODY, Remote, RemoteRefusal, names, send
 from shared.http import UnixConnection
 
 from . import live_proxy
+from .machines import Fleet
 
-PREFIX = "/api/exec/remote"
+PREFIX = "/api/exec/remote/"
+MACHINES = "/api/exec/machines"
+TARGET = re.compile(r"([a-z0-9-]{1,32})(/(?:live|paper)(?:/.*)?)\Z")
+STARTING = threading.Lock()  # one start at a time: the account it takes is seen by the next one's account_free
+ACCOUNT_TIMES = {"seconds": 45, "connect": 8}  # reading the other machines' accounts, which a start waits for
 CANDIDATES = "/live/candidates/"
 START = re.compile(r"/live/runs/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/start\Z")
 CANDIDATE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]{0,99})@([1-9][0-9]{0,8})\Z")  # live.configuration.CANDIDATE
@@ -34,7 +46,7 @@ ADDED = ("dossier", "paper")
 
 def matches(path: str) -> bool:
     route = urlsplit(path).path
-    return route == PREFIX + "/live" or route.startswith((PREFIX + "/live/", PREFIX + "/paper/"))
+    return route.startswith((PREFIX, MACHINES + "/")) or route == MACHINES
 
 
 def _local(admission: Path | None, method: str, path: str, body: bytes | None) -> tuple[int, dict]:
@@ -45,7 +57,7 @@ def _local(admission: Path | None, method: str, path: str, body: bytes | None) -
         return live_proxy.relay(UnixConnection(admission, 900), method, "/api" + path, body, MATERIAL_BODY)
     except live_proxy.Unconfirmed:
         raise RemoteRefusal(503, "EXEC_ADMISSION_UNAVAILABLE", "This computer's Live control did not answer; "
-                                                               "nothing was sent to the remote host.") from None
+                                                               "nothing was sent to the machine.") from None
 
 
 def _data(answer: tuple[int, dict], code: str, message: str) -> dict:
@@ -88,13 +100,54 @@ def prepared(admission: Path | None, body: dict) -> dict:
     return {**body, "dossier": _read(admission, f"{CANDIDATES}{strategy_id}/{revision}/material/{leverage}/{symbols}")}
 
 
-def started(admission: Path | None, remote: Remote, run_id: str, body: dict) -> dict:
+def _holding(remote: Remote) -> str | None:
+    """The run that holds the real account on another machine, None when none does; RemoteRefusal when it cannot say."""
+    status, value = send(remote, "GET", "/api/live", None, **ACCOUNT_TIMES)
+    if status == 503 and (value.get("error") or {}).get("code") == "LIVE_NOT_CONFIGURED":
+        return None
+    listed = _data((status, value), "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.").get("runs")
+    if not isinstance(listed, list) or not all(isinstance(run, dict) for run in listed):
+        raise RemoteRefusal(502, "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.")
+    # What is not known of a run counts against the start: its hold on the account, and which account it is.
+    return next((str(run.get("run_id")) for run in listed if (run.get("host") or {}).get("account_owned") is not False
+                 and (run.get("config") or {}).get("environment") != "demo"), None)
+
+
+def account_free(root: Path | None, machine: str, unread: Any) -> None:
+    """Refuse a start on the real account from `machine` while another registered machine holds it, or cannot say and
+    is not among `unread`, those the user says are not trading."""
+    if unread is not None and not (isinstance(unread, list) and all(isinstance(name, str) for name in unread)):
+        raise RemoteRefusal(400, "EXEC_REQUEST", "The machines not read are a list of names.")
+    others = [name for name in names(root) if name != machine]
+    found: dict[str, str | None] = {}  # the machines that answered, each with the run that holds the account
+
+    def ask(name: str) -> None:
+        with suppress(RemoteRefusal):
+            found[name] = _holding(Remote.load(root, name))
+    asking = [threading.Thread(target=ask, args=(name,)) for name in others]
+    for thread in asking:
+        thread.start()
+    for thread in asking:
+        thread.join()
+    for name in others:
+        if run := found.get(name):
+            raise RemoteRefusal(409, "EXEC_ACCOUNT_BUSY", f"{name} still holds the real account with Live run {run}. "
+                                                          "Only one machine trades it at a time; nothing was started.")
+    silent = [name for name in others if name not in found and name not in (unread or ())]
+    if silent:
+        raise RemoteRefusal(409, "EXEC_ACCOUNT_UNREAD", f"{', '.join(silent)} could not be asked whether it trades the "
+                                                        "real account; nothing was started.")
+
+
+def started(admission: Path | None, root: Path | None, remote: Remote, run_id: str, body: dict) -> dict:
     """A start's body with the Paper run this computer's control reconciled for the host's run (live.control.paper_view):
     a first start's only (live.control._paper_reconciled), refused here, before the passphrase reaches the host, when
     this computer has no reconciled one; a restart's is none."""
     run = _data(send(remote, "GET", f"/api/live/runs/{run_id}", None), "LIVE_RESPONSE_UNKNOWN",
-                "The remote host did not read this run.")
-    paper = None
+                f"{remote.name} did not read this run.")
+    paper, unread, host = None, body.pop("unread", None), run.get("host") or {}
+    if (run.get("config") or {}).get("environment") != "demo" and host.get("account_owned") is not True:
+        account_free(root, remote.name, unread)
     if not (isinstance(run.get("host"), dict) and run["host"].get("started") is True):  # a first start
         candidate: dict = run["candidate"] if isinstance(run.get("candidate"), dict) else {}
         source: dict = run["source"] if isinstance(run.get("source"), dict) else {}
@@ -111,9 +164,10 @@ def started(admission: Path | None, remote: Remote, run_id: str, body: dict) -> 
     return {**body, "passphrase": body.get("passphrase"), "paper": paper}
 
 
-def _answer(command: str, path: str, data: bytes | None, directory: Path | None,
+def _answer(command: str, name: str, path: str, data: bytes | None, root: Path | None,
             admission: Path | None) -> tuple[int, dict]:
-    """The remote's answer to the page's request `path` under /api, a candidate read's from this computer's control."""
+    """The machine `name`'s answer to the page's request `path` under /api, a candidate read's from this computer's
+    control."""
     route = urlsplit(path).path
     if route.startswith(CANDIDATES):  # this computer's research, a replay at a wallet included
         return _local(admission, command, path, data)
@@ -125,21 +179,30 @@ def _answer(command: str, path: str, data: bytes | None, directory: Path | None,
             raise RemoteRefusal(400, "EXEC_REQUEST", "An action's body is one JSON object.")
         if route.startswith("/live/") and any(name in body for name in ADDED):
             raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's.")
-    remote = Remote.load(directory)
+    remote = Remote.load(root, name)
     if body is not None and route == "/live/runs":
         body = prepared(admission, body)
     elif body is not None and (start := START.fullmatch(route)):
-        body = started(admission, remote, start[1], body)
+        with STARTING:
+            return send(remote, command, "/api" + path, started(admission, root, remote, start[1], body))
     return send(remote, command, "/api" + path, body)
 
 
-def forward(handler: Any, directory: Path | None, token: str, token_header: str,
-            admission: Path | None = None) -> None:
+def forward(handler: Any, fleet: Fleet, token: str, token_header: str, admission: Path | None = None) -> None:
     """The page's request under PREFIX, with the page's checks of an action (live_proxy.admit, in Live's words), sent
-    to the remote as the same request under /api; a candidate read to this computer's control (`admission`)."""
+    to the machine it names as the same request under /api; a candidate read to this computer's control
+    (`admission`). A read of MACHINES is answered from `fleet`."""
     try:
         data = live_proxy.admit(handler, token, token_header)
-        status, value = _answer(handler.command, handler.path[len(PREFIX):], data, directory, admission)
+        route = urlsplit(handler.path).path
+        if route.startswith(PREFIX):
+            if (target := TARGET.fullmatch(handler.path[len(PREFIX):])) is None:
+                raise RemoteRefusal(404, "NOT_FOUND", "A machine's request is /api/exec/remote/<machine>/live or /paper.")
+            status, value = _answer(handler.command, target[1], target[2], data, fleet.root, admission)
+        elif handler.command != "GET":
+            raise RemoteRefusal(405, "EXEC_METHOD", "Machines are registered and removed through /api/paper/machines.")
+        else:
+            status, value = 200, fleet.listing() if route == MACHINES else fleet.machine(route[len(MACHINES) + 1:])
     except live_proxy.Refused as refused:
         handler.refuse(refused.status, live_proxy.failure(*refused.words(live_proxy.LIVE)), refused.renew)
     except RemoteRefusal as refused:

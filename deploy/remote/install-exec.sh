@@ -62,5 +62,4 @@ sshd -T -C user=root,host=workstation,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | 
   && { echo "install-exec: the trade-exec Match block applies to other users too" >&2; exit 1; }
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
 echo "install-exec: start the compose service exec once (README.md, Execution over SSH); the release moves it after"
-echo "install-exec: add the workstation's key to /etc/trade-exec/authorized_keys as the line" \
-     "python3 -m deploy.exec_register printed"
+echo "install-exec: register this host on the workstation and run here the line it gives (deploy/README.md, Remote machines)"

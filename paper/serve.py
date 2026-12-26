@@ -48,7 +48,7 @@ from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
-from paper import parity, runs
+from paper import machines, parity, runs
 from paper.comparisons import Failure, Keeper, Requested
 from paper.journal import START, Cursor, Journal, NotThePage, bars_between, batch, readings, sealed_chunks, sent_chunks
 
@@ -72,8 +72,10 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
-# The comparison here of a sealed run of the remote execution host (Requested.compare, remote).
-REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/runs/(\d+)/compare\Z")
+# The comparison here of a sealed run of a registered remote machine (Requested.compare, machine).
+REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/([a-z0-9-]+)/runs/(\d+)/compare\Z")
+# Registering and removing a remote machine, the page's user alone (paper.machines).
+MACHINE = re.compile(rf"{PREFIX}/machines/([a-z0-9-]+)/(confirm|remove)\Z")
 # A sealed run's records, read back by a workstation that compares it (paper.remote).
 RECORDS = re.compile(rf"{PREFIX}/runs/(\d+)/records(?:/(\d+)/(\d+))?\Z")
 
@@ -130,7 +132,8 @@ class Daemon:
                  research: str | None = None, release_route: Path | None = None, release_name: str | None = None,
                  remote: Path | None = None):
         self.ledger, self.market, self.product, self.runtime = ledger, market, product, runtime
-        self.remote = remote  # the remote execution host's registration directory (shared.exec_ssh), if any
+        self.remote = remote  # where remote machines are registered (shared.exec_ssh), if this controller has any
+        self.machines = machines.Machines(remote)
         self.profile = db.profile(ledger, holds="paper")
         self.research_profile = db.profile(research)
         # How the start command names the research ledger: as given, else the active one's profile name.
@@ -445,7 +448,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 elif found and found[2] == "compare":
                     self.json(200, daemon.requested.compared(int(found[1])))
                 elif other := REMOTE_COMPARE.fullmatch(url.path):
-                    self.json(200, daemon.requested.compared(int(other[1]), remote=True))
+                    self.json(200, daemon.requested.compared(int(other[2]), other[1]))
                 elif read := RECORDS.fullmatch(url.path):
                     from paper import remote as remote_records
                     self.json(200, remote_records.listing(daemon.profile, int(read[1])) if read[2] is None
@@ -491,7 +494,12 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 elif other := REMOTE_COMPARE.fullmatch(urlsplit(self.path).path):
                     if body not in ({}, None):
                         raise Failure(400, "USAGE_ERROR", "a remote run's comparison's body is {}")
-                    self.json(202, daemon.requested.compare(int(other[1]), remote=True))
+                    self.json(202, daemon.requested.compare(int(other[2]), machine=other[1]))
+                elif self.path == f"{PREFIX}/machines":
+                    self.json(200, daemon.machines.propose(body if isinstance(body, dict) else {}))
+                elif named := MACHINE.fullmatch(self.path):
+                    act = daemon.machines.confirm if named[2] == "confirm" else daemon.machines.remove
+                    self.json(200, act(named[1], body if isinstance(body, dict) else {}))
                 else:
                     raise Failure(404, "NOT_FOUND", self.path)
             except ValueError:

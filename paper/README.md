@@ -139,8 +139,8 @@ read it from there. A run without that key is never marked or taken as held.
   from the market's files and adds what Binance's public REST gives for the missing minutes, stopping at the first rate limit
   instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest`; the comparison on the
   archive stays the one that counts, so replay again once the market covers the run.
-- **A sealed run of the remote execution host**
+- **A sealed run of a registered remote machine**
   ([plan](../docs/plans/remote-execution-ssh-20261220.zh.md) §5) is compared on this workstation:
-  `POST /api/paper/remote/runs/<id>/compare` on its `paper serve` (registered with `--remote`, `deploy/exec_register.py`) runs
-  `paper compare --remote <dir> --paper-id <id>`, which reads the run's records back over SSH (`paper/remote.py`), checks every
+  `POST /api/paper/remote/<machine>/runs/<id>/compare` on its `paper serve` (`--remote`, where machines are registered:
+  [Remote machines](../deploy/README.md#remote-machines)) runs `paper compare --remote <root>/<machine> --paper-id <id>`, which reads the run's records back over SSH (`paper/remote.py`), checks every
   size and SHA-256 (`PAPER_REMOTE_UNREAD` otherwise) and compares them on this workstation's market. Nothing reaches a ledger.
