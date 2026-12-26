@@ -316,3 +316,62 @@ print(len(out), "lines", sum(len(e["dev"]) for l in out for e in l["episodes"]),
 ```
 
 </details>
+
+## 8. 第一次的结果：A FAIL，B INCONCLUSIVE
+
+替代总体的先验收通过：U 0.0628、P 0.0645（公布 0.0602、0.0638），`save` ΔU −0.0288（公布 −0.0262）。
+
+| | ΔU（97.5% 区间；历史范围） | ΔP | 判决 |
+|---|---|---|---|
+| A `count` − `cur` | +0.0015（−0.0005 至 +0.0036；−0.048 至 +0.047） | +0.0059 | **FAIL**：一个格子（edge 0、keep 0.9、vol 0.3、20 次改动）ΔU −0.0354，99.92% 区间上端 −0.0210，确认的损失 |
+| B `free` − `count` | +0.0081（+0.0067 至 +0.0096；−0.019 至 +0.044） | +0.0104 | **INCONCLUSIVE**：历史范围跨 0；没有格子低于 −0.02 |
+
+`judge` 漏了规则 A 里"格子确认损失就是 FAIL"这一条，只打印 INCONCLUSIVE；A 的判决按规则原文手工补算。**A 的预测错了。**
+
+**为什么**：`count` 不只改了"什么算平台"，还规定每个新最好者都立刻跑一圈，6 个运行从改规则里扣。短线里这不合算。两件事混在一起了，而候选规则只说前一件。
+
+## 9. 第二次的预登记（只改"什么算平台"；运行前提交，之后不改）
+
+- **`end` 对 `cur`**：线的过程与 `cur` 逐字相同。结束时，过门槛、开发期夏普最高、还没有平台的候选补跑它的一圈邻点（两次登记，正好上限；最多试 3 个候选，每个核心一圈），成立就能推荐。这是候选规则 A 的最小用法。只有它一个设定：s = 1，第二次尝试 j = 2，水平 2.5%，要 200 个向量。
+- 补跑的邻点（最多 18 个）是额外的运行，照报。**`endr` 只报告**：预留 6 个运行、只试 1 次，总数不超过线原来的运行。
+- B 不再试：τ 约 0.007，平均 0.008，要约 0.016 才能过历史范围；加抽取数只能去掉噪声，去不掉 τ。
+- 模型、向量、6 条线、格子、`cur`、判决规则（含格子确认损失）同前。每处 300 条线（约 85 万条），每格 20,000 条；新种子 202612272。格子的再判一次同第 4 节。
+- 预期：旧实验里同一总体的 `reuse`（只在最后跑邻点）U 0.063，这次的 `cur` 0.045，所以 ΔU 约 +0.018；g 约 0.02 至 0.03。**把握约五成**：能不能过历史范围，取决于各向量的离散。
+- PASS：写最小文字改动，草稿 PR。否则文字不改，写明缺什么证据。
+
+plat2_sim.py sha256 `8096738fb7b8bf368f014e770b005eddeaef2a406fca32d9df49c9f192ebc90a`，由下面的 `mk2.py` 从第 7 节的 `plat_sim.py` 生成；冒烟只用编造的线。
+
+<details><summary>mk2.py</summary>
+
+```python
+t=open('plat_sim.py').read()
+def r(a,b,n=1):
+    global t
+    assert t.count(a)==n,(a,t.count(a)); t=t.replace(a,b)
+r('''SEED=202612271; MODES=("cur","count","free"); PER=40; CELL=8000;''','''SEED=202612272; MODES=("cur","end","endr"); PER=300; CELL=20000;''')
+r('''usage: plat_sim.py run W''','''Second attempt (plat2_sim.py): only what counts differs, not when neighbours are run.
+  end    the line runs exactly as in cur; at its end the best gate-passing candidate without a plateau gets its neighbours (up to three tries, one neighbourhood a core)
+  endr   the same inside the line's own runs: six are kept back, one try; reported only
+usage: plat_sim.py run W''')
+r('''(6 if mode!="cur" else 0)''','''(6 if mode=="endr" else 0)''')
+r('''if K==1 and mode!="cur":''','''if K==1 and mode in("count","free"):''')
+r('''for t in range(TRIES):''','''for t in range(1 if mode=="endr" else TRIES):''')
+i=t.index('def judge(files)'); t=t[:i]+'''def judge(files):
+    """Rule A as in force: s = 1 (end against cur), second attempt; a cell confirms a loss by its paired interval."""
+    pop=[np.load(f) for f in files if "pop" in f]; cel=[np.load(f) for f in files if "cell" in f]; x=np.concatenate([d["x"] for d in pop]).astype(float); c=np.concatenate([d["x"] for d in cel]).astype(float); names=np.concatenate([d["names"] for d in cel])
+    V=len(x); s,j=1,2; a=.05/s/2**(j-1); z=S.ND.inv_cdf(1-a/2); zc=S.ND.inv_cdf(1-.05/(2*len(c))/2); print("vectors",V,"needed",100*s*2**(j-1),"population lines",x[:,:,0].shape[0]*x.shape[1]*x.shape[3],"cells",len(c))
+    lab=["U","P","rec","noise","runs","stars","true"]; m=x.mean((0,1,3)); [print(n,dict(zip(lab,m[i].round(4).tolist()))) for i,n in enumerate(MODES)]
+    for new,old,title in((1,0,"end vs cur"),(2,0,"endr vs cur, reported only")):
+        d=x[:,:,new]-x[:,:,old]; vm=d.mean((1,2))[:,:2]; se=vm.std(0,ddof=1)/V**.5; e=vm.mean(0); nz=(d[...,:2].var(2,ddof=1).mean(1)/(d.shape[1]*d.shape[2])).mean(0); tau2=np.maximum(vm.var(0,ddof=1)-nz,0)
+        rg=lambda l:np.quantile(vm,[l/2,1-l/2],axis=0); g=1.96*vm[:,0].std(ddof=1)+.84*tau2[0]**.5; r,r95=rg(a),rg(.05); cd=c[:,new]-c[:,old]; cm,cs=cd[...,:2].mean(1),cd[...,:2].std(1,ddof=1)/cd.shape[1]**.5; low,top=cm-z*cs,cm+zc*cs
+        one=e[0]-z*se[0]>0 and r[0][0]>0; two=e[1]>=0 and e[1]-z*se[1]>=-.02; three=(low>=-.02).all(); passed=V>=100*s*2**(j-1) and one and two and three
+        proven=e[0]-1.96*se[0]>0 and r95[0][0]>0; fail=not passed and ((r95[1][0]<min(g,.02) and not proven) or (r95[1]<-.02).any() or (top<-.02).any())
+        print("==",title); print(" dU %.4f [%.4f, %.4f] range [%.4f, %.4f]"%(e[0],e[0]-z*se[0],e[0]+z*se[0],*r[:,0])," dP %.4f [%.4f, %.4f] range [%.4f, %.4f]"%(e[1],e[1]-z*se[1],e[1]+z*se[1],*r[:,1])," noise share",(nz/vm.var(0,ddof=1)).round(2),"g %.4f"%g," 95%% range U [%.4f, %.4f]"%tuple(r95[:,0]))
+        print(" clauses",bool(one),bool(two),bool(three),"->","PASS" if passed else "FAIL" if fail else "INCONCLUSIVE")
+        for i in np.flatnonzero((cm<0).any(1)): print("   ",names[i],"dU %.4f (low %.4f) dP %.4f (low %.4f)"%(cm[i,0],low[i,0],cm[i,1],low[i,1]))
+if __name__=="__main__": main()
+'''
+open('plat2_sim.py','w').write(t)
+```
+
+</details>
