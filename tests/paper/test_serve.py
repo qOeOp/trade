@@ -263,14 +263,14 @@ class GateTests(unittest.TestCase):
         self.daemon.requested.compare.return_value = {"paper_id": 3, "state": "comparing"}
         self.daemon.requested.compared.return_value = {"paper_id": 3, "state": "none"}
         json_body = {"Content-Type": "application/json"}
-        self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b"{}", **json_body),
+        self.assertEqual(request(self.port, "POST", "/api/paper/remote/box/runs/3/compare", b"{}", **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.requested.compare.assert_called_once_with(3, remote=True)
-        self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b'{"preliminary": true}',
+        self.daemon.requested.compare.assert_called_once_with(3, machine="box")
+        self.assertEqual(request(self.port, "POST", "/api/paper/remote/box/runs/3/compare", b'{"preliminary": true}',
                                  **json_body), (400, mock.ANY))
-        self.assertEqual(request(self.port, "GET", "/api/paper/remote/runs/3/compare"),
+        self.assertEqual(request(self.port, "GET", "/api/paper/remote/box/runs/3/compare"),
                          (200, {"paper_id": 3, "state": "none"}))
-        self.daemon.requested.compared.assert_called_with(3, remote=True)
+        self.daemon.requested.compared.assert_called_with(3, "box")
 
     def test_a_delete_reaches_the_daemon(self):
         self.daemon.delete.return_value = {"paper_id": 3, "write_status": "written"}
@@ -877,17 +877,18 @@ class CompareOutputTests(unittest.TestCase):
             root = Path(name)
             daemon = self.daemon(root)
             with self.assertRaises(serve.Failure) as refused:
-                daemon.requested.compare(3, remote=True)
+                daemon.requested.compare(3, machine="box")
             self.assertEqual(refused.exception.body["code"], "EXEC_REMOTE_UNCONFIGURED")
-            def register(host):
-                registration = root.parent / f"{root.name}-registration"
-                registration.mkdir(exist_ok=True)
-                (registration / "host.json").write_text(json.dumps({"host": host, "port": 22, "user": "trade-exec"}))
-                for name in ("known_hosts", "id_ed25519"):
-                    (registration / name).write_text("")
-                return registration
-            daemon.remote = register("exec.example")
+            daemon.remote = root.parent / f"{root.name}-remote"
             self.addCleanup(shutil.rmtree, daemon.remote, True)
+
+            def register(key):
+                machine = daemon.remote / "box"
+                machine.mkdir(parents=True, exist_ok=True)
+                (machine / "host.json").write_text(json.dumps({"host": "exec.example", "port": 22, "user": "trade-exec"}))
+                (machine / "known_hosts").write_text(f"exec.example ssh-ed25519 {key}\n")
+                (machine / "id_ed25519").write_text("")
+            register("AAAA")
             self.compare(daemon, "20261109T000001Z")
             asked = []
 
@@ -901,13 +902,13 @@ class CompareOutputTests(unittest.TestCase):
             with mock.patch.object(db, "connect", side_effect=AssertionError("no local record is read")), \
                     mock.patch.object(serve.threading, "Thread", thread), \
                     mock.patch.object(serve.time, "strftime", return_value="20261109T000002Z"):
-                daemon.requested.compare(3, remote=True)
-            self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(daemon.remote))
-            self.assertEqual(daemon.requested.compared(3, remote=True)["result"]["remote"], True)
+                daemon.requested.compare(3, machine="box")
+            self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(daemon.remote / "box"))
+            self.assertEqual(daemon.requested.compared(3, "box")["result"]["remote"], True)
             self.assertNotIn("remote", daemon.requested.compared(3)["result"])
             self.assertTrue((root / "3-20261109T000001Z").exists())
-            register("other.example")  # another host's run 3 is another run
-            self.assertEqual(daemon.requested.compared(3, remote=True)["state"], "none")
+            register("BBBB")  # another machine's run 3 is another run, whatever its name and address
+            self.assertEqual(daemon.requested.compared(3, "box")["state"], "none")
 
     def test_a_comparison_that_goes_on_outlasts_its_limit_and_one_that_hangs_is_stopped(self):
         """#6416: a pool's comparison takes over the hour one may say nothing for. A stopped one gets to remove its

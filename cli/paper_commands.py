@@ -81,9 +81,9 @@ def paper_compare(args):
         from paper import remote
         from shared import exec_ssh
         try:
-            host = exec_ssh.Remote.load(Path(args.remote))
-            fetched = remote.fetch(lambda method, path, body: exec_ssh.send(host, method, path, body), host.host,
-                                   args.paper_id)
+            machine = exec_ssh.Remote.at(Path(args.remote))
+            fetched = remote.fetch(lambda method, path, body: exec_ssh.send(machine, method, path, body),
+                                   machine.name, machine.fingerprint, args.paper_id)
         except exec_ssh.RemoteRefusal as exc:
             raise refuse("PAPER_REMOTE_UNREAD", f"{exc.code}: {exc.message}") from None
     return compare.compare(_paper(args), profiles.market(args.market), args.market_day, args.paper_id,
@@ -199,7 +199,7 @@ COMMANDS = [
          option("--until", help="compare a running run (with --preliminary) on its journal written before this UTC "
                                 "moment, YYYY-MM-DDTHH:MM:SSZ, not later than now; its window ends there (paper serve "
                                 "does this after each UTC day boundary); never for a sealed run"),
-         option("--remote", help="the remote execution host's registration directory (deploy/exec_register.py): "
+         option("--remote", help="a remote machine's registration directory (<root>/<name>, paper.machines): "
                                  "--paper-id is a sealed run there, its records read back over SSH and compared "
                                  "here (paper.remote); nothing of it is kept"),
          epilog="The replay takes the run's source, runtime image, contracts, leverage and the interval its runner "
@@ -226,8 +226,9 @@ COMMANDS = [
                                           "(default: the active one)"),
          option("--release-route", type=Path, help="internal release router configuration; unselected controllers are read-only"),
          option("--release-name", help="this controller's identity in the internal release router"),
-         option("--remote", help="the remote execution host's registration directory (deploy/exec_register.py): "
-                                 "POST /api/paper/remote/runs/<id>/compare compares a sealed run there"),
+         option("--remote", help="where remote machines are registered, one directory each: the page registers and "
+                                 "removes them (POST /api/paper/machines) and compares a sealed run of one "
+                                 "(POST /api/paper/remote/<machine>/runs/<id>/compare)"),
          epilog="Listens on loopback only, or inside a container on its own address with TMPDIR a host directory "
                 "mounted at its own path (paper.serve); the IDE service reaches it with --paper. Starts, stops and "
                 "seals run this command line, and runs that end on their own are sealed as they are found; one that "

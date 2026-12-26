@@ -3,8 +3,8 @@
 // (RESEARCH_ON_WORKSTATION), which the workstation IDE serves.
 export const executionPlane = () => !!document.querySelector('meta[name="trade-plane"][content="execution"]');
 
-// Whether this page's Live is the remote execution host's (`ide.py serve --remote` without a Live of its own, the
-// workstation): the page's Live requests go there over SSH (/api/exec/remote/live), and its research reads to this
+// Whether this page's Live is a remote machine's (`ide.py serve --remote` without a Live of its own, the workstation):
+// the page's Live requests go there over SSH (/api/exec/remote/<machine>/live), and its research reads to this
 // computer's research-only Live control.
 export const remoteLive = () => document.querySelector<HTMLMetaElement>('meta[name="trade-live"]')?.content === "remote";
 

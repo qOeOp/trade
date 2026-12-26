@@ -19,7 +19,7 @@ from deploy.live_host import LiveHost
 
 from tests.helpers import http_service, serving
 from tests.research_graph.test_serve import ask, page_server, page_token, serve, url_of
-from research_graph import exec_listener, exec_remote, live_proxy
+from research_graph import exec_listener, exec_remote, live_proxy, machines
 from shared import exec_ssh
 from shared.http import UnixConnection
 
@@ -265,13 +265,20 @@ class ListenerTests(Sockets):
         self.assertEqual(other.read_text(), "keep")
 
 
-def registered(directory: Path, **value) -> Path:
-    remote = directory / "remote"
-    remote.mkdir()
-    (remote / "host.json").write_text(json.dumps({"host": "exec.example", "port": 22, "user": "trade-exec", **value}))
-    (remote / "known_hosts").write_text("exec.example ssh-ed25519 AAAA\n")
+KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+OTHER_KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+
+def registered(directory: Path, name="box", key=KEY, **value) -> Path:
+    """A machine registered as `name`, among the others under `directory`; where they are registered."""
+    root = directory / "remote"
+    remote = root / name
+    remote.mkdir(parents=True)
+    host = f"{name}.example"
+    (remote / "host.json").write_text(json.dumps({"host": host, "port": 22, "user": "trade-exec", **value}))
+    (remote / "known_hosts").write_text(f"{host} ssh-ed25519 {key}\n")
     (remote / "id_ed25519").write_text("key")
-    return remote
+    return root
 
 
 class Done:
@@ -293,27 +300,40 @@ def forced_command(test, path) -> list:
 
 class ClientTests(Sockets):
     def test_ssh_uses_only_the_registered_key_and_host_key(self):
-        remote = exec_ssh.Remote.load(registered(self.directory))
+        remote = exec_ssh.Remote.load(registered(self.directory), "box")
         command = remote.command()
         self.assertEqual(command[:4], ["ssh", "-F", "/dev/null", "-T"])
         for option in ("StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes",
                        "ControlMaster=no", "ClearAllForwardings=yes", "UpdateHostKeys=no",
                        f"UserKnownHostsFile={remote.known_hosts}", f"IdentityFile={remote.key}"):
             self.assertIn(option, command)
-        self.assertEqual(command[-3:], ["--", "exec.example", "trade-exec-request"])
+        self.assertEqual(command[-3:], ["--", "box.example", "trade-exec-request"])
 
     def test_registration_must_be_whole(self):
         for value in ({"host": "-oProxyCommand=x"}, {"port": 0}, {"port": "22"}, {"user": "root;x"}, {"extra": 1}):
             with self.subTest(value=value), tempfile.TemporaryDirectory(dir="/tmp") as scratch:
                 with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
-                    exec_ssh.Remote.load(registered(Path(scratch), **value))
+                    exec_ssh.Remote.load(registered(Path(scratch), **value), "box")
                 self.assertEqual(refused.exception.code, "EXEC_REMOTE_UNCONFIGURED")
         with self.assertRaises(exec_ssh.RemoteRefusal):
-            exec_ssh.Remote.load(self.directory / "absent")
+            exec_ssh.Remote.load(self.directory / "absent", "box")
+
+    def test_only_a_confirmed_machine_is_registered(self):
+        """One proposed and not confirmed waits under a hidden name (paper.machines), which no request can name."""
+        root = registered(self.directory)
+        registered(self.directory, "alpha")
+        (root / "box").rename(root / ".box")
+        (root / "host.json").write_text("{}")  # the single registration of earlier versions, not read
+        self.assertEqual(exec_ssh.names(root), ["alpha"])
+        for name in (".box", "box", "../remote/alpha", "", "Alpha"):
+            with self.subTest(name=name), self.assertRaises(exec_ssh.RemoteRefusal) as refused:
+                exec_ssh.Remote.load(root, name)
+            self.assertEqual(refused.exception.code, "EXEC_REMOTE_UNCONFIGURED")
+        self.assertEqual(exec_ssh.names(None), [])
 
     def test_host_key_mismatch_and_unconfirmed_answers(self):
         """T1, T4: nothing from ssh's own error output reaches the page."""
-        remote = exec_ssh.Remote.load(registered(self.directory))
+        remote = exec_ssh.Remote.load(registered(self.directory), "box")
         cases = [
             (Done(255, b"", b"@@@ WARNING\nHost key verification failed.\n"), "EXEC_REMOTE_HOST_KEY"),
             (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_REMOTE_UNAVAILABLE"),
@@ -331,6 +351,8 @@ class ClientTests(Sockets):
                     exec_ssh.send(remote, "GET", "/api/live", None, run=lambda *a, **k: done)
                 self.assertEqual(refused.exception.code, code)
                 self.assertNotIn("exec.example", refused.exception.message)
+                self.assertNotIn("box.example", refused.exception.message)
+                self.assertIn("box", refused.exception.message, "which machine")
 
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired("ssh", 1)
@@ -341,7 +363,7 @@ class ClientTests(Sockets):
 
     def test_a_service_uid_without_a_passwd_entry_is_named_for_ssh_alone(self):
         """ssh exits without a passwd entry for its uid; the service containers run as TRADE_UID, which has none."""
-        remote = exec_ssh.Remote.load(registered(self.directory))
+        remote = exec_ssh.Remote.load(registered(self.directory), "box")
         seen = []
 
         def run(command, **kwargs):
@@ -376,30 +398,30 @@ class EndToEndTests(Sockets):
         self.server = page_server(self, remote=registered(self.directory))
 
     def test_a_read_reaches_the_remote_live_control(self):
-        result = ask(self, self.server, "GET", "/api/exec/remote/live")
+        result = ask(self, self.server, "GET", "/api/exec/remote/box/live")
         self.assertEqual((result.status, json.loads(result.read())), (200, {"ok": True, "data": {"runs": []}}))
         self.assertEqual(self.live, [("GET", "/api/live", b"", "live-control")])
 
     def test_a_paper_read_reaches_the_remote_paper_controller(self):
-        result = ask(self, self.server, "GET", "/api/exec/remote/paper/runs")
+        result = ask(self, self.server, "GET", "/api/exec/remote/box/paper/runs")
         self.assertEqual((result.status, json.loads(result.read())), (200, {"runs": [], "memory": {}}))
         self.assertEqual(self.paper, ["/api/paper/runs"])
 
     def test_an_action_needs_the_page_and_live_actions_stop_at_the_host(self):
         body = b'{"request_id":"abcdefgh"}'
-        refused = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body)
+        refused = ask(self, self.server, "POST", "/api/exec/remote/box/live/runs/r/stop", body)
         self.assertEqual(refused.status, 403)
-        stale = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
+        stale = ask(self, self.server, "POST", "/api/exec/remote/box/live/runs/r/stop", body,
                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "stale"})
         self.assertEqual((stale.status, stale.headers[serve.PAPER_TOKEN]), (403, page_token(self, self.server)))
         self.assertEqual(self.sent, [])
-        result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
+        result = ask(self, self.server, "POST", "/api/exec/remote/box/live/runs/r/stop", body,
                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, self.server)})
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
         self.assertEqual([seen[:2] for seen in self.live], [("GET", "/api/live")], "only its listing")
 
     def test_no_registration_answers_unconfigured(self):
-        result = ask(self, page_server(self), "GET", "/api/exec/remote/paper/runs")
+        result = ask(self, page_server(self), "GET", "/api/exec/remote/box/paper/runs")
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (503, "EXEC_REMOTE_UNCONFIGURED"))
         self.assertEqual(self.sent, [])
 
@@ -439,13 +461,13 @@ class RemoteLiveTests(Sockets):
         return result.status, json.loads(result.read())
 
     def test_a_preparation_carries_the_material_this_computer_read(self):
-        self.assertEqual(self.post("/api/exec/remote/live/runs", PREPARE)[0], 200)
+        self.assertEqual(self.post("/api/exec/remote/box/live/runs", PREPARE)[0], 200)
         self.assertEqual(self.local, [("GET", "/api/live/candidates/s/2/material/3/BTCUSDT", None)])
         self.assertEqual(self.host[-1], ("POST", "/api/live/runs", {**PREPARE, "dossier": MATERIAL}))
 
     def test_a_start_carries_the_reconciled_paper_run_and_the_passphrase(self):
         body = {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p"}
-        self.assertEqual(self.post("/api/exec/remote/live/runs/r/start", body)[0], 200)
+        self.assertEqual(self.post("/api/exec/remote/box/live/runs/r/start", body)[0], 200)
         paper = {"paper_id": 7, "state": "reconciled", "source_sha256": "a" * 64, "symbols": ["BTCUSDT"],
                  "replay_code": {"commit": "c"}}
         self.assertEqual(self.host[-1], ("POST", "/api/live/runs/r/start", {**body, "paper": paper}))
@@ -454,7 +476,7 @@ class RemoteLiveTests(Sockets):
         """Before the passphrase reaches the host."""
         RUN["source"] = {"source_sha256": "b" * 64}
         self.addCleanup(RUN.__setitem__, "source", {"source_sha256": "a" * 64})
-        status, value = self.post("/api/exec/remote/live/runs/r/start",
+        status, value = self.post("/api/exec/remote/box/live/runs/r/start",
                                   {"request_id": "abcdefgh", "confirm_real_orders": "b" * 64, "passphrase": "p"})
         self.assertEqual((status, value["error"]["code"]), (400, "LIVE_PAPER_UNRECONCILED"))
         self.assertEqual([seen[:2] for seen in self.host], [("GET", "/api/live/runs/r")])
@@ -464,43 +486,176 @@ class RemoteLiveTests(Sockets):
         for status, ok, shown in ((409, True, 409), (200, False, 502)):
             answer = status, {"ok": ok, "data": {**RUN, "host": {"started": True}}, "error": {"code": "LIVE_X", "message": "x"}}
             with self.subTest(status=status, ok=ok), patch.object(exec_remote, "send", return_value=answer) as send:
-                found, value = self.post("/api/exec/remote/live/runs/r/start",
+                found, value = self.post("/api/exec/remote/box/live/runs/r/start",
                                          {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p"})
                 self.assertEqual((found, value["error"]["code"], send.call_count), (shown, "LIVE_X", 1))
 
     def test_a_restart_reads_nothing_here_and_names_no_paper_run(self):
         RUN["host"] = {"mode": "reconcile", "started": True}  # its latest launch reconciled it
         self.addCleanup(RUN.pop, "host")
-        self.assertEqual(self.post("/api/exec/remote/live/runs/r/start",
+        self.assertEqual(self.post("/api/exec/remote/box/live/runs/r/start",
                                    {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64})[0], 200)
         self.assertEqual(self.local, [])
         self.assertEqual((self.host[-1][2]["paper"], self.host[-1][2]["passphrase"]), (None, None))
 
     def test_the_page_cannot_send_research_checks(self):
-        for path, body in (("/api/exec/remote/live/runs", {**PREPARE, "dossier": {}}),
-                           ("/api/exec/remote/live/runs", [PREPARE]),
-                           ("/api/exec/remote/live/runs/r/start", {"request_id": "abcdefgh", "paper": None})):
+        for path, body in (("/api/exec/remote/box/live/runs", {**PREPARE, "dossier": {}}),
+                           ("/api/exec/remote/box/live/runs", [PREPARE]),
+                           ("/api/exec/remote/box/live/runs/r/start", {"request_id": "abcdefgh", "paper": None})):
             with self.subTest(path=path):
                 status, value = self.post(path, body)
                 self.assertEqual((status, value["error"]["code"]), (400, "EXEC_REQUEST"))
         self.assertEqual((self.host, self.local), ([], []))
 
     def test_candidate_reads_stay_on_this_computer(self):
-        result = ask(self, self.server, "GET", "/api/exec/remote/live/candidates/s/2")
+        result = ask(self, self.server, "GET", "/api/exec/live/candidates/s/2")
         self.assertEqual((result.status, json.loads(result.read())["data"]), (200, {"candidate": "s@2"}))
         self.assertEqual((self.host, len(self.local)), ([], 1))
+        named = ask(self, self.server, "GET", "/api/exec/remote/box/live/candidates/s/2")
+        self.assertEqual((named.status, self.host), (404, []))
 
     def test_no_local_control_sends_nothing(self):
         for admission in (None, self.directory / "absent.sock"):
             with self.subTest(admission=admission):
-                status, value = self.post("/api/exec/remote/live/runs", PREPARE, self.page(admission))
+                status, value = self.post("/api/exec/remote/box/live/runs", PREPARE, self.page(admission))
                 self.assertEqual((status, value["error"]["code"]), (503, "EXEC_ADMISSION_UNAVAILABLE"))
         self.assertEqual([seen for seen in self.host if seen[0] == "POST"], [])
 
     def test_the_local_controls_refusal_reaches_the_page_and_nothing_the_host(self):
-        status, value = self.post("/api/exec/remote/live/runs", {**PREPARE, "config": {"leverage": "4"}})
+        status, value = self.post("/api/exec/remote/box/live/runs", {**PREPARE, "config": {"leverage": "4"}})
         self.assertEqual((status, value["error"]["code"]), (404, "NOT_FOUND"))
         self.assertEqual(self.host, [])
+
+
+    def test_the_real_account_is_started_on_one_machine_at_a_time(self):
+        """Each host's own slot knows nothing of the others: a machine that holds the account, or cannot say, stops
+        a real start here; a demo start, and a restart of the run that holds it, ask nobody."""
+        root = registered(Path(tempfile.mkdtemp(dir=self.directory)))
+        registered(root.parent, "alpha", OTHER_KEY)
+        server = page_server(self, remote=root, admission=self.directory / "admission.sock")
+        real, asked = exec_ssh.send, []
+        other: dict = {"answer": None}
+        self.addCleanup(RUN.pop, "config")
+        self.addCleanup(RUN.pop, "host", None)
+
+        def send(remote, method, path, body, **times):
+            if remote.name != "alpha":
+                return real(remote, method, path, body, **times)
+            asked.append(path)
+            if isinstance(other["answer"], Exception):
+                raise other["answer"]
+            return other["answer"]
+
+        def listing(*runs):
+            return 200, {"ok": True, "data": {"runs": list(runs)}}
+
+        def start(**more):
+            del self.host[:]
+            status, value = self.post("/api/exec/remote/box/live/runs/r/start", {
+                "request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p", **more}, server)
+            sent = [found[2] for found in self.host if found[0] == "POST"]
+            self.assertEqual(len(sent), status == 200)
+            self.assertNotIn("unread", sent[0] if sent else {}, "the host knows no other machine")
+            return value["error"]["code"] if status != 200 else None
+
+        live, demo = {"environment": "live"}, {"environment": "demo"}
+        held = {"run_id": "x", "host": {"account_owned": True}}
+        down = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "x")
+        with patch.object(exec_remote, "send", side_effect=send):
+            for config, answer, more, code in (
+                    (live, listing(), {}, None),
+                    (live, (503, {"ok": False, "error": {"code": "LIVE_NOT_CONFIGURED", "message": "x"}}), {}, None),
+                    (live, listing({**held, "host": {"account_owned": False}, "config": live}), {}, None),
+                    (live, listing({**held, "config": demo}), {}, None),
+                    (live, listing({**held, "config": live}), {}, "EXEC_ACCOUNT_BUSY"),
+                    (live, listing({**held, "config": live}), {"unread": ["alpha"]}, "EXEC_ACCOUNT_BUSY"),
+                    (live, listing({"run_id": "x"}), {}, "EXEC_ACCOUNT_BUSY"),  # what it is not told counts against it
+                    (live, (200, {"ok": True, "data": {}}), {}, "EXEC_ACCOUNT_UNREAD"),
+                    (live, down, {}, "EXEC_ACCOUNT_UNREAD"),
+                    (live, down, {"unread": ["other"]}, "EXEC_ACCOUNT_UNREAD"),
+                    (live, down, {"unread": "alpha"}, "EXEC_REQUEST"),
+                    (live, down, {"unread": ["alpha"]}, None)):
+                RUN["config"], other["answer"] = config, answer
+                with self.subTest(answer=str(answer), more=more):
+                    self.assertEqual(start(**more), code)
+            RUN["config"], other["answer"] = live, listing()
+            with exec_remote.STARTING:  # a start on the real account whose answer has not come
+                self.assertEqual(start(), "EXEC_ACCOUNT_BUSY")
+                RUN["config"] = demo
+                del asked[:]
+                self.assertIsNone(start(), "a demo start waits for none")
+            RUN["config"], RUN["host"] = live, {"started": True, "account_owned": True}
+            self.assertIsNone(start())
+            self.assertEqual(asked, [])
+
+
+class FleetTests(Sockets):
+    """/api/exec/machines: no machine slows or hides another (docs/plans/remote-machines-20261226.zh.md §2)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = registered(self.directory)
+        registered(self.directory, "alpha", OTHER_KEY)
+        self.hold, self.down, self.asked = threading.Event(), False, []
+        self.addCleanup(self.hold.set)
+        self.enterContext(patch.object(machines, "send", side_effect=self.send))
+        self.fleet = machines.Fleet(self.root)
+
+    def send(self, remote, method, path, body, **times):
+        self.asked.append((remote.name, path))
+        if remote.name == "alpha":
+            self.hold.wait(10)
+            if self.down:
+                raise exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "alpha cannot be reached; nothing was sent.")
+        return (200, {"runs": [remote.name]}) if "paper" in path else (200, {"ok": True, "data": {"runs": []}})
+
+    def shown(self, until) -> dict:
+        for _ in range(200):
+            found = {one["name"]: one for one in self.fleet.listing()["machines"]}
+            if until(found):
+                return found
+            threading.Event().wait(0.02)
+        self.fail(f"not reached: {found}")
+
+    def test_a_machine_that_hangs_neither_slows_nor_hides_the_others(self):
+        found = self.shown(lambda shown: shown["box"]["live"]["at"])
+        self.assertEqual(found["box"]["paper"]["value"], {"runs": ["box"]})
+        self.assertEqual((found["alpha"]["reading"], found["alpha"]["paper"]["at"]), (True, None))
+        self.assertEqual(sum(name == "alpha" for name, _ in self.asked), 1, "one read of a machine at a time")
+
+    def test_a_machine_that_stops_answering_keeps_what_it_last_said(self):
+        self.hold.set()
+        first = self.fleet.machine("alpha")
+        self.assertEqual((first["paper"]["value"], first["paper"]["error"]), ({"runs": ["alpha"]}, None))
+        self.down = True
+        del self.asked[:]
+        found = self.fleet.machine("alpha")
+        self.assertEqual(found["paper"], {**first["paper"], "error": {
+            "code": "EXEC_REMOTE_UNAVAILABLE", "message": "alpha cannot be reached; nothing was sent."}})
+        self.assertEqual(found["live"]["error"]["code"], "EXEC_REMOTE_UNAVAILABLE")
+        self.assertEqual(self.asked, [("alpha", "/api/paper/runs")], "the second read would only wait as long")
+
+    def test_a_machine_registered_again_starts_empty_and_a_broken_one_is_shown(self):
+        self.fleet.machine("box")
+        os.utime(self.root / "box" / "id_ed25519", ns=(1, 1))  # another login key, of the same machine
+        with patch.object(threading.Thread, "start"):
+            self.assertIsNone(self.fleet.listing()["machines"][1]["paper"]["value"])
+        (self.root / "box" / "host.json").unlink()
+        broken = self.fleet.listing()["machines"][1]
+        self.assertEqual((broken["name"], broken["paper"]["error"]["code"]), ("box", "EXEC_REMOTE_UNCONFIGURED"))
+
+    def test_the_page_reads_them_and_changes_none(self):
+        self.hold.set()
+        server = page_server(self, remote=self.root)
+        result = ask(self, server, "GET", "/api/exec/machines")
+        self.assertEqual([one["name"] for one in json.loads(result.read())["machines"]], ["alpha", "box"])
+        one = ask(self, server, "GET", "/api/exec/machines/box")
+        self.assertEqual(json.loads(one.read())["paper"]["value"], {"runs": ["box"]})
+        self.assertEqual(ask(self, server, "GET", "/api/exec/machines/none").status, 503)
+        self.assertEqual(ask(self, server, "GET", "/api/exec/machines", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
+        written = ask(self, server, "POST", "/api/exec/machines", b"{}",
+                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+        self.assertEqual(written.status, 405)
 
 
 if __name__ == "__main__":
