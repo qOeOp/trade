@@ -112,6 +112,10 @@ test("contracts are typed as words, default to the last research replay's, and i
   const less = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "ETHUSDT"], outside: ["ANTUSDT"], stopped: ["MOVRUSDT"] }) }), "contracts");
   assert.equal(less.value, "BTCUSDT, ETHUSDT");
   assert.match(less.reason, /1 of its last research replay's contracts are not in the current month's universe: ANTUSDT\. 1 of its last research replay's contracts are not trading on Binance now: MOVRUSDT\./);
+  // #6509: a candidate replayed on the pool is offered this month's
+  const pool = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "NEWUSDT"], pool: true, outside: [], stopped: ["MOVRUSDT"] }) }), "contracts");
+  assert.equal(pool.value, "BTCUSDT, NEWUSDT");
+  assert.match(pool.reason, /Its last research replay ran on the pool: this is the pool of this month\. 1 of the pool's contracts are not trading on Binance now: MOVRUSDT\./);
   const gone = row(columns(view(), null, { source: source(null, { lastSymbols: [], outside: ["A1USDT", "A2USDT", "A3USDT", "A4USDT", "A5USDT"] }) }), "contracts");
   assert.equal(gone.value, null);
   assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);

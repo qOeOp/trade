@@ -21,6 +21,7 @@ import hashlib
 import json
 
 from ledger import db
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -139,13 +140,20 @@ def paper_runs(conn: db.LedgerConnection) -> list[dict]:
 
 
 def last_research_symbols(conn: db.LedgerConnection, source_sha256: str) -> dict | None:
-    """The contracts of the source's latest research replay that ran ({trial_id, symbols}), read on the research
-    ledger, or None: what a paper run of the version's last configuration trades."""
+    """The contracts of the source's latest research replay that ran ({trial_id, symbols, pool}), read on the research
+    ledger, or None: what a paper run of the version's last configuration trades. `pool`: it was run on the universe
+    pool, not on contracts someone named, so a run now trades the pool as it is now (market.universe.offered)."""
     found = conn.one("SELECT t.trial_id FROM trial t JOIN run r ON r.trial_id = t.trial_id "
                      "WHERE t.source_sha256 = %s AND t.purpose = 'research' ORDER BY t.trial_id DESC LIMIT 1",
                      (source_sha256,))
-    return None if found is None else {"trial_id": found["trial_id"], "symbols": [symbol for (symbol,) in conn.rows(
-        "SELECT symbol FROM trial_instrument WHERE trial_id = %s ORDER BY symbol", (found["trial_id"],))]}
+    if found is None:
+        return None
+    from ledger import execution
+    capture = execution.read_captures(conn, [found["trial_id"]], listing=True)[found["trial_id"]]
+    identity = None if isinstance(capture, Refusal) else (capture.get("start") or {}).get("input_identity")
+    return {"trial_id": found["trial_id"], "pool": ((identity or {}).get("selection") or {}).get("universe") is True,
+            "symbols": [symbol for (symbol,) in conn.rows("SELECT symbol FROM trial_instrument WHERE trial_id = %s "
+                                                          "ORDER BY symbol", (found["trial_id"],))]}
 
 
 def seal_paper_run(conn: db.LedgerConnection, paper_id: int, files: dict[str, bytes]) -> dict:

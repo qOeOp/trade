@@ -140,16 +140,28 @@ class GateTests(unittest.TestCase):
             self.assertEqual(request(self.port, "POST", "/api/paper/runs/4/stop", b"{}", **{"Content-Type": "application/json"}),
                              (status, {"paper_id": 4, "state": state}))
 
+    def test_a_page_start_of_a_version_replayed_on_the_pool_defaults_to_this_months_pool(self):
+        """#6509: the replay's own contracts were its window's pool, without those listed since."""
+        last = {"trial_id": 3, "pool": True, "symbols": ["BTCUSDT", "GONEUSDT"]}
+        with mock.patch.object(runs.db, "read_as_of"), mock.patch.object(preparation.strategies, "read_candidate"), \
+                mock.patch.object(runs.records, "last_research_symbols", return_value=last), \
+                mock.patch("market.universe.selection", return_value=("d", {}, ["BTCUSDT", "MOVRUSDT", "NEWUSDT"])) as chosen, \
+                mock.patch.object(preparation, "_stopped", return_value={"MOVRUSDT": "SETTLING"}):
+            self.assertEqual(preparation.defaults(None, None, "a@1")["last"],
+                             {"trial_id": 3, "pool": True, "symbols": ["BTCUSDT", "NEWUSDT"], "outside": [],
+                              "not_trading": {"MOVRUSDT": "SETTLING"}})
+        self.assertIsNone(chosen.call_args.args[2], "the pool, not named contracts")
+
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "MOVRUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
-        last = {"trial_id": 3, "symbols": ["BTCUSDT", "MOVRUSDT", "GONEUSDT"]}
+        last = {"trial_id": 3, "pool": False, "symbols": ["BTCUSDT", "MOVRUSDT", "GONEUSDT"]}
         with mock.patch.object(runs.db, "read_as_of"), mock.patch.object(preparation.strategies, "read_candidate"), \
                 mock.patch.object(runs.records, "last_research_symbols",
                                   side_effect=[last, last, None]), \
-                mock.patch.object(preparation, "selection", return_value=("d", {"membership": members}, [])), \
+                mock.patch("market.universe.selection", return_value=("d", {"membership": members}, [])), \
                 mock.patch.object(preparation, "_stopped", side_effect=[{"MOVRUSDT": "SETTLING"}, None]) as stopped:
             self.assertEqual(preparation.defaults(None, None, "a@1"),
-                             {"last": {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"],
+                             {"last": {"trial_id": 3, "pool": False, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"],
                                        "not_trading": {"MOVRUSDT": "SETTLING"}}})
             stopped.assert_called_with(["BTCUSDT", "MOVRUSDT"])
             self.assertEqual(preparation.defaults(None, None, "a@1")["last"],

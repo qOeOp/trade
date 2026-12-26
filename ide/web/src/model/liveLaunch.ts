@@ -30,10 +30,11 @@ export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"])
  *  and Binance trades (as Paper offers them); null while there are none. */
 const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) =>
   edits.contracts ?? (source?.lastSymbols?.length ? source.lastSymbols.join(", ") : null);
-/** The last research replay's contracts this page does not offer, and why; "" without any. */
-const leftOutText = (found: LiveSource | null) => !found ? "" : [
+/** What the offered contracts are when the last research replay ran on the pool, then the contracts this page does not
+ *  offer, and why; "" without either. */
+const leftOutText = (found: LiveSource | null) => !found ? "" : [found.pool ? "Its last research replay ran on the pool: this is the pool of this month." : "", ...[
   [found.outside, "not in the current month's universe"] as const, [found.stopped, "not trading on Binance now"] as const,
-].flatMap(([symbols, why]) => symbols?.length ? [`${symbols.length} of its last research replay's contracts are ${why}: ${someOf(symbols)}.`] : []).join(" ");
+].flatMap(([symbols, why]) => symbols?.length ? [`${symbols.length} of ${found.pool ? "the pool's" : "its last research replay's"} contracts are ${why}: ${someOf(symbols)}.`] : [])].filter(Boolean).join(" ");
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
 /** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */

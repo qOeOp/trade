@@ -21,7 +21,7 @@ candidate that runs in Live: `.agents/skills/research-round/references/live-cand
 
 ## Preparing and starting a run
 
-The page chooses the candidate version, its contracts (default: its last research replay's) and leverage. A run trades each
+The page chooses the candidate version, its contracts (default: its last research replay's, or this month's whole pool when that replayed the pool) and leverage. A run trades each
 contract with its own instance of the source, as a replay does: each has its own strategy ID (`LIVE-<run>-<coin>`) and orders
 only on its own contract (`ORDER_RULE`); instances coordinate legs through state the source shares between them
 ([design](../docs/plans/cross-line-fusion-20261111.zh.md) §5–§7).

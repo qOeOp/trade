@@ -20,7 +20,7 @@ import { NextSteps } from "../../ui/NextSteps";
 import { HeldLine } from "../../ui/Position";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
- *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
+ *  the whole universe, to start with when that replay ran on it; execution is bars and the account the replay default the controller names, so neither is a choice.
  *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
  *  a start could only be refused (machines/RunOn.tsx useRunOn), and a paper refusal is said here, where the modal lets
  *  it be read, not over the page. */
@@ -41,13 +41,14 @@ function StartDialog({ candidate }: { candidate: string }) {
   const arrived = useAtom(refusal);
   useEffect(() => { if (arrived) { setRefused(arrived); refusal.set(null); } }, [arrived]);
   useEffect(() => {
-    startDefaults(candidate).then(({ symbols: found, outside, stopped, account }) => {
+    startDefaults(candidate).then(({ symbols: found, pool: replayedPool, outside, stopped, account }) => {
       setAccount(account);
       if (found) setText(found.join(", "));
+      setPool(replayedPool);
       const less = [outside.length && `${outside.length} the current month's universe does not hold (${someOf(outside)})`,
         stopped.length && `${stopped.length} Binance does not trade now (${someOf(stopped)})`].filter(Boolean).join(" and ");
       setNote(!found ? "It has no research replay: name the contracts."
-        : `From this version's last research replay${less && `, less ${less}`}.`);
+        : `${replayedPool ? "This version's last research replay ran on the pool: this month's pool" : "From this version's last research replay"}${less && `, less ${less}`}.`);
     }).catch(() => setNote("The last research replay could not be read: name the contracts."));
   }, [candidate]);
   const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);

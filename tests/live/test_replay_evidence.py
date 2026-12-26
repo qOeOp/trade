@@ -257,7 +257,7 @@ class CandidateReadTests(unittest.TestCase):
         data = source("root")
         config = SimpleNamespace(research_ledger=None, market_root=Path("/unused-market"))
         held = {"membership": {"AAAUSDT": [[0, 2**62]], "BBBUSDT": [[0, 2**62]]}}
-        self.enterContext(patch("market.universe.selection", return_value=("c", held, None)))
+        self.enterContext(patch("market.universe.selection", return_value=("c", held, ["AAAUSDT", "BBBUSDT"])))
         self.enterContext(patch.object(control.prices, "not_trading", return_value={}))
         registered = world.register(world.body(["rsi@1"], {"rsi@1": world.prechecked(data)}, comparison=None))
         trial_id = world.research_trial(registered["registration_id"], data)
@@ -268,7 +268,7 @@ class CandidateReadTests(unittest.TestCase):
             caught = refused(control.candidate, config, "rsi@99", error=LiveRefusal)
         self.assertEqual(found, {"candidate": "rsi@1", "research_at": db.head_commit(world.conn),
                                  "source_sha256": hashlib.sha256(data).hexdigest(),
-                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "outside": [],
+                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "pool": True, "outside": [],
                                  "not_trading": {}})
         self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
 

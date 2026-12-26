@@ -467,7 +467,7 @@ class LiveWebControlTests(unittest.TestCase):
     def test_the_page_reads_a_candidate_and_its_evidence_on_chosen_contracts(self):
         self.fake_research()
         last = self.enterContext(patch.object(control.paper_records, "last_research_symbols",
-                                                return_value={"trial_id": 4, "symbols": ["ETHUSDT", "MOVRUSDT", "OLDUSDT"]}))
+                                                return_value={"trial_id": 4, "pool": False, "symbols": ["ETHUSDT", "MOVRUSDT", "OLDUSDT"]}))
         held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "MOVRUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
         stopped = self.enterContext(patch.object(control.prices, "not_trading", return_value={"MOVRUSDT": "SETTLING"}))
         # #4911: the page offers what the current month's universe holds, as Paper does (paper.preparation.defaults)
@@ -476,17 +476,22 @@ class LiveWebControlTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
                                         "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
-                                        "last_symbols": ["ETHUSDT"], "outside": ["OLDUSDT"],
+                                        "last_symbols": ["ETHUSDT"], "pool": False, "outside": ["OLDUSDT"],
                                         "not_trading": {"MOVRUSDT": "SETTLING"}})
         stopped.assert_called_once_with(["ETHUSDT", "MOVRUSDT"])
         self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
         self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
                                                        ["ETHUSDT", "MOVRUSDT", "OLDUSDT"]))
+        last.return_value["pool"] = True  # #6509: a version replayed on the pool is offered this month's
+        with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "MOVRUSDT", "NEWUSDT"])) as universe:
+            data = self.call("GET", "/api/live/candidates/example/2")[1]["data"]
+        self.assertEqual([data[key] for key in ("last_symbols", "pool", "outside")], [["ETHUSDT", "NEWUSDT"], True, []])
+        self.assertIsNone(universe.call_args.args[2])
         stopped.return_value = None
         with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
             status, body = self.call("GET", "/api/live/candidates/example/2")
-        self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"]),
-                         (200, ["ETHUSDT", "MOVRUSDT", "OLDUSDT"], None), "before the month's universe, and Binance silent: all, and neither read")
+        self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"], body["data"]["pool"]),
+                         (200, ["ETHUSDT", "MOVRUSDT", "OLDUSDT"], None, False), "before the month's universe, and Binance silent: all, and neither read")
         last.return_value = None
         self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
                           for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})

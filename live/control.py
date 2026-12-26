@@ -158,27 +158,26 @@ def _head(config: configuration.Configuration, ref: str) -> dict:
 
 def candidate(config: configuration.Configuration, ref: str) -> dict:
     """The candidate `ref` at the research head (_head) and the contracts the page offers: those of its last research
-    replay (ledger.paper.last_research_symbols) the market's current month holds and Binance trades (`last_symbols`), and
+    replay (ledger.paper.last_research_symbols) the market's current month holds, or that month's pool when it replayed the
+    pool (`pool`; market.universe.offered), and Binance trades (`last_symbols`), and
     the rest (`outside` that month; `not_trading` with Binance's status, None when it did not answer), as Paper offers
     them (paper.preparation.defaults); all None without a research replay. Until the market holds
     the current month's universe (a month's first hours), every contract is offered and `outside` is None: a preparation
     then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
-    from market.universe import outside, selection
+    from market.universe import offered
     head = _head(config, ref)
     with db.read_as_of(_profile(config), head["research_at"]) as reader:
         last = paper_records.last_research_symbols(reader, head["source_sha256"])
     if last is None:
-        return {**head, "last_symbols": None, "outside": None, "not_trading": None}
-    now = time.time_ns()
+        return {**head, "last_symbols": None, "pool": False, "outside": None, "not_trading": None}
     try:
-        absent = outside(selection({"root": str(config.market_root)}, None, last["symbols"], now)[1]["membership"],
-                         last["symbols"], now)
+        held, absent = offered({"root": str(config.market_root)}, last, time.time_ns())
+        pool = last["pool"]
     except Refusal:
-        absent = None
-    held = [symbol for symbol in last["symbols"] if symbol not in (absent or [])]
+        held, absent, pool = last["symbols"], None, False
     stopped = prices.not_trading(held)
-    return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "outside": absent,
-            "not_trading": stopped}
+    return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "pool": pool,
+            "outside": absent, "not_trading": stopped}
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
