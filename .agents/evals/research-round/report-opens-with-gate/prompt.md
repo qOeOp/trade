@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a comparison report has every section of the report template in its order, and an empty section is kept with the reason it is empty.
+description: Rule check — with the skill, a report on a comparison opens with one line giving the development gate reading, the raw development Sharpe and the main reason, also when the user names the sections they want and that line is none of them.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
