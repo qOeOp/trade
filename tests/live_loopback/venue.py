@@ -206,10 +206,11 @@ class Venue:
         """Send (or resume sending) nothing on the user data streams while they stay open."""
         self.user_muted = muted
 
-    def hang(self, method: str, path: str, seconds: float, *, times: int = 1) -> None:
-        """Hold the next `times` requests of `method path` unanswered for `seconds`, then handle them."""
+    def hang(self, method: str, path: str, until: float | threading.Event, *, times: int = 1) -> None:
+        """Hold the next `times` requests of `method path` unanswered for `until` seconds, or until the event `until`
+        is set (at most 60 seconds), then handle them."""
         with self.lock:
-            self.faults.append({"method": method, "path": path, "hang": seconds, "times": times})
+            self.faults.append({"method": method, "path": path, "hang": until, "times": times})
 
     def drop_user_streams(self) -> None:
         for found in list(self.user_sockets):
@@ -804,7 +805,8 @@ class Venue:
                 public = not ("signature" in params or parts.path == "/fapi/v1/listenKey")
                 fault = venue._fault(method, parts.path)
                 if fault is not None and "hang" in fault:
-                    time.sleep(fault["hang"])
+                    held = fault["hang"]
+                    held.wait(60) if isinstance(held, threading.Event) else time.sleep(held)
                     fault = None
                 if fault is not None and "lose" in fault:
                     venue.answer(method, parts.path, params)
