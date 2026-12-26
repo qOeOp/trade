@@ -24,6 +24,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import live_records, order_rules, paper_source, strategy as strategy_runtime
 from engine import load, report, run, warmup
+from engine.compare import report_fingerprint
 from engine.audit_prices import fill_price_findings
 from engine.report import write_fill_volumes
 from engine.config import ACCOUNT_CONTRACT, METRICS_RHYTHMS, Refusal, execution_account, instrument_id, parse_window, read_universe, utc_text
@@ -223,6 +224,46 @@ class Picks(Strategy):
         super().__init__()
         self.text = str(instrument_id)
         self.picked = sum(self.text.encode()) % 3 == 0
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+
+
+RESTING = '''
+from decimal import Decimal
+from nautilus_trader.model import BarType, OrderSide
+from nautilus_trader.trading import Strategy
+
+
+class Resting(Strategy):
+    """Eight resting buys at one bar, withdrawn four bars later: the first time by cancel_all_orders, the second
+    one by one as the cache lists them."""
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.trade_start, self.n = instrument_id, kw["trade_start_ns"], 0
+
+    def on_start(self):
+        self.subscribe_bars(BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL"))
+
+    def on_bar(self, bar):
+        if bar.ts_event < self.trade_start:
+            return
+        self.n += 1
+        if self.n in (1, 11):
+            instrument = self.cache.instrument(self.iid)
+            for step in range(1, 9):
+                self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, instrument.make_qty(Decimal(step)),
+                                                           instrument.make_price(Decimal("50.00") - step)))
+        elif self.n == 5:
+            self.cancel_all_orders(self.iid)
+        elif self.n == 15:
+            for order in self.cache.orders_open(instrument_id=self.iid):
+                self.cancel_order(order.client_order_id)
 
     def replay_diagnostics(self):
         return {}
@@ -666,6 +707,31 @@ class StreamTests(unittest.TestCase):
             caught = refused(run.replay, rows, window, loaded, {"AAAUSDT": ((0, 10**20),)}, root, error=Refusal)
             self.assertEqual(caught.code, "SOURCE_SHUTDOWN")
             self.assertIn("target reached", str(caught))
+
+    def test_two_replays_of_one_run_have_one_fingerprint_when_a_source_cancels_several_orders(self):
+        """The native cache lists and cancels orders by client order ID, so random IDs gave each replay other account
+        rows between the cancels, and `replay reproduce` refused the run (#6418). A row of another order differs."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            contract(root / "market", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1)
+            rows = read_market(root / "market", ["AAAUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            window = parse_window(utc_text(START * 10**6), utc_text((START + 60 * MIN) * 10**6), utc_text(END * 10**6))
+            found = []
+            for name, text in (("first", RESTING), ("again", RESTING), ("other", RESTING.replace('"50.00"', '"50.01"'))):
+                source, output = root / f"{name}.py", root / name
+                source.write_text(text)
+                output.mkdir()
+                loaded = load_strategy(source, "Resting", hashlib.sha256(source.read_bytes()).hexdigest())
+                finished, strategies, limitations = run.replay(rows, window, loaded, {"AAAUSDT": ((0, 10**20),)}, output)
+                try:
+                    report.write_native_reports(output, finished, strategies, rows, {"market_day": "c" * 32}, window,
+                                                ACCOUNT_CONTRACT, limitations, report.mark_timestamps(rows))
+                finally:
+                    finished.engine.dispose()
+                found.append(report_fingerprint(output))
+        self.assertEqual(found[0]["account"]["rows"], 1 + 4 * 8)
+        self.assertEqual(found[1], found[0])
+        self.assertNotEqual(found[2]["account"], found[0]["account"])
 
     def test_the_streamed_replay_equals_backtest_node(self):
         with tempfile.TemporaryDirectory() as temp:

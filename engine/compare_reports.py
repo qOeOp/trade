@@ -4,7 +4,7 @@ Use it when a change should preserve behavior (runner, image, dependency or Naut
 both runs use the same strategy source, inputs, window and account. The comparison is semantic for
 orders, fills and positions, because the pinned Nautilus gives no identity that survives a rerun:
 every source runs with ``use_uuid_client_order_ids`` (engine.strategy.source_config), so client order
-IDs, and the IDs that name them (linked, parent and spawn IDs), are a fresh UUID4 every run, as are
+IDs, and the IDs that name them (linked, parent and spawn IDs), are a fresh UUID every run, as are
 event and initialization IDs; HEDGING position IDs (``BINANCE-{raw}-{n}``) are numbered by the runner
 and differ between the streamed runner and BacktestNode, as venue order IDs may. So every UUID in
 those tables is masked, the position and venue order ID columns and the raw event lists are left

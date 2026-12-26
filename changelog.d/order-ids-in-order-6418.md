@@ -1,0 +1,1 @@
+- Fixed — Replay: a run whose strategy cancels several orders at once is reproduced. Such orders were cancelled in a random order, so each replay wrote other free, locked and margin amounts between the cancels, and `replay reproduce` could refuse a right run. Strategies now list and cancel their orders in the order they made them, in replay, Paper and Live.

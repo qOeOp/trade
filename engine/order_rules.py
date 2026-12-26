@@ -49,9 +49,10 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 from collections.abc import Callable
+import uuid
 
 from nautilus_trader.model import (
-    ClientId, Currency, OrderType, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
+    ClientId, ClientOrderId, Currency, OrderType, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
 )
 from nautilus_trader.trading import Strategy
 
@@ -233,10 +234,38 @@ def exposure(cache, order) -> Decimal | None:
     return sum((value.as_decimal() for value in values), Decimal(0))
 
 
+class OrderFactory:
+    """The native order factory, whose orders carry IDs in the order they were made (UUIDv7). The native cache lists
+    orders, and cancel_all_orders cancels them, by client order ID: by the native factory's random UUID4 two replays of
+    one run cancelled in two orders and wrote other account rows between (#6418)."""
+
+    MAKERS = frozenset({"market", "limit", "stop_market", "stop_limit", "market_to_limit", "market_if_touched",
+                        "limit_if_touched", "trailing_stop_market", "trailing_stop_limit"})
+
+    def __init__(self, native):
+        self._native = native
+
+    def generate_client_order_id(self) -> ClientOrderId:
+        return ClientOrderId(str(uuid.uuid7()))
+
+    def __getattr__(self, name):
+        found = getattr(self._native, name)
+        if name not in self.MAKERS:
+            return found
+
+        def make(*args, client_order_id=None, **kwargs):
+            return found(*args, client_order_id=client_order_id or self.generate_client_order_id(), **kwargs)
+        return make
+
+
 class OrderRules:
     """The rules around the native order commands; `_runner_breach(code, text)` is the runner's."""
 
     _runner_breach: Callable[[str, str], Any]  # engine.strategy.Subscriptions records; Live raises
+
+    @property
+    def order_factory(self) -> OrderFactory:
+        return OrderFactory(Strategy.order_factory.__get__(self, type(self)))
 
     def _runner_rule(self, text: str):
         return self._runner_breach(CODE, f"{_strategy_id(self)}: {text}")
