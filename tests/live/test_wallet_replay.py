@@ -22,7 +22,8 @@ class WalletReplayTests(unittest.TestCase):
         self.replays = wallet_replay.WalletReplays(replay=self.replay, choose=lambda *_: 7)
         self.config = configuration.Configuration.__new__(configuration.Configuration)
 
-    def replay(self, config, research_at, trial_id, balance):
+    def replay(self, config, research_at, trial_id, symbols, balance):
+        self.assertEqual(symbols, KEY[1], "on Live's contracts")
         self.done.wait(5)
         if isinstance(self.result, Exception):
             raise self.result
@@ -87,7 +88,7 @@ class WalletReplayTests(unittest.TestCase):
         first.join(5)
         self.assertEqual(len(replays.view(KEY)), 1)
 
-    def replay_one(self, root, events):
+    def replay_one(self, root, events, judged=lambda *_: {}):
         from contextlib import nullcontext
         from ledger import db, sealed_runs, strategies
         from live import daily, state
@@ -105,12 +106,13 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
                 patch.object(sealed_runs, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
+                patch.object(wallet_replay.admission, "unfalsified", judged), \
                 patch.object(wallet_replay, "runner_argv",
                              lambda *_: ({"market_day": "2026-01-01"}, ["--lifecycle-bundle", "lifecycle-2026-01-01"])), \
                 patch.object(seams, "current", stops), \
                 patch.object(entry, "replay_unrecorded", side_effect=replayed) as replay:
-            with self.assertRaises(RuntimeError):
-                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
+            with self.assertRaises((RuntimeError, LiveRefusal)):
+                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, ["AUSDT", "BUSDT"], "1000", "image")
         return profile, replay
 
     def test_a_sealed_run_with_a_lifecycle_bundle_reads_it_from_the_research_ledger(self):
@@ -121,6 +123,19 @@ class WalletReplayTests(unittest.TestCase):
         from registration import seams
         self.assertEqual(replayed.call_args.args[0].market.get("name"), "live")  # the export reads its name (#5026)
         seams.Market(replayed.call_args.args[0].market)
+
+    def test_a_candidate_its_closing_test_did_not_pass_is_not_replayed(self):
+        """#6508: only a candidate judged passing, read before the replay reads any window."""
+        from pathlib import Path
+        import tempfile
+        for code in ("LIVE_CANDIDATE_FALSIFIED", "LIVE_HISTORY_UNDECIDED"):
+            asked = []
+            def judged(profile, research_at, source_sha256, market_root, code=code, asked=asked):
+                asked.append((research_at, source_sha256))
+                raise LiveRefusal(code, "not passed")
+            _, replayed = self.replay_one(Path(tempfile.mkdtemp()), [], judged)
+            replayed.assert_not_called()
+            self.assertEqual(asked, [("c" * 32, "a")], "the sealed run's own source at the research commit")
 
     def test_a_replay_at_the_wallet_limits_its_stages_as_a_research_replay_of_its_contracts(self):
         from contextlib import nullcontext
@@ -141,14 +156,15 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
                 patch.object(sealed_runs, "load_run", lambda *_: stored), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
+                patch.object(wallet_replay.admission, "unfalsified", lambda *_: {}), \
                 patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01",
-                                                                      "symbols": ["AUSDT", "BUSDT"]},  # a pool's, too
+                                                                      "symbols": ["OLDUSDT"]},  # its own contracts
                                                                      ["--universe", "pool", "--leverage", "3"])), \
                 patch.object(replay_seams, "current", replace(replay_seams.DEFAULT, stop=lambda name: None)), \
                 patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):
-                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
-        # Two contracts with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
+                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, ["AUSDT", "BUSDT"], "1000", "image")
+        # Live's two contracts with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
         self.assertEqual(replayed.call_args.args[0].memory, rerun.stage_memory(2, 40))
 
     def test_under_its_lock_a_root_removes_its_own_leftover_stages_and_no_other_roots(self):
@@ -174,16 +190,17 @@ class WalletReplayTests(unittest.TestCase):
             return subprocess.CompletedProcess(["docker"], code, stdout=stdout, stderr=stderr)
         result = {"trial_id": 7, "starting_balance_usdt": "250.5", "status": "passed", "problems": []}
         with patch.object(daily, "child", return_value=finished(0, json.dumps(result))) as child:
-            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, "250.5"), result)
+            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, ("BTCUSDT", "ETHUSDT"), "250.5"), result)
         prefix, argv = child.call_args.args
         self.assertEqual(prefix, "trade-live-wallet")
         args = main.build_parser().parse_args(argv)
         self.assertIs(args.run, live_commands.live_wallet_replay)
         self.assertEqual((args.root, args.research_ledger, args.market_root, args.research_at, args.trial_id,
-                          args.balance, args.runtime),
-                         (Path("/r"), Path("/l/research.json"), Path("/m"), "c" * 32, 7, "250.5", config.runtime))
+                          args.symbols, args.balance, args.runtime),
+                         (Path("/r"), Path("/l/research.json"), Path("/m"), "c" * 32, 7, ["BTCUSDT", "ETHUSDT"], "250.5",
+                          config.runtime))
         with patch.object(daily, "child", return_value=finished(0, json.dumps({**result, "status": "invalid"}))):
-            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, "250.5")["status"], "invalid")
+            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, ("BTCUSDT", "ETHUSDT"), "250.5")["status"], "invalid")
         refusal = '{"code": "LIVE_CONFIG", "message": "bad balance"}'
         for done, reason in ((None, "outside a container"),
                              (finished(2, json.dumps(result), "trace\n" + refusal), "exited 2: LIVE_CONFIG: bad balance"),
@@ -192,12 +209,12 @@ class WalletReplayTests(unittest.TestCase):
                              (finished(0, json.dumps([result])), "no result for its run")):
             with self.subTest(reason=reason), patch.object(daily, "child", return_value=done):
                 with self.assertRaises(RuntimeError) as caught:
-                    wallet_replay.launch(config, "c" * 32, 7, "250.5")
+                    wallet_replay.launch(config, "c" * 32, 7, ("BTCUSDT", "ETHUSDT"), "250.5")
                 self.assertIn(reason, str(caught.exception))
         with patch.object(daily, "child", side_effect=subprocess.TimeoutExpired("docker", 1)):
-            self.assertRaisesRegex(RuntimeError, "longer than 6 hours", wallet_replay.launch, config, "c" * 32, 7, "250.5")
+            self.assertRaisesRegex(RuntimeError, "longer than 6 hours", wallet_replay.launch, config, "c" * 32, 7, ("BTCUSDT", "ETHUSDT"), "250.5")
         with patch.object(daily, "child", return_value=finished(0, "not json")):
-            self.assertRaises(ValueError, wallet_replay.launch, config, "c" * 32, 7, "250.5")
+            self.assertRaises(ValueError, wallet_replay.launch, config, "c" * 32, 7, ("BTCUSDT", "ETHUSDT"), "250.5")
 
     def test_preparation_reads_only_passed_replays_of_the_same_source_from_the_serving_control(self):
         answer = {"source_sha256": "a" * 64, "wallet_replays": [

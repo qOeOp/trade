@@ -55,7 +55,7 @@ MESSAGES = {
     "LIVE_NOTIFY_STORE": "The private notification settings are unavailable.",
     "LIVE_NOTIFY_BUSY": "Another Live control is sending notifications. Try again in a moment.",
     "LIVE_REPLAY_BUSY": "Live is replaying another candidate or balance. Ask again once it ends.",
-    "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate on these contracts at this leverage to replay at the wallet.",
+    "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate at this leverage to replay at the wallet.",
     "LIVE_EXECUTION_ONLY": "This Live control only executes: the workstation reads the research ledger and market for it.",
     "LIVE_KEY_ON_HOST": "Save or remove this host's API keys on the host itself: sudo /opt/trade-exec/live-key.",
     "LIVE_ADMISSION_ONLY": "This computer's Live control only reads research for the remote host; it takes no account action.",

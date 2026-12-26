@@ -259,7 +259,7 @@ test("the account rows answer from the check: modes, funds, and a replay that st
   assert.equal(row(columns(view()), "budget").mark, "wait");
   const far = columns(view(), checked({ venue: { ...checked().venue, wallet: "200", available: "200" } }));
   assert.equal(row(far, "near").mark, "fail");
-  assert.match(row(far, "near").reason, /within 10\.0% of the 200 USDT wallet\. Live can replay the candidate's sealed run from it\./);
+  assert.match(row(far, "near").reason, /within 10\.0% of the 200 USDT wallet\. Live can replay the candidate's newest sealed run from it\./);
   assert.equal(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null } })), "withdraw").mark, "fail");
 });
 
@@ -274,19 +274,19 @@ test("a replay from the wallet: offered once the wallet is read and no replay is
   assert.equal(wallet.walletAction({ ...far, wallet: [item("replaying")] }, "200"), false, "one runs already");
   assert.equal(wallet.replayBalance("200.129999"), "200.12", "the wallet to the cent below");
   const row = (evidence, at = "200") => wallet.walletRow(evidence, at, null);
-  assert.match(row(missing).reason, /^No replay of the candidate on these contracts\. Live can replay its sealed run from the 200 USDT wallet\.$/);
+  assert.match(row(missing).reason, /^No replay of the candidate on these contracts\. Live can replay its newest sealed run on them from the 200 USDT wallet\.$/);
   assert.equal(row(missing).mark, "shown", "nothing is compared before any replay");
   const running = row({ ...missing, wallet: [item("replaying")] });
   assert.deepEqual([running.mark, running.required], ["wait", true]);
-  assert.match(running.reason, /^Live is replaying sealed run 12 from 200\.00 USDT on the execution image\./);
+  assert.match(running.reason, /^Live is replaying sealed run 12 on these contracts from 200\.00 USDT on the execution image\./);
   const invalid = row({ ...far, wallet: [item("invalid", { problems: ["AUDIT_FAILED"] })] });
   assert.equal(invalid.mark, "fail");
   assert.match(invalid.reason, /did not pass its audit \(AUDIT_FAILED\); it backs no run\.$/);
-  assert.match(row({ ...far, wallet: [item("failed", { reason: "the replay container exited 1: boom" })] }).reason, /Live could not replay sealed run 12 from 200\.00 USDT: the replay container exited 1: boom\./);
-  assert.match(row({ ...far, walletRefusal: "LIVE_REPLAY_BASE_MISSING" }).reason, /No passed sealed run of this candidate on these contracts at this leverage/);
+  assert.match(row({ ...far, wallet: [item("failed", { reason: "the replay container exited 1: boom" })] }).reason, /Live could not replay sealed run 12 on these contracts from 200\.00 USDT: the replay container exited 1: boom\./);
+  assert.match(row({ ...far, walletRefusal: "LIVE_REPLAY_BASE_MISSING" }).reason, /No passed sealed run of this candidate at this leverage/);
   const passed = row({ ...found, replays: [...found.replays, { trialId: 12, balance: "200.00" }], wallet: [item("passed", { annualReturn: 0.2, maxDrawdown: 0.1 })] });
   assert.deepEqual([passed.mark, passed.value], ["pass", "200.00"]);
-  assert.match(passed.reason, /^Within 10\.0% of the wallet\. Replayed sealed run 12 from 200\.00 USDT: its audit passed, 20\.0% a year, drawdown 10\.0%\.$/);
+  assert.match(passed.reason, /^Within 10\.0% of the wallet\. Replayed sealed run 12 on these contracts from 200\.00 USDT: its audit passed, 20\.0% a year, drawdown 10\.0%\. .*change or choose no strategy by it\.$/);
   // A run records the replays found when it was prepared: one found later changes the key, so the page prepares anew.
   assert.notEqual(wallet.evidenceKey(found), wallet.evidenceKey({ ...found, replays: [...found.replays, { trialId: 12, balance: "200.00" }] }));
   assert.equal(wallet.evidenceKey(missing), "");

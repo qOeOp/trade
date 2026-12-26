@@ -37,7 +37,7 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the market directory gives the contracts' membership, frozen in the run's inputs | `LIVE_UNIVERSE` |
 | its closing history test, read at `research_at`, passes the closing rule (`report.history.require_unfalsified`) | `LIVE_CANDIDATE_FALSIFIED` when it fails; `LIVE_HISTORY_UNDECIDED` when it has not decided (no history test, a verdict missing a reading, a line opened before the rule) |
 | the source hash is still the prepared one | `LIVE_IDENTITY_CHANGED` |
-| **replay evidence**: a passed sealed run of that exact source, or a completed audited `replay explore` whose window lies inside a research trial's, on exactly the run's symbols in `bars` at the run's leverage, on Live's replay code (else through `replay reproduce`) | `LIVE_EVIDENCE_MISSING`, at start; an account check without evidence first keeps the wallet it read, then refuses the same |
+| **replay evidence**: a passed sealed run of that exact source, or a completed audited `replay explore` whose window lies inside a research trial's, on exactly the run's symbols in `bars` at the run's leverage, on Live's replay code (else through `replay reproduce`); or a passed replay at the wallet (below) | `LIVE_EVIDENCE_MISSING`, at start; an account check without evidence first keeps the wallet it read, then refuses the same |
 | one such replay started within 10% of the USDT wallet observed | `LIVE_EVIDENCE_BALANCE` |
 | **Paper reconciliation**, at a run's first start only (Gate A, `live/reconcile.py`, [plan](../docs/plans/paper-parity-gates-20261207.zh.md)) | `LIVE_PAPER_UNRECONCILED`, with the reason |
 | the key's own permissions, read from `api.binance.com` before a `preflight` or `start` of a live run | `LIVE_KEY_WITHDRAWAL` (it can withdraw), `LIVE_KEY_IP_UNRESTRICTED`, `LIVE_KEY_UNVERIFIED` (unclear answer or failed read) |
@@ -45,8 +45,10 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the account read is at most 30 seconds old when judged | `LIVE_OBSERVATION_STALE` |
 
 - **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
-  by its own recorded identity, changing only the starting balance (the wallet the account check read) and the image
-  (`live/wallet_replay.py`). Nothing is stored but the passed attempt's `evidence` entry in the manifest of the run prepared
+  by its own recorded identity, over its own window, changing only the contracts (the run's), the starting balance (the wallet
+  the account check read) and the image (`live/wallet_replay.py`). That run is one of its research or its closing test, and
+  only a candidate the closing test judged passing is replayed, its line closed or not. It shows that this image trades
+  these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's `evidence` entry in the manifest of the run prepared
   after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and
   Live's replay code, not held after an interruption, whose `paper compare` on the archive (never the preliminary REST minutes)

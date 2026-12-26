@@ -99,7 +99,7 @@ def live_wallet_replay(args):
     from live import wallet_replay
     _killed_first()
     return wallet_replay.replay_one(args.root, args.research_ledger, args.market_root, args.research_at, args.trial_id,
-                                    args.balance, args.runtime, args.stages)
+                                    args.symbols, args.balance, args.runtime, args.stages)
 
 
 def live_paper_compare(args):
@@ -193,15 +193,16 @@ COMMANDS = [
         "the run's own image"), ROOT,
          option("--paper-ledger", required=True, type=Path, help="the Paper database's reader profile"),
          MARKET_ROOT, option("--paper-id", required=True, type=int, help="the sealed Paper run")),
-    command(live_wallet_replay, "live", "wallet-replay", "replay a sealed research run of a candidate from a wallet's "
-         "balance on Live's execution image for Live admission (the control's replay container; live.wallet_replay)", (
+    command(live_wallet_replay, "live", "wallet-replay", "replay a sealed run of a candidate on Live's contracts from a "
+         "wallet's balance on Live's execution image for Live admission (the control's replay container; live.wallet_replay)", (
         "wallet-replay.lock and wallet-replay-tmp/ under the root (the working directory, removed after); never a "
         "database, credential, order or venue connection",
         "trial_id, starting_balance_usdt, status (passed: the replay's audit passed; invalid), problems, market_day, "
         "headline"), ROOT,
          option("--research-ledger", required=True, type=Path, help="the research ledger's reader profile"),
          MARKET_ROOT, option("--research-at", required=True, help="the research commit the run is read at"),
-         option("--trial-id", required=True, type=int, help="the sealed research run"),
+         option("--trial-id", required=True, type=int, help="the sealed run, research or closing test"),
+         option("--symbols", required=True, nargs="+", help="Live's contracts"),
          option("--balance", required=True, help="the starting balance in USDT, the wallet's: positive, to the cent"),
          option("--runtime", required=True, help="the execution image"),
          option("--stages", help="the name its stage containers are named after (default: the root's, "

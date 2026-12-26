@@ -7,9 +7,10 @@ is in `live/README.md`.
 
 - Live needs a passed replay of the candidate on exactly the run's symbols, in `bars`, at the run's
   leverage and from within 10% of the account's USDT wallet (`LIVE_EVIDENCE_MISSING`,
-  `LIVE_EVIDENCE_BALANCE`). When a passed research run has those symbols, `bars` and leverage, point
-  the user to Replay at wallet on the launch page, which makes it. Otherwise make it before the
-  user starts and before `line_close` (a closed line refuses it, `LINE_ENDED`):
+  `LIVE_EVIDENCE_BALANCE`). When the candidate has a passed research or closing run in `bars` at that
+  leverage, on whatever symbols, point the user to Replay at wallet on the launch page, which makes
+  it on the run's symbols, after `line_close` too. Its result changes or chooses no strategy. For
+  another leverage make it before the user starts and before `line_close` (a closed line refuses it, `LINE_ENDED`):
   `candidate_export`, then `replay_explore` of that file on those symbols in `bars`, with the runner
   arguments `--starting-balance` the wallet the user names and `--leverage` the run's, inside one of
   its research trials' windows (never a holdout year).
