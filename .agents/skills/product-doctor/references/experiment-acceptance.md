@@ -17,37 +17,63 @@ U = E[ 1{the line recommends a candidate} × (that candidate's true out-of-sampl
 
 ## Pass rule (rule A)
 
-New and current process run on the same random numbers; each difference (new − current) is judged by its Monte Carlo
-95% interval. δ is the smallest detectable improvement fixed before the run, 0.02 by default.
+New and current process run on the same random numbers; each difference (new − current) has a Monte Carlo interval,
+clustered on the distinct parameter vector, from enough draws to resolve its level.
 
-The population calibrated to history is a sample of parameter vectors that each reproduce the ledger, its size fixed
-before the run. The Monte Carlo interval clusters on the distinct vector and does not see how loosely history fixes the
-vectors. The **history range** does: the 2.5th to 97.5th percentile, over the draws, repeats included, of each vector's
-mean difference as simulated. It needs at least 100 distinct vectors, each on its own random numbers (only the two arms
-share them). With fewer there is no range: a calibrated population, one fitted vector included, then passes rule 1 only
-by its exception. Simulation noise widens the range on average and so mostly withholds a verdict: do not correct for it,
-run more repetitions per vector. Report the noise share, the noise variance of the vectors' means over the variance
-between those means: a high one says that repetitions, not history, were short. Paired cases (no parameter vectors) and
-rule 1's exception need no history range: there rule 1 reads the cases' or cells' own interval alone.
+**Written before the run, not changed after:** objective, cells, and
 
-1. On the population calibrated to history: U strictly improves (the interval and the history range both lie wholly
-   above 0); P does not worsen (estimate ≥ 0 and interval lower end ≥ −δ).
-   - **Exception: both arms identical on the calibrated population.** On every calibrated line the new and current
-     process make the same recommendation (whether to recommend and which candidate); no line differs. An interval
-     covering 0 or an estimate of 0 alone does not count. Then rule 1 becomes: P does not worsen in any cell
-     (estimate ≥ 0 and interval lower end ≥ −δ), and in at least one cell where the arms do differ on some line, U
-     strictly improves (interval wholly above 0 at level 1 − 0.05/m, m the cells where the arms differ, from enough
-     draws to resolve it). Rule 2 still applies.
-2. In every other cell (true edge × decay × volatility): a loss counts only when the test cannot exclude a loss
-   larger than δ, so the lower ends of the U and P difference intervals are both ≥ −δ.
-3. Removing an existing rule takes the same test: the removal is the change, current = with the rule, new = without.
+- **L = 0.02**, the loss tolerated.
+- **g**, the gain in U this experiment can detect. On the calibrated population: 1.96 × the standard deviation of the
+  vectors' means + 0.84 × that of their true effects. For paired cases and cells: 2.8 × the standard error.
+  These are the values expected before the run, their source stated, not the run's own.
+- **w**, the smallest gain worth adopting: 0.02 on the Sharpe scale; a proxy states its own.
+- **s**, the number of settings, and **j**, the attempt: 1 + the earlier attempts at the same question that computed the
+  arms' difference, or were stopped or redesigned on a reading related to the outcome.
+- The level **a = 5% ÷ s ÷ 2^(j−1)**, two-sided.
+
+**History range.** The population calibrated to history is a sample of parameter vectors that each reproduce the ledger,
+its size fixed before the run. The interval does not see how loosely history fixes them; the range does: at level 1 − x,
+the x/2 to 1 − x/2 quantiles, over the draws, repeats included, of each vector's mean difference as simulated. It needs
+at least 100 × 5% ÷ x distinct vectors, so 100 × s × 2^(j−1) for a PASS on the population, each on its own random
+numbers (only the two arms share them); with fewer there is no range. Do not correct it for simulation noise: run more
+repetitions per vector, and report the noise share (the noise variance of the vectors' means over the variance between
+them). Paired cases have no vectors: their interval stands in for the range. Cells take the same: the range of their own
+vectors, or the paired interval.
+
+**Where U and P are judged, once each.** On the calibrated population (or all paired cases) if the arms recommend
+differently on any of its lines. If they differ on none, on the equal-weight average of the cells where they differ,
+which has no history range unless the cases are paired. If no cell differs either, there is nothing to judge: the
+setting neither passes nor fails, and goes to the owner.
+
+A setting is a **PASS** when all three hold:
+
+1. U: the lower end of the 1 − a interval is above 0; on the population, that of the 1 − a history range too.
+2. P: the estimate is ≥ 0 and the lower end of the 1 − a interval is ≥ −L.
+3. In every cell (true edge × decay × volatility), the lower ends of the 1 − a intervals of U and P are ≥ −L.
+
+Otherwise it is a **FAIL**, evidence against, when either holds:
+
+- U's 95% history range lies wholly below the smaller of g and w, and the gain is not proven (U's 95% interval and
+  95% history range are not both wholly above 0).
+- A loss is confirmed: the 95% history range of U or P lies wholly below −L where they are judged, or in a cell at
+  level 1 − 5% ÷ (2 × the setting's number of cells).
+
+A reading without a range gives no FAIL. Anything else is **INCONCLUSIVE**, and so is a calibration outside its written
+tolerances, whatever the comparison shows.
+
+The experiment is a PASS when any setting passes (of several, take the one with the highest P), a FAIL when every
+setting fails, and INCONCLUSIVE otherwise. When none passes, report that, never pick one to fill the gap.
+
+Only a PASS takes effect. Any other outcome goes to the owner and is recorded on its issue and under `docs/plans/`; after
+an INCONCLUSIVE the issue stays open until the evidence is enough. Removing an existing rule takes the same test:
+current = with the rule, new = without. A change whose arms are equal by construction, or an exception, lands only on the
+owner's quoted word.
+
+**Report with the outcome:** every cell whose U or P estimate is negative; and P's history range on the population: where
+it reaches below −L, a PASS says that history does not exclude a larger loss of P.
 
 Reported, never gates: the probability a noise line is recommended, the false-stop rate, runs used (and U per 100
 runs), the share of recommendations whose out-of-sample Sharpe ≤ 0.
-
-Objective, cells, pass rule and the smallest detectable improvement are written before the run and not changed after.
-When several settings pass, take the one with the highest P; when none passes, report that, never pick one to fill
-the gap.
 
 ## Calibrate first, then compare
 
@@ -57,27 +83,9 @@ the gap.
 - Fit target: the simulated current process reproduces the ledger's historical figures; report the fit. Tolerances
   are written before fitting and not loosened during it.
 - Then compare new and current on the calibrated population and on the preregistered cells.
-- The calibrated world must contain the effect the change seeks. The one exception is rule 1's identical-arms case:
-  when the ledger's own measurements leave the calibrated world without the series the change acts on, the
-  calibration is not changed to create the effect; the calibrated population only shows the change does nothing
-  there, and the effect is tested in the cells where the arms differ.
+- The calibrated world must contain the effect the change seeks. When the ledger's own measurements leave it without the
+  series the change acts on, the calibration is not changed to create the effect: the population only shows the change
+  does nothing there, and the cells where the arms differ are judged.
 
 Evaluate components one at a time: add or remove one component in the calibrated simulation; a component that fails
 the pass rule is not adopted, or is only displayed. A component that cannot be simulated says why.
-
-## Results
-
-A calibration outside its written tolerances is INCONCLUSIVE, whatever the comparison shows. Otherwise the first row that
-holds is the outcome:
-
-| Outcome | When |
-|---|---|
-| **PASS** | Every clause holds. |
-| **FAIL** | Evidence against, on a range: U's history range lies wholly below δ, or a loss is confirmed: the same range of U or P, on the calibrated population or in a cell, lies wholly below −δ. |
-| **INCONCLUSIVE** | Anything else. |
-
-Where there is no range, it cannot make a FAIL; only for paired cases does their interval stand in for it. In the
-exception, U lies below δ only when the arms differ in some cell and its range lies below δ in every such cell.
-
-Only a PASS takes effect. Any other outcome goes to the owner and is recorded on its issue and under `docs/plans/`; after
-an INCONCLUSIVE the issue stays open until the evidence is enough.
