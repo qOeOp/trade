@@ -412,7 +412,7 @@ class ComparisonTableTests(unittest.TestCase):
         with db.read_as_of(self.world.profile) as conn, mock.patch.object(testing, "sweeps", return_value=5):
             counted = testing.counted_trials(conn)["counted"]
             unrun = {**next(trial for trial in counted if trial["trial_id"] == ids[0]), "trial_id": 10**6, "status": None}
-            more = testing.multiple_testing(conn, self.world.line["line"], [*counted, unrun], lambda _: set(ids))
+            more = testing.multiple_testing(conn, self.world.line["line"], [*counted, unrun], lambda _: {i: {"economic_evidence_available": True, "reasons": []} for i in ids})
         self.assertEqual((more["effective_trials"], more["runs_with_returns"]),
                          (correlation.effective_trials(found["mean_squared_correlation"], 3), 2),
                          "a research trial without returns counts as a trial (#6460)")
