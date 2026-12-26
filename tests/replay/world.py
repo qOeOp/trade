@@ -156,7 +156,7 @@ class Market(FakeMarket):
     """The fake market with the one exported piece in each receipt, as market.export_episode writes it."""
 
     def export_catalogs(self, commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, tracks=(),
-                        split_halts=True, terms_day=None):
+                        split_halts=True, terms_day=None, settlements=None):
         done = super().export_catalogs(commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh)
         counts = dict.fromkeys((name for name in tracks if name != "quote"), 1)
         for symbol, receipt in done["receipts"].items():

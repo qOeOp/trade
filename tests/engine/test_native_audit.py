@@ -948,6 +948,15 @@ class UncoveredIntervalTests(unittest.TestCase):
         interval, = uncovered_intervals(base + [event("OrderTriggered", "stop", 10)], 10 + BAR_NS + 1)
         self.assertEqual((interval["start_ns"], interval["stop_quantity"]), (10, "0"))
 
+    def test_a_contract_its_paper_run_saw_delisted_needs_no_stop_from_then_on(self):
+        """#6390: its stops end at the delisting and its position closes minutes later. A gap before it still counts."""
+        base = [*placed("entry", 0, "BUY", "LIMIT", "1", False), filled("entry", 0, "BUY", "1"),
+                *placed("stop", 0, "SELL", "STOP_MARKET", "1", True), event("OrderCanceled", "stop", 10)]
+        iid = base[0]["instrument_id"]
+        for delisted, found in ((None, 1), ({iid: 5}, 0), ({iid: 10 + BAR_NS}, 0), ({iid: 11 + BAR_NS}, 1), ({"OTHER": 5}, 1)):
+            with self.subTest(delisted=delisted):
+                self.assertEqual(len(uncovered_intervals(base, 10 * BAR_NS, 0, delisted)), found)
+
     def test_each_side_of_several_positions_is_covered_by_its_own_stops(self):
         """Two longs and a short on one contract (HEDGING): a side is covered by the stops that close it."""
         held = []

@@ -239,7 +239,8 @@ class MarketExitTests(Clocked):
         self.release()
         self.feed(self.now + MINUTE)
         self.source.submit_order(waiting)
-        session = SimpleNamespace(command=mock.Mock(return_value="an order cannot wait for T"), callback=nullcontext)
+        session = SimpleNamespace(command=mock.Mock(return_value="an order cannot wait for T"), callback=nullcontext,
+                                  ended=frozenset())
         with mock.patch.object(paper_journal, "SESSION", session):
             self.on_next_bar(lambda source: source.market_exit())
             self.feed(self.now + 2 * MINUTE)
@@ -269,7 +270,7 @@ class MarketExitTests(Clocked):
         self.source.submit_order(resting)
         self.release()
         self.feed(self.now + MINUTE)
-        session = SimpleNamespace(command=mock.Mock(return_value=None),
+        session = SimpleNamespace(command=mock.Mock(return_value=None), ended=frozenset(),
                                   submitted=mock.Mock(return_value=False), callback=nullcontext)
         for name, command in (("exit", lambda source: source.market_exit()),
                               ("close", lambda source: source.close_position(held)),

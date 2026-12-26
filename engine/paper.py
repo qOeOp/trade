@@ -100,7 +100,7 @@ from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.live import LiveRiskEngineConfig
 from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, Venue
 
-from engine import delisting, feed, flow, history, index_klines, index_read, klines, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import delisting, feed, flow, history, index_klines, index_read, klines, paper_terms, settlement, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint
 from engine.order_rules import MARKET_CAP, set_caps
@@ -176,15 +176,18 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
     return planned
 
 
-def stopped_trading(symbols: list[str], proxy_url: str | None) -> frozenset[str]:
+def stopped_trading(symbols: list[str], proxy_url: str | None) -> dict[str, int | None]:
     """The instrument IDs of a resumed run's contracts that Binance says stopped trading
-    (engine.contract_terms.not_trading). Each keeps its instance: its instrument, positions and orders are in the native
+    (engine.contract_terms.not_trading), with the time it delisted each (None: it gives none). Each keeps its instance: its instrument, positions and orders are in the native
     checkpoint. None when Binance's contracts cannot be read."""
     try:
-        return frozenset(map(instrument_id, not_trading(klines.contracts(proxy_url), symbols)))
+        rows = klines.contracts(proxy_url)
+        when = {symbol: delisting.delisted_ms(klines.contract(rows, instrument_id(symbol)), time.time_ns())
+                for symbol in not_trading(rows, symbols)}
+        return {instrument_id(symbol): None if at is None else at * settlement.MS_NS for symbol, at in when.items()}
     except Exception as exc:  # the network, or an answer without its contracts
         print(f"Binance's contract statuses were not read ({type(exc).__name__}: {exc}).", file=sys.stderr, flush=True)
-        return frozenset()
+        return {}
 
 
 def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: str | None,
@@ -194,7 +197,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     account = ACCOUNT_CONTRACT
     usdt = Currency.from_str(account["base_currency"])
     builder = node_base("paper", account["trader_id"], Environment.SANDBOX, catalog,
-                        [item.instrument_id for item in planned], proxy_url)
+                        [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0)
     balance = Money.from_decimal(Decimal(account["starting_balance_usdt"]), usdt)
     builder.with_cache_config(history.cache_config(loaded.warmup))
     session.expected_starts = len(planned) + 1
@@ -233,6 +236,10 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
         # The contract's matching terms a replay's venue takes (engine.run.add_venue), so a change of the contract
         # reaches Paper's Sandbox too (finding 20261114-39).
         liquidity_consumption=account["liquidity_consumption"], queue_position=account["queue_position"]))
+    settlement.bus(builder, session.backend.port, ("Metrics", *index_klines.TYPES))
+    settlements = settlement.Settlements(
+        [item.instrument_id for item in planned], session.settled, paper_journal.journal,
+        functools.partial(settlement.read, proxy_url=proxy_url), functools.partial(settlement.publish, session.backend.port))
     node = builder.build()
     paper_terms.add_gate(node)
     for inputs in planned:
@@ -240,7 +247,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
     node.add_actor(warmup_venue.WarmupActor())
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
-    recorder.delisting = delisting.Poll(functools.partial(klines.contracts, proxy_url))
+    recorder.delisting, recorder.settlements = delisting.Poll(functools.partial(klines.contracts, proxy_url)), settlements
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")
@@ -348,7 +355,7 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
-    ended = stopped_trading(args.symbols, args.proxy_url) if saved else frozenset()
+    ended = stopped_trading(args.symbols, args.proxy_url) if saved else {}
     if saved:
         drop_settlements(saved, ended, time.time_ns())
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
@@ -378,7 +385,7 @@ def _run(args) -> bool:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
                                                   release=release_before)
         session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
-        session.ended = ended
+        session.ended, session.settled = frozenset(ended), settlement.settled(args.output) if saved else frozenset()
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:

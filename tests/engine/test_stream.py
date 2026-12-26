@@ -289,7 +289,8 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
     (path / "export.json").write_text(json.dumps(receipt))
 
 
-def market(root: Path, quotes: bool = False, margins=None, trades: bool = False, metrics: bool = False) -> list[str]:
+def market(root: Path, quotes: bool = False, margins=None, trades: bool = False, metrics: bool = False,
+           settles: str = "101.23") -> list[str]:
     every = np.arange(DAYS * 1440)
     eight = [START + hour * 3_600_000 for hour in range(0, DAYS * 24, 8)]
     contract(root, "AAAUSDT", every, eight + [START + DAY + 6 * 3_600_000 - 1], seed=1, quotes=quotes,
@@ -302,7 +303,7 @@ def market(root: Path, quotes: bool = False, margins=None, trades: bool = False,
     pre, settled = (START + DAY + 10 * MIN - 1) * 10**6, (START + DAY + 12 * 3_600_000) * 10**6
     events = [InstrumentStatus(iid, MarketStatusAction.PRE_CLOSE, pre, pre).to_dict(),
               InstrumentStatus(iid, MarketStatusAction.CLOSE, settled, settled).to_dict(),
-              InstrumentClose(iid, Price.from_str("101.23"), InstrumentCloseType.CONTRACT_EXPIRED, settled,
+              InstrumentClose(iid, Price.from_str(settles), InstrumentCloseType.CONTRACT_EXPIRED, settled,
                               settled).to_dict()]
     episode = {"symbol": "CCCUSDT", "instrument_id": str(iid), "start_ns": (START + 3 * MIN) * 10**6,
                "events": events, "sources": ["notice"]}
@@ -1013,6 +1014,21 @@ class StreamTests(unittest.TestCase):
         self.assertTrue(summary["integrity_findings"][0].startswith("ORDERS_DENIED_OR_REJECTED"))
         self.assertIn("(rejected Market CCCUSDT-E1-PERP.BINANCE is CLOSED, cannot accept order … x", summary["integrity_findings"][0])
 
+    def test_a_settlement_between_two_ticks_closes_the_position_at_exactly_its_price(self):
+        """As a Paper run's inferred price may lie (#6390): on the contract's own terms Nautilus leaves it open."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            market(root / "market", settles="101.2345")
+            source = root / "hold.py"
+            source.write_text(HOLD)
+            with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):
+                run.main(["--market-root", str(root / "market"), "--market-day", "c" * 32, "--symbols", "AAAUSDT",
+                          "CCCUSDT", "--start", utc_text(START * 10**6), "--end", utc_text(END * 10**6),
+                          "--output", str(root / "reports"), "--strategy-file", str(source), "--strategy-class", "Hold",
+                          "--strategy-sha256", hashlib.sha256(source.read_bytes()).hexdigest()])
+            with (root / "reports" / "positions.csv").open() as file:
+                closed = {row["instrument_id"]: row["avg_px_close"] for row in csv.DictReader(file)}
+        self.assertEqual(Decimal(closed["CCCUSDT-E1-PERP.BINANCE"] or 0), Decimal("101.2345"))
 
     def holes(self, gap_minutes: int) -> tuple[dict, BaseException | None]:
         """A held contract whose data lacks `gap_minutes` minutes in the middle of a day, beside one without."""
