@@ -249,6 +249,7 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
   starting.set(new Map([...starting.get(), [at, Date.now()]]));
   const pending = pendingStart(candidate, scope, place), before = lost.some((p) => p.op_id === pending.op_id);
   tries.set(pending.op_id, (tries.get(pending.op_id) ?? 0) + 1);
+  missing.delete(pending.op_id);
   let answered = false, sent = false;
   try {
     const prior = await lookUp(pending.op_id, place);

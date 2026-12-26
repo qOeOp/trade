@@ -209,6 +209,14 @@ test("a machine's answer older than a list taken meanwhile does not replace it",
   assert.equal(fleet.machines.get()[0].paper.value.runs.length, 2);
 });
 
+test("a check that fails just after the page server started again says so, over what this page last read", async () => {
+  const { fleet, paper } = await page({ ...base([machine("box", listing([run(4)]))]),
+    "GET /api/exec/machines/box": { ...machine("box", null), paper: { at: null, value: null, error: { code: "EXEC_REMOTE_UNAVAILABLE", message: "x" } } } });
+  await fleet.readMachine("box");
+  assert.equal(fleet.machines.get()[0].paper.value.runs.length, 1);
+  assert.match(paper.unreachable("box"), /not answering/);
+});
+
 test("a look-up from before a start was sent again does not drop it", async () => {
   let answer, held = true;
   const server = { ...base([]), "GET /api/paper/starts": { run: null }, "POST /api/paper/runs": "PAPER_FAILED" };

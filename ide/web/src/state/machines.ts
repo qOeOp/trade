@@ -70,7 +70,7 @@ export async function readMachine(name: string): Promise<Machine> {
   const found = await serviceApi<Machine>("EXEC", url(name));
   changes += 1;
   // A list taken meanwhile may have read it later than this answer did.
-  const newer = <T,>(now: Part<T>, had: Part<T>) => (had.at ?? 0) > (now.at ?? 0) ? had : now;
+  const newer = <T,>(now: Part<T>, had: Part<T>) => (had.at ?? 0) <= (now.at ?? 0) ? now : now.at === null && now.error ? { ...had, error: now.error } : had;
   take((machines.get() ?? []).map((m) => (m.name === name ? { ...found, paper: newer(found.paper, m.paper), live: newer(found.live, m.live) } : m)));
   return found;
 }
