@@ -678,6 +678,12 @@ class ReservationTests(unittest.TestCase):
         self.assertIsNotNone(held, "one that fits beside it")
         second = look(reservations, 12 * gib, engine(12 * gib))
         self.assertIsNotNone(second, "a room is counted once, by its file or by its container")
+        reservations.memory = lambda _: (64 * gib, 2 * gib, 3 * gib, 25 * gib)
+        self.assertIn("(7 GiB needed; 64.0 GiB on the Docker engine; held now: an unnamed use x2 24.0 GiB, replays whose "
+                      "process ended 1.0 GiB, replays started elsewhere on this Docker engine 3.0 GiB, other containers "
+                      "2.0 GiB; waiting, with this one: 0)", reservations.says(7 * gib), "#6457: every holder is named")
+        reservations.memory = lambda _: (0, 0, 0, 0)
+        self.assertIn("Docker does not answer now; held now: an unnamed use x2", reservations.says(7 * gib))
         for handle in (held, second):
             reservations.release(handle)
 
@@ -1748,7 +1754,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             "import fcntl, sys\n"
             "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
             "handle.write(sys.argv[2]); handle.flush(); print('held', flush=True); sys.stdin.read()"),
-            str(folder / "segment-other"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            str(folder / "segment-line history of busy-line-0"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True)
         self.enterContext(holder)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
@@ -1764,7 +1771,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             held.append(room.Reservations(world.profile, replay_seams.current.memory).held())
             return inner(*args)
         trials = world.conn.rows("SELECT COUNT(*) FROM trial")
-        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
+        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()) as said,
               replay_seams.use(run=run, memory=self.memory(1)), world.probed() as probed):
             test = threading.Thread(target=lambda: done.append(entry.run(
                 world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)))
@@ -1776,6 +1783,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             holder.wait()
             test.join(120)
         self.assertFalse(test.is_alive())
+        self.assertIn(f"held now: line history of busy-line {STAGE_MEMORY_BYTES / 2**30:.1f} GiB; waiting, with this one: 1). "
+                      "It starts by itself, in arrival order, as those replays end", said.getvalue(), "#6457: the wait names what holds the room")
         self.assertEqual(done[0]["status"], "passed")
         self.assertEqual({command["held"].room for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
@@ -1873,6 +1882,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         def watched(line, began):
             progress(line, began)
             if "waits for room" in line:
+                self.assertIn(f"held now: line history of {world.line['line']} x2 ", line, "#6457: whose the room is")
                 waits.set()
 
         def run(*args):
