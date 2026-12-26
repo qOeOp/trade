@@ -292,6 +292,7 @@ class MultipleTestingTests(unittest.TestCase):
             with self.subTest(note):
                 self.assertAlmostEqual(rank(matrix), expected)
         self.assertLess(ratio(block), 7, "about one trial per family")
+        self.assertEqual(correlation.effective_trials(-0.01, 30), 30.0, "never more trials than were run (#6460)")
         noisy = np.random.default_rng(5393).normal(size=(30, 2000))
         noisy[:6] += 3 * noisy[0]  # one family of six correlated variants among independent ones
         found = correlation.effective_trials(
@@ -408,6 +409,14 @@ class ComparisonTableTests(unittest.TestCase):
             self.assertEqual(item["deflated_sharpe"], {**ends, "development_passes": ends["effective_trials"] >= 0.5},
                              "each end at one count, over the trade window; the development gate on the effective one")
             self.assertIsNotNone(item["deflated_sharpe"]["effective_trials"])
+        with db.read_as_of(self.world.profile) as conn, mock.patch.object(testing, "sweeps", return_value=5):
+            counted = testing.counted_trials(conn)["counted"]
+            unrun = {**next(trial for trial in counted if trial["trial_id"] == ids[0]), "trial_id": 10**6, "status": None}
+            more = testing.multiple_testing(conn, self.world.line["line"], [*counted, unrun], lambda _: set(ids))
+        self.assertEqual((more["effective_trials"], more["runs_with_returns"]),
+                         (correlation.effective_trials(found["mean_squared_correlation"], 3), 2),
+                         "a research trial without returns counts as a trial (#6460)")
+        self.assertEqual(more["trials_with_sweeps"], more["all_purpose_trials"] + 5, "declared variants count (#6460)")
 
     def test_the_line_reading_alone_gives_the_status_reading_and_each_run_of_the_line_its_range(self):
         counts = status.research_status(self.world.profile)
