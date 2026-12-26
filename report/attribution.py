@@ -6,7 +6,7 @@ measure is given for both sides with their difference (candidate minus control),
 comparison has its own definition (the pair's breakeven fee multiple, the concentration of
 per-instrument and per-day differences, months won, the regression of the daily difference on the
 market, the expectancy split, trade pairing) that pairwise value is given beside it. Registered
-predictions are checked for sign only, against the pairwise value where the comparison defines one.
+predictions are checked for sign only, against the pairwise value where the comparison defines a signed one.
 Nothing is tested again and nothing is written.
 """
 
@@ -192,6 +192,11 @@ PAIRED_NOTES = {
 }
 
 
+# Pairwise values that are a share, a count or a multiple: never negative, so their sign is no direction.
+UNSIGNED = frozenset({"breakeven_fee_multiple", "top5_abs_share", "one_side_instruments", "months_won_share",
+                      "top_exit_share", "matched_share", "matched_net_share", "win_to_loss", "loss_to_win"})
+
+
 def _difference(candidate, control):
     if candidate is None or control is None:
         return None
@@ -330,9 +335,9 @@ def same_cycles(control: Sequence[Mapping], candidate: Sequence[Mapping]) -> boo
 
 def predictions(body: Mapping, slices: Mapping, unchanged: bool | None = None) -> list[dict]:
     """Each registered prediction beside the observed value, marked only for its sign: the comparison's
-    own value where it defines one (the pairwise value, or a comparison-only measure), else the
-    difference of the two single-run values. An `unchanged` prediction holds exactly when the two runs'
-    cycles are equal (`unchanged`, same_cycles)."""
+    own value where it defines a signed one (the pairwise value, or a comparison-only measure), else the
+    difference of the two single-run values (UNSIGNED; uncheckable where a run has no value of its own).
+    An `unchanged` prediction holds exactly when the two runs' cycles are equal (`unchanged`, same_cycles)."""
     found = []
     for item in (body.get("prediction") or {}).get("mechanism") or ():
         entry = {key: item.get(key) for key in ("slice", "measure", "direction", "duty")}
@@ -346,7 +351,10 @@ def predictions(body: Mapping, slices: Mapping, unchanged: bool | None = None) -
                           "reason": "NO_SLICE: the registration names no slice measuring this duty"})
             continue
         measured = ((slices.get(item["slice"]) or {}).get("measures") or {}).get(item.get("measure"))
-        pairwise = (measured or {}).get("pairwise")
+        unsigned = item.get("measure") in UNSIGNED
+        if unsigned and item["slice"] in measures.COMPARISON_ONLY:
+            measured = {"difference": None, "null_reason": "COMPARISON_ONLY: a share or count across the two runs"}
+        pairwise = None if unsigned else (measured or {}).get("pairwise")
         source = pairwise if pairwise is not None else measured
         observed = None if source is None else source["value" if pairwise is not None else "difference"]
         if observed is None:
