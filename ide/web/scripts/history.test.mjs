@@ -174,7 +174,7 @@ test("an undecided verdict says what it lacks, in the API's order; the veto tip 
 
 test("the veto tip names the years read in no verdict; a cell names its segment's other trials (#4179)", () => {
   assert.equal(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: ["2019-10", "2020-10"] } })),
-    "Every whole veto year's annual return at least 0; drawdowns are readings only. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole or long enough for its warm-up");
+    "Every whole veto year's annual return at least 0; equity at zero counts as -100%, drawdowns are otherwise readings only. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole or long enough for its warm-up");
   assert.match(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: [] } })), /readings only$/, "nothing uncovered: the rule alone");
   assert.equal(h.supersededWords(cell("veto", "2020", 0.1, 0.1, { superseded: [7, 9] })), "Other trials of this segment: 7 and 9, kept in the ledger");
   assert.equal(h.supersededWords(cell("holdout", "holdout", 0.1, 0.1, { superseded: [4] })), "Other trial of this segment: 4, kept in the ledger", "an earlier or a later one: the words say neither");
@@ -292,6 +292,8 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.deepEqual(hl.partReading(row(8, [], { passes: true }), "veto"), { fails: [], passes: true, why: null });
   const noDsr = row(9, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["holdout deflated Sharpe"] });
   assert.equal(hl.partReading(noDsr, "holdout").why, "no deflated Sharpe", "a countable holdout whose deflated Sharpe cannot be computed");
+  noDsr.summary.holdout.mark_max_drawdown = 1;
+  assert.equal(hl.partReading(noDsr, "holdout").why, "equity reached zero", "#6476");
   const early = row(10, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["other holdouts"] });
   assert.equal(hl.partReading(early, "holdout").why, "waits for other holdouts", "another candidate's holdout has no run");
 });

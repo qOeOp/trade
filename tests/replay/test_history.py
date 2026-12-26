@@ -2642,6 +2642,27 @@ class HoldoutFirstTests(unittest.TestCase):
                               line["discount"]["trials"]), (None, None, ["holdout deflated Sharpe"], 2))
             self.assertEqual(refused(report_history.require_unfalsified, self.w.conn, ruined, self.w.market).code,
                              "HISTORY_UNDECIDED")
+        (other,) = {self.bad, self.good} - {ruined}
+        self.deflated[other] = 0.8
+        self.run_test()
+        real, (before, rows) = report_history._readings, self.rows()
+        (holdout,) = (cell["trial_id"] for cell in rows[other]["cells"] if cell["kind"] == "holdout")
+        # #6476: at zero by the mark and above it again at the day's end, so its daily returns stay usable
+        for drawdown, value, expected in ((0.999, 0.8, (True, [])), (1.0, 0.8, (None, ["holdout deflated Sharpe"])),
+                                          (1.0, 0.3, (False, []))):
+            def readings(*args, drawdown=drawdown):
+                found = real(*args)
+                found[0][holdout]["measures"]["mark_max_drawdown"] = drawdown
+                return found
+            self.deflated[other] = value
+            with self.subTest(drawdown=drawdown, value=value), patch.object(report_history, "_readings", readings):
+                line, found = self.rows()
+                self.assertEqual((found[other]["summary"]["passes"], found[other]["summary"]["missing"]), expected)
+                self.assertEqual((line["discount"], found[ruined]), (before["discount"], rows[ruined]),
+                                 "its look still counts for the others")
+                if expected[0] is None:
+                    self.assertEqual(refused(report_history.require_unfalsified, self.w.conn, other, self.w.market).code,
+                                     "HISTORY_UNDECIDED", "nor is it admitted to Live")
 
     def test_a_gate_that_moves_later_asks_for_the_segments_and_the_next_call_replays_them(self):
         self.run_test()
