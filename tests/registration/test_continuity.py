@@ -6,7 +6,7 @@ import copy
 import unittest
 from unittest.mock import MagicMock, patch
 
-from ledger import trials
+from ledger import strategies, trials
 from registration import precheck, register, reproduction, seams
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
@@ -317,6 +317,55 @@ class ContinuityTests(unittest.TestCase):
                         bound.append(exc.code)
                     self.assertNotIn("SOURCE_ALREADY_EXPOSED", bound)
                     self.assertEqual(len(bound), 2)
+
+    def test_a_copy_registered_before_the_code_rule_still_runs_and_is_retried(self):
+        """#6448: its original's earlier trials do not count against a source once it is registered; they do against a
+        new copy, and a copy tried after the registration counts against both the run and the retry."""
+        data = self.data + b"# the same code\n"
+        ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
+        body = self.world.body([ref], {ref: self.review_on(data, RUNTIME)}, comparison=None)
+        self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
+        with patch.object(precheck, "tried_sources", lambda conn, since=None: set()):
+            stored = self.register(body)
+            second = data + b"# registered later\n"
+            other = strategies.publish_candidate(self.world.profile, second, "rsi", "Fixture", "another")["candidate"]
+            self.register(self.world.body([other], {other: self.review_on(second, RUNTIME)}, comparison=None))
+        self.assertTrue(self.world.register(body)["replayed"])
+        capture(self.world.conn, self.world.open_precheck(self.data, days=4), self.data, fingerprint={
+            name: {"rows": 0, "sha256": "0" * 64} for name in ("fills", "positions")})  # it showed nothing
+        self.world.seal_run(self.world.research_trial(stored, data), "invalid")
+        self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": stored}])
+        retry = {**body, "retry_of": stored}
+        again = self.register(retry)
+        late = data + b"# seen after the registration\n"
+        strategies.publish_candidate(self.world.profile, late, "rsi", "Fixture", "a late copy")
+        capture(self.world.conn, self.world.open_precheck(late, days=3), late)
+        self.assertEqual(refused(self.world.research_trial, again, data).code, "SOURCE_ALREADY_EXPOSED")
+        self.assertEqual(refused(self.world.register, {
+            **retry, "rationale": {**body["rationale"], "local": "said again"}}).code, "SOURCE_ALREADY_EXPOSED")
+
+    def test_a_copy_is_judged_by_the_prechecks_of_its_original(self):
+        """#6448: the original's one more precheck is the copy's; one that traded nothing exposes neither."""
+        exposed, outside = "SOURCE_ALREADY_EXPOSED", {"symbols": ["CCCUSDT"]}
+        for label, (earlier, code) in {"one failed": ([(3, 3, {})], None), "two failed": ([(3, 3, {}), (4, 3, {})], exposed),
+                                       "one failed, one on another contract": ([(3, 3, {}), (4, 3, outside)], exposed),
+                                       "one traded nothing, one failed": ([(3, 0, {}), (4, 3, {})], None)}.items():
+            published = self.world.publish(label, parent=None)
+            for days, fills, identity in earlier:
+                trial_id = self.world.open_precheck(published["source"], identity, days=days)
+                capture(self.world.conn, trial_id, published["source"], fingerprint={
+                    name: {"rows": fills, "sha256": "0" * 64} for name in ("fills", "positions")})
+                precheck.record_review(self.world.profile, self.world.review_body(trial_id, "failed", activity={
+                    "status": "unresolved", "note": "one order path never ran"}), "reviewer-b")
+            data = published["source"] + b"# the same code\n"
+            ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
+            review = self.world.prechecked(data, fingerprint={"fills": {"rows": 3}})
+            with self.subTest(label):
+                try:
+                    outcome = self.world.register(self.world.body([ref], {ref: review})) and None
+                except Refusal as exc:
+                    outcome = exc.code
+                self.assertEqual(outcome, code)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""

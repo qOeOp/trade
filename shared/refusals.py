@@ -223,7 +223,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "image changed since, precheck again on the new image with the same contracts, window "
                                "and market day, and cite its passed review. Otherwise drop the source: no later "
                                "precheck makes it registrable on these contracts. Register a new source for a new "
-                               "research hypothesis, never to get past this refusal.",),
+                               "research hypothesis, never to get past this refusal; a copy with other comments or "
+                               "layout is the same source.",),
     "DUTY_HEADER_MISMATCH": ("Change the header lines of the duties the one change touches, the same lines in every "
                              "grid candidate. When a line changed whose own rule the change does not touch, publish "
                              "the source again with that line byte for byte as in the parent.",),

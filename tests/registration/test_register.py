@@ -378,6 +378,23 @@ class RegisterTests(unittest.TestCase):
                           self.world.start(explored["source"]))
         body = self.derived(grid=[explored["candidate"]], prechecks={explored["candidate"]: review})
         self.assertEqual(self.code(body), "SOURCE_ALREADY_EXPOSED")
+        unpublished = source("explored as a file")
+        for data in (explored["source"], unpublished, b"def broken(:\n", b"x = " + b"+".join([b"1"] * 5000)):
+            trials.open_trial(self.world.conn, "explore", sha(data), RUNTIME,
+                              coverage(effective_config=config(symbols=["AAAUSDT"]), symbols=["AAAUSDT"]), LINE_WINDOW,
+                              self.world.start(data))
+        for label, data, code in (("a comment more", explored["source"] + b"# the same code\n", "SOURCE_ALREADY_EXPOSED"),
+                                  ("a comment more than the file", unpublished + b"# the same code\n", "SOURCE_ALREADY_EXPOSED"),
+                                  ("another constant", explored["source"] + b"LIMIT = 5\n", None)):
+            ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", label)["candidate"]
+            body = self.world.body([ref], {ref: self.world.prechecked(data)})
+            with self.subTest(copy=label):
+                if code is None:
+                    self.world.register(body)
+                else:
+                    exc = refused(self.world.register, body)
+                    self.assertEqual(exc.code, code)
+                    self.assertIn("only in comments or layout", exc.message)
         root = self.world.publish("explored root", parent=None)
         review = self.world.prechecked(root["source"])
         trials.open_trial(self.world.conn, "explore", sha(root["source"]), RUNTIME,

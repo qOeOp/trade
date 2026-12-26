@@ -328,7 +328,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((line["created"], line["market_day"]), (True, commit))
 
         # An exploration trades inside its line's development period
-        draft = self.write("draft.py", SOURCE + "# draft\n")
+        draft = self.write("draft.py", SOURCE + "\nDRAFT = True\n")
         explore = ("replay", "explore", *ledger, "--strategy-file", draft, "--strategy-class", "Fixture")
         self.refused("WINDOW_OUTSIDE_DEVELOPMENT", *explore, "--line", "fixture-trend", "--output",
                      str(self.tmp / "explore-outside"), "--", "--start", "2025-12-30T00:00:00Z", "--trade-start",

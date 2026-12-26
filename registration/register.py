@@ -459,7 +459,8 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         duties.check_slices(plan["body"])
     _check_lineage(conn, plan, parent, None if before_export else execution, binding)
     _check_window(execution, line)
-    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
+    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points}
+                          | (set() if binding else precheck.tried_sources(conn)))  # one read
     for point in points:
         point["review_id"] = review = _cited_review(plan, point)
         point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution,
