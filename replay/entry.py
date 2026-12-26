@@ -372,8 +372,7 @@ def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_M
     with contextlib.ExitStack() as held:
         with seams.stopping():
             held.enter_context(reservations.hold(
-                label, "room", reservations.fits(need), lambda taken: "in the host's replay reservations "
-                f"({need / 2**30:g} GiB needed, {taken / 2**30:.1f} GiB held)", room.POLL))
+                label, "room", reservations.fits(need), lambda _: reservations.says(need), room.POLL))
         yield container.Held(reservations.label, need)
 
 

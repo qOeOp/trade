@@ -577,7 +577,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
         if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
-            from runtime import pairing
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
@@ -605,6 +604,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
+            pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
             for name, files in sources:
                 if not _bundle_exists(c, name):  # named by its content: an existing one is this one
                     evidence.write_files(c, name, files, kind="source")

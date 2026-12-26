@@ -249,6 +249,19 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(self.summary({**self.unread("2020"), "short": True}, self.HOLDOUT)),
                          (None, None, ["veto 2020"]), "#4096: a short whole year without a passed run is missing")
 
+    def test_a_year_that_lost_the_whole_account_is_a_losing_year(self):
+        """#6444: its series is unusable past zero, so its annual return is null; that read as a missing year."""
+        ruined, kept = self.cell("veto", None, 1.4, label="2021"), self.cell("veto", 0.5, 0.1)
+        ruined["measures"]["worst_day_return"] = -1.0
+        found = self.summary(kept, ruined, self.HOLDOUT)
+        self.assertEqual((self.verdict(found), ruined["passes"]), ((False, "veto", []), False))
+        self.assertEqual((found["veto"]["losing_years"], found["veto"]["worst_annual_return"],
+                          found["veto"]["median_annual_return"]), (1, -1.0, -0.25))
+        intraday = self.cell("veto", 0.067, 1.12, label="2021")  # below zero at a bar, above it again at the day's close
+        self.assertEqual(self.verdict(self.summary(kept, intraday, self.HOLDOUT)), (False, "veto", []))
+        ruined["measures"].update(worst_day_return=-0.99, mark_max_drawdown=0.99)  # no annual return for another reason
+        self.assertEqual(self.verdict(self.summary(kept, ruined, self.HOLDOUT)), (None, None, ["veto 2021"]))
+
     def test_a_test_without_a_whole_veto_year_is_judged_on_the_holdout_alone(self):
         found = self.summary(self.cell("veto", -0.5, 0.6, whole=False), self.HOLDOUT)
         self.assertEqual((found["veto"]["whole_years"], found["veto"]["passes"], *self.verdict(found)),
@@ -678,6 +691,12 @@ class ReservationTests(unittest.TestCase):
         self.assertIsNotNone(held, "one that fits beside it")
         second = look(reservations, 12 * gib, engine(12 * gib))
         self.assertIsNotNone(second, "a room is counted once, by its file or by its container")
+        reservations.memory = lambda _: (64 * gib, 2 * gib, 3 * gib, 25 * gib)
+        self.assertIn("(7 GiB needed; 64.0 GiB on the Docker engine; held now: an unnamed use x2 24.0 GiB, replays whose "
+                      "process ended 1.0 GiB, replays started elsewhere on this Docker engine 3.0 GiB, other containers "
+                      "2.0 GiB; waiting, with this one: 0)", reservations.says(7 * gib), "#6457: every holder is named")
+        reservations.memory = lambda _: (0, 0, 0, 0)
+        self.assertIn("Docker does not answer now; held now: an unnamed use x2", reservations.says(7 * gib))
         for handle in (held, second):
             reservations.release(handle)
 
@@ -1613,8 +1632,13 @@ class HistoryRunTests(unittest.TestCase):
                     [(item["candidate"], item["run"], item["reasons"][0].split(":")[0])
                      for item in found["without_economic_evidence"]])
 
+        def varying():
+            return testing.line_testing(world.profile, line)["multiple_testing"]["runs_with_returns"]
+
         self.assertEqual(read(), ([kept, early, late], 3, 3, []))
+        self.assertEqual(varying(), 3)
         fail_review(early)
+        self.assertEqual(varying(), 2, "its holdout never ran, so no look is kept")
         apart = status.research_status(world.profile, line=line)["comparison"]["without_economic_evidence"]
         self.assertEqual([item["candidate"] for item in apart], [early], "the judgment `research status` reads")
         ran = history.run_history(world.profile, world.market, MARKET_DAY, line)
@@ -1623,9 +1647,10 @@ class HistoryRunTests(unittest.TestCase):
                          (2, 0, [early]))
         self.assertEqual(read(), ([kept, late], 2, 2, [(early, runs[early], "SOURCE_REVIEW_FAILED")]))
 
-        fail_review(late)  # after its history runs: judged on read, it loses its row and its readings
-        self.assertEqual(read(), ([kept], 1, 1, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
+        fail_review(late)  # after its history runs: judged on read, it loses its row and its readings, not its look
+        self.assertEqual(read(), ([kept], 1, 2, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
                                                  (late, runs[late], "SOURCE_REVIEW_FAILED")]))
+        self.assertEqual(varying(), 2, "the look at its holdout stays in the development gate too")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
         locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
@@ -1748,7 +1773,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             "import fcntl, sys\n"
             "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
             "handle.write(sys.argv[2]); handle.flush(); print('held', flush=True); sys.stdin.read()"),
-            str(folder / "segment-other"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            str(folder / "segment-line history of busy-line-0"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True)
         self.enterContext(holder)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
@@ -1764,7 +1790,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             held.append(room.Reservations(world.profile, replay_seams.current.memory).held())
             return inner(*args)
         trials = world.conn.rows("SELECT COUNT(*) FROM trial")
-        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
+        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()) as said,
               replay_seams.use(run=run, memory=self.memory(1)), world.probed() as probed):
             test = threading.Thread(target=lambda: done.append(entry.run(
                 world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)))
@@ -1776,6 +1802,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             holder.wait()
             test.join(120)
         self.assertFalse(test.is_alive())
+        self.assertIn(f"held now: line history of busy-line {STAGE_MEMORY_BYTES / 2**30:.1f} GiB; waiting, with this one: 1). "
+                      "It starts by itself, in arrival order, as those replays end", said.getvalue(), "#6457: the wait names what holds the room")
         self.assertEqual(done[0]["status"], "passed")
         self.assertEqual({command["held"].room for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
@@ -1873,6 +1901,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         def watched(line, began):
             progress(line, began)
             if "waits for room" in line:
+                self.assertIn(f"held now: line history of {world.line['line']} x2 ", line, "#6457: whose the room is")
                 waits.set()
 
         def run(*args):
@@ -1940,6 +1969,58 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual(report_history.decision(row["source_sha256"], [scoped]),
                              report_history.decision(row["source_sha256"], [whole]))
             self.assertIsNotNone(row["summary"]["passes"], "a decided verdict is compared")
+
+    def test_a_candidate_that_loses_its_evidence_after_its_holdout_ran_changes_no_other_verdict(self):
+        """#6443 (owner 2026-12-26: 「三项都批准」): both gates dropped its look, so a falsified candidate passed, and the
+        passing one of a closed line became undecided for good."""
+        def noise(sharpe, seed):
+            draw = random.Random(seed)
+            values = [draw.gauss(0, 1) for _ in range(180)]
+            mean, spread = statistics.fmean(values), statistics.stdev(values)
+            return [((value - mean) / spread + sharpe) * 0.01 for value in values]
+
+        self.enterContext(patch.object(lines, "holdout_end", lambda dev_end: date(2026, 8, 1)))
+        segment = history._segment
+        for name, holdouts, verdict in (("falsified", (0.15, 0.10, -0.5), "CANDIDATE_FALSIFIED"),
+                                        ("closed", (0.2, 0.1), "accepted")):
+            with self.subTest(name), contextlib.ExitStack() as stack:
+                world = self.world(f"history-lost-{name}", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}),
+                                   returns=([0.002, -0.001], [0.003, -0.001], [0.004, -0.001])[:len(holdouts)])
+                line = world.line["line"]
+                shas = [sha for (sha,) in world.conn.rows(
+                    "SELECT source_sha256 FROM trial WHERE purpose = 'research' ORDER BY trial_id")]
+
+                def steered(ledger, market, day, line_id, item, *rest):
+                    at = shas.index(item["source_sha256"])
+                    world.scenario = {"returns": noise(holdouts[at], at + 1) if item["kind"] == "holdout" else [0.002, -0.001]}
+                    return segment(ledger, market, day, line_id, item, *rest)
+                stack.enter_context(patch.object(history, "_segment", steered))
+
+                def reading():
+                    (found,) = report_history.tested_lines(world.conn, shas[0], world.market)
+                    try:
+                        said = report_history.require_unfalsified(world.conn, shas[0], world.market) and "accepted"
+                    except Refusal as caught:
+                        said = caught.code
+                    tests = testing.line_testing(world.profile, line)["multiple_testing"]
+                    self.assertEqual(status.research_status(world.profile, line=line)["multiple_testing"], tests)
+                    return said, found["rows"], found["discount"], tests
+
+                def fail_review(sha):
+                    (trial_id,), = world.conn.rows(
+                        "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (sha,))
+                    precheck.record_review(world.profile, world.review_body(
+                        trial_id, "failed", causal={"status": "failed", "note": "found later"}), "reviewer-z")
+
+                run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+                if name == "closed":
+                    research_commands.line_close(world.profile, line, b"summary", world.market)
+                before = reading()
+                self.assertEqual(before[0], verdict)
+                fail_review(shas[-1])
+                self.assertEqual(reading(), before)
+                self.assertEqual(refused(report_history.require_unfalsified, world.conn, shas[-1], world.market).code,
+                                 "HISTORY_UNDECIDED", "the one that failed is still refused")
 
     def test_participants_of_a_segment_share_one_export(self):
         """#4552: two participants of one selection replay each segment over the same inputs, exported once and
@@ -2546,6 +2627,21 @@ class HoldoutFirstTests(unittest.TestCase):
         self.left(*self.rest(*({self.bad, self.good} - failed)))
         with patch.object(report_history, "_readings", side_effect=Refusal("LEDGER_CORRUPT", "damaged bytes")):
             self.assertEqual(refused(self.close).code, "LEDGER_CORRUPT", "a holdout that cannot be read excuses nothing")
+
+    def test_a_holdout_that_lost_the_whole_account_has_no_deflated_sharpe(self):
+        """#6444: past zero a further loss reads as a gain, so its deflated Sharpe could pass the gate."""
+        self.w.scenario = {"returns": [0.002, -1.5, 0.003]}
+        ruined = self.run_test(1)["ran"][0]["source_sha256"]
+        self.w.scenario = {"returns": [0.002, -0.001]}
+        for value in (0.9, 0.1):  # what the formula gives for it decides nothing either way
+            self.deflated[ruined] = value
+            self.run_test()
+            line, rows = self.rows()
+            summary = rows[ruined]["summary"]
+            self.assertEqual((summary["holdout"]["passes"], summary["holdout"]["deflated_sharpe"], summary["missing"],
+                              line["discount"]["trials"]), (None, None, ["holdout deflated Sharpe"], 2))
+            self.assertEqual(refused(report_history.require_unfalsified, self.w.conn, ruined, self.w.market).code,
+                             "HISTORY_UNDECIDED")
 
     def test_a_gate_that_moves_later_asks_for_the_segments_and_the_next_call_replays_them(self):
         self.run_test()

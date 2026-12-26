@@ -122,12 +122,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
                 if reading.get("unverified_records"):
                     unverified.append({"trial_id": row["trial_id"], "reason": reading["reasons"][0]})
                 counted["valid" if reading["economic_evidence_available"] else "diagnostic"] += 1
-
-        def available(trial_ids: list[int]) -> set[int]:
-            return {trial_id for trial_id, reading in assess(trial_ids).items()
-                    if reading["economic_evidence_available"]}
         line = line or (opened[0] if len(opened) == 1 else None)
-        testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
+        testing = multiple_testing(conn, line, found["counted"], assess) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
     return {"ledger_commit": commit, "trials": len(found["counted"]), "multiple_testing": testing,
             "excluded_trials": excluded, "lines": scope,
