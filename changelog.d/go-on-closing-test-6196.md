@@ -1,0 +1,1 @@
+- Fixed — Research tools: the answer to a recorded recommendation or priority, and `research_state` when no gate stands, no longer say that only the user can start the closing test. The Agent runs it once the user ends the line; one read the old sentence and refused the user's order to close (#6196).
