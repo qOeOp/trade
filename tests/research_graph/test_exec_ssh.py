@@ -3,6 +3,8 @@
 and the three together carrying one request end to end. `ssh` itself is replaced by running the gateway as sshd's
 forced command would."""
 
+import base64
+import gzip
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qsl, urlsplit
 
 from deploy import release_host
 from deploy.live_host import LiveHost
@@ -202,17 +205,17 @@ class ListenerTests(Sockets):
     def test_other_paths_and_methods_reach_nothing(self):
         self.assertEqual(self.call("GET", "/api/setup")[0], 404)
         self.assertEqual(self.call("GET", "/")[0], 404)
-        self.assertEqual(self.call("PUT", "/api/paper/runs", b"{}")[0], 405)
+        self.assertEqual(self.call("PUT", "/api/paper/runs/1/stop", b"{}")[0], 405)
         connection = UnixConnection(self.path, 5)
         self.addCleanup(connection.close)
-        connection.putrequest("POST", "/api/paper/runs")
+        connection.putrequest("POST", "/api/paper/runs/1/stop")
         connection.putheader("Content-Length", str(live_proxy.MAX_BODY + 1))
         connection.endheaders()
         self.assertEqual(connection.getresponse().status, 413)
         # a body the answer refuses is still read: the refusal, not a broken pipe, reaches a client still writing
-        self.assertEqual(self.call("POST", "/api/paper/runs", b"x" * (4 * live_proxy.MAX_BODY))[0], 413)
-        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"x" * (3 * live_proxy.MAX_BODY))[0], 413)
-        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"{}")[0], 405)
+        self.assertEqual(self.call("POST", "/api/paper/runs/1/stop", b"x" * (4 * live_proxy.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("OPTIONS", "/api/paper/runs/1/stop", b"x" * (3 * live_proxy.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("OPTIONS", "/api/paper/runs/1/stop", b"{}")[0], 405)
         self.assertEqual((self.live, self.paper), ([], []))
 
     def test_the_interface_is_its_own_process_with_no_web(self):
@@ -656,6 +659,75 @@ class FleetTests(Sockets):
         written = ask(self, server, "POST", "/api/exec/machines", b"{}",
                       **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
         self.assertEqual(written.status, 405)
+
+
+class PartStreamTests(Sockets):
+    """A remote run's stream, read from the machine in parts (exec_remote.stream)."""
+
+    def read(self, answers) -> tuple[int, str, list[dict]]:
+        asked, answers = [], iter(answers)
+
+        def send(remote, method, path, body, **_times):
+            asked.append(dict(parse_qsl(urlsplit(path).query)))
+            found = next(answers)
+            if isinstance(found, Exception):
+                raise found
+            events, more = found
+            data = base64.b64encode(gzip.compress(json.dumps([[k, at, json.dumps(v)] for k, at, v in events]).encode()))
+            return 200, {"events": data.decode(), "more": more}
+        root = self.directory / "remote"
+        if not root.exists():
+            registered(self.directory)
+        with patch.object(exec_remote, "send", side_effect=send), patch.object(exec_remote, "PART_SECONDS", 0):
+            answer = ask(self, page_server(self, remote=root), "GET", "/api/exec/remote/box/paper/runs/3/stream?symbol=BTCUSDT")
+            return answer.status, answer.read().decode(), asked
+
+    def test_it_sends_each_event_once_and_asks_from_what_it_sent(self):
+        first = [["lines", "c1", [1]], ["loaded", "c1", {}], ["state", None, {"s": 1}],
+                 ["readings", None, {"equity_from": 0, "equity": [1, 2]}]]
+        same = [["resumed", None, True], ["lines", "c1", []], ["loaded", "c1", {}], ["state", None, {"s": 1}],
+                ["readings", None, {"equity_from": 0, "equity": [1, 2]}]]
+        last = [["resumed", None, True], ["lines", "c2", [2]], ["loaded", "c2", {}], ["end", None, {"status": "complete"}]]
+        status, text, asked = self.read([(first, False), (same, False), (last, False)])
+        self.assertEqual(status, 200)
+        self.assertEqual([line[7:] for line in text.splitlines() if line.startswith("event: ")],
+                         ["lines", "loaded", "state", "readings", "resumed", "lines", "loaded", "end"])
+        self.assertEqual([(one["symbol"], one.get("at"), one["equity"]) for one in asked],
+                         [("BTCUSDT", None, "0"), ("BTCUSDT", "c1", "2"), ("BTCUSDT", "c1", "2")])
+
+    def test_a_part_no_machine_of_ours_sends_ends_it(self):
+        good = ([["lines", "c1", [1]]], False)
+        with patch.object(exec_remote, "PART_MAX", 1000):
+            for bad in (([["lines", "c2", "x" * 2000]], False), ([["readings", None, {}]], False), ([[1, 2, 3]], False),
+                        ([["readings", None, {"equity_from": float("inf"), "equity": []}]], False)):
+                with self.subTest(bad=str(bad)[:40]):
+                    status, text, asked = self.read([good, bad])
+                    self.assertEqual((status, text.count("event: "), len(asked)), (200, 1, 2))
+
+    def test_a_machine_with_always_more_and_nothing_new_is_not_asked_without_pause(self):
+        lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")
+        with patch.object(exec_remote.time, "sleep") as slept:
+            self.read([([["lines", "c1", [1]]], True), ([["lines", "c2", [1]]], True), ([], True), ([], True), lost])
+        self.assertEqual(slept.call_count, 2)
+
+    def test_the_page_never_sends_a_machine_a_prepared_start_or_month_files(self):
+        server = page_server(self, remote=registered(self.directory))
+        with patch.object(exec_remote, "send") as sent:
+            for path in ("runs", "runs/3/months"):
+                with self.subTest(path=path):
+                    answer = ask(self, server, "POST", f"/api/exec/remote/box/paper/{path}", b"{}",
+                                 **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+                    self.assertEqual((answer.status, sent.called), (400, False))
+
+    def test_a_machine_that_stops_answering_ends_it(self):
+        lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")
+        status, text, _ = self.read([([["lines", "c1", [1]]], False), lost])
+        self.assertEqual((status, text.count("event: ")), (200, 1))
+
+    def test_a_machine_that_does_not_answer_at_first_is_a_refusal(self):
+        lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")
+        status, text, _ = self.read([lost])
+        self.assertEqual((status, "EXEC_REMOTE_UNAVAILABLE" in text), (503, True))
 
 
 if __name__ == "__main__":

@@ -64,11 +64,11 @@ class MachinesTests(unittest.TestCase):
         self.assertEqual(exec_ssh.names(self.root), [])
         self.assertNotIn("SHA256:", json.dumps(found), "the user reads it from the host, not here")
 
-    def test_another_fingerprint_registers_nothing_and_names_both(self):
+    def test_another_fingerprint_registers_nothing_and_does_not_say_the_key_read(self):
         self.machines.propose({"name": "box", "host": "exec.example"})
         message = self.refused("EXEC_REMOTE_HOST_KEY", self.machines.confirm, "box", {"printed": printed(OTHER)})
-        for key in (KEY, OTHER):
-            self.assertIn(exec_ssh.fingerprint(f"h ssh-ed25519 {key}"), message)
+        self.assertIn(exec_ssh.fingerprint(f"h ssh-ed25519 {OTHER}"), message)
+        self.assertNotIn(exec_ssh.fingerprint(f"h ssh-ed25519 {KEY}"), message, "pasted back, it would be accepted")
         for text in (None, "", "yes", "SHA256:short", printed(KEY) + printed(OTHER)):
             with self.subTest(text=text):
                 self.refused("USAGE_ERROR", self.machines.confirm, "box", {"printed": text})

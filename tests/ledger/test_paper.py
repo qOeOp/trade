@@ -555,7 +555,8 @@ class RecordTests(unittest.TestCase):
         self.profile = self.service.ledger("paper", holds="paper")
         strategies.publish_candidate(self.research, source("start"), "start", "Fixture", "template root")
         with db.connect(self.research, "reader") as research:
-            self.copied = paper.copy_source(self.profile, research, "start@1")
+            self.copied = strategies.read_runnable(research, "start@1")
+        paper.copy_source(self.profile, self.copied)
         self.conn = db.connect(self.profile, "writer")
         self.addCleanup(self.conn.close)
 
@@ -567,8 +568,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.copied["source_sha256"], sha(source("start")))
         self.assertEqual(paper.read_source(self.conn, self.copied["source_sha256"])["source"], source("start"))
         with db.connect(self.research, "reader") as research:
-            self.assertEqual(paper.copy_source(self.profile, research, "start@1")["source_sha256"],
-                             self.copied["source_sha256"], "a second copy of the same source writes nothing")
+            paper.copy_source(self.profile, self.copied)  # a second copy of the same source writes nothing
+            self.assertEqual(self.conn.rows("SELECT COUNT(*) FROM paper_source"), [(1,)])
             tables = {name for (name,) in research.rows("SHOW TABLES")}
         self.assertFalse({"paper_run", "paper_seal", "paper_file", "paper_source"} & tables)
         stored = {(table, column) for table, column in self.conn.rows(
@@ -612,7 +613,7 @@ class RecordTests(unittest.TestCase):
         opened = self.open("paper-start:files")
         files = {"seal.json": b'{"status": "complete"}', "events/2026-01-01.jsonl.gz": b"one",
                  "events/2026-01-02.jsonl.gz": b"two", "runner.log": b"log", "runtime_failures.jsonl": b"",
-                 "recovery/dump.rdb": b"dump", "eventsless.txt": b"not under events/"}
+                 "recovery/dump.rdb": b"\x1f\x8b\x08\x00", "eventsless.txt": b"not under events/"}
         paper.seal_paper_run(self.conn, opened["paper_id"], files)
         self.assertEqual(paper.paper_files(self.conn, opened["paper_id"]), files, "no name reads every file")
         self.assertEqual(paper.paper_files(self.conn, opened["paper_id"], "events/", "runner.log"),
@@ -622,7 +623,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(paper.paper_paths(self.conn, opened["paper_id"], "events/", "runner.log"),
                          ["events/2026-01-01.jsonl.gz", "events/2026-01-02.jsonl.gz", "runner.log"])
         # a part of one file, for a remote comparison's read back (paper.remote.chunk)
-        self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "recovery/dump.rdb", 1, 2), (b"um", 4))
+        self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "recovery/dump.rdb", 1, 2),
+                         (b"\x8b\x08", 4), "bytes that are not text")
         self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "runtime_failures.jsonl", 0, 2), (b"", 0))
         self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "runner.log", 9, 2), (b"", 3))
         with self.assertRaises(KeyError):

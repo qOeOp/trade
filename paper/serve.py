@@ -22,12 +22,10 @@ carries JSON, which a page elsewhere cannot send without a preflight this server
 
 from __future__ import annotations
 
-from array import array
-from bisect import bisect_left
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC
 from http.server import BaseHTTPRequestHandler
-from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -37,43 +35,46 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
 from ledger import db, paper as records
-from crosscheck import run_journal
+from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, names as machine_names, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
-from shared.failures import FAILURES, failure_records, read_failures
+from shared.failures import FAILURES, read_failures
 from shared import profiles
 from shared.refusals import refuse
-from paper import machines, parity, runs
+from shared.version import product_version
+from paper import machines, parity, remote_start, runs
 from paper.comparisons import Failure, Keeper, Requested
-from paper.journal import START, Cursor, Journal, NotThePage, bars_between, batch, readings, sealed_chunks, sent_chunks
+from paper.stream import Stream
+from paper.journal import Cursor, Journal, readings
 
 
 PREFIX = "/api/paper"
-BODY_LIMIT = 64 * 1024
+BODY_LIMIT = 64 * 1024  # but a start another computer prepared carries its source: shared.exec_ssh.MATERIAL_BODY
 LIST_SECONDS = 2.0  # how long a runs listing is reused
 SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
-STREAM_SECONDS = 1.0
-# Sealed runs (a chain's earlier ones) whose readings a controller keeps: later streams parse only what they send
-SEALED_KEPT = 8  # #4910
-HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
+REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
 # Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
 # metrics behind the bars): how much later a month file can come than the market day that holds it
 MONTHS_SECONDS = 60
+REMOTE_MONTHS_SECONDS = 1800  # between looks at the remote machines' runs for a month they lack
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
-STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
+STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|part|stop|resume|logs|compare|delete|months)\Z")
 # The comparison here of a sealed run of a registered remote machine (Requested.compare, machine).
 REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/([a-z0-9-]+)/runs/(\d+)/compare\Z")
+# A start on a registered remote machine, and its answer looked up by operation ID (paper.remote_start).
+REMOTE_START = re.compile(rf"{PREFIX}/remote/([a-z0-9-]+)/(runs|starts)\Z")
 # Registering and removing a remote machine, the page's user alone (paper.machines).
 MACHINE = re.compile(rf"{PREFIX}/machines/([a-z0-9-]+)/(confirm|remove)\Z")
 # A sealed run's records, read back by a workstation that compares it (paper.remote).
@@ -111,22 +112,6 @@ def held(directory: Path) -> dict | None:
             "orders": state.get("orders") or []}
 
 
-def equity_tail(sent: list | None, readings: dict) -> dict:
-    """The `readings` event of a stream that already sent the equity path `sent` (None: nothing yet): the points
-    from the first that differs (`equity_from`), since the path only grows by a minute at a time; a funding
-    settlement journalled after its minute's snapshot can still change the last ones."""
-    path, start = readings["equity"], 0
-    for before, now in zip(sent or (), path, strict=False):
-        if before != now:
-            break
-        start += 1
-    return readings | {"equity": path[start:], "equity_from": start}
-
-
-def _changed(live: dict) -> tuple:
-    return len(live["equity"]), live["last_bar_ns"], live["fills"], live["orders_submitted"], live["exceptions"], live.get("input_start_ns")
-
-
 class Daemon:
     def __init__(self, ledger: str | None, market: str | None, product: Path, runtime: str | None = None,
                  research: str | None = None, release_route: Path | None = None, release_name: str | None = None,
@@ -141,6 +126,8 @@ class Daemon:
         self.lock = threading.Lock()
         self.reading = threading.Lock()
         self.starting: set[str] = set()
+        self.sending: dict[str, dict] = {}  # starts on remote machines under way here: operation -> {machine, candidate, op_id}
+        self.accepting: set[str] = set()  # the operations of the starts under way here, `sending`'s apart
         self.stopping: set[int] = set()
         self.asking: dict[int, threading.Lock] = {}  # a run's stop request, not the daemon's lock: its duplicates wait
         self.journals: dict[int, Journal] = {}
@@ -180,7 +167,10 @@ class Daemon:
         self.listed = None
         return found
 
-    def start(self, body: dict) -> dict:
+    def start(self, body: dict, machine: str | None = None) -> dict:
+        """Start a run here, or on the registered `machine`; or here the one another computer prepared (`prepared`)."""
+        if "prepared" in body:
+            return self.receive(body)
         candidate, symbols, universe, operation = (body.get(k) for k in ("candidate", "symbols", "universe", "op_id"))
         if operation is not None and (not isinstance(operation, str) or not START_ID.fullmatch(operation)):
             raise Failure(400, "USAGE_ERROR", "op_id is paper-web:<UUID v4>")
@@ -190,27 +180,110 @@ class Daemon:
                 universe is not None or not isinstance(symbols, list) or not symbols
                 or not all(isinstance(s, str) and SYMBOL.fullmatch(s) for s in symbols))):
             raise Failure(400, "USAGE_ERROR", "symbols are Binance symbols such as BTCUSDT, or universe is pool")
-        with self.lock:
-            if candidate in self.starting:
-                raise Failure(409, "PAPER_RUN_ACTIVE", f"{candidate} is already starting")
-            self.starting.add(candidate)
-        try:
+        remote, one = [], operation or f"paper-web:{uuid.uuid4()}"
+        if machine is not None:
+            remote = ["--remote", str(self.registered(machine).key.parent)]
+        with self.starts(candidate, one, machine):
             scope = ["--universe", "pool"] if universe else ["--symbols", *symbols] if symbols else []
             runtime = ["--runtime", self.runtime] if self.runtime else []
-            return self.cli("start", "--candidate", candidate, *scope, *self.market_args(), *runtime,
-                            *(["--op-id", operation] if operation else []), "--research-ledger", self.research)
+            argv = ["start", "--candidate", candidate, *scope, *self.market_args(), *(remote or runtime),
+                    *(["--op-id", one] if operation or remote else []), "--research-ledger", self.research]
+            if not remote:
+                return self.cli(*argv)
+            try:
+                return self.cli(*argv, paper=False, timeout=REMOTE_START_SECONDS)
+            except Failure as failed:  # what a caller that named no operation looks the start up by
+                failed.body["operation_id"] = one
+                if failed.body["code"] == "PAPER_FAILED":
+                    failed.body.setdefault("write_status", "unknown")
+                raise
+
+    @contextmanager
+    def starts(self, candidate: str, operation: str, machine: str | None = None):
+        """Hold a start of `candidate` while it runs: a source has one run on a machine, and a lost answer is looked up."""
+        with self.lock:
+            if any(found["candidate"] == candidate and found["machine"] == machine for found in self.sending.values()) \
+                    if machine else candidate in self.starting:
+                raise Failure(409, "PAPER_RUN_ACTIVE", f"{candidate} is already starting" + (f" on {machine}" if machine else ""))
+            if machine:
+                self.sending[operation] = {"machine": machine, "candidate": candidate, "op_id": operation}
+            else:
+                self.starting.add(candidate)
+                self.accepting.add(operation)
+        try:
+            yield
         finally:
             with self.lock:
-                self.starting.discard(candidate)
+                if machine:
+                    self.sending.pop(operation, None)
+                else:
+                    self.starting.discard(candidate)
+                    self.accepting.discard(operation)
+                self.listed = None
+
+    def require_execution(self) -> None:
+        """Only a remote machine takes what another computer prepared: the one that registers machines prepares its own
+        starts, so nothing there passes over the research ledger and the recovery check."""
+        if self.remote is not None:
+            raise Failure(400, "USAGE_ERROR", "this computer prepares its own starts: name a candidate")
+
+    def registered(self, machine: str) -> Remote:
+        try:
+            return Remote.load(self.remote, machine)
+        except RemoteRefusal as exc:
+            raise machines.refused(exc) from None
+
+    def receive(self, body: dict) -> dict:
+        """Start here what another computer prepared (paper.remote_start.receive), in a child as every start."""
+        self.require_execution()
+        operation, prepared = body.get("op_id"), body["prepared"]
+        candidate = prepared.get("candidate") if isinstance(prepared, dict) else None
+        if set(body) != {"op_id", "prepared"} or not isinstance(operation, str) or not START_ID.fullmatch(operation) \
+                or not isinstance(candidate, str) or not candidate:
+            raise Failure(400, "USAGE_ERROR", "a prepared start is {op_id: paper-web:<UUID v4>, prepared}")
+        with self.starts(candidate, operation), self.given(prepared) as path:
+            return self.cli("start", "--prepared", path, "--op-id", operation,
+                            *(["--runtime", self.runtime] if self.runtime else []))
+
+    @contextmanager
+    def given(self, value):
+        """A file of the temporary directory holding `value`, for a child to read."""
+        with tempfile.NamedTemporaryFile("w", prefix="trade-paper-given-", suffix=".json") as file:
+            json.dump(value, file)
+            file.flush()
+            yield file.name
+
+    def take_months(self, paper_id: int, body: dict) -> dict:
+        """The month files another computer sends a run it prepared (paper.remote_start.take_months)."""
+        self.require_execution()
+        with self.given(body.get("months")) as path:
+            return self.cli("months", "--paper-id", str(paper_id), "--prepared", path)
+
+    def remote_start_result(self, machine: str, operation: str) -> dict:
+        """A start on `machine` by its operation ID: its run, or whether it is still under way here or there."""
+        if not START_ID.fullmatch(operation):
+            raise Failure(400, "USAGE_ERROR", "op_id is paper-web:<UUID v4>")
+        if operation in self.sending:
+            return {"run": None, "starting": True}
+        try:
+            status, found = send_over_ssh(self.registered(machine), "GET", f"{PREFIX}/starts?op_id={operation}", None,
+                                          seconds=60, connect=8)
+        except RemoteRefusal as exc:
+            raise machines.refused(exc) from None
+        if status != 200 or "run" not in found:
+            raise Failure(502, "EXEC_RESPONSE_UNKNOWN", f"{machine} did not say whether this start is its run.")
+        return found
 
     def start_result(self, operation: str) -> dict:
         if not START_ID.fullmatch(operation):
             raise Failure(400, "USAGE_ERROR", "op_id is paper-web:<UUID v4>")
+        starting = operation in self.accepting  # read before the declaration: one ending in between shows its run
         with db.connect(self.profile, "reader") as conn:
             row = records.paper_start_of(conn, operation)
         # A declaration acknowledges acceptance, not successful Docker startup.
         return {"run": {"paper_id": row["paper_id"], "candidate": row["config"].get("candidate"),
-                        "symbols": row["symbols"], "state": "accepted", "write_status": "replayed"} if row else None}
+                        "symbols": row["symbols"], "state": "accepted", "write_status": "replayed"} if row else None,
+                "starting": starting and row is None}
 
     def stop(self, paper_id: int) -> dict:
         with self.lock:
@@ -341,10 +414,36 @@ class Daemon:
                 print(message, file=sys.stderr, flush=True)
             self.month_failures[run["paper_id"]] = message
 
+    def send_months(self) -> None:
+        said: dict[str, str] = {}
+        while True:
+            time.sleep(REMOTE_MONTHS_SECONDS)
+            self.send_months_once(said)
+
+    def send_months_once(self, said: dict[str, str]) -> None:
+        """Give the runs prepared here on every remote machine their next months' files, as write_months does here: a
+        child for a machine once the market directory has a month a run there lacks. In a thread of its own: a machine
+        may take long to answer, or not at all. `said`: each machine's last failure, printed once."""
+        for name in machine_names(self.remote) if self.active() else []:
+            try:
+                machine = Remote.load(self.remote, name)
+                status, found = send_over_ssh(machine, "GET", f"{PREFIX}/runs", None, seconds=60)
+                held = runs.held_months(profiles.market(self.market))
+                if status == 200 and any(run.get("state") == "running" and isinstance(run.get("months"), list)
+                                         and any(month > max([str(run["created_at"])[:7], *run["months"]]) for month in held)
+                                         for run in found["runs"]):
+                    self.cli("months", "--remote", str(machine.key.parent), *self.market_args(), paper=False)
+                said.pop(name, None)
+            except Exception as exc:  # a machine's answer may be anything: the other machines' months go on
+                message = f"paper months on {name}: {exc.body if isinstance(exc, Failure) else repr(exc)}"
+                if said.get(name) != message:
+                    print(message, file=sys.stderr, flush=True)
+                said[name] = message
+
     # Reads
 
     def last_config(self, candidate: str) -> dict | None:
-        """runs.defaults, read by `paper defaults` in a child (the market's readers stay out of the controller)."""
+        """preparation.defaults, read by `paper defaults` in a child (the market's readers stay out of the controller)."""
         return self.cli("defaults", "--candidate", candidate, "--research-ledger", self.research, *self.market_args(),
                         timeout=DEFAULTS_SECONDS, paper=False)["last"]
 
@@ -383,7 +482,9 @@ class Daemon:
                 # held, notify at once): derived from the journal, not stored.
                 run["held_since"], run["unprotected"] = journal.reading.held_since, journal.unprotected()
                 run["parity"] = parity.shown(self.parity.of(run["paper_id"]))
-        found["starting"] = sorted(self.starting)
+        found["starting"], found["sending"] = sorted(self.starting), list(self.sending.values())
+        # What another computer's start on this one needs to know (paper.remote_start.listing).
+        found["start"] = {"format": remote_start.FORMAT, "runtime": self.runtime, "version": product_version()}
         self.listed = (time.monotonic(), found)
         return found
 
@@ -403,7 +504,8 @@ def orphaned(run: dict, now: float) -> bool:
 
 
 def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(Stream):
+        controller = daemon
         protocol_version = "HTTP/1.1"
 
         def json(self, status: int, value) -> None:
@@ -437,14 +539,21 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.json(200, {"last": daemon.last_config(query.get("candidate", "")),
                                     "account": {"starting_balance_usdt": ACCOUNT_CONTRACT["starting_balance_usdt"],
                                                 "leverage": ACCOUNT_CONTRACT["default_leverage"]}})
+                elif (other := REMOTE_START.fullmatch(url.path)) and other[2] == "starts":
+                    self.json(200, daemon.remote_start_result(other[1], query.get("op_id", "")))
                 elif url.path == f"{PREFIX}/starts":
                     self.json(200, daemon.start_result(query.get("op_id", "")))
-                elif (found := STREAM.fullmatch(url.path)) and found[2] == "stream":
+                elif (found := STREAM.fullmatch(url.path)) and found[2] in ("stream", "part"):
                     symbol = query.get("symbol")
                     if symbol is not None and not SYMBOL.fullmatch(symbol):
                         raise Failure(400, "USAGE_ERROR", "symbol is a Binance symbol such as BTCUSDT")
                     at, since = (Cursor.read(query.get(name, "")) for name in ("at", "bars_at"))
-                    self.stream(int(found[1]), instrument_id(symbol) if symbol else None, since, at)
+                    if found[2] == "part":
+                        equity = query.get("equity", "0")
+                        self.json(200, self.part_of(int(found[1]), instrument_id(symbol) if symbol else None, since, at,
+                                                    int(equity) if equity.isdecimal() else 0))
+                    else:
+                        self.stream(int(found[1]), instrument_id(symbol) if symbol else None, since, at)
                 elif found and found[2] == "compare":
                     self.json(200, daemon.requested.compared(int(found[1])))
                 elif other := REMOTE_COMPARE.fullmatch(url.path):
@@ -475,12 +584,19 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 if not daemon.active():
                     raise Failure(503, "PAPER_UPGRADING", "the controller is a read-only release candidate")
                 length = body_length(self)
-                if not (self.headers.get("Content-Type") or "").startswith("application/json") or length > BODY_LIMIT:
+                limit = MATERIAL_BODY if self.path == f"{PREFIX}/runs" else BODY_LIMIT
+                if not (self.headers.get("Content-Type") or "").startswith("application/json") or length > limit:
                     raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body of at most 64 KiB")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 found = STREAM.fullmatch(urlsplit(self.path).path)
                 if self.path == f"{PREFIX}/runs":  # a body that is no object names no candidate
                     self.json(200, daemon.start(body if isinstance(body, dict) else {}))
+                elif (other := REMOTE_START.fullmatch(self.path)) and other[2] == "runs":
+                    if isinstance(body, dict) and "prepared" in body:
+                        raise Failure(400, "USAGE_ERROR", "a start on a remote machine is prepared here")
+                    self.json(200, daemon.start(body if isinstance(body, dict) else {}, other[1]))
+                elif found and found[2] == "months":
+                    self.json(200, daemon.take_months(int(found[1]), body if isinstance(body, dict) else {}))
                 elif found and found[2] == "stop":
                     self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":
@@ -508,154 +624,6 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 self.refuse(exc)
             except Refusal as exc:
                 self.refuse(Failure.refused(exc.as_dict()))
-
-        def send_event(self, kind: str, value, at: Cursor | None = None) -> None:
-            named = f"id: {at}\n" if at else ""
-            self.wfile.write(f"{named}event: {kind}\ndata: {json.dumps(value, default=str)}\n\n".encode())
-            self.wfile.flush()
-
-        def send_batch(self, at: Cursor | None, kept: list[dict], found: dict[str, list[list]]) -> None:
-            """`lines` and, for the Account view, `closes`; the last of them names the cursor reached, once both are sent."""
-            self.send_event("lines", kept, None if found else at)
-            if found:
-                self.send_event("closes", found, at)
-
-        def send_parts(self, at: Cursor, chunks: Iterable[tuple[Cursor | None, list[dict]]], instrument: str | None) -> Cursor:
-            """What the page lacks, a STREAM_SECONDS' read of `chunks` at a time (#4609), a read ending at the first part
-            written after the page has gone (#4659), then `loaded`; the cursor reached, `at` with nothing after it. A part
-            that ends before `at` names none: the page keeps it only once the rest is there."""
-            kept, found, since = list[dict](), dict[str, list[list]](), time.monotonic()
-            reached: Cursor | None = None
-            for reached, chunk in chunks:
-                more, closes = batch(chunk, instrument)
-                kept += more
-                for symbol, pairs in closes.items():
-                    found.setdefault(symbol, []).extend(pairs)
-                if time.monotonic() - since >= STREAM_SECONDS:
-                    self.send_batch(reached, kept, found)
-                    kept, found, since = [], {}, time.monotonic()
-            self.send_batch(reached or at, kept, found)
-            self.send_event("loaded", {})
-            return reached or at
-
-        def first(self, path: Path, paper_id: int, instrument: str | None, since: Cursor, at: Cursor) -> Cursor:
-            """Send a running run's first batch: from the page's cursors when they are of this journal, else whole."""
-            if at.stands(path):
-                self.send_event("resumed", True)
-            else:
-                if at != START and not path.exists():
-                    raise FileNotFoundError(path)  # sealed and removed meanwhile: the page asks again
-                since = at = START
-            offsets = array("q")
-            if instrument and since != at:
-                with daemon.reading:  # one reader at a time moves the journals' offsets
-                    journal = daemon.journal(paper_id)
-                    if journal.offset < at.offset:
-                        raise FileNotFoundError(path)  # sealed and removed meanwhile: the page asks again
-                    found = journal.bars_at.get(instrument, offsets)
-                    offsets = found[bisect_left(found, since.offset):bisect_left(found, at.offset)]
-            earlier = ((None, bars) for bars in bars_between(path, since, at, instrument, offsets))
-            return self.send_parts(at, chain(earlier, sent_chunks(path, at, instrument)), instrument)
-
-        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, since: Cursor,
-                   at: Cursor) -> None:
-            """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614): what
-            the page lacks (whole when its cursors are of another journal, which only reading up to them tells), its failures
-            and readings, then the end."""
-            key = (row["paper_id"], seal.get("stopped_ns"))
-            known = daemon.sealed_readings.get(key)
-            for bars_from, start in ((since, at), (START, START)):
-                journal = Journal()
-                if start != START:
-                    self.send_event("resumed", True)
-                try:
-                    self.send_parts(start, sealed_chunks(run_journal.sealed_blocks(files), bars_from, start, instrument,
-                                                         None if known else journal), instrument)
-                    break
-                except NotThePage:
-                    self.send_event("resumed", False)
-            failures = failure_records(files.get(FAILURES))
-            self.send_event("failures", failures)
-            if not known:  # a few runs' readings are kept (#4910); a run sealed before #5332 has its E in rows no reader takes
-                known = readings(row, journal, seal.get("stopped_ns")) | {
-                    "exceptions": sum(item["count"] for item in failures),
-                    "late_bars": seal.get("late_bars", journal.reading.closes.late)}
-                daemon.sealed_readings = dict([*list(daemon.sealed_readings.items())[-(SEALED_KEPT - 1):], (key, known)])
-            self.send_event("readings", equity_tail(None, known))
-            self.send_event("end", seal)
-
-        def stream(self, paper_id: int, instrument: str | None, since: Cursor, at: Cursor) -> None:
-            """Server-sent events: `resumed` (when the journal is the one of the page's cursors: the stream sends the bars
-            after `since` and the other lines after `at`; without it, or said to be false, the whole journal follows and
-            the page drops what it holds), `lines` (that, in parts, then what is appended: every line but the bars of
-            other contracts), `closes` (for a stream of no contract, the Account view's: every contract's bar closes
-            (batch())), `loaded` (once the first `lines` and `closes`, in one part or several, are sent), `state`
-            (state.json as it is replaced), `failures` (the strategy's runtime failure records as the runner rewrites
-            them, or the sealed capture's), `readings` (readings(), as they change, with the equity path's new points
-            only: equity_tail()) and `end` (the seal) once the run is sealed. An event's id is the cursor reached: the
-            page names it in the URL of its next stream (a Last-Event-ID, which a proxy may drop, is not read)."""
-            with db.connect(daemon.profile, "reader") as conn:
-                row = records.read_paper_run(conn, paper_id)
-                sealed = records.seal_of(conn, paper_id)
-            files = daemon.files(paper_id, "events/", FAILURES) if sealed else {}
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            try:
-                if sealed is not None:
-                    self.sealed(row, instrument, files, sealed, since, at)
-                    return
-                directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
-                at = self.first(directory / "events.jsonl", paper_id, instrument, since, at)
-                state_seen, failures_seen, beat, shown = 0.0, 0.0, time.monotonic(), None
-                path = None  # the equity path the stream sent: each readings event carries only what follows it
-                while True:
-                    lines: list[dict] = []
-                    for reached, chunk in sent_chunks(directory / "events.jsonl", at, instrument):
-                        at, lines = reached, lines + chunk
-                    kept, found = batch(lines, instrument)
-                    if kept or found:
-                        self.send_batch(at, kept, found)
-                        beat = time.monotonic()
-                    try:
-                        modified = (directory / "state.json").stat().st_mtime
-                        if modified != state_seen:
-                            state_seen = modified
-                            self.send_event("state", json.loads((directory / "state.json").read_text()))
-                    except (FileNotFoundError, ValueError):
-                        pass
-                    try:
-                        modified = (directory / FAILURES).stat().st_mtime
-                        if modified != failures_seen:
-                            failures_seen = modified
-                            self.send_event("failures", read_failures(directory / FAILURES))
-                    except FileNotFoundError:
-                        pass
-                    if time.monotonic() - beat > HEARTBEAT_SECONDS:
-                        self.wfile.write(b": heartbeat\n\n")
-                        self.wfile.flush()
-                        beat = time.monotonic()
-                    listed = next((run for run in daemon.runs()["runs"] if run["paper_id"] == paper_id), None)
-                    if listed is not None and listed["state"] == "sealed":
-                        # The run's directory may be gone before its last lines were read: they, its failures
-                        # and readings come from the capture, then the end.
-                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], at, at)
-                        return
-                    current = (listed or {}).get("readings")
-                    if current is not None and _changed(current) != shown:  # a new minute, bar or fill
-                        shown = _changed(current)
-                        self.send_event("readings", equity_tail(path, current))
-                        path = current["equity"]
-                    time.sleep(STREAM_SECONDS)
-            except OSError:
-                pass  # the page went away
-            except Refusal:
-                # The ledger refused a read once the stream had begun: the stream ends rather than carry a
-                # second response, and the page's reconnect hears why (its 409, above).
-                pass
-            finally:
-                self.close_connection = True
 
         def log_request(self, code="-", size="-") -> None:
             # The page polls; only a failed request is news, logged with the refusal's code and message.
@@ -696,5 +664,7 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
+    if remote is not None:
+        threading.Thread(target=daemon.send_months, daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()

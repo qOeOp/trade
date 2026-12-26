@@ -296,7 +296,7 @@ def _stage(command: list[str], container: str, workdir: Path, name: str, left: f
 def stage_stderr_tail(workdir: Path | str, stage: str, size: int = 1500) -> str:
     """The last lines of a stage's stderr in a replay's working directory that fit in `size` characters (a longer last
     line cut to its end), empty when it wrote none: what a caller that deletes the directory says first
-    (paper.runs.recovery_diverges)."""
+    (paper.preparation.recovery_diverges)."""
     found = paths.read_regular(Path(workdir) / f"{stage}.stderr.txt")
     text = (found or b"").decode(errors="replace").rstrip()
     if len(text) <= size:
