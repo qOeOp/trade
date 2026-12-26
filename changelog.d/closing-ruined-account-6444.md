@@ -1,0 +1,1 @@
+- Fixed — Research: in the closing test an account that reached zero no longer passes the holdout gate on the returns after it (its deflated Sharpe is undefined, so undecided), and a whole veto year that lost the account counts as a losing year at -100%, not as a missing one (#6444).
