@@ -35,7 +35,15 @@ const lose = () => {
   const all = machines.get();
   if (all && ++missed >= MISSES) take(all.map((m) => ({ ...m, reading: false, paper: { ...m.paper, error: LOST }, live: { ...m.live, error: LOST } })));
 };
-const take = (next: readonly Machine[]) => machines.set(shared(machines.get(), next));
+/** What a machine says while this page's server, started again, has not read it yet. */
+const AGAIN = { code: "EXEC_MACHINE_READING", message: "It is being read again." };
+/** A part the page's server has nothing of keeps what this page last read; a host with no Live has none to keep. */
+const kept = <T,>(next: Part<T>, had: Part<T> | undefined): Part<T> =>
+  next.value === null && had?.value && next.error?.code !== "LIVE_NOT_CONFIGURED" ? { at: had.at, value: had.value, error: next.error ?? AGAIN } : next;
+const take = (next: readonly Machine[]) => machines.set(shared(machines.get(), next.map((m) => {
+  const had = machineOf(m.name);
+  return had && had.fingerprint === m.fingerprint ? { ...m, paper: kept(m.paper, had.paper), live: kept(m.live, had.live) } : m;
+})));
 const url = (name = "") => `/api/exec/machines${name && `/${name}`}`;
 let poll: Poll | null = null;
 /** Counts what this page changed or read of one machine: a list asked for before the last of them is older, and read again. */
@@ -61,13 +69,16 @@ export async function readMachines(): Promise<void> {
 export async function readMachine(name: string): Promise<Machine> {
   const found = await serviceApi<Machine>("EXEC", url(name));
   changes += 1;
-  take((machines.get() ?? []).map((m) => (m.name === name ? found : m)));
+  // A list taken meanwhile may have read it later than this answer did.
+  const newer = <T,>(now: Part<T>, had: Part<T>) => (had.at ?? 0) > (now.at ?? 0) ? had : now;
+  take((machines.get() ?? []).map((m) => (m.name === name ? { ...found, paper: newer(found.paper, m.paper), live: newer(found.live, m.live) } : m)));
   return found;
 }
 
 /** Why nothing is heard of a machine, after its name: a changed host key is said, since something else may be answering. */
 export const awayText = (error: { code: string }) => error.code === "EXEC_REMOTE_HOST_KEY" ? "shows another host key than the registered one"
-  : error.code === LOST.code ? "cannot be read: this page's own server does not answer" : "is not answering";
+  : error.code === LOST.code ? "cannot be read: this page's own server does not answer"
+  : error.code === AGAIN.code ? "is being read again" : "is not answering";
 
 /** Its runs as the page lists them: each knows its machine, and when that last answered while it does not. */
 export const machineRuns = (m: Machine): PaperRun[] =>

@@ -11,6 +11,7 @@ async function home(read, availability) {
   const { namespace } = loader({ stubs: {
     "state/liveTrading": { useLiveTrading: () => ({ view, actions: {}, read }) },
     "state/paper": { usePaperRuns: () => ({ runs: [] }), useListingAt: () => ({ runs: [] }), usePaperService: () => "present" },
+    "state/machines": { useMachines: () => [], awayText: () => "" },
     "state/phone": { usePhoneRun: () => null },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "ui/hooks/useNow": { useNow: () => 0 },

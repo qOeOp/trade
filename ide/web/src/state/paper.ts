@@ -76,10 +76,10 @@ function merge(): void {
   }));
   if (!phoneNow()) openLinked();
 }
-/** Opens the run the address names, once the computer it is on has listed its runs; whether it did. */
+/** Opens the run the address names, once the computer it is on has listed its runs, or did not answer; whether it did. */
 export function openLinked(): boolean {
   const opened = pickWanted(paperRuns.get()?.runs ?? null, (place) => place === null ? here.get() !== null
-    : machines.get() !== null && (machineOf(place)?.paper.value ?? null) !== null || machines.get()?.every((m) => m.name !== place) === true);
+    : machines.get() !== null && (machineOf(place)?.paper.value ?? machineOf(place)?.paper.error ?? null) !== null || machines.get()?.every((m) => m.name !== place) === true);
   if (opened) showRunsPage();
   return opened;
 }
@@ -163,8 +163,11 @@ const lookUp = (op: string, machine: Place) =>
 
 /** A machine's starts that said once they have no run: a request can still be on its way there at the first look. */
 const missing = new Set<string>();
+/** How often this page set out to send each start: a look-up from before the last says nothing of it. */
+const tries = new Map<string, number>();
 async function checkStart(p: PendingStart): Promise<void> { // an unanswered start, never resent
   const place = p.machine ?? null, where = p.machine ? ` on ${p.machine}` : "";
+  const tried = tries.get(p.op_id);
   const prior = await lookUp(p.op_id, place).catch((error) => error instanceof ApiError && error.code === "EXEC_REMOTE_UNCONFIGURED" ? "gone" as const : null);
   if (prior === "gone") {
     confirmStart(p.op_id);
@@ -173,7 +176,7 @@ async function checkStart(p: PendingStart): Promise<void> { // an unanswered sta
     confirmStart(p.op_id);
     if (p.machine) say(`Paper start confirmed · ${p.candidate}${where} · its lost answer was looked up`);
   }
-  else if (prior && !prior.starting && listingAt(place)?.starting.includes(p.candidate) === false) {
+  else if (prior && !prior.starting && tries.get(p.op_id) === tried && listingAt(place)?.starting.includes(p.candidate) === false) {
     if (p.machine && !missing.has(p.op_id)) { missing.add(p.op_id); return; }
     // No record of it and the version is not starting: it never reached the daemon, or failed before it was recorded,
     // and no run will come of it. Said once, and the command dropped: a click again is a new start. While the version
@@ -245,6 +248,7 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
   }
   starting.set(new Map([...starting.get(), [at, Date.now()]]));
   const pending = pendingStart(candidate, scope, place), before = lost.some((p) => p.op_id === pending.op_id);
+  tries.set(pending.op_id, (tries.get(pending.op_id) ?? 0) + 1);
   let answered = false, sent = false;
   try {
     const prior = await lookUp(pending.op_id, place);

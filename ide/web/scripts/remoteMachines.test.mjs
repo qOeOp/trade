@@ -143,7 +143,9 @@ test("a linked run is waited for until its own computer has listed its runs", as
   assert.deepEqual(links[0], [false, true, true], "the machines are read first: this computer's runs are not known yet");
   assert.deepEqual(links.at(-1), [true, true, true]);
   const down = await page(base([machine("box", null, DOWN)]));
-  assert.deepEqual(down.links.at(-1), [true, false, true], "a machine not read yet may still have it");
+  assert.deepEqual(down.links.at(-1), [true, true, true], "a machine that does not answer is not waited for");
+  const reading = await page(base([machine("box", null)]));
+  assert.deepEqual(reading.links.at(-1), [true, false, true], "a machine not read yet may still have it");
 });
 
 test("a changed host key is not called silence", async () => {
@@ -188,4 +190,37 @@ test("while this page's own server does not answer, no machine's runs look curre
   down = false;
   await fleet.readMachines();
   assert.equal(paper.unreachable("box"), null);
+});
+
+test("a page server started again, which has not read a machine yet, takes nothing away and calls nothing current", async () => {
+  let fleet = [machine("box", listing([run(7)]))];
+  const { fleet: state, paper } = await page({ ...base([]), "GET /api/exec/machines": () => ({ machines: fleet }) });
+  const nothing = { at: null, value: null, error: null };
+  fleet = [{ ...machine("box", null), paper: nothing, live: nothing }];
+  await state.readMachines();
+  assert.match(paper.paperRuns.get().runs[0].away, /being read again/);
+  assert.match(paper.unreachable("box"), /box is being read again/);
+});
+
+test("a machine's answer older than a list taken meanwhile does not replace it", async () => {
+  const at = (when, value) => ({ ...machine("box", value), paper: { at: when, value, error: null } });
+  const { fleet } = await page({ ...base([at(200, listing([run(4), run(5)]))]), "GET /api/exec/machines/box": at(100, listing([run(4)])) });
+  await fleet.readMachine("box");
+  assert.equal(fleet.machines.get()[0].paper.value.runs.length, 2);
+});
+
+test("a look-up from before a start was sent again does not drop it", async () => {
+  let answer, held = true;
+  const server = { ...base([]), "GET /api/paper/starts": { run: null }, "POST /api/paper/runs": "PAPER_FAILED" };
+  const { paper, pending } = await page(server);
+  paper.paperService.set("present");
+  await paper.startPaper("rsi@3", {});
+  const plain = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { const got = await plain(url, init); if (url.includes("/starts") && held) { held = false; await new Promise((go) => { answer = go; }); } return got; };
+  await paper.refresh(null);
+  while (!answer) await new Promise((done) => setImmediate(done));
+  await paper.startPaper("rsi@3", {});
+  answer();
+  await new Promise((done) => setImmediate(done)); await new Promise((done) => setImmediate(done));
+  assert.equal(pending.unconfirmedStarts().length, 1);
 });
