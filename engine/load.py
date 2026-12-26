@@ -23,7 +23,8 @@ from nautilus_trader.model import CryptoPerpetual, InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import index_klines, source_check
+from engine import source_check
+from engine.tracks import TRACKS
 from engine.warmup import FUNDING, declared as declared_warmup, declared_funding, flow_lacking, short_klines
 from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT,
                            Refusal, Window, parse_window, read_regular_file, utc_text)
@@ -340,16 +341,9 @@ def read_market(market_root: Path, symbols: list[str], market_day: str, start_ns
                 raise Refusal("INSTRUMENT_NOT_UNIQUE", f"{symbol}: one Binance USDT instrument is required")
             counts = {key: piece["counts"][key] for key in ("last", "mark", "funding")}
             counts.update({key: piece["counts"][key] for key in LIFECYCLE_COUNTS if piece["counts"].get(key)})
-            if piece["counts"].get("quote"):
-                counts["quote"] = piece["counts"]["quote"]
-            if "trade" in piece["counts"]:  # exported only on request (--trade-ticks), then streamed, even none
-                counts["trade"] = piece["counts"]["trade"]
-            if "metrics" in piece["counts"]:  # likewise (--metrics)
-                counts["metrics"] = piece["counts"]["metrics"]
-            if "kline_flow" in piece["counts"]:  # likewise (--kline-flow); counts every period and month exported
-                counts["kline_flow"] = piece["counts"]["kline_flow"]
-            counts.update({name: piece["counts"][name]  # likewise
-                           for name in index_klines.SERIES if name in piece["counts"]})
+            # Every receipt counts quotes, if only 0; the others only what was asked for, then even 0.
+            counts.update({name: piece["counts"][name] for name in TRACKS
+                           if piece["counts"].get(name) or name != "quote" and name in piece["counts"]})
             rows.append({"symbol": symbol, "coin": coin(symbol, index), "strategy_id": strategy_id(symbol, index),
                          "catalog_path": catalog_path, "receipt": receipt, "piece": piece,
                          "instrument": instruments[0], "instrument_id": instrument_id, "counts": counts,
@@ -498,15 +492,9 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
     return tuple(sorted(found, key=lambda value: (value["ts_event"], value["instrument_id"], value["type"])))
 
 
-DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick": "quotes", "TradeTick": "trades",
-                    "Metrics": "metrics", "BinanceBar": "binance_bars",
-                    **{series.type_name: series.name for series in index_klines.SERIES.values()}}
-METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's metrics_rule (market.export)
-# The rows a market keeps by contract month: ts_event less the time a row is filed under (an index kline's open), and
-# ts_init less that time.
-FILED = {"Metrics": (0, METRICS_VISIBLE_NS),
-         **{kind: (index_klines.STEP_NS, index_klines.STEP_NS + index_klines.VISIBLE_NS)
-            for kind in index_klines.TYPES}}
+DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices",
+                    **{track.type_name: track.directory for track in TRACKS.values()}}
+FILED = {track.type_name: track.filed for track in TRACKS.values() if track.filed}
 
 
 def catalog_files(row: dict, kind: str) -> list[str]:

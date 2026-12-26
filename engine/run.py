@@ -89,6 +89,7 @@ from engine.load import (
 )
 from engine import flow, held as held_replay, history, index_klines, recovery, settle_at, warmup
 from engine.strategy import metrics_events, metrics_held
+from engine.tracks import TRACKS
 
 
 def execution_metadata(config) -> dict:
@@ -450,13 +451,10 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
         bars = {}
         for rank, period in enumerate(sorted({f"{EXECUTION_BAR_MINUTES}-MINUTE", *periods}, key=warmup.period_ns)):
             bars[warmup.bar_type(instrument_id, period)] = (base + STREAM_TYPES.index("Bar")) * SLOTS + 2 * rank
-        kinds = [("Bar", NautilusDataType.Bar), ("MarkPriceUpdate", NautilusDataType.MarkPriceUpdate)]
-        if quotes:
-            kinds.append(("QuoteTick", NautilusDataType.QuoteTick))
-        if "trade" in row["counts"]:
-            kinds.append(("TradeTick", NautilusDataType.TradeTick))
+        kinds = ["Bar", "MarkPriceUpdate", *(["QuoteTick"] if quotes else []),
+                 *(["TradeTick"] if "trade" in row["counts"] else [])]
         carried = levels[1].setdefault(str(instrument_id), [None]) if levels is not None else [None]
-        for kind, native in kinds:
+        for kind in kinds:
             for path in catalog_files(row, kind):
                 if kind == "Bar":
                     order = bars.get(BarType.from_str(unquote(Path(path).parent.name)))
@@ -469,7 +467,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
                     step = row["instrument"].size_increment if levels is not None and order % SLOTS == 0 \
                         and kind == "Bar" else None
                     rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
-                    sources.append((order, native, path, *bounds, step, carried, rate * (1 if step is None else 2)))
+                    sources.append((order, getattr(NautilusDataType, kind), path, *bounds, step, carried,
+                                    rate * (1 if step is None else 2)))
         flows = {kind_of: at + 1 for kind_of, at in bars.items() if at % SLOTS}
         sources.extend((order, kind_of, path, first, last, None, carried, rate)
                        for order, kind_of, path, first, last, rate in flow.sources(row, flows, file_bounds))
@@ -645,40 +644,36 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
 
 
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
-         metrics: bool, kline_flow: bool = False, index: tuple[str, ...] = (),
-         ) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
+         tracks: tuple[str, ...]) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
-    quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
-    TRADES_MISSING or METRICS_MISSING, and the closes of the `index` series (index_klines); the days of an imported
-    month without them are a limitation. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
-    hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is
-    KLINE_FLOW_MISSING. volume_short's are listed too."""
+    quotes (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else
+    its <code>_MISSING (engine.tracks); the days of an imported month without rows are a limitation. Of kline_flow, the
+    klines of the declared periods it reads hold their row or are listed as a limitation; a month not imported to its
+    end is KLINE_FLOW_MISSING. volume_short's are listed too."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
-    fed = {**({"Metrics": "open interest or long/short ratios"} if metrics else {}),
-           **{index_klines.SERIES[name].type_name: index_klines.SERIES[name].words for name in index}}
     limitations += terms_approximations(rows, window.end_ns) + [
-        text for kind, words in fed.items() for text in rows_absent(planned, window.end_ns, kind, words)]
-    for kind, code, chosen in (("QuoteTick", "QUOTES_MISSING", "the quote environment is chosen"),
-                               ("TradeTick", "TRADES_MISSING", "trade ticks are exported"),
-                               ("Metrics", "METRICS_MISSING", "--metrics is given"),
-                               *((kind, series.missing, f"{series.flag} is given")
-                                 for kind, series in index_klines.TYPES.items())):
+        text for name in sorted(tracks, key=lambda name: name != "metrics") if TRACKS[name].filed  # metrics first
+        for text in rows_absent(planned, window.end_ns, TRACKS[name].type_name, TRACKS[name].words)]
+    for name, track in TRACKS.items():
+        if name == "kline_flow":  # its klines are read, not its months (require_flow)
+            continue
+        chosen = {"quote": "the quote environment is chosen", "trade": "trade ticks are exported"}.get(
+            name, f"{track.flag} is given")
         missing = []
         for row, trade_start in planned:
-            if not (quotes if kind == "QuoteTick" else
-                    "trade" in row["counts"] if kind == "TradeTick" else kind in fed):
+            if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
-            months = months_missing(row, kind, trade_start, trading_end(row["episode"], window.end_ns))
+            months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
             if months:
                 missing.append(f"{row['symbol']} {', '.join(months)}")
         if missing:
-            raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
-                                f"{'; '.join(missing)}")
+            raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
+                                                   f"trading window: {'; '.join(missing)}")
     limitations += volume_short(planned, strategy.warmup, window) + (
-        require_flow(planned, strategy.warmup, window.end_ns) if kline_flow else [])
+        require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
@@ -692,18 +687,17 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
-           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, kline_flow: bool = False,
-           index: tuple[str, ...] = (), cuts=None, held=None, following=None):
+           account: AccountContract = ACCOUNT_CONTRACT, *, tracks: tuple[str, ...] = (), cuts=None, held=None,
+           following=None):
     """engine.replay: one venue and engine of the `account` environment, each contract's one-minute bars, MARK
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
-    observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
-    trading month of an active contract must hold exported metrics, with `kline_flow` (--kline-flow) its klines their
-    trades and taker buys (require_flow); a recovery check's run is cut (`cuts`, engine.recovery). A held replay
-    (`held`, engine.held) stays at each cut for the next one's (rows, window), which `following`(instruction) reads;
-    its child ends the run there and returns. Returns (Replay, instances by coin, limitations)."""
+    observer; afterwards the native result is checked against the receipts. What `tracks` names is required (plan);
+    a recovery check's run is cut (`cuts`, engine.recovery). A held replay (`held`, engine.held) stays at each cut for
+    the next one's (rows, window), which `following`(instruction) reads; its child ends the run there and returns.
+    Returns (Replay, instances by coin, limitations)."""
     quotes = account["execution"] == "quotes"
-    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics, kline_flow, index)
+    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, tracks)
     # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
     trade_start_by_strategy = {given.strategy_id: given.trade_start_ns for _, given in inputs}
     engine = BacktestEngine(BacktestEngineConfig(
@@ -726,9 +720,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     OBSERVERS.clear()
     SHUTDOWN.clear()
     strategy_runtime.begin_run(output_dir, {
-        kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
-        for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"), (flow.KIND, "kline_flow"),
-                            *((kind, series.name) for kind, series in index_klines.TYPES.items()))})
+        track.type_name: {str(row["instrument_id"]) for row in rows if track.name in row["counts"]}
+        for track in TRACKS.values()})
     strategy_runtime.metrics_ends(rows)
     flow.ROWS.clear()
     flow.ROWS.update({str(row["instrument_id"]): row for row in rows})
@@ -767,12 +760,9 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         observer.abandon()
         code, subscriptions = found or (
             "SOURCE_SHUTDOWN", [f"the source called shutdown_system: {SHUTDOWN[0]!s:.1000}"])
-        hint = {"TRADES_NOT_SERVED": ". Replay with --trade-ticks (quote environment) and subscribe through "
-                                     "subscribe_data",
-                "METRICS_NOT_SERVED": ". Replay with --metrics and subscribe through subscribe_data",
-                "KLINE_FLOW_NOT_SERVED": ". Replay with --kline-flow",
-                **{series.not_served: f". Replay with {series.flag}" for series in index_klines.SERIES.values()},
-                }.get(code, "")
+        hint = next((f". Replay with {track.flag or '--trade-ticks (quote environment)'}" + (
+            " and subscribe through subscribe_data" if track.name in ("trade", "metrics") else "")
+            for track in TRACKS.values() if code == f"{track.code}_NOT_SERVED"), "")
         raise Refusal(code, listed(subscriptions, 5) + hint)
     result = engine.get_result()
     hourly = strategy.metrics != "5-MINUTE"  # some of the rows the receipts count
@@ -833,8 +823,7 @@ def main(argv: list[str] | None = None) -> None:
         held = held_replay.Held(config.held, config.output) if config.held is not None else None
         following = held_replay.Following(config, strategy, account, window, plan) if held is not None else None
         finished, strategies, limitations = replay(rows, window, strategy, universe, config.output, account,
-                                                   metrics=config.metrics, kline_flow=config.kline_flow,
-                                                   index=config.index_series, cuts=recovery.cuts(config.recovery_check),
+                                                   tracks=config.tracks, cuts=recovery.cuts(config.recovery_check),
                                                    held=held, following=following)
         output = config.output
         if held is not None:  # the child at a cut writes in the cut's directory; a parent the run ended, in its own

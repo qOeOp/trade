@@ -23,6 +23,8 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple, TypedDict
 
+from engine.tracks import TRACKS
+
 
 # replay-contract@v8 (docs/plans/r1-runtime-contract-20261110.zh.md): the runner allocates and configures the
 # source (HEDGING positions), warms it from its WARMUP declaration before on_start (engine.history), and applies
@@ -97,6 +99,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/fill.py",
     "engine/flow.py",
     "engine/index_klines.py",
+    "engine/tracks.py",
     "engine/order_rules.py",
     "engine/protection.py",
     "engine/warmup.py",
@@ -434,7 +437,6 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from engine.index_klines import SERIES
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--describe", action="store_true", help="print the runtime identity and resolved configuration")
     strategy = parser.add_argument_group("strategy reference")
@@ -447,17 +449,12 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--market-day", required=True, help="the market day (YYYY-MM-DD) they were exported from")
     inputs.add_argument("--universe", type=Path, help="universe membership JSON handed to every strategy")
     inputs.add_argument("--symbols", nargs="+", required=True, help="Binance symbols, e.g. BTCUSDT")
-    inputs.add_argument("--metrics", action="store_true",
-                        help="every trading month of an active contract holds exported metrics (custom data); not "
-                             "part of the effective configuration, the export receipts count them")
-    inputs.add_argument("--kline-flow", action="store_true",
-                        help="every kline of the periods WARMUP declares holds its exported trade count, quote volume and "
-                             "taker buys (custom data); not part of the effective configuration, the export receipts "
-                             "count them")
-    for series in SERIES.values():
-        inputs.add_argument(series.flag, action="append_const", const=series.name, dest="index_series",
-                            help=f"every trading month of an active contract holds the exported {series.words} (custom data); "
-                                 "not part of the effective configuration, the export receipts count it")
+    for track in TRACKS.values():
+        if track.flag:
+            inputs.add_argument(track.flag, action="append_const", const=track.name, dest="tracks",
+                                help=f"the export holds every active contract's {track.name} over its trading window (custom "
+                                     f"data; else {track.code}_MISSING); not part of the effective configuration, the "
+                                     "export receipts count it")
     inputs.add_argument("--held", type=Path,
                         help="a held replay's instructions (engine.held): stay at each cut for the next day's export; "
                              "not part of the effective configuration")
@@ -497,13 +494,11 @@ class RunnerConfiguration:
     output: Path | None
     execution: str = "bars"
     margin_rates: tuple[str, str] | None = None  # (initial, maintenance) decimal strings, quotes only
-    metrics: bool = False
     starting_balance: str = ACCOUNT_CONTRACT["starting_balance_usdt"]  # canonical decimal text
     leverage: str = ACCOUNT_CONTRACT["default_leverage"]  # canonical integer text
     recovery_check: bool = False
     held: Path | None = None
-    kline_flow: bool = False
-    index_series: tuple[str, ...] = ()  # the names of engine.index_klines.SERIES it streams
+    tracks: tuple[str, ...] = ()  # the engine.tracks.TRACKS its flags require
 
 
 def starting_balance_of(text: str) -> str:
@@ -569,8 +564,8 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
                                args.execution_binding, args.market_root, args.market_day,
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
-                               args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
-                               args.recovery_check, args.held, args.kline_flow, tuple(args.index_series or ()))
+                               starting_balance_of(args.starting_balance), leverage_of(args.leverage),
+                               args.recovery_check, args.held, tuple(dict.fromkeys(args.tracks or ())))
 
 
 def read_regular_file(path: Path) -> bytes:

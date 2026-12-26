@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from engine import config as engine_config
 from ledger import db, execution, lines, sealed_runs, strategies, trials
-from market.tracks import FLAGS, TRACKS
+from engine.tracks import FLAGS
+from market.tracks import TRACKS
 from registration import reproduction
 from shared.refusals import refuse
 from shared.errors import Refusal

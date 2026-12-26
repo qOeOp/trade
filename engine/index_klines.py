@@ -28,19 +28,6 @@ class Series:
         return self.name.title().replace("_", "")
 
     @property
-    def flag(self) -> str:
-        """The runner argument that streams it in a replay."""
-        return "--" + self.name.replace("_", "-")
-
-    @property
-    def missing(self) -> str:
-        return f"{self.name.upper()}_MISSING"
-
-    @property
-    def not_served(self) -> str:
-        return f"{self.name.upper()}_NOT_SERVED"
-
-    @property
     def words(self) -> str:
         return self.name.replace("_", " ")
 

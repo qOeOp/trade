@@ -111,7 +111,7 @@ class FlowTests(unittest.TestCase):
         window = parse_window(utc_text(START * 10**6), utc_text(start * 10**6), utc_text(END * 10**6))
         rows = read_market(self.root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
         finished, strategies, self.limits = run.replay(rows, window, loaded, read_universe(None, symbols), self.root,
-                                             kline_flow=kline_flow)
+                                             tracks=("kline_flow",) if kline_flow else ())
         finished.engine.dispose()
         return {coin: strategy.seen for coin, strategy in strategies.items()}
 

@@ -16,6 +16,7 @@ with `docker run` or `python -m engine.run` directly.
 | `order_rules.py` | The order rules for replay, Paper and Live: a command that breaks one is not sent |
 | `protection.py` | Stop-loss coverage, one judgment for the research audit, Paper and Live |
 | `recovery.py` | The recovery check (`engine.run --recovery-check`): whether a source's Paper recovery reproduces its decisions |
+| `tracks.py` | The kinds of signal data a replay streams, a row each ([Signal data](#signal-data)) |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
 | `fill.py` | What a minute offers a limit in Replay's bars execution, and the native fill model of Paper and quote execution |
 | `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
@@ -208,100 +209,45 @@ declared, not the exchange's: equity is valued at the cached best bid/ask, not t
 maintenance margin is fixed at the position's average entry price; fills take the best price with no
 depth; the quotes themselves are an inference from trades (see `market/README.md`).
 
-Trade ticks are signal input for the quote environment. The entry's `--trade-ticks` (a host flag, never
-passed to the runner; `TRADE_TICKS_NEED_QUOTES` without `--execution quotes`, where a market order fills
-at once at the previous bar's close, so one a trade prompts mid-minute would fill at a price up to 59 seconds
-older than the trade) exports every stored aggregate trade
-(`market import-trades`) as one native `TradeTick` and counts it in the receipt (`counts.trade`, present
-only then, so an export without trades keeps its bytes). The runner streams the trades of every contract
-whose receipt counts them, each wrapped as `CustomData(DataType("TradeTick", metadata={"instrument_id":
-<id>}), tick)`; how a source subscribes and reads them is in the research-round skill's
-[Trades and metrics](../.agents/skills/research-round/references/trades-metrics.md). The venue never sees custom data, so trades match no order and move no book; a
-native `TradeTick` would overwrite the venue's L1 book whatever `trade_execution` says (probed on
-2.0.0rc7: a market order after a trade below the bid filled at the trade's price, not the quoted ask).
-A month of the trading window without exported trades is `TRADES_MISSING`. A source subscribing to trades
-the run does not stream (no `--trade-ticks`, or native `subscribe_trades`, which is never served) would see
-none: the runner stops after the chunk it subscribed in and refuses `TRADES_NOT_SERVED`. Paper trading
-streams no trades (its orders match bars, as in the bar environment), so a trade subscription stops a paper
-run with the same code.
-
-Open interest and long/short ratios (`market import-metrics`) are signal input in either environment. The
-entry's `--metrics` exports every stored row the window shows by the rule `binance-metrics-visible-v3`
-(the receipt's `metrics_rule`): a row stamped `create_time` gets `ts_event = create_time`, public REST's
-timestamp of it, and `ts_init = create_time + 10 min`, past REST's publication also in the files Binance labelled 5 minutes
-early (#6272). Its values are the ones REST shows, which Paper and Live read: open interest as
-stored, the position ratio half-up to 4 decimals, each account ratio the quotient of its long share
-`r / (1 + r)` and short share `1 / (1 + r)`, each half-up to 4 decimals first (at half a unit within the
-archive's 8 decimals: up), the quotient too
-(`docs/plans/binance-metrics-rest-parity.zh.md`). A position ratio the archive holds exactly at the midpoint
-of the 4th decimal (about 1 row in 100) is rounded either way by REST, and nothing in the archive tells which:
-`live compare` accepts the midpoint's half-down rounding there too, and no other difference. Both stamps are whole minutes, so in the bar environment an order the row prompts fills at the close
-of the bar that ends there, never at a price older than the decision. The receipt counts the rows
-(`counts.metrics`, present only then). The runner streams them as `CustomData(metrics_data_type(<id>),
-Metrics(...))` (`engine.strategy.Metrics`; subscribing and reading as for trades, above). Unlike `--trade-ticks`, `--metrics` is also passed to the runner, which then
-refuses `METRICS_MISSING` for a month of an active contract's trading window that the market has not imported (the exported
-file's metadata names those it has), and lists as a limitation how many UTC days of it have no row; an
-image older than the option refuses it as `UNKNOWN_OPTION` at the probe. It stays out of the effective
-configuration: the exported metrics files already carry it into the input identity. A subscription to metrics
-the run does not stream is `METRICS_NOT_SERVED`. Paper and Live serve the metrics of every contract of the run
-(`engine.feed.Feed`, `engine.metrics.OpenInterest`): from 4 min after each row's `ts_event` they read REST's row of its `ts_event` (no
-credential), keep it, and hand it to `on_data` with the replay's stamps and values on the Feed's first one-second tick
-at or after `ts_init`, never before; what is not yet published is read again every 30 s until then, when a
-missing ratio is `None` and a row without open interest is skipped. A run reads within
-Binance's 1 000 `futures/data` requests in 5 minutes per IP (`engine.rest_pace.reserve`), each contract's row once for all
-its sources and a first time before any is read again: the rows of 250 contracts every five minutes. A source that declares
-the class constant `METRICS = "1-HOUR"` (`engine.config.METRICS_RHYTHMS`; `"5-MINUTE"` without one, `METRICS_INVALID` for any other) gets one
-row an hour in all three modes: the row of `ts_event` minute 35, at minute 55 (`ts_init = ts_event + 20 min`); Paper and Live follow 700 contracts so. A subscription past the limit, counted over all
-the run's sources, is refused (`METRICS_OVER_LIMIT`); a replay streams it and says so in its limitations. The limit is one process's: two such runs on one IP exceed Binance's. A
-Paper recovery reads the rows it owes in bulk (`engine.feed.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T; a row Binance does not answer then is skipped, as above. After an unsubscribe
-no row reaches `on_data`, not even one read already. Each run records what its source was handed, whether or not
-it defines `on_data`: Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl` as it hands the row over, before
-holding the callback (`metrics`: `instrument_id`, `ts_event` and the four values, a missing ratio null), with each
-unsubscribe from metrics the source followed (`metrics_unsubscribed`: `instrument_id`). `paper compare` and `live
-compare` check these rows the same way against the archive's. Paper's Feed hands a row over on a timer, not a data
-dispatch, so the row only joins the held data callbacks and releases none: they run with it, in the order they
-came, at the next data dispatch (a MARK update arrives every second), after the fills their bars caused. Live holds
-no data callback, so its `on_data` runs as the row is handed over.
-
-The closes of Binance's 5-minute premium index and index price klines (`market/README.md`, `premium_index`, `index_price`) are signal input in either
-environment, delivered as the metrics above except for what follows. `engine.index_klines.SERIES` registers each series once: its table,
-endpoint, flag, refusals and the kind of its rows in a run's records all come from that line. The entry's `--premium-index` (`--index-price`) exports the closes a
-window shows (`counts.premium_index`, `counts.index_price`), the runner refuses `PREMIUM_INDEX_MISSING` and `PREMIUM_INDEX_NOT_SERVED`
-(`INDEX_PRICE_MISSING`, `INDEX_PRICE_NOT_SERVED`), and `on_data` receives `CustomData(DataType("PremiumIndex" or "IndexPrice", metadata={"instrument_id": ...}), IndexClose(...))`: `ts_event` is the
-close itself, on the whole 5 minutes, `ts_init` 5 minutes after it. The period closing at the instant an instance starts lies before it, as
-the bar closing then does. Paper and Live (`engine.index_read.IndexCloses`) read a close from 60 s after it, since REST's value can change for up to
-20 s, start at most 10 requests a second (`engine.rest_pace.STARTS`: 518 contracts take 52 s a series) within the process's request weight, and skip a row
-they do not hold at its `ts_init` with a warning, also while a request still runs. A Paper recovery reads what it owes of a
-contract in one request of up to 499 rows a series. The runs record `premium_index` (`ts_event`, `close`) and
-`premium_index_unsubscribed`, `index_price` and `index_price_unsubscribed` likewise. A period whose sample count is 0, in REST or an archive, has no row in any of the three modes.
-
-A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
-environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`
-exports them beside every kline (`data/binance_bars/`, counted in `counts.kline_flow`) and is passed on to the runner,
-which refuses `KLINE_FLOW_MISSING` when a contract's period lacks them on the last two or more klines read of a UTC month,
-the warm-up's included: the import has not reached them. A single kline without them (on incident days Binance gives some with more taker buys than volume, which the
-market does not store) reaches the source alone, and the result's limitations list up to 200 of them by their opens. The flag stays out of the
-effective configuration as `--metrics` does. A source subscribes after its bars, in all three modes:
-
-```python
-self.subscribe_bars(bar_type)
-self.subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(bar_type)}))
-```
-
-`on_data` then gets Nautilus's own `BinanceBar` as `data.data` right after the kline's `on_bar` (closing together: the
-minute, the hour, the hour's, the four hours, theirs): the bar's values, `quote_volume`, `count`, `taker_buy_base_volume`
-(at the bar's size precision) and `taker_buy_quote_volume`, stamped as the bar. A source that defines
-`on_historical_data` gets each longer history's right after its `on_historical_bars`, one for each bar that has one. Unsubscribing the bar
-ends them too. Without the flag, or for a contract outside the run, both are `KLINE_FLOW_NOT_SERVED`. Paper and Live
-always serve them: rc7's client sends one after every kline (`engine.boundary` holds the bar for it, at most a minute; then
-the bar goes alone, said on stderr) and the warm-up and a Paper recovery's back-fill take them from the kline rows they
-read anyway. Nothing records them: `paper compare` and `live compare` replay a source that reads them with the flag.
-
 The effective configuration (`--describe`) holds `runtime_contract`, `execution_bar_minutes`,
 `market_root`, `market_day`, `universe_path`, `universe_sha256` (the membership file's bytes),
 `symbols`, `start`, `trade_start`, `end` and `account`; its digest leaves out the two host paths, so
 the registration's probe and the replay compare the same digest. A runner refusal starts with a
 code of `config.REFUSALS`.
+
+## Signal data
+
+What a replay streams besides bars, MARK, funding and lifecycle events is a row of `engine.tracks.TRACKS`, and only what the
+run asked for. Each kind reaches a source as `CustomData` through `subscribe_data` and `on_data`, never the venue, so it
+fills no order and moves no book; the quotes of the quote environment go to the venue alone. How a source reads each is in
+the research-round skill's [trades and metrics](../.agents/skills/research-round/references/trades-metrics.md).
+
+| Kind (count in the receipt) | Asked by | `DataType`, payload | `ts_event`; `ts_init` | Paper and Live |
+|---|---|---|---|---|
+| `quote` | `--execution quotes` | none: the venue's alone, and `subscribe_quotes` is refused | the trade it is inferred from; the same | none |
+| `trade` | `--trade-ticks`, an option of the entry that the runner never gets; needs `--execution quotes` (`TRADE_TICKS_NEED_QUOTES`) | `TradeTick`: native `TradeTick`, one per aggregate trade | the trade; the same | not served |
+| `metrics` | `--metrics` | `Metrics`: `engine.strategy.Metrics`, open interest and three ratios at the values REST shows (`metrics_rule` in the receipt) | the archive's `create_time`; 10 min later, or with `METRICS = "1-HOUR"` only minute 35's, 20 min later | `engine.metrics`, for at most 250 contracts, or 700 hourly (`METRICS_OVER_LIMIT`; a replay says so in its limitations) |
+| `kline_flow` | `--kline-flow` | `BinanceBar` of a declared kline longer than a minute, by its `bar_type`: trade count, quote volume, taker buys | the kline's, right after its bar; `on_historical_data` gets the warm-up's | rc7's client, after every kline (`engine.flow`, `engine.boundary`) |
+| `premium_index`, `index_price` | `--premium-index`, `--index-price` | `PremiumIndex`, `IndexPrice`: `engine.index_klines.IndexClose`, the close of a 5-minute kline | the close, on the whole 5 minutes; 5 min later | `engine.index_read` |
+
+- **Refusals.** A UTC month of a planned contract's trading window without a quote or trade is `QUOTES_MISSING` or
+  `TRADES_MISSING`; one the market has not imported, `METRICS_MISSING`, `PREMIUM_INDEX_MISSING` or `INDEX_PRICE_MISSING`,
+  while days without a row in an imported one are a limitation. `KLINE_FLOW_MISSING` goes by the klines read, the warm-up's included; up to
+  200 single klines without a row are listed as a limitation. Subscribing to any other kind the run does not stream, or for a
+  contract outside it, is the kind's `_NOT_SERVED`: a replay is refused after the chunk, Paper at the tick, Live at once. So is native
+  `subscribe_trades`, in every mode.
+- **Identity.** The flags in `engine.tracks.FLAGS` stay out of the effective configuration (`--execution quotes` is its `account`): the exported files carry them into the input
+  identity. The receipt counts a kind only when it was asked for (quotes always, else 0).
+- **Paper and Live** serve every kind but trades and quotes, of every contract of the run, without a credential.
+  `engine.feed` reads the metrics and the index closes from REST and hands each over at the replay's stamps and values on
+  its first one-second tick at or after `ts_init`; a row REST lacks by then is skipped, a missing ratio is `None`. The
+  request limits are one process's: two runs on one IP can exceed Binance's. After an unsubscribe no row reaches
+  `on_data`.
+- **Records.** Each run records the metrics and index closes its source was handed, and each unsubscribe
+  (`<kind>_unsubscribed`): Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl`;
+  `paper compare` and `live compare` check them against the archive's. Nothing records `kline_flow`: they replay a source
+  that reads it with the flag. Paper's `on_data` for a row runs with the held callbacks at the next data dispatch, Live's
+  at once.
 
 ## Native strategy allocation
 

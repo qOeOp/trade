@@ -32,7 +32,7 @@ import signal
 import sys
 import time
 from nautilus_trader.model import Venue
-from engine import flow, index_klines, strategy as strategy_runtime
+from engine import strategy as strategy_runtime
 from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
@@ -48,6 +48,7 @@ from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
 from engine.signals import SIGNALS, Signals
+from engine.tracks import FLAGS, TRACKS
 
 
 INTERRUPTED = 3  # the exit status of a run that starts again as itself
@@ -297,7 +298,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             return 0
         require_account_mode(snapshot, manifest)
     # Metrics and index klines of the run's contracts come from REST (engine.feed); trades are served nowhere in Live.
-    strategy_runtime.begin_run(args.output, dict.fromkeys(("Metrics", *index_klines.TYPES, flow.KIND), {str(contract(symbol)) for symbol in manifest["symbols"]}))
+    strategy_runtime.begin_run(args.output, dict.fromkeys(
+        (TRACKS[name].type_name for name in FLAGS), {str(contract(symbol)) for symbol in manifest["symbols"]}))
     set_caps({str(contract(symbol)): terms.get(MARKET_CAP) for symbol, terms in manifest["market"]["terms"].items()})
     with Signals(lambda _: session.interrupt_requested.set()):
         cache = LiveCache(args.output, resume=args.mode == "reconcile" or resuming)

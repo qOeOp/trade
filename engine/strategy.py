@@ -22,6 +22,7 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 from engine import flow, history, index_klines, order_rules
 from engine.config import MetricsRhythm, Refusal, atomic
 from engine.load import LoadedStrategy, catalog_files, file_bounds, termination
+from engine.tracks import TRACKS
 
 
 STRATEGIES: dict[str, Strategy] = {}
@@ -103,8 +104,7 @@ def fed(data) -> str | None:
 # --metrics); in Paper and Live, metrics of every contract of the run, read from REST (engine.feed), and no
 # trades. An index kline's closes (engine.index_klines) likewise, each series by its own flag. A kline's trades, quote volume and taker buys (engine.flow) follow their own kline: a source subscribes to them
 # after that kline, in a replay with --kline-flow and in Paper and Live always.
-NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED", flow.KIND: "KLINE_FLOW_NOT_SERVED",
-              **{kind: series.not_served for kind, series in index_klines.TYPES.items()}}
+NOT_SERVED = {track.type_name: f"{track.code}_NOT_SERVED" for track in TRACKS.values() if track.name != "quote"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar

@@ -87,8 +87,7 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
     receipts = strategy_runtime.FAILURE_PATH
     with tempfile.TemporaryDirectory(prefix="recovery-check-") as scratch:
         try:
-            again, _, _ = replay(rows, window, loaded, pool, Path(scratch), account, metrics=config.metrics,
-                                 kline_flow=config.kline_flow, index=config.index_series,
+            again, _, _ = replay(rows, window, loaded, pool, Path(scratch), account, tracks=config.tracks,
                                  cuts=recovery)
         finally:  # the run's failures, this check's refusal included, stay the run's receipts
             strategy_runtime.FAILURE_PATH = receipts
