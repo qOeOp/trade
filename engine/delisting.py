@@ -10,7 +10,8 @@ the runner reads: each source that subscribed to a contract's status gets one na
 it, once per process, with no is_trading, as the replay's (market.notices). In Live the adapter still
 sends the CLOSE at SETTLING; in Paper its status read is off, as a CLOSE makes the Sandbox refuse the order that closes the
 position (engine.settlement), and this module hands the CLOSE too. The upgrade to an adapter
-with #5691 deletes all of this module but Poll and the two constants engine.settlement reads, or the source hears PRE_CLOSE twice.
+with #5691 deletes all of this module but Paper's Poll and the two constants engine.settlement reads, and Live's Poll
+(Session.delisting), or the source hears PRE_CLOSE twice.
 
 What differs from a replay, by construction: the replay stamps PRE_CLOSE at the first official notice's publication;
 here it comes when a read first shows the deliveryDate (every POLL_SECONDS; in Live also at its account reads,

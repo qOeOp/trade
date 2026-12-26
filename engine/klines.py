@@ -163,7 +163,7 @@ def symbol(instrument_id) -> str:
 
 def contracts(proxy_url: str | None, base: str | None = None) -> list[dict]:
     """Binance's public fapi/v1/exchangeInfo contract rows now, which Paper reads for its waiting entries, as Live
-    reads its contract for each entry (engine.paper_terms.entries). `base`: as for rows."""
+    reads its contract for each entry (engine.paper_terms.entries), and both for a delisting (engine.delisting.Poll). `base`: as for rows."""
     for attempt in range(1, TERMS_READ_ATTEMPTS + 1):
         try:
             answer = get_json(f"{base or REST_BASE}/fapi/v1/exchangeInfo", proxy_url)
