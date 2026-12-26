@@ -111,7 +111,8 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 
 ## Evidence and records
 
-- Fills, costs, PnL and plan outcomes come only from product reports or `tables()`. Do not infer
+- Fills, costs, PnL and plan outcomes come only from product reports or the drill-down
+  tables (`replay_report` with `tables: true`). Do not infer
   economic outcomes from signals or price touches, compute returns, PnL or drawdown of a rule that
   never ran (except on strategy-authoring.md's placebo markets), rescaled stored returns included (to
   choose what to register either: explore or register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
