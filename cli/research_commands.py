@@ -533,7 +533,7 @@ COMMANDS = [
                      "is the same (`research comparison` gives one version's)"),
          option("--without-counts", action="store_true",
                 help="leave the line's trial_counts null and skip reading them, with their refusals; the rest "
-                     "of the graph is the same (`research counts` gives them, and a caller must read them)"),
+                     "of the graph is the same"),
          AT,
          epilog="Composes the product's readers and adds no rule, so one ledger commit gives one graph; --since "
                 "marks where the scope under study starts. Render and compare it with ide/ide.py. Writes nothing."),
