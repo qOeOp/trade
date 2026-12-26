@@ -698,7 +698,8 @@ class PartStreamTests(Sockets):
     def test_a_part_no_machine_of_ours_sends_ends_it(self):
         good = ([["lines", "c1", [1]]], False)
         with patch.object(exec_remote, "PART_MAX", 1000):
-            for bad in (([["lines", "c2", "x" * 2000]], False), ([["readings", None, {}]], False), ([[1, 2, 3]], False)):
+            for bad in (([["lines", "c2", "x" * 2000]], False), ([["readings", None, {}]], False), ([[1, 2, 3]], False),
+                        ([["readings", None, {"equity_from": float("inf"), "equity": []}]], False)):
                 with self.subTest(bad=str(bad)[:40]):
                     status, text, asked = self.read([good, bad])
                     self.assertEqual((status, text.count("event: "), len(asked)), (200, 1, 2))
@@ -709,12 +710,14 @@ class PartStreamTests(Sockets):
             self.read([([["lines", "c1", [1]]], True), ([["lines", "c2", [1]]], True), ([], True), ([], True), lost])
         self.assertEqual(slept.call_count, 2)
 
-    def test_the_page_never_sends_a_machine_a_prepared_start(self):
+    def test_the_page_never_sends_a_machine_a_prepared_start_or_month_files(self):
         server = page_server(self, remote=registered(self.directory))
         with patch.object(exec_remote, "send") as sent:
-            answer = ask(self, server, "POST", "/api/exec/remote/box/paper/runs", b'{"prepared":{}}',
-                         **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
-        self.assertEqual((answer.status, sent.called), (400, False))
+            for path in ("runs", "runs/3/months"):
+                with self.subTest(path=path):
+                    answer = ask(self, server, "POST", f"/api/exec/remote/box/paper/{path}", b"{}",
+                                 **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+                    self.assertEqual((answer.status, sent.called), (400, False))
 
     def test_a_machine_that_stops_answering_ends_it(self):
         lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")

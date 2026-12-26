@@ -41,6 +41,7 @@ STARTING = threading.Lock()  # one start on the real account at a time: the next
 ACCOUNT_TIMES = {"seconds": 45, "connect": 8}  # reading the other machines' accounts, which a start waits for
 CANDIDATES = "/live/candidates/"
 RUN_STREAM = re.compile(r"/paper/runs/([0-9]{1,18})/stream\Z")
+PREPARED = re.compile(r"/paper/runs(?:/[0-9]+/months)?\Z")  # what only this computer's paper service sends a machine
 PART_SECONDS = 3  # between two parts of a run the page shows
 PART_MAX = 64 * 1024 * 1024  # a part unpacked: paper/serve.py sends about 12 MiB at most
 PART_TIMES = {"seconds": 120, "connect": 8}
@@ -185,10 +186,11 @@ def _answer(command: str, name: str, path: str, data: bytes | None, root: Path |
             body = json.loads(data or b"")
         if not isinstance(body, dict):
             raise RemoteRefusal(400, "EXEC_REQUEST", "An action's body is one JSON object.")
-        if route.startswith("/live/") and any(name in body for name in ADDED) or route == "/paper/runs":
-            raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's."
-                                if route != "/paper/runs" else
-                                "This computer prepares a start on a machine: /api/paper/remote/<machine>/runs.")
+        if route.startswith("/live/") and any(name in body for name in ADDED):
+            raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's.")
+        if PREPARED.match(route):
+            raise RemoteRefusal(400, "EXEC_REQUEST", "This computer prepares a start on a machine (/api/paper/remote/"
+                                                     "<machine>/runs) and sends its runs their month files.")
     remote = Remote.load(root, name)
     if body is not None and route == "/live/runs":
         body = prepared(admission, body)
@@ -244,7 +246,7 @@ def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -
             if not begun:
                 raise
             status, events = exc.status, []
-        except (ValueError, KeyError, TypeError, zlib.error):
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError, zlib.error):
             status, events = 502, []
         try:
             if not begun:
