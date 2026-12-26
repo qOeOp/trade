@@ -45,8 +45,10 @@ GRID_LIMIT = 5
 # A registration's execution identity as research_registration stores it (image_digest is image_ref's).
 EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bundle", "export_sha256",
                      "comparable_config_sha256")
-# What two trials of one source share when they ran the same thing, their image aside (_repeats_elsewhere).
-REPEATED = ("symbols", "input_start", "trade_start", "trade_end", *EXECUTION_COLUMNS[1:])
+# What two trials of one source share when they ran the same thing on two images (_repeats_elsewhere). Not the export
+# hash: a release's exporter may write the same market day's data in other bytes (the owner's decision, #6446).
+REPEATED = ("symbols", "input_start", "trade_start", "trade_end", "market_day", "universe_rule", "lifecycle_bundle",
+            "comparable_config_sha256")
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
@@ -409,7 +411,7 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
     cited short precheck matching the registration's identity, and the one a linked runtime rebuild cited,
     matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches) of a trial not
     counted by (1) to (3), on any image: it rereads bytes already accounted for; (5) an unregistered trial that ran
-    on another image what a trial not counted by (1) or (3) ran (REPEATED: contracts, window, inputs, configuration),
+    on another image what a trial not counted by (1) or (3) ran (REPEATED: contracts, window, market day, configuration),
     unless its own image ran that too in another trial: a second run on one image stays an exposure (#6446)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
     for point in points:

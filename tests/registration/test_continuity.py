@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from ledger import trials
 from registration import precheck, register, seams
-from tests.ledger.dolt import BINARY, RUNTIME, SKIP, sha, source
+from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
 
@@ -205,6 +205,8 @@ class ContinuityTests(unittest.TestCase):
 
     def test_a_precheck_repeated_on_another_image_is_no_new_exposure_and_anything_else_is(self):
         """#6446: the source was prechecked on the old image, then cites a precheck on the new one."""
+        lifecycle = "lifecycle-" + MARKET_DAY
+        product_bundle(self.world.conn, lifecycle, {"lifecycle.json": b"{}"}, kind="lifecycle")
         same, quiet = {"fingerprint": {"fills": {"rows": 3}}}, {"fingerprint": {name: {"rows": 0, "sha256": "0" * 64}
                                                                                 for name in ("fills", "positions")}}
         old, new, other = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}, config(
@@ -212,13 +214,18 @@ class ContinuityTests(unittest.TestCase):
             end="2026-01-08T00:00:00Z", account={**ACCOUNT, "starting_balance_usdt": "200000"})
         cases = {"on another image": ([(old, {})], None),
                  "after one that sealed no result": ([(old, quiet), (old, {})], None),
+                 "exported in other bytes": ([({**old, "identity_overrides": {"export_content_sha256": "d" * 64}}, {})], None),
                  "with its verified reproduction": ([(old, same), ({**old, "purpose": "explore"}, same)], None),
                  "twice on the old image": ([(old, {}), (old, {})], "SOURCE_ALREADY_EXPOSED"),
                  "again on the new image": ([(new, {})], "SOURCE_ALREADY_EXPOSED"),
                  "on both images, then again on the new one": ([(old, {}), (new, {})], "SOURCE_ALREADY_EXPOSED"),
                  "in another window": ([({**old, "days": 3}, {})], "SOURCE_ALREADY_EXPOSED"),
-                 "on other inputs": ([({**old, "identity_overrides": {"export_content_sha256": "d" * 64}}, {})],
-                                     "SOURCE_ALREADY_EXPOSED"),
+                 "on another market day": ([({**old, "identity_overrides": {"market_day": "2026-03-02"}}, {})],
+                                           "SOURCE_ALREADY_EXPOSED"),
+                 "under another universe rule": ([({**old, "identity_overrides": {"universe_rule": "other-v1"}}, {})],
+                                                 "SOURCE_ALREADY_EXPOSED"),
+                 "with another lifecycle bundle": ([({**old, "identity_overrides": {"lifecycle_bundle": lifecycle}}, {})],
+                                                   "SOURCE_ALREADY_EXPOSED"),
                  "on another contract": ([({**old, "identity_overrides": {"symbols": ["BBBUSDT"]}}, {})],
                                          "SOURCE_ALREADY_EXPOSED"),
                  "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED")}

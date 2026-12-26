@@ -27,7 +27,7 @@ with Paper or Live), the market data, the runtime contract or the line's executi
   comparable, economically available evidence, and add the new recommendation and its trade-offs as
   a judgment and tell the user.
 - A source with one earlier traded precheck and no registration: `replay_precheck` it on the new image
-  with the same contracts, window and inputs, and cite that precheck's passed review. A second traded
+  with the same contracts, window and market day, and cite that precheck's passed review. A second traded
   precheck on one image, or one in another window, leaves `SOURCE_ALREADY_EXPOSED` whichever is cited.
 - Otherwise the line cannot continue: return to `research-start` for a line under the new identity.
   The new line starts from a template root or a candidate revision with a
