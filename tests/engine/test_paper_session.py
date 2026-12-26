@@ -316,8 +316,8 @@ class SessionTests(unittest.TestCase):
             strategy._paper_held, strategy._paper_user_timers = held, fired
             strategy.clock.timer_names = lambda timers=timers: timers
             with self.subTest(name), mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
-                with self.assertRaises(checkpoint.Refusal):
-                    session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
+                caught = refused(session.cut, SimpleNamespace(orders=list, **order_indexes(list)), error=checkpoint.Refusal)
+                self.assertIn("timers outside" if fired else "remains pending", str(caught))
         session.backend.snapshot.assert_not_called()
 
     def test_a_cut_needs_the_minutes_the_declared_klines_and_no_refused_subscription(self):
