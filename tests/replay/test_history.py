@@ -4,6 +4,7 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 from dataclasses import replace
@@ -1121,6 +1122,11 @@ class HistoryRunTests(unittest.TestCase):
                           "sealed_runs": 1, "estimated_finish": None})
         self.assertEqual(found["work_left_seconds"], 2 * found["mean_segment_seconds"])
         self.assertIn(f"`line history --line {line}` resumes", found["next_actions"][0])
+        with history._line_lock(world.profile, world.line["line_id"]):  # #6452: a test alive, waiting or exporting
+            found = progress(set())
+        self.assertEqual((found["running"], found["left"]), ([], 2))
+        self.assertIn("The test is alive", found["next_actions"][0], "a second `line history` would be refused")
+        self.assertIn("resumes", progress(set())["next_actions"][0], "the lock went with the test")
         found = progress({lost})
         self.assertEqual(([item["history_trial_id"] for item in found["running"]], found["left"],
                           found["interrupted"]), ([lost], 1, 0), "a trial whose container runs is running")
@@ -1209,6 +1215,22 @@ class HistoryRunTests(unittest.TestCase):
         with history._line_lock(world.profile, world.line["line_id"]):
             caught = refused(history.run_history, world.profile, world.market, MARKET_DAY, world.line["line"])
         self.assertEqual(caught.code, "HISTORY_RUNNING")
+        flock, started = fcntl.flock, []
+
+        def start():
+            with history._line_lock(world.profile, world.line["line_id"]):
+                started.append(True)
+        test = threading.Thread(target=start)
+
+        def looks(handle, operation):  # the test starts while `line progress` has the line's lock
+            flock(handle, operation)
+            if operation & fcntl.LOCK_NB and test.ident is None:
+                test.start()
+                test.join(0.3)
+        with patch.object(history.fcntl, "flock", looks):
+            self.assertFalse(history._alive(world.profile, world.line["line_id"]))
+        test.join(10)
+        self.assertEqual(started, [True], "#6452: a look at the lock refuses no test")
 
     def test_the_locks_lie_where_trade_locks_names_when_the_service_directory_is_read_only(self):
         """#5882: compose mounts mcp's ledger service directory read-only, and every history test failed there."""
@@ -1222,8 +1244,11 @@ class HistoryRunTests(unittest.TestCase):
         finally:
             world.profile.service_root.chmod(mode)
         self.assertEqual(caught.code, "HISTORY_RUNNING")
-        self.assertEqual([path.name for path in elsewhere.iterdir()], [f"history-{world.profile.database}-"
-                                                                       f"{world.line['line_id']}"])
+        name = f"history-{world.profile.database}-{world.line['line_id']}"
+        self.assertEqual(sorted(path.name for path in elsewhere.iterdir()), [name, f"{name}-alive"])
+        for unusable in (PermissionError(), Refusal("LOCK_UNSAFE", "no flock holds there")):
+            with patch.object(room, "folder", side_effect=unusable):
+                self.assertFalse(history._alive(world.profile, world.line["line_id"]), "#6452: progress still answers")
 
     def test_a_running_history_test_says_what_runs_and_for_how_long(self):
         """#5538: a test of hours printed nothing between a segment's start and its end."""
@@ -2470,9 +2495,28 @@ class HoldoutFirstTests(unittest.TestCase):
         self.assertEqual(([item["segment"] for item in done["ran"]], done["left"], done["not_run"]), (["holdout"], 9, 0))
         ran = done["ran"][0]["source_sha256"]
         (other,) = {self.bad, self.good} - {ran}
-        self.deflated[ran] = 0.1
-        self.left((other, "holdout"), *self.rest(self.bad, self.good))
-        self.assertEqual(self.rows()[1][ran]["not_run"], [])
+        for value in (0.1, 0.9):  # a gate read now would fail it, or pass it
+            self.deflated[ran] = value
+            self.left((other, "holdout"), *self.rest(self.bad, self.good))
+            row = self.rows()[1][ran]
+            self.assertEqual((row["not_run"], row["summary"]["holdout"]["passes"], row["summary"]["missing"][-1],
+                              row["summary"]["holdout"]["deflated_sharpe_with_prior_trials"]), ([], None, "other holdouts", None))
+        self.assertIn(f"{self.line}: other holdouts", refused(
+            report_history.require_unfalsified, self.w.conn, ran, self.w.market).missing, "nor is it admitted to Live")
+
+    def test_a_source_that_regains_its_evidence_after_the_line_closed_blocks_nobody(self):
+        """No holdout can run any more, so waiting for its own would leave the line undecided for good."""
+        (trial_id,), = self.w.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
+                                        (self.bad,))
+        precheck.record_review(self.w.profile, self.w.review_body(
+            trial_id, "failed", causal={"status": "failed", "note": "resolved later"}), "reviewer-z")
+        self.run_test()
+        self.close()
+        with patch.object(precheck, "review_records", lambda *args: []):
+            line, rows = self.rows()
+            self.assertEqual((line["participants"], rows[self.bad]["cells"], rows[self.bad]["summary"]["missing"][-1]),
+                             (2, [], "holdout"))
+            self.assertEqual(report_history.require_unfalsified(self.w.conn, self.good, self.w.market)["line"], self.line)
 
     def test_a_segment_missing_for_any_other_reason_still_refuses_the_close(self):
         self.run_test(2)  # the holdouts alone

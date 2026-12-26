@@ -1,5 +1,7 @@
 # 规则 A 的来历与修订：四次检验（2026-12-19 至 12-25）
 
+**2026-12-26 又整体重写过一次**（[模拟与采用](rule-a-restatement-simulation-20261226.zh.md)）；下文的"现行"指重写之前。
+
 现行规则只写在 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)；所有者采用规则 A 及其例外的原话在[方法文件](research-process-change-method-20261214.zh.md)。本页留每次检验的判决、规则各句的依据和没有查过的事。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)、[#5573](https://github.com/qOeOp/trade/issues/5573)。
 
 ## 1. 严格改进对非劣效界（2026-12-19，#5573，PR #5574）：不通过，后由所有者决定采用

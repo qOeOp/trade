@@ -30,10 +30,10 @@ export const priorGroups = (line: HistoryLine): string[] =>
   (line.holdout_prior_trials?.by_line ?? []).map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${g.trials} ${g.trials === 1 ? "trial" : "trials"}`);
 
 /** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the
- *  development run's deflated Sharpe, the control run, a countable holdout and its deflated Sharpe; a name this page does not know is shown as it came. */
+ *  development run's deflated Sharpe, the control run, a countable holdout, the other candidates' holdouts and its deflated Sharpe; a name this page does not know is shown as it came. */
 export const missingWords = (missing: readonly string[]): string[] =>
   missing.map((m) => m.startsWith("veto ") ? `the ${m.slice(5)} veto year` : m === "control" ? "the control run"
-    : m === "development deflated Sharpe" ? "the development run's deflated Sharpe" : m === "holdout" ? "a countable holdout" : m === "holdout deflated Sharpe" ? "the holdout's deflated Sharpe" : m);
+    : m === "development deflated Sharpe" ? "the development run's deflated Sharpe" : m === "holdout" ? "a countable holdout" : m === "other holdouts" ? "the other candidates' holdouts" : m === "holdout deflated Sharpe" ? "the holdout's deflated Sharpe" : m);
 /** The veto years among `missing`, as "the 2022 veto year". */
 export const missingYears = (missing: readonly string[]): string[] => missingWords(missing.filter((m) => m.startsWith("veto ")));
 /** "a", "a and b", "a, b and c". */
