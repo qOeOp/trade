@@ -140,6 +140,9 @@ memory and that the source has no run there, declares the run and starts it. The
 - A machine whose version takes another form of start is refused before the check (`EXEC_MACHINE_VERSION`).
 - Every start has an operation ID, and a machine declares one ID once. If the answer is lost, ask
   `GET /api/paper/remote/<machine>/starts?op_id=<id>`: `run` is its run, `starting` says it is still under way. Nothing sends it again.
+  A failed start answers with its `operation_id`, also when the request named none.
+- Only a machine takes what another computer prepared. A computer that registers machines refuses it, and the IDE sends a machine
+  no such request of the page's.
 - Each half hour the workstation gives these runs the month files they lack (`paper months --remote`). Until a new month's file
   arrives the runner opens nothing, as for a run here.
 - A resume there compares the terms with the hash bound at the start (`inputs/recovery.json`).

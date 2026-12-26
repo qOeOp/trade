@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import base64
 from contextlib import suppress
-import gzip
 import json
 from pathlib import Path
 import re
@@ -27,6 +26,7 @@ import threading
 import time
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
+import zlib
 
 from shared.exec_ssh import MATERIAL_BODY, Remote, RemoteRefusal, names, send
 from shared.http import UnixConnection
@@ -42,6 +42,7 @@ ACCOUNT_TIMES = {"seconds": 45, "connect": 8}  # reading the other machines' acc
 CANDIDATES = "/live/candidates/"
 RUN_STREAM = re.compile(r"/paper/runs/([0-9]{1,18})/stream\Z")
 PART_SECONDS = 3  # between two parts of a run the page shows
+PART_MAX = 64 * 1024 * 1024  # a part unpacked: paper/serve.py sends about 12 MiB at most
 PART_TIMES = {"seconds": 120, "connect": 8}
 START = re.compile(r"/live/runs/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/start\Z")
 CANDIDATE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]{0,99})@([1-9][0-9]{0,8})\Z")  # live.configuration.CANDIDATE
@@ -184,8 +185,10 @@ def _answer(command: str, name: str, path: str, data: bytes | None, root: Path |
             body = json.loads(data or b"")
         if not isinstance(body, dict):
             raise RemoteRefusal(400, "EXEC_REQUEST", "An action's body is one JSON object.")
-        if route.startswith("/live/") and any(name in body for name in ADDED):
-            raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's.")
+        if route.startswith("/live/") and any(name in body for name in ADDED) or route == "/paper/runs":
+            raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's."
+                                if route != "/paper/runs" else
+                                "This computer prepares a start on a machine: /api/paper/remote/<machine>/runs.")
     remote = Remote.load(root, name)
     if body is not None and route == "/live/runs":
         body = prepared(admission, body)
@@ -206,11 +209,20 @@ def _answer(command: str, name: str, path: str, data: bytes | None, root: Path |
     return send(remote, command, "/api" + path, body)
 
 
-def _events(answer: dict) -> list[list]:
-    found = json.loads(gzip.decompress(base64.b64decode(answer["events"])))
-    if not isinstance(found, list) or not all(isinstance(item, list) and len(item) == 3 for item in found):
-        raise ValueError
-    return found
+def _events(answer: dict) -> tuple[list[list], int | None]:
+    """A part's events and the equity points its readings reach (None without readings); an error for anything else."""
+    inflated = zlib.decompressobj(wbits=31)  # gzip
+    data = inflated.decompress(base64.b64decode(answer["events"]), PART_MAX)
+    if not inflated.eof:
+        raise ValueError("a part is cut short or too large")
+    found, equity = json.loads(data), None
+    for kind, cursor, value in found:
+        if not (isinstance(kind, str) and isinstance(cursor, (str, type(None))) and isinstance(value, str)):
+            raise ValueError
+        if kind == "readings":
+            read = json.loads(value)
+            equity = int(read["equity_from"]) + len(read["equity"])
+    return found, equity
 
 
 def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -> None:
@@ -220,18 +232,19 @@ def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -
     sent: dict[str, str] = {}  # the last state, failures and readings the page was sent
     begun = loaded = False
     while True:
+        held, reached = (at, equity), None
         asked = {"at": at, "bars_at": bars_at, "equity": equity, **({"symbol": query["symbol"]} if "symbol" in query else {})}
         try:
             status, value = send(remote, "GET", f"/api/paper/runs/{paper_id}/part?{urlencode(asked)}", None, **PART_TIMES)
             if status != 200 and not begun:
                 handler.json(status, value)
                 return
-            events = _events(value) if status == 200 else []
+            events, reached = _events(value) if status == 200 else ([], None)
         except RemoteRefusal as exc:
             if not begun:
                 raise
             status, events = exc.status, []
-        except (ValueError, KeyError, TypeError, OSError, EOFError):
+        except (ValueError, KeyError, TypeError, zlib.error):
             status, events = 502, []
         try:
             if not begun:
@@ -253,8 +266,7 @@ def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -
                         continue
                     sent[kind] = data
                 if kind == "readings":
-                    found = json.loads(data)
-                    equity = found["equity_from"] + len(found["equity"])
+                    equity = reached if reached is not None else equity
                 if cursor:
                     at = bars_at = cursor
                 loaded = loaded or kind == "loaded"
@@ -265,7 +277,7 @@ def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -
             handler.wfile.flush()
         except OSError:
             return  # the page went away
-        if not value.get("more"):
+        if not value.get("more") or (at, equity) == held:  # nothing more, or a machine that says so and sends nothing
             time.sleep(PART_SECONDS)
 
 

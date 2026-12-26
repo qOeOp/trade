@@ -23,6 +23,7 @@ import uuid
 from engine.config import SYMBOL
 from ledger import db
 from paper import runs
+from runtime import image
 from shared.exec_ssh import RemoteRefusal
 from shared.errors import Refusal, WriteStatus
 from shared.refusals import CATALOGUE, refuse
@@ -143,6 +144,9 @@ def listing(send: Send, name: str) -> dict:
             or not isinstance(takes.get("runtime"), str):
         raise refuse("EXEC_MACHINE_VERSION", f"Paper on {name} ({(takes or {}).get('version') or 'an earlier version'}) "
                                              "does not take a start from this version: release the same version on both")
+    if image.repository(takes["runtime"]) != image.REPOSITORY:  # it runs here for the recovery check
+        raise refuse("RUNTIME_MISMATCH", f"{name} says it runs {takes['runtime'][:200]!r}, which is not {image.REPOSITORY}",
+                     missing=("runtime",))
     return found
 
 
@@ -153,7 +157,11 @@ def start(send: Send, name: str, market: dict, at: str | None, candidate: str, s
     operation = op_id or f"paper-web:{uuid.uuid4()}"
     listed = listing(send, name)
     # A start sent before is the machine's to answer, whatever changed here since.
-    if (prior := _sent(send, name, "GET", f"/api/paper/starts?op_id={operation}", None).get("run")) is not None:
+    known = _sent(send, name, "GET", f"/api/paper/starts?op_id={operation}", None)
+    if known.get("starting"):
+        raise relayed("PAPER_RUN_ACTIVE", f"this start is under way on {name}; look it up there by its operation ID",
+                      "unknown", operation)
+    if (prior := known.get("run")) is not None:
         if prior.get("candidate") != candidate:
             raise refuse("OP_ID_CONFLICT", f"this start operation already names {prior.get('candidate')} on {name}")
         return {**prior, "machine": name, "write_status": "replayed"}

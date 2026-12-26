@@ -675,7 +675,9 @@ class PartStreamTests(Sockets):
             events, more = found
             data = base64.b64encode(gzip.compress(json.dumps([[k, at, json.dumps(v)] for k, at, v in events]).encode()))
             return 200, {"events": data.decode(), "more": more}
-        root = registered(self.directory)
+        root = self.directory / "remote"
+        if not root.exists():
+            registered(self.directory)
         with patch.object(exec_remote, "send", side_effect=send), patch.object(exec_remote, "PART_SECONDS", 0):
             answer = ask(self, page_server(self, remote=root), "GET", "/api/exec/remote/box/paper/runs/3/stream?symbol=BTCUSDT")
             return answer.status, answer.read().decode(), asked
@@ -692,6 +694,27 @@ class PartStreamTests(Sockets):
                          ["lines", "loaded", "state", "readings", "resumed", "lines", "loaded", "end"])
         self.assertEqual([(one["symbol"], one.get("at"), one["equity"]) for one in asked],
                          [("BTCUSDT", None, "0"), ("BTCUSDT", "c1", "2"), ("BTCUSDT", "c1", "2")])
+
+    def test_a_part_no_machine_of_ours_sends_ends_it(self):
+        good = ([["lines", "c1", [1]]], False)
+        with patch.object(exec_remote, "PART_MAX", 1000):
+            for bad in (([["lines", "c2", "x" * 2000]], False), ([["readings", None, {}]], False), ([[1, 2, 3]], False)):
+                with self.subTest(bad=str(bad)[:40]):
+                    status, text, asked = self.read([good, bad])
+                    self.assertEqual((status, text.count("event: "), len(asked)), (200, 1, 2))
+
+    def test_a_machine_with_always_more_and_nothing_new_is_not_asked_without_pause(self):
+        lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")
+        with patch.object(exec_remote.time, "sleep") as slept:
+            self.read([([["lines", "c1", [1]]], True), ([["lines", "c2", [1]]], True), ([], True), ([], True), lost])
+        self.assertEqual(slept.call_count, 2)
+
+    def test_the_page_never_sends_a_machine_a_prepared_start(self):
+        server = page_server(self, remote=registered(self.directory))
+        with patch.object(exec_remote, "send") as sent:
+            answer = ask(self, server, "POST", "/api/exec/remote/box/paper/runs", b'{"prepared":{}}',
+                         **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+        self.assertEqual((answer.status, sent.called), (400, False))
 
     def test_a_machine_that_stops_answering_ends_it(self):
         lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")

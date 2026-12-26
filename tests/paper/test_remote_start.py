@@ -19,7 +19,7 @@ from tests.helpers import refused
 from tests.paper.test_runs import RECOVERING
 from tests.paper.test_serve import new_daemon
 
-IMAGE = "ghcr.io/x/y@sha256:" + "a" * 64
+IMAGE = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
 OP = "paper-web:12345678-1234-4234-8234-123456789abc"
 FOREVER = [[0, 2 ** 63 - 1]]
 GIVEN = {"candidate": "a@1", "source": RECOVERING, "source_sha256": hashlib.sha256(RECOVERING).hexdigest(),
@@ -83,6 +83,13 @@ class SendTests(unittest.TestCase):
         other = Machine(prior={"paper_id": 4, "candidate": "b@1"})
         self.assertEqual(refused(self.start, other).code, "OP_ID_CONFLICT")
 
+    def test_a_start_still_under_way_there_is_not_prepared_again(self):
+        machine = Machine()
+        machine.answers["GET", f"/api/paper/starts?op_id={OP}"] = (200, {"run": None, "starting": True})
+        caught = refused(self.start, machine, prepare=AssertionError("prepared again"))
+        self.assertEqual((caught.code, caught.write_status, caught.operation_id, machine.posts()),
+                         ("PAPER_RUN_ACTIVE", "unknown", OP, []))
+
     def test_a_request_that_never_left_wrote_nothing(self):
         caught = refused(self.start, Machine(post=RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "nothing was sent")))
         self.assertEqual((caught.code, caught.write_status), ("EXEC_REMOTE_UNAVAILABLE", "not_written"))
@@ -96,6 +103,8 @@ class SendTests(unittest.TestCase):
         unsealed = {"paper_id": 1, "source_sha256": GIVEN["source_sha256"], "state": "running"}
         for listed, code in (({"runs": []}, "EXEC_MACHINE_VERSION"),
                              ({**LISTED, "start": {**LISTED["start"], "format": "paper-start-v0"}}, "EXEC_MACHINE_VERSION"),
+                             ({**LISTED, "start": {**LISTED["start"], "runtime": "ghcr.io/x/y@sha256:" + "a" * 64}},
+                              "RUNTIME_MISMATCH"),
                              ({**LISTED, "runs": [unsealed]}, "PAPER_RUN_ACTIVE"),
                              ({**LISTED, "memory": {"free": 1}}, "PAPER_MEMORY_FULL")):
             machine = Machine(listed)
@@ -199,7 +208,7 @@ class DaemonTests(unittest.TestCase):
     def test_a_start_on_a_machine_is_shown_and_looked_up_while_it_is_under_way(self):
         def cli(*argv, **options):
             self.assertEqual((argv[argv.index("--remote") + 1], argv[argv.index("--op-id") + 1], options),
-                             ("/machines/box", OP, {"paper": False}))
+                             ("/machines/box", OP, {"paper": False, "timeout": serve.REMOTE_START_SECONDS}))
             self.assertNotIn("--runtime", argv)
             self.assertEqual(list(daemon.sending.values()), [{"machine": "box", "candidate": "a@1", "op_id": OP}])
             self.assertEqual(daemon.remote_start_result("box", OP), {"run": None, "starting": True})
@@ -212,6 +221,31 @@ class DaemonTests(unittest.TestCase):
         with mock.patch.object(serve, "send_over_ssh", return_value=(200, {"run": {"paper_id": 4}, "starting": False})):
             self.assertEqual(daemon.remote_start_result("box", OP)["run"], {"paper_id": 4})
 
+    def test_a_failed_start_on_a_machine_names_the_operation_it_is_looked_up_by(self):
+        for raised, said in ((serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"), "unknown"),
+                             (serve.Failure.refused({"code": "PAPER_MEMORY_FULL", "write_status": "not_written"}), "not_written")):
+            daemon = self.daemon(mock.Mock(side_effect=raised))
+            body = refused(daemon.start, {"candidate": "a@1"}, "box", error=serve.Failure).body
+            self.assertRegex(body["operation_id"], serve.START_ID)
+            self.assertEqual(body["write_status"], said)
+
+    def test_one_machines_bad_answer_does_not_keep_another_from_its_months(self):
+        running = {"state": "running", "created_at": "2026-12-03 00:00:00"}
+        answers = {"bad": {}, "worse": {"runs": [{**running, "months": [1]}]}, "current": {"runs": [{**running, "months": ["2027-01"]}]},
+                   "good": {"runs": [{**running, "months": []}]}}
+        daemon = self.daemon(mock.Mock())
+        daemon.active = lambda: True
+        said: dict[str, str] = {}
+        with mock.patch.object(serve, "machine_names", return_value=list(answers)), \
+                mock.patch.object(serve.Remote, "load",
+                                  side_effect=lambda _, name: SimpleNamespace(name=name, key=Path(f"/machines/{name}/id_ed25519"))), \
+                mock.patch.object(serve, "send_over_ssh", side_effect=lambda machine, *_, **__: (200, answers[machine.name])), \
+                mock.patch.object(serve.profiles, "market"), mock.patch.object(serve.runs, "held_months", return_value=["2027-01"]), \
+                mock.patch.object(serve, "print", create=True):
+            daemon.send_months_once(said)
+        self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--remote", "/machines/good")])
+        self.assertEqual(set(said), {"bad", "worse"})
+
     def test_a_prepared_start_is_given_to_the_child_with_this_machines_runtime(self):
         sent = {"candidate": "a@1", "format": remote_start.FORMAT}
 
@@ -222,6 +256,10 @@ class DaemonTests(unittest.TestCase):
             return {"paper_id": 4}
         daemon = self.daemon(cli)
         self.assertEqual(daemon.start({"op_id": OP, "prepared": sent}), {"paper_id": 4})
+        daemon.remote = Path("/machines")  # a computer that registers machines prepares its own starts
+        for take in (lambda: daemon.start({"op_id": OP, "prepared": sent}), lambda: daemon.take_months(4, {"months": {}})):
+            self.assertEqual(refused(take, error=serve.Failure).status, 400)
+        daemon.remote = None
         for body in ({"prepared": sent}, {"op_id": "x", "prepared": sent}, {"op_id": OP, "prepared": []},
                      {"op_id": OP, "prepared": sent, "candidate": "a@1"}):
             with self.subTest(body=body):

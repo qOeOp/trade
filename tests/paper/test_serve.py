@@ -1204,6 +1204,16 @@ class StreamTests(unittest.TestCase):
         self.daemon.listed = None
         found, more = self.part(f"symbol=BTCUSDT&at={at}&bars_at={at}")
         self.assertEqual((found[-1][0], json.loads(found[-1][2]), more), ("end", {"status": "complete"}, False))
+        points, equity, kinds = [], 0, []
+        with mock.patch.object(serve, "EQUITY_POINTS", 2), mock.patch.object(serve, "EQUITY_AGAIN", 1):
+            for _ in range(10):
+                found, more = self.part(f"symbol=BTCUSDT&at={at}&bars_at={at}&equity={equity}")
+                reading, = (json.loads(data) for kind, _, data in found if kind == "readings")
+                points[reading["equity_from"]:] = reading["equity"]
+                equity, kinds = len(points), [*kinds, found[-1][0]]
+                if not more:
+                    break
+        self.assertEqual((equity, kinds), (4, ["readings", "readings", "end"]), "the end follows the whole path")
 
     def test_a_stream_sealed_after_its_directory_went_sends_the_sealed_tail_before_the_end(self):
         write(self.out / "events.jsonl", journal())

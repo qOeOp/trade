@@ -47,7 +47,7 @@ from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
 from ledger import db, paper as records
 from crosscheck import run_journal
-from shared.exec_ssh import MATERIAL_BODY, Remote, RemoteRefusal, names as machine_names, send as send_over_ssh
+from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, names as machine_names, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
@@ -72,6 +72,7 @@ STREAM_SECONDS = 1.0
 SEALED_KEPT = 8  # #4910
 HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
+REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
 # Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
 # metrics behind the bars): how much later a month file can come than the market day that holds it
@@ -246,7 +247,15 @@ class Daemon:
             runtime = ["--runtime", self.runtime] if self.runtime else []
             argv = ["start", "--candidate", candidate, *scope, *self.market_args(), *(remote or runtime),
                     *(["--op-id", one] if operation or remote else []), "--research-ledger", self.research]
-            return self.cli(*argv, paper=False) if remote else self.cli(*argv)
+            if not remote:
+                return self.cli(*argv)
+            try:
+                return self.cli(*argv, paper=False, timeout=REMOTE_START_SECONDS)
+            except Failure as failed:  # what a caller that named no operation looks the start up by
+                failed.body["operation_id"] = one
+                if failed.body["code"] == "PAPER_FAILED":
+                    failed.body.setdefault("write_status", "unknown")
+                raise
 
     @contextmanager
     def starts(self, candidate: str, operation: str, machine: str | None = None):
@@ -271,6 +280,12 @@ class Daemon:
                     self.accepting.discard(operation)
                 self.listed = None
 
+    def require_execution(self) -> None:
+        """Only a remote machine takes what another computer prepared: the one that registers machines prepares its own
+        starts, so nothing there passes over the research ledger and the recovery check."""
+        if self.remote is not None:
+            raise Failure(400, "USAGE_ERROR", "this computer prepares its own starts: name a candidate")
+
     def registered(self, machine: str) -> Remote:
         try:
             return Remote.load(self.remote, machine)
@@ -279,6 +294,7 @@ class Daemon:
 
     def receive(self, body: dict) -> dict:
         """Start here what another computer prepared (paper.remote_start.receive), in a child as every start."""
+        self.require_execution()
         operation, prepared = body.get("op_id"), body["prepared"]
         candidate = prepared.get("candidate") if isinstance(prepared, dict) else None
         if set(body) != {"op_id", "prepared"} or not isinstance(operation, str) or not START_ID.fullmatch(operation) \
@@ -298,6 +314,7 @@ class Daemon:
 
     def take_months(self, paper_id: int, body: dict) -> dict:
         """The month files another computer sends a run it prepared (paper.remote_start.take_months)."""
+        self.require_execution()
         with self.given(body.get("months")) as path:
             return self.cli("months", "--paper-id", str(paper_id), "--prepared", path)
 
@@ -457,27 +474,30 @@ class Daemon:
             self.month_failures[run["paper_id"]] = message
 
     def send_months(self) -> None:
-        """Give the runs prepared here on every remote machine their next months' files, as write_months does here: a
-        child for a machine once the market directory has a month a run there lacks. In a thread of its own: a machine
-        may take long to answer, or not at all."""
         said: dict[str, str] = {}
         while True:
             time.sleep(REMOTE_MONTHS_SECONDS)
-            for name in machine_names(self.remote) if self.active() else []:
-                try:
-                    machine = Remote.load(self.remote, name)
-                    status, found = send_over_ssh(machine, "GET", f"{PREFIX}/runs", None, seconds=60)
-                    held = runs.held_months(profiles.market(self.market))
-                    if status == 200 and any(run.get("state") == "running" and isinstance(run.get("months"), list)
-                                             and any(month > max([str(run["created_at"])[:7], *run["months"]]) for month in held)
-                                             for run in found["runs"]):
-                        self.cli("months", "--remote", str(machine.key.parent), *self.market_args(), paper=False)
-                    said.pop(name, None)
-                except (Failure, Refusal, RemoteRefusal, OSError) as exc:
-                    message = f"paper months on {name}: {exc.body if isinstance(exc, Failure) else exc}"
-                    if said.get(name) != message:
-                        print(message, file=sys.stderr, flush=True)
-                    said[name] = message
+            self.send_months_once(said)
+
+    def send_months_once(self, said: dict[str, str]) -> None:
+        """Give the runs prepared here on every remote machine their next months' files, as write_months does here: a
+        child for a machine once the market directory has a month a run there lacks. In a thread of its own: a machine
+        may take long to answer, or not at all. `said`: each machine's last failure, printed once."""
+        for name in machine_names(self.remote) if self.active() else []:
+            try:
+                machine = Remote.load(self.remote, name)
+                status, found = send_over_ssh(machine, "GET", f"{PREFIX}/runs", None, seconds=60)
+                held = runs.held_months(profiles.market(self.market))
+                if status == 200 and any(run.get("state") == "running" and isinstance(run.get("months"), list)
+                                         and any(month > max([str(run["created_at"])[:7], *run["months"]]) for month in held)
+                                         for run in found["runs"]):
+                    self.cli("months", "--remote", str(machine.key.parent), *self.market_args(), paper=False)
+                said.pop(name, None)
+            except Exception as exc:  # a machine's answer may be anything: the other machines' months go on
+                message = f"paper months on {name}: {exc.body if isinstance(exc, Failure) else repr(exc)}"
+                if said.get(name) != message:
+                    print(message, file=sys.stderr, flush=True)
+                said[name] = message
 
     # Reads
 
@@ -741,6 +761,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     "late_bars": seal.get("late_bars", journal.reading.closes.late)}
                 daemon.sealed_readings = dict([*list(daemon.sealed_readings.items())[-(SEALED_KEPT - 1):], (key, known)])
             self.send_readings(None, known)
+            if self.part is not None and self.part.more:
+                raise Full  # the rest of the equity path comes before the end
             self.send_event("end", seal)
 
         def part_of(self, paper_id: int, instrument: str | None, since: Cursor, at: Cursor, equity: int) -> dict:
