@@ -35,7 +35,7 @@ from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT,
                                  WEB, Config, DockerHost, Registry, moment, route_config, route_name)
 from deploy.refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
-from tests.deploy._fakes import A, B, C, D, TARGET, Crash, IdleLive, WebHost, paper_release
+from tests.deploy._fakes import A, B, C, D, TARGET, Answers, Crash, IdleLive, WebHost, paper_release
 
 IMAGES = {**TARGET, "service": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64,
           "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "2" * 64}
@@ -566,43 +566,27 @@ class FakeDocker(web_host.WebHost):
 
     def __init__(self, rows, images, used):
         super().__init__(Config(state=Path("/nonexistent")))
-        self.rows, self.images, self.used, self.calls = rows, images, used, []
-
-    def docker(self, *args, check=True, timeout=120):
-        self.calls.append(args)
-        if args[0] == "ps" and "--no-trunc" in args:
-            return "\n".join(self.used)
-        if args[0] == "ps":
-            return "\n".join(self.rows)
-        if args[0] == "inspect":
-            return json.dumps(self.rows[args[-1]])
-        if args[0] == "images":
-            return "\n".join(self.images)
-        if args[:2] == ("image", "rm"):
-            return f"Untagged: {args[2]}"
-        if args[0] == "rm":
-            return args[1]
-        raise AssertionError(args)
+        self.docker = Answers({("ps",): lambda *args: "\n".join(used if "--no-trunc" in args else rows),
+                               ("inspect",): lambda *args: json.dumps(rows[args[-1]]), ("images",): "\n".join(images),
+                               ("image", "rm"): "Untagged", ("rm",): "removed"})
 
     def removed(self):
-        return [call[1] for call in self.calls if call[0] == "rm"]
+        return self.docker.ran("rm")
 
     def removed_images(self):
-        return [call[2] for call in self.calls if call[:2] == ("image", "rm")]
+        return self.docker.ran("image", "rm")
 
 
 class ProtectedTests(unittest.TestCase):
     def host(self, names):
+        def inspect(*args):
+            if args[-1] not in names:
+                raise RuntimeError("docker inspect failed: no such object")
+            return json.dumps({"id": args[-1], "running": True, "started": "t", "oom": False, "restarts": 0})
+
         host = web_host.WebHost(Config(state=Path("/nonexistent")))
-
-        def docker(*args, check=True, timeout=120):
-            if args[0] == "ps":
-                return "" if "--filter" in args else "\n".join(names)
-            if args[0] == "inspect" and args[-1] in names:
-                return json.dumps({"id": args[-1], "running": True, "started": "t", "oom": False, "restarts": 0})
-            raise RuntimeError(f"docker {args[0]} failed: no such object")
-
-        host.docker = docker
+        host.docker = Answers({("ps",): lambda *args: "" if "--filter" in args else "\n".join(names),
+                               ("inspect",): inspect})
         return host
 
     def test_the_ledger_and_docker_api_are_protected_and_required(self):
@@ -621,20 +605,14 @@ class GenerationCheckTests(unittest.TestCase):
     """PaperHost.generations runs the candidate's own read-only `ledger service check` on each database."""
 
     def host(self, answers):
-        host = PaperHost(Config(state=Path("/nonexistent")))
-        host.runs = []
-
-        def docker(*args, check=True, timeout=120, env=None):
-            if args[0] == "inspect":
-                return "1000:1000"  # the ledger's service identity (PaperHost.common)
-            assert args[0] == "run"
-            host.runs.append(args)
-            answer = answers[args[-1]]
-            if answer is not None:
-                raise release.DockerFailure("run", 1, "Traceback?\n" + json.dumps(answer, indent=2) + "\n")
+        def check(*args):  # by the database it names last
+            if answers[args[-1]] is not None:
+                raise release.DockerFailure("run", 1, "Traceback?\n" + json.dumps(answers[args[-1]], indent=2) + "\n")
             return json.dumps({"action": "check", "running": True, "ledger_commit": "c"})
 
-        host.docker = docker
+        host = PaperHost(Config(state=Path("/nonexistent")))
+        host.docker = Answers({("inspect",): "1000:1000",  # the ledger's service identity (PaperHost.common)
+                               ("run",): check})
         return host
 
     def test_each_database_the_version_refuses_as_another_generation_is_named(self):
@@ -642,11 +620,12 @@ class GenerationCheckTests(unittest.TestCase):
                     "expected": "2", "next_actions": []}
         host = self.host({"research": mismatch, "paper": None})
         self.assertEqual(host.generations(TARGET["service"]), {"research": "2"})
-        for run in host.runs:
+        runs = [call for call in host.docker.calls if call[0] == "run"]
+        for run in runs:
             self.assertIn("--read-only", run)
             self.assertEqual(run[run.index(TARGET["service"]):][:6],
                              (TARGET["service"], "python", "-m", "cli.main", "ledger", "service"))
-        self.assertEqual([run[-1] for run in host.runs], ["research", "paper"])
+        self.assertEqual([run[-1] for run in runs], ["research", "paper"])
         self.assertEqual(self.host({"research": None, "paper": None}).generations(TARGET["service"]), {})
 
     def test_any_other_failure_of_the_check_fails_the_tick(self):
@@ -698,7 +677,7 @@ class PruneTests(unittest.TestCase):
                           [used_ide])
         host.prune((WEB,), set(), set())
         self.assertEqual(host.removed_images(), [ide, service, proxy], "no runtime image without a list of kept ones")
-        self.assertTrue(all(call[:3] != ("image", "rm", "--force") for call in host.calls))
+        self.assertTrue(all(call[:3] != ("image", "rm", "--force") for call in host.docker.calls))
 
     def test_the_images_of_a_waiting_version_stay(self):
         # qOeOp/trade#3494: no container of it exists, so each tick removed what the next one pulled.
@@ -1058,41 +1037,31 @@ class RetryTests(unittest.TestCase):
 
     def host(self, found):
         host = web_host.WebHost(Config())
-        removed = []
-
-        def docker(*args, **kwargs):
-            if args[:2] == ("ps", "-a"):
-                return "\n".join(found)
-            if args[0] == "rm":
-                removed.append(args[1])
-                return ""
-            raise AssertionError(args)
-
-        host.docker = docker  # type: ignore[method-assign]
+        host.docker = Answers({("ps", "-a"): "\n".join(found), ("rm",): ""})  # type: ignore[method-assign]
         host.inspect = lambda name: found[name]  # type: ignore[method-assign]
-        return host, removed
+        return host
 
     def test_a_stopped_candidate_of_the_same_revision_is_removed_before_it_is_created_again(self):
-        host, removed = self.host({WEB + B: {"revision": B, "running": False}})
+        host = self.host({WEB + B: {"revision": B, "running": False}})
         host.discard_failed(WEB + B, WEB)
-        self.assertEqual(removed, [WEB + B])
+        self.assertEqual(host.docker.ran("rm"), [WEB + B])
 
     def test_a_paper_controller_left_by_a_failed_attempt_is_removed(self):
-        host, removed = self.host({PAPER + B: {"revision": B, "running": False}})
+        host = self.host({PAPER + B: {"revision": B, "running": False}})
         host.discard_failed(PAPER + B, PAPER)
-        self.assertEqual(removed, [PAPER + B])
+        self.assertEqual(host.docker.ran("rm"), [PAPER + B])
 
     def test_a_running_container_or_one_of_another_revision_still_refuses(self):
         for found in ({"revision": B, "running": True}, {"revision": C, "running": False}):
-            host, removed = self.host({WEB + B: found})
+            host = self.host({WEB + B: found})
             with self.assertRaisesRegex(RuntimeError, "already retained"):
                 host.discard_failed(WEB + B, WEB)
-            self.assertEqual(removed, [])
+            self.assertEqual(host.docker.ran("rm"), [])
 
     def test_nothing_to_remove_creates_as_before(self):
-        host, removed = self.host({})
+        host = self.host({})
         host.discard_failed(WEB + B, WEB)
-        self.assertEqual(removed, [])
+        self.assertEqual(host.docker.ran("rm"), [])
 
 
 OLD_SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64

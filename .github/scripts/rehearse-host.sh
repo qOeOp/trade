@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Prepare a throwaway hosted runner for rehearse-setup.py: nothing is published.
 #
-#   rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a main commit whose images CI built; VERSION: the next
+#   rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a commit whose images CI built; VERSION: the next
 #                                                  release's number, which these images are given)
 #
 # - The images of the newest released version and of REVISION are copied by digest into a registry on this runner, which
 #   then answers as ghcr.io. REVISION's get what the release's bump changes in them, the version (pyproject.toml, uv.lock,
-#   entry/VERSION), as a layer: they are main's own images otherwise.
+#   entry/VERSION), as a layer: they are main's own images otherwise. A pull request's also get main's replay runtime.
 # - The services and the two execution runtimes trust this run's own authority, so Paper can run on the fake venue
 #   (rehearse-host.py), and the runtimes take its market WebSocket without TLS: one line of engine/realtime.py.
 # - DNS in containers names this runner for ghcr.io, raw.githubusercontent.com and Binance's two USD-M hosts.
@@ -30,6 +30,10 @@ copy() {  # SOURCE NAME [TAG]: whole, by digest
   done; return 1
 }
 pair="$(docker run --rm --entrypoint cat "$upstream/trade-service:sha-$revision-$arch" /etc/trade/replay-runtime)"
+for main in $(git -C "$root" rev-list --first-parent -40 origin/main); do  # a pull request's image is paired with none
+  [ -z "$pair" ] || break
+  pair="$(docker run --rm --entrypoint cat "$upstream/trade-service:sha-$main-$arch" /etc/trade/replay-runtime 2> /dev/null)" || true
+done
 oldpair="$(docker run --rm --entrypoint cat "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" /etc/trade/replay-runtime)"
 running=()
 background() { "$@" & running+=($!); }
@@ -57,6 +61,7 @@ for file in pyproject.toml uv.lock; do git -C "$root" show "$revision:$file" > "
 sed -i "0,/^version = \"$current\"\$/s//version = \"$version\"/" "$build/pyproject.toml"
 sed -i "/^name = \"trade-research\"\$/{n;s/\"$current\"/\"$version\"/}" "$build/uv.lock"
 echo "$version" > "$build/VERSION"
+printf '%s' "$pair" > "$build/replay-runtime"
 derived() {  # FROM TAG-NAME COPY-LINES: prints ghcr.io's name of the pushed image
   local tag="$local/$2:$4"
   printf 'FROM %s\n%b\n' "$1" "$3" | docker build -q --provenance=false -t "$tag" -f - "$build" > /dev/null
@@ -70,7 +75,7 @@ trusting='USER root\nCOPY --chmod=0644 ca.crt /rehearsal-ca.crt\nENV SSL_CERT_FI
 installed='\nRUN cp /rehearsal-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates'  # its children get no such variable
 plainly="\nRUN sed -i '$plain' /opt/trade/engine/realtime.py && grep -q base_url_ws /opt/trade/engine/realtime.py"
 ide="$(derived "$upstream/trade-ide:sha-$revision-$arch" trade-ide "$bumped" new)"
-service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped\n$trusting$installed" new)"
+service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "$bumped\nCOPY replay-runtime /etc/trade/\n$trusting$installed" new)"
 oldservice="$(derived "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service "$trusting$installed" old)"
 derived "$upstream/trade-entry:sha-$revision-$arch" trade-entry 'COPY VERSION /opt/trade-entry/entry/VERSION' new > "$dir/entry-new"
 derived "$upstream/trade-entry:sha-$oldrev" trade-entry 'LABEL rehearsal=old' old > "$dir/entry-old"
