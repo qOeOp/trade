@@ -158,8 +158,9 @@ def _hourly_reads_left() -> float:
     return (rhythm.offset_ns + rhythm.visible_ns - now) / 1e9 if now >= rhythm.offset_ns - 2 * MINUTE_NS else 0
 
 
-def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: bool) -> list[files.Written]:
-    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`)."""
+def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: int) -> list[files.Written]:
+    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, past them where at most
+    `wait` seconds of them are left."""
     written = []
     for symbol in symbols:
         if "metrics" in fetched.get(symbol, {}):
@@ -167,7 +168,7 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
         last = _last(market, "metrics", symbol, "create_time", start - SEARCH_MS, end)
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
         if low < end and (left := _hourly_reads_left()) > 0:
-            if not wait:
+            if left > wait:
                 break
             time.sleep(left)
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
@@ -212,15 +213,16 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
-        # The metrics first, and what an hourly run's minutes hold back after the rest, which is read in them.
-        written = _metrics(copy, symbols, low, high, fetched, wait=False) if "metrics" in received else []
+        # The metrics first, and what an hourly run's minutes hold back after the rest, which is read in them; not in the
+        # last ten, or a pool's metrics would begin too late to end before the next hour's.
+        written = _metrics(copy, symbols, low, high, fetched, wait=600) if "metrics" in received else []
         written += _funding(copy, symbols, low, high, fetched) + _klines(copy, symbols, list(intervals), low, high, fetched)
         for table in received:
             if table != "metrics":
                 written += _index_klines(copy, table, symbols, low, high, fetched)
         bars = _bars(copy, symbols, low, high, fetched)
         if "metrics" in received:
-            written += _metrics(copy, symbols, low, high, fetched, wait=True)
+            written += _metrics(copy, symbols, low, high, fetched, wait=3600)
         written += bars  # placed last: the newest day comes from them
         for item in written:
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):

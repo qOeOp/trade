@@ -238,8 +238,12 @@ class Limits(unittest.TestCase):
     def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
         """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's reads
         (engine.metrics) find the whole of theirs, and the comparison reads the rest meanwhile."""
-        begun = DAY_MS / 1000 + 15 * 60  # as Gate B's, soon after midnight
-        now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(500)], 8
+        for minute in (15, 47):  # as Gate B's, soon after midnight; late in an hourly run's minutes
+            with self.subTest(minute):
+                self._leaves_room(DAY_MS / 1000 + minute * 60)
+
+    def _leaves_room(self, begun):
+        now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(700)], 8
 
         def get(url, path=None, patient=True):
             parts = urllib.parse.urlsplit(url)
@@ -279,7 +283,7 @@ class Limits(unittest.TestCase):
                           and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
         self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
         self.assertTrue(all({"metrics", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
-        self.assertLess(now[0] - begun, 45 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
+        self.assertLess(now[0] - begun, 50 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
 
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)
