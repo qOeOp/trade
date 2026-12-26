@@ -40,6 +40,13 @@ repetitions per vector, and report the noise share (the noise variance of the ve
 them). Paired cases have no vectors: their interval stands in for the range. Cells take the same: the range of their own
 vectors, or the paired interval.
 
+**P's joint lower end**, on the population only. All settings run on the same vectors. For each vector take the largest,
+over all s settings whether or not they pass elsewhere, of (the setting's mean P difference − its difference on that
+vector) ÷ its standard deviation over the vectors (n − 1). q is the 1 − 0.20 ÷ 2^(j−1) quantile of these values (linear
+interpolation, repeats included). The end is the setting's mean − q × its standard deviation. A setting whose P
+difference is the same on every vector is left out of the maximum, and its end is its mean. A right calibration then
+lets a loss of 0.02 through in at most about 20% of attempts, however many settings are tried.
+
 **Where U and P are judged, once each.** On the calibrated population (or all paired cases) if the arms recommend
 differently on any of its lines. If they differ on none, on the equal-weight average of the cells where they differ,
 which has no history range unless the cases are paired. If no cell differs either, there is nothing to judge: the
@@ -48,7 +55,8 @@ setting neither passes nor fails, and goes to the owner.
 A setting is a **PASS** when all three hold:
 
 1. U: the lower end of the 1 − a interval is above 0; on the population, that of the 1 − a history range too.
-2. P: the estimate is ≥ 0 and the lower end of the 1 − a interval is ≥ −L.
+2. P: the estimate is ≥ 0 and the lower end of the 1 − a interval is ≥ −L; on the population, its joint lower end is
+   ≥ −L too.
 3. In every cell (true edge × decay × volatility), the lower ends of the 1 − a intervals of U and P are ≥ −L.
 
 Otherwise it is a **FAIL**, evidence against, when either holds:

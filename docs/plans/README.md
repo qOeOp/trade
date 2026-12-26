@@ -150,7 +150,7 @@
 - [复盘到期时，成本余量薄的候选怎样记（#6453，2026-12-27）：补一句话，采用](review-due-thin-margin-20261227.zh.md)
 - [#5352 各行的可行性清点（2026-12-22，六行等待数据或预算）](research-process-rows-feasibility-20261222.zh.md)
 - [滚动 90 天稳定性作开发期读数（#5352，2026-12-22；FAIL，不改）](rolling-stability-dev-reading-20261222.zh.md)
-- [规则 A 怎样看出 P 的损失（#6469，2026-12-27）：一个设定时做不到两头更好，多个设定时有更好的写法，待所有者决定](rule-a-p-history-check-20261227.zh.md)
+- [规则 A 怎样看出 P 的损失（#6469，2026-12-27）：一个设定时做不到两头更好，多个设定时有更好的写法，已采用](rule-a-p-history-check-20261227.zh.md)
 - [规则 A 的重写方案：整体模拟（#6454，2026-12-26）：比旧规则好，已带四处改动采用](rule-a-restatement-simulation-20261226.zh.md)
 - [规则 A 的来历与修订：四次检验（#5352、#5573，2026-12-19 至 12-25）](rule-a-history-range-draft-20261225.zh.md)
 - [人造行情错题本：采用前的测量（2026-12-19，已采用）](scenario-library-preflight-measure-20261219.zh.md)
