@@ -71,6 +71,8 @@ C20 管不住的：校准错了（中心偏一个标准差 55%，离散低估一
 
 > **P's joint lower end**, on the population only. All settings run on the same vectors. For each vector take the largest, over all s settings whether or not they pass elsewhere, of (the setting's mean P difference − its difference on that vector) ÷ its standard deviation over the vectors (n − 1). q is the 1 − 0.20 ÷ 2^(j−1) quantile of these values (linear interpolation, repeats included). The end is the setting's mean − q × its standard deviation. A setting whose P difference is the same on every vector is left out of the maximum, and its end is its mean. A right calibration then lets a loss of 0.02 through in at most about 20% of attempts, however many settings are tried.
 
+另一个 Agent 只看这段英文写出实现，与参考实现在 10,000 组随机输入上全部一致（含常数列、重复向量、j 到 4）。
+
 过去的判决不改：唯一站得住的 PASS（#5521）两臂在总体上相同，不受影响。
 
 ## 7. 局限
