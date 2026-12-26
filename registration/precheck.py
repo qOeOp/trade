@@ -141,10 +141,11 @@ def code_digests(conn: db.LedgerConnection, shas: Iterable[str]) -> dict[str, st
     named = set(shas)
     missing = sorted(named - _DIGESTS.keys())
     if missing:
-        for sha, data in conn.rows_in("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN () UNION ALL "
-                                      "SELECT sha256, content FROM evidence_content WHERE sha256 IN ()", missing):
+        for row in conn.rows_in("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN () UNION ALL "
+                                "SELECT sha256, content FROM evidence_content WHERE sha256 IN ()", missing, dicts=True):
+            sha = row["source_sha256"]
             try:
-                _DIGESTS[sha] = hashlib.sha256(ast.dump(ast.parse(bytes(data))).encode()).hexdigest()
+                _DIGESTS[sha] = hashlib.sha256(ast.dump(ast.parse(bytes(row["source"]))).encode()).hexdigest()
             except (SyntaxError, ValueError):
                 _DIGESTS[sha] = sha
     return {sha: _DIGESTS[sha] for sha in named if sha in _DIGESTS}
