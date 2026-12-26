@@ -14,7 +14,7 @@ import { usePhoneRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { nsMilliseconds } from "../../lib/time";
 import { clock, LiveCard, PaperCard, UnresolvedNotice } from "./RunCards";
-import { allListed } from "../../model/livePlaces";
+import { allListed, silent } from "../../model/livePlaces";
 import { LivePage } from "./LivePage";
 import { PaperPage } from "./PaperPage";
 import { RunPaperSheet } from "./RunPaperSheet";
@@ -38,7 +38,7 @@ function Notices() {
     <div className="space-y-2 px-3 pt-3 empty:hidden">
       {unresolved.map((r) => <UnresolvedNotice key={r.id} run={r} />)}
       {failed && <PhoneNotice tone="misses">Telegram failed{at !== null ? ` at ${clock(at, zone)}` : ""} ({failed.code}). Alerts are not reaching you.</PhoneNotice>}
-      {places.filter((p) => p.read && p.view.availability === "unavailable" && (p.view.runs.length > 0 || (p.machine !== null && p.view.reason !== "EXEC_LIVE_ABSENT"))).map((p) =>
+      {places.filter((p) => p.read && p.view.availability === "unavailable" && (p.view.runs.length > 0 || (p.machine !== null && silent(p)))).map((p) =>
         <PhoneNotice key={p.machine} tone="misses">{p.machine ? `Live on ${p.machine}` : "Live"} is not answering.{p.view.runs.length ? " These are its last facts." : ""}</PhoneNotice>)}
       {machines.map((m) => m.paper.error && <PhoneNotice key={m.name} tone="misses">Paper: {m.name} {awayText(m.paper.error)}.{m.paper.value ? " These are its last facts." : ""}</PhoneNotice>)}
       {paper === "offline" && <PhoneNotice tone="misses">Paper is not answering.{own ? " These are its last facts." : ""}</PhoneNotice>}

@@ -42,7 +42,7 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
     return () => window.clearTimeout(timer);
   }, [on]);
   // A stop Live has recorded is not asked again: the run is stopping until the account is flat.
-  const stopping = run?.stopRequested === true, disabled = !run || !actions.stop || run.ended || action.busy || stopping;
+  const stopping = run?.stopRequested === true && !run.ended, disabled = !run || !actions.stop || run.ended || action.busy || stopping;
   return {
     run, armed: on && !disabled, busy: action.busy, stopping, failed: action.failed, disabled,
     arm: () => setArmed(run ? { id: run.id, at: Date.now() } : null), cancel: () => setArmed(null),

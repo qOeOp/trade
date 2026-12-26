@@ -108,6 +108,10 @@ def prepared(admission: Path | None, body: dict) -> dict:
     return {**body, "dossier": _read(admission, f"{CANDIDATES}{strategy_id}/{revision}/material/{leverage}/{symbols}")}
 
 
+# A run's host states before its first start: no slot and no order (live/runs.py REPEATABLE, and prepared).
+UNTRADED = frozenset({"prepared", "preflight_complete", "preflight_failed"})
+
+
 def _holding(remote: Remote) -> str | None:
     """The run that holds the real account on another machine, None when none does; RemoteRefusal when it cannot say."""
     status, value = send(remote, "GET", "/api/live", None, **ACCOUNT_TIMES)
@@ -116,11 +120,11 @@ def _holding(remote: Remote) -> str | None:
     listed = _data((status, value), "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.").get("runs")
     if not isinstance(listed, list) or not all(isinstance(run, dict) for run in listed):
         raise RemoteRefusal(502, "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.")
-    # What is not known of a run counts against the start: its hold on the account, and which account it is. A run only
-    # prepared has never traded; its host knows no hold until the first start there makes the slot's journal.
+    # What is not known of a run counts against the start: its hold on the account, and which account it is. A run that
+    # never traded holds none; its host knows no hold until the first start there makes the slot's journal.
     def may_hold(host: dict) -> bool:
         owned = host.get("account_owned")
-        return owned is not False and (owned is not None or host.get("state") != "prepared")
+        return owned is not False and (owned is not None or host.get("state") not in UNTRADED)
     return next((str(run.get("run_id")) for run in listed if may_hold(run.get("host") or {})
                  and (run.get("config") or {}).get("environment") != "demo"), None)
 

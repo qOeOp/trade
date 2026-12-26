@@ -137,10 +137,11 @@ export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[
   runs.filter((run) => run.id !== self && (run.running || run.hostState === "unresolved" || run.accountOwned === true));
 
 /** Runs of another machine on the real account that hold it or may: what that machine cannot tell counts, but a run only
- *  prepared has never traded (exec_remote.py _holding). */
+ *  prepared or checked has never traded (exec_remote.py UNTRADED). */
+const UNTRADED = new Set(["prepared", "preflight_complete", "preflight_failed"]);
 const mayHoldThere = (runs: readonly LiveRun[]): LiveRun[] => {
   const held = holding(runs, null);
-  return runs.filter((run) => run.environment !== "demo" && (held.includes(run) || (run.accountOwned == null && run.hostState !== "prepared")));
+  return runs.filter((run) => run.environment !== "demo" && (held.includes(run) || (run.accountOwned == null && !UNTRADED.has(run.hostState ?? ""))));
 };
 
 /** The run that holds a machine's one Live slot, which all its keys share, demo ones too, in words; null while it is free. */

@@ -312,7 +312,8 @@ test("the real account is held over every machine: another's run, and one that d
   assert.equal(alone({ elsewhere: [{ ...other, environment: "demo" }] }).mark, "pass");
   const untold = { ...other, running: false, hostState: null, accountOwned: null };
   assert.match(alone({ elsewhere: [untold] }).reason, /web-9 on osaka may still hold the account/, "the start would refuse it");
-  assert.equal(alone({ elsewhere: [{ ...untold, hostState: "prepared" }] }).mark, "pass", "only prepared: it never traded");
+  for (const hostState of ["prepared", "preflight_complete", "preflight_failed"])
+    assert.equal(alone({ elsewhere: [{ ...untold, hostState }] }).mark, "pass", `${hostState}: it never traded`);
   assert.equal(alone({ elsewhere: [other], environment: "demo" }).mark, "pass", "a demo run needs only its own machine's slot");
   const { slotHeld } = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
   assert.match(slotHeld([{ ...other, environment: "demo" }], null), /web-9 holds its one Live slot\. Paper can still run there/, "one Live run a machine, whatever its key");

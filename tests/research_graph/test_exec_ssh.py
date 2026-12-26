@@ -574,8 +574,10 @@ class RemoteLiveTests(Sockets):
                     (live, listing({**held, "config": live}), {"unread": ["alpha"]}, "EXEC_ACCOUNT_BUSY"),
                     (live, listing({"run_id": "x"}), {}, "EXEC_ACCOUNT_BUSY"),  # what it is not told counts against it
                     (live, listing({"run_id": "x", "host": {"account_owned": None, "state": None}}), {}, "EXEC_ACCOUNT_BUSY"),
-                    # prepared on a machine that never started a run: its slot has no journal yet, and it never traded
-                    (live, listing({"run_id": "x", "host": {"account_owned": None, "state": "prepared"}}), {}, None),
+                    # on a machine that never started a run: its slot has no journal yet, and it never traded
+                    *((live, listing({"run_id": "x", "host": {"account_owned": None, "state": state}}), {}, None)
+                      for state in ("prepared", "preflight_complete", "preflight_failed")),
+                    (live, listing({"run_id": "x", "host": {"account_owned": None, "state": "interrupted"}}), {}, "EXEC_ACCOUNT_BUSY"),
                     (live, listing({"run_id": "x", "host": {"account_owned": True, "state": "prepared"}}), {}, "EXEC_ACCOUNT_BUSY"),
                     (live, (200, {"ok": True, "data": {}}), {}, "EXEC_ACCOUNT_UNREAD"),
                     (live, down, {}, "EXEC_ACCOUNT_UNREAD"),

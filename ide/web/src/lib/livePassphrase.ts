@@ -34,7 +34,11 @@ export function askPassphrase(purpose: string, host: readonly (readonly [string,
     let answer: string | null = null;
     form.addEventListener("submit", () => { answer = input.value; });
     cancel.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => { input.value = ""; dialog.remove(); resolve(answer || null); });
+    // A page dialog under it would take a press, a focus or Escape here for one outside itself, and close.
+    for (const name of ["pointerdown", "focusin"]) dialog.addEventListener(name, (event) => event.stopPropagation());
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); dialog.close(); } };
+    window.addEventListener("keydown", escape, true);
+    dialog.addEventListener("close", () => { window.removeEventListener("keydown", escape, true); input.value = ""; dialog.remove(); resolve(answer || null); });
     document.body.append(dialog);
     dialog.showModal();
   });
