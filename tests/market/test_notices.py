@@ -185,6 +185,12 @@ class EpisodeTests(unittest.TestCase):
         relaunched = self.build({"RAYUSDT": [(ms("2023-01-01 00:00"), ms("2023-02-01 00:00")), halt]}, DELIST,
                                 deliveries={"RAYUSDT": at})
         self.assertEqual((relaunched["unnoticed"], len(relaunched["uncovered"]["RAYUSDT"])), ({}, 3))
+        # Its notice was read and states no usable clock: no other may exist, so it is uncovered and stops nothing. An
+        # older delisting notice of the coin is not this one's.
+        zone = "Binance Futures will settle RAYUSDT at 2024-12-20 12:00 (UTC+8)."
+        self.assertEqual(missing([halt], at, notice("n", "2024-12-06 03:00", DELIST.title, zone)), {})
+        self.assertEqual(missing([halt], at, notice("n", "2024-12-20 05:00", DELIST.title, DELIST.text)), {})
+        self.assertEqual(list(missing([halt], at, notice("n", "2024-11-01 03:00", DELIST.title, zone))), ["RAYUSDT"])
 
     def test_exchange_info_says_which_of_several_stated_clocks_is_the_delisting(self):
         two = notice("m", "2024-12-06 03:00", "Binance Futures Will Delist RAYUSDT", "Orders on RAYUSDT end at 2024-12-20 "
@@ -198,6 +204,14 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual(closing("2024-12-20 04:01", at), [announced, ("CLOSE", ms("2024-12-20 04:00"))])
         self.assertIsNone(closing("2024-12-20 00:00", {}))  # the stored data ends before the settlement
         self.assertEqual(closing("2024-12-20 00:00", at), [announced, ("CLOSE", ms("2024-12-20 00:00"))])
+        self.assertEqual(closing("2024-12-20 03:58", at), [announced, ("CLOSE", ms("2024-12-20 03:58"))])
+
+    def test_a_postponed_delisting_the_data_ends_before_keeps_its_first_notice(self):
+        first = notice("n", "2024-12-06 03:00", DELIST.title, "RAYUSDT is settled at 2024-12-20 09:00 (UTC).")
+        later = notice("o", "2024-12-18 03:00", DELIST.title, "RAYUSDT is settled at 2024-12-20 12:00 (UTC).")
+        for deliveries in ({}, {"RAYUSDT": ms("2024-12-20 12:00")}):
+            found = self.build({"RAYUSDT": [(ms("2024-12-20 00:00"), None)]}, first, later, deliveries=deliveries)
+            self.assertEqual(found["manifest"]["episodes"][0]["events"][0]["ts_event"] // 10**6, first.published_ms)
 
     def test_delisting_times_are_the_perpetuals_scheduled_or_past_ones(self):
         def row(symbol, at, kind="PERPETUAL"):

@@ -12,6 +12,6 @@ the codes of the newest earlier line's newest lifecycle bundle, from its notice 
 `binance-<code>.json` paths in `evidence` (`ledger_sql` with `line`), that bundle's market day
 standing for the earlier one's above; with no earlier line (`LINE_NOT_FETCHED`), every contract
 `missing` names needs its notice's code. Later too, `missing` names each contract
-Binance shows delisted that no notice covers; a spot delisting of its coin may be the notice. Add each to `notice_codes`, check again, then call it without
+Binance shows delisted whose notice was not read; a spot delisting of its coin may be the notice. Add each to `notice_codes`, check again, then call it without
 `check`. The product
 sets every clock; one still uncovered keeps the clock its data end gives.

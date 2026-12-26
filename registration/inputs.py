@@ -105,7 +105,7 @@ def record_lifecycle(profile, market, at: str | None, codes: list[str], check: b
     """Write the lifecycle evidence bundle lifecycle-<market_day> of one market day from Binance's notices
     (market.notice_episodes): the announcements `codes` and every announcement the newest earlier lifecycle bundle
     cites, read again from the exchange and matched against the halts of the market day's stored trades and the delisting
-    times of Binance's exchangeInfo; a contract that shows delisted and no announcement read covers is refused. The manifest
+    times of Binance's exchangeInfo; a contract that shows delisted without its announcement read is refused. The manifest
     (lifecycle.json, native-lifecycle-v1) and the notice files it cites are validated by market.validate_lifecycle
     before anything is written; `check` writes nothing. The bundle is immutable; a correction is a new market day's
     bundle. Halts whose clocks the notices do not give are reported uncovered, and the spans of trading they start or end
@@ -131,8 +131,8 @@ are left out (the export derives them)."""
             "" if wanted else ": this ledger has no earlier lifecycle bundle and no --notice-code was given"),
                      missing=tuple(sorted(found["uncovered"])) or ("--notice-code",))
     if found["unnoticed"]:
-        raise refuse("LIFECYCLE_INPUT", "Binance's exchangeInfo shows contracts delisted that no announcement read gives a "
-                     "clock: " + ", ".join(f"{symbol} at {at}" for symbol, at in sorted(found["unnoticed"].items())),
+        raise refuse("LIFECYCLE_INPUT", "Binance's exchangeInfo shows contracts delisted whose delisting announcement was "
+                     "not read: " + ", ".join(f"{symbol} at {at}" for symbol, at in sorted(found["unnoticed"].items())),
                      missing=tuple(sorted(found["unnoticed"])))
     files = {LIFECYCLE: (json.dumps(found["manifest"], indent=1, sort_keys=True) + "\n").encode("utf-8"),
              **found["files"]}

@@ -168,7 +168,7 @@ services:
       # process (#5882).
       TRADE_LOCKS: /tmp/trade-locks
       DOCKER_HOST: tcp://docker-api-mcp:2375
-      # market lifecycle reads Binance's announcements through market-import (market/notices.py): it asks for them in
+      # market lifecycle reads Binance's announcements and exchangeInfo through market-import (market/notices.py): it asks for them in
       # notice-requests and reads market-import's copies from notices, read-only here.
       TRADE_NOTICE_REQUESTS: ${TRADE_DATA}/notice-requests/requests.json
       TRADE_NOTICE_CACHE: ${TRADE_DATA}/notices

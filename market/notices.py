@@ -14,9 +14,11 @@ to read.
   (the archive lacks the settlement day), give the halt its PRE_CLOSE (the first one's publication) and CLOSE at the
   data end, the derived clock (#4677).
 - exchangeInfo keeps the deliveryDate of a delisted perpetual: its delisting time. Where it belongs to the contract's
-  last halt (up to 10 minutes before the stop or a day after it) and a notice states it, it is the clock, whatever
-  other clocks the notices state. Where it does and no notice gives that halt a clock, a notice is missing: the
-  contract is `unnoticed`, and no bundle is written without it (registration.record_lifecycle).
+  last halt (up to 10 minutes before the stop or a day after it) and a notice published before the stop states it, it is
+  the settlement clock, whatever other clocks the notices state (CLOSE is the data end when that comes first). Where
+  it does, no clock is found and no delisting notice read names the contract in the NOTICE_MS before it, a notice is
+  missing: the contract is `unnoticed`, and no bundle is written without it (registration.record_lifecycle). With such a notice
+  read the contract is only uncovered: no further notice may exist.
 - PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
   notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
   under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
@@ -66,6 +68,7 @@ FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
 LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
 LATE_MS = 24 * 60 * 60_000  # a settlement after the stored data end lies at most this long after it
+NOTICE_MS = 30 * LATE_MS  # a delisting is announced at most this long before it, to tell whether its notice was read
 DELISTING = re.compile(r"delist|settle|terminat|remov|swap|migrat|merg|rebrand|redenominat|suspend", re.I)
 LAUNCH = re.compile(r"launch", re.I)
 _DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s*(?:at\s*)?\(?\s*(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM)\b)?", re.I)
@@ -136,8 +139,7 @@ def read_notices(codes: list[str]) -> dict[str, Any]:
 
 
 # A service without internet (the MCP service) asks the market-import service, which reaches Binance, for the
-# notices it needs, and reads the CMS API responses market-import fetched, so the clocks still come only from the CMS
-# API. The request file (REQUESTS) maps each code to an attempt; market-import answers each attempt once in the cache
+# answers it needs, and reads the responses market-import fetched, so the clocks still come only from Binance. The request file (REQUESTS) maps each code to an attempt; market-import answers each attempt once in the cache
 # (CACHE, serve), read-only where it is read: binance-<code>-<attempt>.json, the response, or .refused.json, the
 # refusal. A refusal is reported once and the next read asks again; a response older than FRESH_S is fetched again,
 # as the CMS API is read afresh for each bundle without the cache. Both are the service's settings, never a caller's.
@@ -341,7 +343,7 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
     (`market.trade_halts`, in ms), the notices read and exchangeInfo's delisting times (`parse_deliveries`), by the rules
     of this module. `manifest` is the native-lifecycle-v1 body (None when no contract is covered), `files` the notice
     files it cites, `uncovered` {symbol: [{stop, resume, reason}]}, `unnoticed` {symbol: delisting time} of the contracts
-    exchangeInfo shows delisted at a halt no notice read gives a clock, and `unused` the codes no episode cites."""
+    exchangeInfo shows delisted whose notice was not read, and `unused` the codes no episode cites."""
     from market.lifecycle import native_symbol
     episodes: list[dict] = []
     uncovered: dict[str, list[dict]] = {}
@@ -364,6 +366,12 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                       for at in stating[notice.code] if notice.published_ms < at and 0 <= stop - at <= LEAD_MS}
             close, why = _one({delisted} if delisted in stated else stated,
                               "settlement clock 0 to 10 minutes before the data stop")
+            exact: dict[str, set[int]] = {}
+            if delisted is not None and delisted > stop:  # the stored data ends before the settlement
+                exact = {notice.code: {delisted} for notice in named if delisted in stating[notice.code]
+                         and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)}
+                if exact:
+                    close, why = _one(set(), "settlement clock before the data stop")
             firsts: list[tuple[int, str]] = []
             earlier: dict[str, set[int]] = {}
             # The stored data ends before the settlement: the last stop, with no clock before it but delisting notices
@@ -373,12 +381,12 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                     and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)
                     and not any(notice.published_ms < at and not 0 < at - stop <= LATE_MS for at in stating[notice.code])}
             late = {code: clocks for code, clocks in late.items() if clocks}
-            if close is None and delisted is not None and delisted > stop:  # exchangeInfo says which of the clocks it is
-                late = {notice.code: {delisted} for notice in named if delisted in stating[notice.code]
-                        and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)} or late
+            late = {code: late.get(code, set()) | exact.get(code, set()) for code in {*late, *exact}}
             if late:
                 close, why, earlier = stop, None, late
-            if close is None and delisted is not None:
+            if close is None and delisted is not None and not any(
+                    delisted - NOTICE_MS <= notice.published_ms and DELISTING.search(notice.title + " " + notice.text)
+                    for notice in named):
                 unnoticed[symbol] = _iso(delisted)
             if close is not None and start is None:
                 close, why = None, "no notice states the launch clock that starts the span this halt ends"
