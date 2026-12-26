@@ -361,8 +361,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "TOOL_TIMEOUT": ("Before repeating a write, read what it left with the matching read tool.",
                      "Call it again once: a busy machine is the usual cause, so when task_status lists running tasks, "
                      "after one has finished. If it times out again, tell the user.",
-                     "Only these can be asked for less: `ledger sql` (a narrower query), `market bars` and `market coverage` "
-                     "(a shorter period, fewer contracts), source_search (a path).",),
+                     "Some can be asked for less: `ledger sql` (a narrower query), `market bars` and `market coverage` (a "
+                     "shorter period, fewer contracts), `research state` (without --full or --history), `line list` "
+                     "(without --full or --readings), source_search (a path).",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
                     "matching read tool (`research runs` for a replay).",),
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted, soon "

@@ -145,6 +145,27 @@ class TaskTests(unittest.TestCase):
         for name in ("--trial-id=1", "--line=ema", "--trial-id=2", "--trial-id=3", "--trial-id=4"):
             self.release(name)
 
+    def test_queued_replays_refuse_no_market_read_and_reads_push_out_no_replay(self) -> None:
+        """#6458: the market reads were answered as calls whatever the replays did."""
+        found = self.tasks(running=1)
+        with patch.object(tasks, "WAITING", 2), patch.object(tasks, "KEPT", 2):
+            replays = [found.submit(registry()["replay_reproduce"], {"trial_id": index, "output": f"out{index}"})[0]["task_id"]
+                       for index in (1, 2)]
+            for line in ("a", "b", "c"):
+                self.release(f"--line={line}")
+                read, error = found.submit(registry()["research_status"], {"line": line})
+                self.assertFalse(error, read)
+                self.until(lambda read=read: self.state(found, read["task_id"])["state"] == "finished")
+            self.assertEqual([self.state(found, task_id)["state"] for task_id in replays], ["running", "queued"])
+            refused, error = found.submit(registry()["replay_report"], {"trial_id": 4})
+            self.assertEqual((refused["code"], error), ("TASK_LIMIT", True))
+            for index in (1, 2):
+                self.release(f"--trial-id={index}")
+                self.until(lambda index=index: self.state(found, replays[index - 1])["state"] == "finished")
+            for line in ("a", "b", "c"):
+                found.submit(registry()["research_status"], {"line": line})
+            self.assertFalse(found.result(replays[0])[1])
+
     def test_a_watch_takes_no_commands_slot(self) -> None:
         found = self.tasks(running=1)
         ended = threading.Event()
