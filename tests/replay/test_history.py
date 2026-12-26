@@ -1246,8 +1246,9 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(caught.code, "HISTORY_RUNNING")
         name = f"history-{world.profile.database}-{world.line['line_id']}"
         self.assertEqual(sorted(path.name for path in elsewhere.iterdir()), [name, f"{name}-alive"])
-        with patch.object(room, "folder", side_effect=PermissionError):
-            self.assertFalse(history._alive(world.profile, world.line["line_id"]), "#6452: progress still answers")
+        for unusable in (PermissionError(), Refusal("LOCK_UNSAFE", "no flock holds there")):
+            with patch.object(room, "folder", side_effect=unusable):
+                self.assertFalse(history._alive(world.profile, world.line["line_id"]), "#6452: progress still answers")
 
     def test_a_running_history_test_says_what_runs_and_for_how_long(self):
         """#5538: a test of hours printed nothing between a segment's start and its end."""
