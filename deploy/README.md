@@ -407,7 +407,7 @@ Each restart takes seconds; what it interrupts decides when to make it:
   stages.
 - **paper**: its runs are containers of their own and keep running; a comparison runs inside the
   daemon and is lost. `docker top trade-ide-paper-1` shows a running `paper compare`.
-- **docker-api**: a comparison's replay attaches through it for up to an hour; the same check.
+- **docker-api**: a comparison's replay attaches through it until it ends, for a pool over an hour; the same check.
 - **market-import**: an import under way stops; the next round imports it again, since a file takes its place only
   once it is whole, and an abandoned temporary file is removed at the next import.
 - **ide**: the page reconnects by itself.
