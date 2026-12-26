@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import base64
 import gzip
 import http.client
 import itertools
@@ -1114,7 +1115,7 @@ class StreamTests(unittest.TestCase):
         self.profile = self.service.ledger("paper", holds="paper")
         strategies.publish_candidate(research, source("start"), "start", "Fixture", "template root")
         with db.connect(research, "reader") as published:
-            records.copy_source(self.profile, published, "start@1")
+            records.copy_source(self.profile, strategies.read_runnable(published, "start@1"))
         with db.connect(self.profile, "writer") as conn:
             self.row = records.open_paper_run(conn, sha(source("start")), "ghcr.io/x/y@sha256:" + "0" * 64,
                                               ["BTCUSDT", "ETHUSDT"], "2026-03-01", {"candidate": "start@1"}, "p:1")
@@ -1158,6 +1159,51 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response), ("failures", []))
         self.assertEqual(events(response)[0], "readings")
         self.assertEqual(events(response), ("end", {"status": "complete"}))
+
+    def part(self, query: str = "") -> tuple[list, bool]:
+        status, found = request(self.port, "GET", f"/api/paper/runs/{self.row['paper_id']}/part?{query}")
+        self.assertEqual(status, 200, found)
+        return json.loads(gzip.decompress(base64.b64decode(found["events"]))), found["more"]
+
+    def test_parts_read_the_run_the_stream_sends(self):
+        write(self.out / "events.jsonl", journal())
+        found, more = self.part("symbol=BTCUSDT")
+        self.assertEqual(({kind for kind, _, _ in found}, more), ({"lines", "loaded", "readings"}, False))
+        self.assertEqual([item for kind, _, data in found if kind == "lines" for item in json.loads(data)], journal())
+        cursor = next(cursor for _, cursor, _ in reversed(found) if cursor)
+        later = snapshot(START + 3 * MINUTE, "99990", "25")
+        write(self.out / "events.jsonl", [later])
+        self.daemon.listed = None
+        found, more = self.part(f"symbol=BTCUSDT&at={cursor}&bars_at={cursor}&equity=2")
+        self.assertEqual((found[0], [found[-2][0], found[-1][0]]), (["resumed", None, "true"], ["loaded", "readings"]))
+        self.assertEqual([item for kind, _, data in found if kind == "lines" for item in json.loads(data)], [later])
+        self.assertEqual((json.loads(found[-1][2])["equity_from"], more), (0, False), "the last points come again")
+        # A run larger than an answer comes in parts, each from the last one's cursor, and none is lost or doubled.
+        written, at = [], ""
+        with mock.patch.object(serve, "PART_BYTES", 100), mock.patch("paper.journal.CHUNK_BYTES", 1):
+            for _ in range(20):
+                found, more = self.part(f"symbol=BTCUSDT&at={at}&bars_at={at}")
+                for kind, cursor, data in found:
+                    if kind == "lines":
+                        written += json.loads(data)
+                    at = cursor or at
+                if not more:
+                    break
+        self.assertFalse(more)
+        self.assertEqual(written, [*journal(), later])
+        # The bars before the page's cursor outgrow an answer that no cursor continues: the run comes whole again.
+        with mock.patch.object(serve, "PART_BYTES", 20), mock.patch("paper.journal.CHUNK_BYTES", 1):
+            found, more = self.part(f"symbol=BTCUSDT&at={at}")
+        self.assertEqual((found[0], more), (["resumed", None, "false"], True))
+        with mock.patch.object(serve, "EQUITY_POINTS", 2):
+            found, more = self.part(f"symbol=BTCUSDT&at={at}&bars_at={at}")
+        self.assertEqual((len(json.loads(found[-1][2])["equity"]), more), (2, True), "the path comes in parts too")
+        with db.connect(self.profile, "writer") as writer:
+            records.seal_paper_run(writer, self.row["paper_id"], {"seal.json": b'{"status": "complete"}',
+                "events/2026-10-25.jsonl.gz": gzip.compress((self.out / "events.jsonl").read_bytes(), mtime=0)})
+        self.daemon.listed = None
+        found, more = self.part(f"symbol=BTCUSDT&at={at}&bars_at={at}")
+        self.assertEqual((found[-1][0], json.loads(found[-1][2]), more), ("end", {"status": "complete"}, False))
 
     def test_a_stream_sealed_after_its_directory_went_sends_the_sealed_tail_before_the_end(self):
         write(self.out / "events.jsonl", journal())

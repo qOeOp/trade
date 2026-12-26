@@ -152,6 +152,18 @@ class ResumePolicyTests(unittest.TestCase):
         (self.root / "inputs/terms.json").write_bytes(original)
         self.assertEqual(self.resume()["state"], "resuming")
 
+    def test_a_run_another_computer_prepared_is_held_to_the_terms_bound_at_its_start(self):
+        """This host has no market to export them again (paper.remote_start), so the hash bound then stands for it."""
+        self.terms = {}  # this host's market, were it read, has other terms
+        self.refused()
+        terms = self.root / "inputs/terms.json"
+        recovery.bind(self.row, self.root, True)
+        original = terms.read_bytes()
+        terms.write_text(json.dumps({"BTCUSDT": {}}))
+        self.refused()
+        terms.write_bytes(original)
+        self.assertEqual(self.resume()["state"], "resuming")
+
     def test_missing_universe_or_strategy_input_refuses(self):
         for name in ("universe.json", "strategy.py"):
             original = (self.root / "inputs" / name).read_bytes()

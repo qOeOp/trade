@@ -24,7 +24,7 @@ this ledger's reservations.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 import hashlib
 import json
 import os
@@ -46,7 +46,7 @@ from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
                           shortfall)
-from paper.recovery import bind, identity as recovery_identity, launched, operation, require_held, serialized
+from paper.recovery import bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
 
 
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
@@ -284,6 +284,17 @@ def write_months(market: dict, directory: Path, symbols: list[str], after: str) 
     return universe.write_months(market, folder, symbols, after)
 
 
+def put_months(directory: Path, months: dict[str, bytes]) -> list[str]:
+    """write_months with the files another computer read of its market (paper.remote_start)."""
+    from engine.membership import MONTHS
+    folder = directory / "inputs" / MONTHS
+    folder.mkdir(exist_ok=True)
+    written = sorted(month for month in months if not (folder / f"{month}.json").exists())
+    for month in written:
+        atomic_write(folder / f"{month}.json", months[month])
+    return written
+
+
 def months(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     """paper months: a running run's new month files (write_months), for its declared contracts after its start month."""
     with db.connect(profile, "reader") as conn:
@@ -292,15 +303,33 @@ def months(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
                                                           f"{row['created_at']:%Y-%m}")}
 
 
+def later_months(market: dict, symbols: list[str]) -> dict[str, bytes]:
+    """The month files after the current month the market holds already, for a run of `symbols` about to start."""
+    from market import universe
+    return universe.month_files(market, symbols, time.strftime("%Y-%m", time.gmtime()))
+
+
+def prepared_months(directory: Path) -> list[str] | None:
+    """The months a run another computer prepared has the files of, None for any other run: that computer sends it the
+    next ones (paper.remote_start.months)."""
+    from engine.membership import MONTHS
+    return None if bound_terms(directory) is None else sorted(path.stem for path in (directory / "inputs" / MONTHS).glob("*.json"))
+
+
+def held_months(market: dict) -> set[str]:
+    """The months the market directory has a universe file of."""
+    root = Path(market.get("root") or "")
+    if not market.get("root") or not root.is_dir():
+        raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
+    return {path.stem for path in (root / "universe_month").glob("*.parquet")}
+
+
 def months_due(market: dict, directory: Path, after: str) -> list[str]:
     """The months after `after` (YYYY-MM) that the market directory has a universe file of (market.files: one
     universe_month/<YYYY-MM>.parquet a month) and the run's folder has no month file of: what `paper months` may
     write, once the latest market day holds them. Read from file names, without loading the market's readers."""
     from engine.membership import MONTHS
-    root = Path(market.get("root") or "")
-    if not market.get("root") or not root.is_dir():
-        raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
-    held = {path.stem for path in (root / "universe_month").glob("*.parquet")}
+    held = held_months(market)
     written = {path.stem for path in (directory / "inputs" / MONTHS).glob("*.json")}
     return sorted(month for month in held - written if month > after)
 
@@ -461,79 +490,170 @@ def _collect(profile: db.LedgerProfile, paper_id: int) -> None:
     shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
 
 
+def leverage_given(value) -> str:
+    try:
+        return leverage_of(value)  # as the runner checks it
+    except RuntimeRefusal as exc:
+        raise refuse("USAGE_ERROR", str(exc)) from exc
+
+
+def scope_of(symbols: list[str] | None, pool: bool) -> str:
+    """How a start chooses its contracts: as its declaration keeps it (paper_run.config `scope`)."""
+    return "symbols" if symbols is not None else "pool" if pool else "last"
+
+
 @serialized
 def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           runtime: str | None, duration_seconds: int | None = None,
           op_id: str | None = None, *, research: db.LedgerProfile, research_at: str | None = None,
           leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
-    default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
-    contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
-    recovers it changes its decisions, and start its containers. A contract that does not trade on
-    Binance is refused when `symbols` names it, as Live refuses it, and left out of a pool's or last replay's, as a replay
-    gives none an instance that terminated before its window; the answer's `not_trading` names those with Binance's
-    status (null: Binance did not answer)."""
-    from market.instrument import ASSUMED
-    try:
-        leverage = leverage_of(leverage)  # as the runner checks it
-    except RuntimeRefusal as exc:
-        raise refuse("USAGE_ERROR", str(exc)) from exc
+    default its head), declare one run of it at a Binance leverage on the contracts prepare() chooses, once it has
+    checked them, and start its containers."""
+    leverage = leverage_given(leverage)
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
-    scope = "symbols" if symbols is not None else "pool" if pool else "last"  # how the start chooses its contracts
-    asked = {"duration_seconds": duration_seconds, "candidate": candidate, "leverage": leverage, "scope": scope}
+    asked = {"duration_seconds": duration_seconds, "candidate": candidate, "leverage": leverage,
+             "scope": scope_of(symbols, pool)}
+    if prior := _declared(profile, op_id, asked, symbols):
+        return prior
+    # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
+    # database as it was (write_status not_written is then true).
+    room = Room(profile, candidate)
+    identity, given = prepare(market, at, candidate, symbols, runtime, room, research=research,
+                              research_at=research_at, leverage=leverage, pool=pool)
+    return _launch(profile, identity, given, op_id, duration_seconds, lambda directory: write_months(
+        market, directory, given["symbols"], time.strftime("%Y-%m", time.gmtime())))
+
+
+def _declared(profile: db.LedgerProfile, op_id: str | None, asked: dict, symbols: list[str] | None) -> dict | None:
+    """The answer of a start operation declared before, None for a new one; OP_ID_CONFLICT when it asked otherwise."""
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
-        if prior is not None:
-            if {key: prior["config"].get(key) for key in asked} != asked or symbols not in (None, prior["symbols"]):
-                raise refuse("OP_ID_CONFLICT", "this start operation already names another candidate, leverage, "
-                                               "duration, contracts or way of choosing them")
-            return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
-                    "symbols": prior["symbols"], "image_ref": prior["image_ref"],
-                    "write_status": "replayed", "directory": str(run_dir(profile, prior["paper_id"]))}
+    if prior is None:
+        return None
+    if {key: prior["config"].get(key) for key in asked} != asked or symbols not in (None, prior["symbols"]):
+        raise refuse("OP_ID_CONFLICT", "this start operation already names another candidate, leverage, "
+                                       "duration, contracts or way of choosing them")
+    return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
+            "symbols": prior["symbols"], "image_ref": prior["image_ref"],
+            "write_status": "replayed", "directory": str(run_dir(profile, prior["paper_id"]))}
+
+
+class Room:
+    """Whether this host takes a new run of `candidate`, asked as prepare() learns it: a source has one run at a time,
+    and the run's memory must fit (admit)."""
+
+    def __init__(self, profile: db.LedgerProfile, candidate: str):
+        self.profile, self.candidate = profile, candidate
+
+    def source(self, source_sha256: str) -> None:
+        self.present = containers(self.profile)
+        self.paused = paused_runs(self.profile, self.present)
+        if _source_running(self.present, source_sha256) or any(
+                item["paper_id"] in self.paused and item["source_sha256"] == source_sha256 for item in self.present):
+            raise refuse("PAPER_RUN_ACTIVE", f"{self.candidate} already has a running or paused paper run",
+                         missing=(self.candidate,))
+
+    def memory(self, need: int) -> None:
+        admit(need, self.present, self.paused)
+
+
+def reservation(contracts: int) -> int:
+    """What a run of this many contracts reserves in MiB: its runner's and its egress proxy's limits."""
+    return mib(runner_memory(contracts)) + mib(EGRESS_MEMORY)
+
+
+def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | None, runtime: str | None, room, *,
+            research: db.LedgerProfile, research_at: str | None, leverage: str, pool: bool) -> tuple[dict, dict]:
+    """What a start needs of the research ledger and the market, on this computer whichever machine runs it
+    (paper.remote_start): the runtime's identity, and the candidate's source, its contracts with their membership and
+    terms, and what the start declares. The contracts are `symbols`, else the pool (`pool`), else those of its last
+    research replay; one that does not trade on Binance is refused when `symbols` names it, as Live refuses it, and
+    left out of the others, as a replay gives none an instance that terminated before its window (`not_trading`, with
+    Binance's status; null: Binance did not answer). Refused if a replay of the market's last two days recovered as
+    Paper recovers it changes its decisions, or if `room` (Room, or another machine's) does not take the run."""
     with db.read_as_of(research, research_at) as source:
-        # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
-        # database as it was (write_status not_written is then true).
         runnable = strategies.read_runnable(source, candidate)
         if symbols is None and not pool:
             if (last := records.last_research_symbols(source, runnable["source_sha256"])) is None:
                 raise refuse("NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
-            symbols = last["symbols"]
-        unnamed = strategies.unnamed_recovery(runnable["source"])
-        if unnamed:
-            raise refuse("PAPER_RECOVERY_UNDECLARED",
-                         f"{candidate} does not declare Paper recovery (its source never names "
-                         f"{', '.join(unnamed)}), so a release, host restart or stall would end or hold its run",
-                         missing=tuple(unnamed))
-        identity = image.resolve(runtime or image.EXECUTION, execution=True)
-        present = containers(profile)
-        paused = paused_runs(profile, present)
-        if _source_running(present, runnable["source_sha256"]) or any(
-                item["paper_id"] in paused and item["source_sha256"] == runnable["source_sha256"] for item in present):
-            raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running or paused paper run",
-                         missing=(candidate,))
-        now = time.time_ns()
-        latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
-        market_day, membership, chosen = selection(market, at, symbols, now, latest)
-        if absent := outside(membership["membership"], chosen, now, latest):
-            raise refuse("PAPER_NOT_IN_UNIVERSE",
-                         f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
-                         f"input start: {', '.join(absent)}", missing=tuple(absent))
-        stopped = _stopped(chosen)
-        if stopped and (scope == "symbols" or len(stopped) == len(chosen)):
-            raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
-                f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
-        chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
-        terms = _terms(market, market_day, chosen)
-        memory = runner_memory(len(chosen))
-        admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
-        recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage)
-        require_held(profile)
-        found = records.copy_source(profile, source, candidate)
+            chosen_from = last["symbols"]
+        else:
+            chosen_from = symbols
+    require_recovery(candidate, runnable["source"])
+    identity = image.resolve(runtime or image.EXECUTION, execution=True)
+    room.source(runnable["source_sha256"])
+    now = time.time_ns()
+    latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
+    market_day, membership, chosen = selection(market, at, chosen_from, now, latest)
+    require_members(membership, chosen, now)
+    stopped = _stopped(chosen)
+    if stopped and (symbols is not None or len(stopped) == len(chosen)):
+        raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
+            f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
+    chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
+    terms = _terms(market, market_day, chosen)
+    room.memory(reservation(len(chosen)))
+    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage)
+    return identity, {"candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
+                      "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
+                      "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,
+                      "scope": scope_of(symbols, pool)}
+
+
+def require_recovery(candidate: str, source: bytes) -> None:
+    if unnamed := strategies.unnamed_recovery(source):
+        raise refuse("PAPER_RECOVERY_UNDECLARED",
+                     f"{candidate} does not declare Paper recovery (its source never names "
+                     f"{', '.join(unnamed)}), so a release, host restart or stall would end or hold its run",
+                     missing=tuple(unnamed))
+
+
+def require_members(membership: dict, symbols: list[str], now: int) -> None:
+    """Every contract is in the universe from now to the run's latest input start."""
+    if absent := outside(membership["membership"], symbols, now, now + INPUT_START_WITHIN_NS):
+        raise refuse("PAPER_NOT_IN_UNIVERSE",
+                     f"{len(absent)} of the {len(symbols)} contracts are not in the universe from now to the run's "
+                     f"input start: {', '.join(absent)}", missing=tuple(absent))
+
+
+@serialized
+def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runtime: str | None, op_id: str,
+                   months: dict[str, bytes]) -> dict:
+    """Start here what another computer prepared on `image_ref` (prepare; paper.remote_start.read checked its form),
+    which must be this host's own `runtime`: the recovery check ran on it. This host reads
+    no research ledger and no market for it, and checks what is its own to know, whether the source runs here, its
+    memory and the start's membership now."""
+    asked = {"duration_seconds": None, "candidate": given["candidate"], "leverage": leverage_given(given["leverage"]),
+             "scope": given["scope"]}
+    if prior := _declared(profile, op_id, asked, given["symbols"] if given["scope"] == "symbols" else None):
+        return prior
+    require_recovery(given["candidate"], given["source"])
+    require_members(given["membership"], given["symbols"], time.time_ns())
+    identity = image.resolve(runtime or image.EXECUTION, execution=True)
+    if identity["image_ref"] != image_ref:
+        raise refuse("EXEC_MACHINE_VERSION", "this machine's runtime image changed while the start was prepared")
+    room = Room(profile, given["candidate"])
+    room.source(given["source_sha256"])
+    room.memory(reservation(len(given["symbols"])))
+    return _launch(profile, identity, given, op_id, None, lambda directory: put_months(directory, months), prepared=True)
+
+
+def _launch(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str | None, duration_seconds: int | None,
+            months: Callable[[Path], object], prepared: bool = False) -> dict:
+    """Copy the prepared source, declare its run and start its containers; `months` writes the later months' files.
+    `prepared`: by another computer, so a resume here has no market to compare its terms with (bind)."""
+    from market.instrument import ASSUMED
+    require_held(profile)
+    records.copy_source(profile, given)
+    chosen, market_day, memory = given["symbols"], given["market_day"], runner_memory(len(given["symbols"]))
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
-              "universe_rule": membership["universe_rule"], "memory": memory, **asked}
+              "universe_rule": given["membership"]["universe_rule"], "memory": memory,
+              "duration_seconds": duration_seconds,
+              **{key: given[key] for key in ("candidate", "leverage", "scope")}}
     with db.connect(profile, "writer") as conn:
-        row = records.open_paper_run(conn, found["source_sha256"], identity["image_ref"], chosen, market_day, config,
+        row = records.open_paper_run(conn, given["source_sha256"], identity["image_ref"], chosen, market_day, config,
                                      op_id or f"paper-start:{uuid.uuid4().hex}")
     directory = run_dir(profile, row["paper_id"])
     if row["write_status"] == "replayed":
@@ -541,14 +661,14 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     try:  # from the declaration on, every failure seals START_FAILED
         for part in ("inputs", "out", "egress"):
             (directory / part).mkdir(parents=True, exist_ok=False)
-        (directory / "inputs" / "strategy.py").write_bytes(found["source"])
-        (directory / "inputs" / "universe.json").write_text(json.dumps(membership, sort_keys=True), encoding="utf-8")
-        (directory / "inputs" / "terms.json").write_text(json.dumps(terms, sort_keys=True), encoding="utf-8")
-        write_months(market, directory, chosen, time.strftime("%Y-%m", time.gmtime()))
-        bind(row, directory)
+        (directory / "inputs" / "strategy.py").write_bytes(given["source"])
+        (directory / "inputs" / "universe.json").write_text(json.dumps(given["membership"], sort_keys=True), encoding="utf-8")
+        (directory / "inputs" / "terms.json").write_text(json.dumps(given["terms"], sort_keys=True), encoding="utf-8")
+        months(directory)
+        bind(row, directory, prepared)
         launched(directory, "start")
-        named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds,
-                                stopped)
+        named = _run_containers(identity, profile, row, given["entry_class"], directory, memory, duration_seconds,
+                                given["not_trading"])
     except Exception as exc:
         # The declaration is written: whatever sealing or its cleanup raises, the answer stays written.
         try:
@@ -558,10 +678,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             then = f"could not be sealed or cleaned up ({type(failed).__name__}: {failed})"
         raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and {then}: {exc}",
                      missing=(str(row["paper_id"]),), write_status="written") from exc
-    return {"paper_id": row["paper_id"], "candidate": candidate, "source_sha256": row["source_sha256"],
-            "image_ref": identity["image_ref"], "symbols": chosen, "not_trading": stopped, "market_day": market_day,
-            "directory": str(directory), "containers": named, "ledger_commit": row["ledger_commit"],
-            "write_status": row["write_status"]}
+    return {"paper_id": row["paper_id"], "candidate": given["candidate"], "source_sha256": row["source_sha256"],
+            "image_ref": identity["image_ref"], "symbols": chosen, "not_trading": given["not_trading"],
+            "market_day": market_day, "directory": str(directory), "containers": named,
+            "ledger_commit": row["ledger_commit"], "write_status": row["write_status"]}
 
 
 def seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None = None) -> dict:
@@ -644,7 +764,8 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     """Restart the unsealed run `paper_id` from its native checkpoint, with every original input unchanged: the
     strategy source, the identity the checkpoint binds, the pinned container, and the contract terms, re-exported
     from the market at the run's market day and compared with inputs/terms.json (CF-18: a terms file changed on the
-    host would otherwise be read silently on restart). PAPER_RECOVERY_UNAVAILABLE otherwise."""
+    host would otherwise be read silently on restart; a run another computer prepared is compared with the terms bound
+    at its start, for want of a market here). PAPER_RECOVERY_UNAVAILABLE otherwise."""
     with db.connect(profile, "reader") as conn:
         row = records.read_paper_run(conn, paper_id)
         if records.seal_of(conn, paper_id) is not None:
@@ -670,12 +791,15 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     if hashlib.sha256(source).hexdigest() != row["source_sha256"]:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the run's original strategy input has changed")
     try:
-        held = json.loads((directory / "inputs" / "terms.json").read_bytes())
+        terms = (directory / "inputs" / "terms.json").read_bytes()
+        held = json.loads(terms)
     except (OSError, ValueError):
-        held = None
-    expected_terms = json.loads(json.dumps(_terms(market, str(row["market_day"]), list(row["symbols"])),
-                                           sort_keys=True))
-    if held != expected_terms:
+        terms, held = b"", None
+    if (bound := bound_terms(directory)) is not None:
+        same = hashlib.sha256(terms).hexdigest() == bound
+    else:
+        same = held == json.loads(json.dumps(_terms(market, str(row["market_day"]), list(row["symbols"])), sort_keys=True))
+    if not same:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the run's terms input no longer matches the contract terms at "
                                                    f"its market day {row['market_day']}")
     try:
@@ -777,6 +901,7 @@ def listing(profile: db.LedgerProfile) -> dict:
         runs.append({"paper_id": row["paper_id"], "op_id": row["op_id"], "candidate": row["config"].get("candidate"),
                      "source_sha256": row["source_sha256"], "symbols": row["symbols"], "state": state,
                      # Its containers still on the host: a sealed run's are left over (paper serve collects them).
+                     "months": None if row["seal"] else prepared_months(run_dir(profile, row["paper_id"])),
                      "containers": sorted(role for paper_id, role in live if paper_id == row["paper_id"]),
                      "created_at": row["created_at"], "image_ref": row["image_ref"],
                      "market_day": row["market_day"], "config": row["config"],

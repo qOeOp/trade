@@ -555,7 +555,8 @@ class RecordTests(unittest.TestCase):
         self.profile = self.service.ledger("paper", holds="paper")
         strategies.publish_candidate(self.research, source("start"), "start", "Fixture", "template root")
         with db.connect(self.research, "reader") as research:
-            self.copied = paper.copy_source(self.profile, research, "start@1")
+            self.copied = strategies.read_runnable(research, "start@1")
+        paper.copy_source(self.profile, self.copied)
         self.conn = db.connect(self.profile, "writer")
         self.addCleanup(self.conn.close)
 
@@ -567,8 +568,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.copied["source_sha256"], sha(source("start")))
         self.assertEqual(paper.read_source(self.conn, self.copied["source_sha256"])["source"], source("start"))
         with db.connect(self.research, "reader") as research:
-            self.assertEqual(paper.copy_source(self.profile, research, "start@1")["source_sha256"],
-                             self.copied["source_sha256"], "a second copy of the same source writes nothing")
+            paper.copy_source(self.profile, self.copied)  # a second copy of the same source writes nothing
+            self.assertEqual(self.conn.rows("SELECT COUNT(*) FROM paper_source"), [(1,)])
             tables = {name for (name,) in research.rows("SHOW TABLES")}
         self.assertFalse({"paper_run", "paper_seal", "paper_file", "paper_source"} & tables)
         stored = {(table, column) for table, column in self.conn.rows(

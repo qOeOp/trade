@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ledger import db, strategies
+from ledger import db
 from shared.refusals import refuse
 
 
@@ -29,11 +29,9 @@ def _row(row: dict) -> dict:
             "config": json.loads(row["config"]) if isinstance(row["config"], str) else row["config"]}
 
 
-def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candidate: str) -> dict:
-    """The research candidate `candidate` (read on `research`), its source copied into the Paper database
-    `profile` once; a later copy of the same source writes nothing."""
-    found = strategies.read_runnable(research, candidate)
-
+def copy_source(profile: db.LedgerProfile, found: dict) -> None:
+    """Copy a research candidate's source (strategies.read_runnable: source, source_sha256, entry_class) into the Paper
+    database `profile` once; a later copy of the same source writes nothing."""
     def same(conn, prior):
         if prior["entry_class"] != found["entry_class"]:
             raise refuse("OP_ID_CONFLICT", f"the Paper database holds source {found['source_sha256']} with another "
@@ -48,7 +46,6 @@ def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candid
         db.write(conn, "paper_source", {"source_sha256": found["source_sha256"]}, "paper_source", insert, same,
                  op_id=f"paper-source:{found['source_sha256']}", attempts=db.WRITE_ATTEMPTS,
                  key=("source_sha256", found["source_sha256"]))
-    return found
 
 
 def read_source(conn: db.LedgerConnection, source_sha256: str) -> dict:

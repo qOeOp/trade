@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OUTPUT, PAPER, _utc_time,
@@ -20,10 +21,42 @@ def _paper(args) -> db.LedgerProfile:
     return db.profile(args.ledger, holds="paper")
 
 
+def _machine(directory: str):
+    """Requests to the remote machine registered in `directory` (paper.machines), and its name."""
+    from paper import remote_start
+    from shared import exec_ssh
+    try:
+        machine = exec_ssh.Remote.at(Path(directory))
+    except exec_ssh.RemoteRefusal as exc:
+        raise remote_start.relayed(exc.code, exc.message) from None
+    return lambda method, path, body: exec_ssh.send(machine, method, path, body), machine.name
+
+
+def _given(path: str):
+    """What another computer sent, which paper serve writes for its child."""
+    try:
+        return json.loads(Path(path).read_bytes())
+    except (OSError, ValueError):
+        raise refuse("USAGE_ERROR", "--prepared is a readable JSON file") from None
+
+
 def paper_start(args):
-    from paper import runs
+    from paper import remote_start, runs
+    if args.prepared is not None:
+        if args.remote is not None or args.op_id is None or args.symbols or args.universe or args.duration_seconds is not None:
+            raise refuse("USAGE_ERROR", "a prepared start takes --op-id and --runtime alone: the rest is prepared")
+        return remote_start.receive(_paper(args), _given(args.prepared), args.runtime, args.op_id)
+    if args.candidate is None:
+        raise refuse("USAGE_ERROR", "a start names its --candidate")
     if args.research_at and not db.COMMIT_HASH.fullmatch(args.research_at):
         raise refuse("USAGE_ERROR", "--research-at is a full commit hash")
+    if args.remote is not None:
+        if args.runtime is not None or args.duration_seconds is not None:
+            raise refuse("USAGE_ERROR", "a remote start runs on the machine's own runtime, until it is stopped")
+        send, name = _machine(args.remote)
+        return remote_start.start(send, name, profiles.market(args.market), args.market_day, args.candidate, args.symbols,
+                                  args.op_id, research=db.profile(args.research_ledger), research_at=args.research_at,
+                                  leverage=args.leverage, pool=bool(args.universe))
     return runs.start(_paper(args), profiles.market(args.market), args.market_day, args.candidate,
                       args.symbols, args.runtime, args.duration_seconds, args.op_id,
                       research=db.profile(args.research_ledger), research_at=args.research_at, leverage=args.leverage,
@@ -61,7 +94,14 @@ def paper_list(args):
 
 
 def paper_months(args):
-    from paper import runs
+    from paper import remote_start, runs
+    if args.remote is not None:
+        send, name = _machine(args.remote)
+        return remote_start.months(send, name, profiles.market(args.market))
+    if args.paper_id is None:
+        raise refuse("USAGE_ERROR", "paper months names a run, or with --remote a machine")
+    if args.prepared is not None:
+        return remote_start.take_months(_paper(args), args.paper_id, _given(args.prepared))
     return runs.months(_paper(args), profiles.market(args.market), args.paper_id)
 
 
@@ -110,7 +150,11 @@ COMMANDS = [
         "`paper seal` it once Docker answers",
         "paper_id, candidate, source_sha256, image_ref, symbols, market_day, directory, containers, "
         "ledger_commit, write_status (a replay gives paper_id, write_status, directory)"),
-         PAPER, MARKET, MARKET_DAY, CANDIDATE,
+         PAPER, MARKET, MARKET_DAY,
+         option("--candidate", help="published candidate, STRATEGY_ID@REVISION (required but with --prepared)"),
+         option("--remote", help="start it on the remote machine registered in this directory (paper.machines): prepared "
+                                 "here on that machine's runtime image, then sent once (paper.remote_start)"),
+         option("--prepared", help="on a machine: start what another computer prepared, a JSON file (paper serve)"),
          one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT, each in the universe from now "
                                                     "to the run's input start (default: the contracts of the "
                                                     "candidate's last research replay, which must exist)"),
@@ -170,8 +214,11 @@ COMMANDS = [
         "inputs/membership/<YYYY-MM>.json in the run directory for each month after the run's start month that the "
         "market day holds and the directory lacks (a written file is never rewritten); the runner reads a month's "
         "file once the month has begun. paper serve runs it once the market has a month the run lacks",
-        "paper_id, written (the months written)"),
-         PAPER, MARKET, PAPER_ID),
+        "paper_id, written (the months written); with --remote machine, written by run"),
+         PAPER, MARKET, option("--paper-id", type=int, help="paper run ID"),
+         option("--remote", help="give each running run this computer prepared on the machine registered in this "
+                                 "directory the months it lacks"),
+         option("--prepared", help="on a machine: the month files another computer sent, a JSON file (paper serve)")),
     command(paper_defaults, "paper", "defaults", "the contracts a page's start of a candidate defaults to", (
         "nothing",
         "last: {trial_id, symbols (those the current month's universe holds), outside (the rest)}, or null without "
