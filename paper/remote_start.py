@@ -1,6 +1,6 @@
 """Starting a Paper run on a registered remote machine (docs/plans/remote-machines-20261226.zh.md §3).
 
-This computer prepares the start as it prepares its own (paper.runs.prepare: the candidate's source from the research
+This computer prepares the start as it prepares its own (paper.preparation.prepare: the candidate's source from the research
 ledger, its contracts' membership and terms from the market, the recovery check), on the runtime image the machine
 says it runs, and sends the result in one request; the machine declares the run and starts it on what it was sent
 (paper.runs.start_prepared), reading no research ledger and no market. The runner reads its own warm-up from Binance.
@@ -22,7 +22,7 @@ import uuid
 
 from engine.config import SYMBOL
 from ledger import db
-from paper import runs
+from paper import preparation, runs
 from runtime import image
 from shared.exec_ssh import RemoteRefusal
 from shared.errors import Refusal, WriteStatus
@@ -32,7 +32,7 @@ FORMAT = "paper-start-v1"  # what a machine's listing says it takes (`start`), a
 MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])\Z")
 RUNS = "/api/paper/runs"
 Send = Callable[[str, str, dict | None], tuple[int, dict]]  # shared.exec_ssh.send to one machine
-# A prepared start's fields and their JSON types (paper.runs.prepare).
+# A prepared start's fields and their JSON types (paper.preparation.prepare).
 FIELDS: dict[str, Any] = {"candidate": str, "source_sha256": str, "entry_class": str, "symbols": list,
                           "not_trading": (dict, type(None)), "market_day": str, "membership": dict, "terms": dict,
                           "leverage": str, "scope": str}
@@ -153,7 +153,7 @@ def listing(send: Send, name: str) -> dict:
 def start(send: Send, name: str, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           op_id: str | None, *, research: db.LedgerProfile, research_at: str | None, leverage: str, pool: bool) -> dict:
     """paper start --remote: prepare the start here and send it to the machine `name` once."""
-    leverage = runs.leverage_given(leverage)
+    leverage = preparation.leverage_given(leverage)
     operation = op_id or f"paper-web:{uuid.uuid4()}"
     listed = listing(send, name)
     # A start sent before is the machine's to answer, whatever changed here since.
@@ -165,7 +165,7 @@ def start(send: Send, name: str, market: dict, at: str | None, candidate: str, s
         if prior.get("candidate") != candidate:
             raise refuse("OP_ID_CONFLICT", f"this start operation already names {prior.get('candidate')} on {name}")
         return {**prior, "machine": name, "write_status": "replayed"}
-    identity, given = runs.prepare(market, at, candidate, symbols, listed["start"]["runtime"],
+    identity, given = preparation.prepare(market, at, candidate, symbols, listed["start"]["runtime"],
                                    Room(name, listed, candidate), research=research, research_at=research_at,
                                    leverage=leverage, pool=pool)
     body = {"op_id": operation, "prepared": written(given, identity["image_ref"], runs.later_months(market, given["symbols"]))}

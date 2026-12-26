@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from paper import recovery, remote_start, runs, serve
+from paper import preparation, recovery, remote_start, runs, serve
 from shared.exec_ssh import RemoteRefusal
 from tests.helpers import refused
 from tests.paper.test_runs import RECOVERING
@@ -56,9 +56,9 @@ class SendTests(unittest.TestCase):
         def prepared(market, at, candidate, symbols, runtime, room, **_):
             self.assertEqual(runtime, IMAGE, "prepared on the machine's runtime")
             room.source(GIVEN["source_sha256"])
-            room.memory(runs.reservation(1))
+            room.memory(preparation.reservation(1))
             return {"image_ref": runtime}, copy.deepcopy(GIVEN)
-        with mock.patch.object(runs, "prepare", side_effect=prepare or prepared), \
+        with mock.patch.object(preparation, "prepare", side_effect=prepare or prepared), \
                 mock.patch.object(runs, "later_months", return_value=MONTHS):
             return remote_start.start(machine.send, "box", {}, None, "a@1", ["BTCUSDT"], OP, research=mock.Mock(),
                                       research_at=None, leverage="3", pool=False)
@@ -143,7 +143,7 @@ class ReceiveTests(unittest.TestCase):
                "ledger_commit": "l", "image_ref": IMAGE, "symbols": ["BTCUSDT"], "market_day": "2026-12-25", "config": {}}
         unread = AssertionError("the machine read its own market or research ledger")
         with mock.patch.object(runs.db, "connect"), mock.patch.object(runs.db, "read_as_of", side_effect=unread), \
-                mock.patch.object(runs, "selection", side_effect=unread), mock.patch.object(runs, "_terms", side_effect=unread), \
+                mock.patch.object(preparation, "selection", side_effect=unread), mock.patch.object(preparation, "terms_of", side_effect=unread), \
                 mock.patch.object(runs.records, "paper_start_of", return_value=None), \
                 mock.patch.object(runs.records, "copy_source") as self.copied, \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row) as self.opened, \

@@ -12,7 +12,7 @@ from unittest import mock
 
 from engine import paper_checkpoint as checkpoint
 from ledger import db, paper as records
-from paper import memory, recovery, runs
+from paper import memory, preparation, recovery, runs
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
 from tests.helpers import refused
@@ -56,7 +56,7 @@ class ResumePolicyTests(unittest.TestCase):
                    mock.patch.object(runs, "containers", return_value=[]),
                    mock.patch.object(runs, "limits", return_value=768),
                    mock.patch.object(runs, "_meminfo", return_value=None),
-                   mock.patch.object(runs, "_terms", side_effect=lambda market, commit, symbols: self.terms),
+                   mock.patch.object(preparation, "terms_of", side_effect=lambda market, commit, symbols: self.terms),
                    mock.patch.object(runs, "_docker", return_value=SimpleNamespace(returncode=0, stdout=json.dumps(
                        {"Image": self.row["image_ref"]}).encode())), mock.patch.object(runs, "_checked")]
         self.started = []

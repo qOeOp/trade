@@ -35,15 +35,15 @@ import time
 import uuid
 
 from deploy.release_host import RELEASE_MEMORY_MIB
-from engine.config import ACCOUNT_CONTRACT, Refusal as RuntimeRefusal, leverage_of
-from ledger import db, paper as records, strategies
+from engine.config import ACCOUNT_CONTRACT, Refusal as RuntimeRefusal
+from ledger import db, paper as records
 from crosscheck import run_journal
 from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint, signals
-from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
+from paper import preparation
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
                           shortfall)
 from paper.recovery import bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
@@ -209,11 +209,6 @@ def runner_cpus() -> str:
     return f"{share:.2f}".rstrip("0").rstrip(".")
 
 
-# The runner takes its input start T itself, the first whole minute at least 30 s after it boots
-# (engine.warmup_venue.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
-# and the runner's boot included, and up to a minute's wait for the request budget (engine.warmup_read.start).
-# A start judges the universe from its reading to this bound, as the runner judges T.
-INPUT_START_WITHIN_NS = 210 * 10**9
 
 
 def ledger_key(profile: db.LedgerProfile) -> str:
@@ -334,37 +329,6 @@ def months_due(market: dict, directory: Path, after: str) -> list[str]:
     return sorted(month for month in held - written if month > after)
 
 
-def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
-    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds, and
-    the rest (`outside`); `last` None without a research replay."""
-    with db.read_as_of(research) as conn:
-        last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
-    if last is None:
-        return {"last": None}
-    now = time.time_ns()
-    absent = outside(selection(market, None, last["symbols"], now)[1]["membership"], last["symbols"], now)
-    return {"last": last | {"symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}}
-
-
-def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
-    """inputs/terms.json: each contract's terms at the market day, which the runner compares with the
-    loaded contract (TERMS_CHANGED). A working input, not stored: the market day and contracts give it back."""
-    from market import files, instrument
-    opened = files.open_market(market, "reader")
-    return {symbol: instrument.terms(opened, market_day, symbol) for symbol in symbols}
-
-
-def _stopped(symbols: list[str]) -> dict[str, str] | None:
-    """The contracts of `symbols` that Binance says are not trading, with its status: Nautilus's loader gives the runner no
-    instrument for one, which ends the run TERMS_CHANGED. None when Binance does not answer."""
-    from engine import klines  # loads Nautilus, which the daemon that imports this module does not
-    from engine.contract_terms import not_trading
-    try:
-        return not_trading(klines.contracts(None), symbols)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the network, or an answer without its contracts
-        return None
-
-
 def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_class: str, directory: Path,
                     memory: str, duration_seconds: int | None, stopped: dict[str, str] | None = None) -> dict[str, str]:
     named = names(profile, row["paper_id"])
@@ -399,55 +363,6 @@ def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_
                                      labels={**labels, f"{LABEL}.role": "runner"}, cpus=runner_cpus())
     _checked(*runner[1:])
     return named
-
-
-def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
-                      symbols: list[str], leverage: str) -> None:
-    """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
-    `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP declares, then
-    recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
-    PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
-    import tempfile
-    from datetime import UTC, datetime, timedelta
-    from engine.config import utc_text
-    from registration import seams
-    from crosscheck import rerun
-    from replay import entry
-    from shared import clock
-    start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
-    end, declared, image_ref = start + 25 * 3600 * 10**9, seams.current.declared_warmup(identity, source, entry_class), \
-        identity["image_ref"]
-    first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
-    argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
-            utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
-    scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
-
-    def replayed(path: Path) -> dict:
-        # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
-        # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
-        return entry.replay_unrecorded(entry.Unrecorded(
-            market=market, at=market_day, source=source, entry_class=entry_class, runtime=image_ref, argv=argv,
-            name=f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
-            memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared))), path)
-    try:
-        found = replayed(scratch / "replay")
-        while flag := rerun.unserved([str(item) for item in found["problems"]], argv):
-            argv = [*argv, flag]
-            found = replayed(scratch / flag[2:])
-        problems = found["problems"]
-        # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
-        diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
-        if diverged:
-            raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions "
-                                                    f"than the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
-        if found["status"] != "passed":  # the stages' stderr goes with the scratch directory: its tail is said (#5400)
-            raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
-                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]} "
-                                     f"({str(item.get('locator'))[:500]})" for item in problems[:5])
-                         + "".join(f"\n\nThe {stage} stage's stderr ended:\n{text}" for stage in ("native", "audit")
-                                   if found.get("path") and (text := entry.stage_stderr_tail(found["path"], stage))))
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _running(name: str) -> bool:
@@ -490,18 +405,6 @@ def _collect(profile: db.LedgerProfile, paper_id: int) -> None:
     shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
 
 
-def leverage_given(value) -> str:
-    try:
-        return leverage_of(value)  # as the runner checks it
-    except RuntimeRefusal as exc:
-        raise refuse("USAGE_ERROR", str(exc)) from exc
-
-
-def scope_of(symbols: list[str] | None, pool: bool) -> str:
-    """How a start chooses its contracts: as its declaration keeps it (paper_run.config `scope`)."""
-    return "symbols" if symbols is not None else "pool" if pool else "last"
-
-
 @serialized
 def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           runtime: str | None, duration_seconds: int | None = None,
@@ -510,17 +413,17 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on the contracts prepare() chooses, once it has
     checked them, and start its containers."""
-    leverage = leverage_given(leverage)
+    leverage = preparation.leverage_given(leverage)
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
     asked = {"duration_seconds": duration_seconds, "candidate": candidate, "leverage": leverage,
-             "scope": scope_of(symbols, pool)}
+             "scope": preparation.scope_of(symbols, pool)}
     if prior := _declared(profile, op_id, asked, symbols):
         return prior
     # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
     # database as it was (write_status not_written is then true).
     room = Room(profile, candidate)
-    identity, given = prepare(market, at, candidate, symbols, runtime, room, research=research,
+    identity, given = preparation.prepare(market, at, candidate, symbols, runtime, room, research=research,
                               research_at=research_at, leverage=leverage, pool=pool)
     return _launch(profile, identity, given, op_id, duration_seconds, lambda directory: write_months(
         market, directory, given["symbols"], time.strftime("%Y-%m", time.gmtime())))
@@ -559,65 +462,6 @@ class Room:
         admit(need, self.present, self.paused)
 
 
-def reservation(contracts: int) -> int:
-    """What a run of this many contracts reserves in MiB: its runner's and its egress proxy's limits."""
-    return mib(runner_memory(contracts)) + mib(EGRESS_MEMORY)
-
-
-def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | None, runtime: str | None, room, *,
-            research: db.LedgerProfile, research_at: str | None, leverage: str, pool: bool) -> tuple[dict, dict]:
-    """What a start needs of the research ledger and the market, on this computer whichever machine runs it
-    (paper.remote_start): the runtime's identity, and the candidate's source, its contracts with their membership and
-    terms, and what the start declares. The contracts are `symbols`, else the pool (`pool`), else those of its last
-    research replay; one that does not trade on Binance is refused when `symbols` names it, as Live refuses it, and
-    left out of the others, as a replay gives none an instance that terminated before its window (`not_trading`, with
-    Binance's status; null: Binance did not answer). Refused if a replay of the market's last two days recovered as
-    Paper recovers it changes its decisions, or if `room` (Room, or another machine's) does not take the run."""
-    with db.read_as_of(research, research_at) as source:
-        runnable = strategies.read_runnable(source, candidate)
-        if symbols is None and not pool:
-            if (last := records.last_research_symbols(source, runnable["source_sha256"])) is None:
-                raise refuse("NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
-            chosen_from = last["symbols"]
-        else:
-            chosen_from = symbols
-    require_recovery(candidate, runnable["source"])
-    identity = image.resolve(runtime or image.EXECUTION, execution=True)
-    room.source(runnable["source_sha256"])
-    now = time.time_ns()
-    latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
-    market_day, membership, chosen = selection(market, at, chosen_from, now, latest)
-    require_members(membership, chosen, now)
-    stopped = _stopped(chosen)
-    if stopped and (symbols is not None or len(stopped) == len(chosen)):
-        raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
-            f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
-    chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
-    terms = _terms(market, market_day, chosen)
-    room.memory(reservation(len(chosen)))
-    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage)
-    return identity, {"candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
-                      "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
-                      "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,
-                      "scope": scope_of(symbols, pool)}
-
-
-def require_recovery(candidate: str, source: bytes) -> None:
-    if unnamed := strategies.unnamed_recovery(source):
-        raise refuse("PAPER_RECOVERY_UNDECLARED",
-                     f"{candidate} does not declare Paper recovery (its source never names "
-                     f"{', '.join(unnamed)}), so a release, host restart or stall would end or hold its run",
-                     missing=tuple(unnamed))
-
-
-def require_members(membership: dict, symbols: list[str], now: int) -> None:
-    """Every contract is in the universe from now to the run's latest input start."""
-    if absent := outside(membership["membership"], symbols, now, now + INPUT_START_WITHIN_NS):
-        raise refuse("PAPER_NOT_IN_UNIVERSE",
-                     f"{len(absent)} of the {len(symbols)} contracts are not in the universe from now to the run's "
-                     f"input start: {', '.join(absent)}", missing=tuple(absent))
-
-
 @serialized
 def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runtime: str | None, op_id: str,
                    months: dict[str, bytes]) -> dict:
@@ -625,18 +469,18 @@ def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runti
     which must be this host's own `runtime`: the recovery check ran on it. This host reads
     no research ledger and no market for it, and checks what is its own to know, whether the source runs here, its
     memory and the start's membership now."""
-    asked = {"duration_seconds": None, "candidate": given["candidate"], "leverage": leverage_given(given["leverage"]),
+    asked = {"duration_seconds": None, "candidate": given["candidate"], "leverage": preparation.leverage_given(given["leverage"]),
              "scope": given["scope"]}
     if prior := _declared(profile, op_id, asked, given["symbols"] if given["scope"] == "symbols" else None):
         return prior
-    require_recovery(given["candidate"], given["source"])
-    require_members(given["membership"], given["symbols"], time.time_ns())
+    preparation.require_recovery(given["candidate"], given["source"])
+    preparation.require_members(given["membership"], given["symbols"], time.time_ns())
     identity = image.resolve(runtime or image.EXECUTION, execution=True)
     if identity["image_ref"] != image_ref:
         raise refuse("EXEC_MACHINE_VERSION", "this machine's runtime image changed while the start was prepared")
     room = Room(profile, given["candidate"])
     room.source(given["source_sha256"])
-    room.memory(reservation(len(given["symbols"])))
+    room.memory(preparation.reservation(len(given["symbols"])))
     return _launch(profile, identity, given, op_id, None, lambda directory: put_months(directory, months), prepared=True)
 
 
@@ -798,7 +642,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     if (bound := bound_terms(directory)) is not None:
         same = hashlib.sha256(terms).hexdigest() == bound
     else:
-        same = held == json.loads(json.dumps(_terms(market, str(row["market_day"]), list(row["symbols"])), sort_keys=True))
+        same = held == json.loads(json.dumps(preparation.terms_of(market, str(row["market_day"]), list(row["symbols"])), sort_keys=True))
     if not same:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the run's terms input no longer matches the contract terms at "
                                                    f"its market day {row['market_day']}")

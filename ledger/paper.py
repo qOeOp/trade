@@ -109,12 +109,13 @@ def paper_files(conn: db.LedgerConnection, paper_id: int, *wanted: str) -> dict[
 
 
 def paper_file_part(conn: db.LedgerConnection, paper_id: int, path: str, offset: int, size: int) -> tuple[bytes, int]:
-    """`size` bytes of a sealed run's file from `offset`, and its whole length: a part is read without the rest."""
-    rows = conn.dicts("SELECT SUBSTRING(content, %s, %s) AS part, LENGTH(content) AS size FROM paper_file "
-                      "WHERE paper_id = %s AND path = %s", (offset + 1, size, paper_id, path))
+    """`size` bytes of a sealed run's file from `offset`, and its whole length: a part is read without the rest. Cut
+    from the bytes' hexadecimal text: Dolt's SUBSTRING takes a blob for text and refuses one that is not UTF-8."""
+    rows = conn.dicts("SELECT SUBSTRING(HEX(content), %s, %s) AS part, LENGTH(content) AS size FROM paper_file "
+                      "WHERE paper_id = %s AND path = %s", (2 * offset + 1, 2 * size, paper_id, path))
     if not rows:
         raise KeyError(path)
-    return bytes(rows[0]["part"] or b""), int(rows[0]["size"])
+    return bytes.fromhex(rows[0]["part"] or ""), int(rows[0]["size"])
 
 
 def paper_paths(conn: db.LedgerConnection, paper_id: int, *wanted: str) -> list[str]:

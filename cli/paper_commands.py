@@ -106,8 +106,8 @@ def paper_months(args):
 
 
 def paper_defaults(args):
-    from paper import runs
-    return runs.defaults(db.profile(args.research_ledger), profiles.market(args.market), args.candidate)
+    from paper import preparation
+    return preparation.defaults(db.profile(args.research_ledger), profiles.market(args.market), args.candidate)
 
 
 def paper_compare(args):
