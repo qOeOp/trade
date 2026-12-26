@@ -48,7 +48,7 @@ export function LiveRunCanvas() {
     </div>
     {first || !run ? <div className="flex min-h-0 flex-1 flex-col">
       {run && <div className="shrink-0 space-y-2 border-b border-line px-3 py-2 empty:hidden"><StopPanel stop={stop} /><LiveActionFailure failed={stop.failed} /></div>}
-      <div className="min-h-0 flex-1"><LiveLaunch version={version} view={view} actions={actions} /></div>
+      <div className="min-h-0 flex-1"><LiveLaunch version={version} /></div>
     </div>
       : <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 space-y-2 border-b border-line px-3 py-2">

@@ -1,5 +1,6 @@
+import type { Place } from "./place";
 import { remoteLive } from "./plane";
-import { getJson, pageFetch } from "./transport";
+import { pageFetch } from "./transport";
 import type { LiveReply } from "./liveTradingDto";
 
 export class LiveApiError extends Error {
@@ -7,21 +8,8 @@ export class LiveApiError extends Error {
 }
 export type LiveApi = <T>(path: string, input?: { body?: unknown }) => Promise<T>;
 
-/** Where a page whose Live is remote sends `path`: a candidate's research to this computer, the rest to the one
- *  registered machine (paper/machines.py). With several it sends nothing: a request must not reach another one. */
-async function remoteBase(path: string): Promise<string> {
-  if (path.startsWith("/candidates/")) return "/api/exec/live";
-  const found = await getJson<{ machines: { name: string }[] }>("/api/exec/machines");
-  if (found.kind !== "ready") throw new LiveApiError("LIVE_UNAVAILABLE", "No reply from Live.");
-  const [machine, another] = found.body.machines;
-  if (!machine) throw new LiveApiError("EXEC_REMOTE_UNCONFIGURED", "No remote machine is registered.");
-  if (another) throw new LiveApiError("EXEC_MACHINE_CHOICE", "Several remote machines are registered.");
-  return `/api/exec/remote/${machine.name}/live`;
-}
-
 /** Only pageFetch's proved pre-forward nonce renewal repeats a POST by itself; any other repeat is the user's Send again. */
-export const liveApi: LiveApi = async <T,>(path: string, input: { body?: unknown } = {}): Promise<T> => {
-  const live = remoteLive() ? await remoteBase(path) : "/api/live";
+const liveCall = async <T,>(live: string, path: string, input: { body?: unknown } = {}): Promise<T> => {
   let response: Response;
   try {
     response = await pageFetch(`${live}${path}`, {
@@ -41,3 +29,8 @@ export const liveApi: LiveApi = async <T,>(path: string, input: { body?: unknown
   }
   throw new LiveApiError("LIVE_RESPONSE_UNKNOWN", "The Live service reply could not be confirmed.");
 };
+
+/** The Live control of one place: this page's own server, or the registered machine `place` (paper/machines.py). */
+export const liveApiAt = (place: Place): LiveApi => (path, input) => liveCall(place ? `/api/exec/remote/${place}/live` : "/api/live", path, input);
+/** A candidate's research, read on this computer whichever machine runs it. */
+export const researchApi: LiveApi = (path, input) => liveCall(remoteLive() ? "/api/exec/live" : "/api/live", path, input);

@@ -11,6 +11,8 @@ import { textClass } from "../../theme/roles";
 import { openRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { LossTrack } from "./LossTrack";
+import { placeOf } from "../../lib/place";
+import { MachineBadge } from "../../widgets/machines/MachineBadge";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
 
 export const clock = (ms: number, zone: TimeZone) => `${clockTime(ms, zone)} ${zoneOffset(ms, zone)}`;
@@ -52,7 +54,7 @@ export function LiveCard({ run, now }: { run: LiveRun; now: number }) {
   return (
     <PhoneCard label={`${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate}`} onClick={() => openRun({ kind: "live", id: run.id })}>
       <div className="space-y-1 px-3 pb-3 pt-2 pr-6">
-        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
         {run.heldAlert?.note && <p className={`text-small ${textClass(run.heldAlert.tone)}`}>{run.heldAlert.note}</p>}
         <p className="truncate text-small text-fg-faint">{run.environment === "demo" ? "Demo" : "Live"} · {run.symbols?.join(", ") ?? MISSING}{seen !== null && ` · ${ended ? `ended ${clock(seen, zone)}` : `observed ${ago(seen, now)} ago`}`}</p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"><Amount value={money?.equity ?? null} /><Change amount={money?.result} ratio={money && money.result !== null ? money.result / money.start : null} /></p>

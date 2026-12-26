@@ -1,13 +1,13 @@
 import { ago } from "../../lib/format";
-import { HERE, placeName, type Place } from "../../lib/place";
+import { HERE, type Place } from "../../lib/place";
 import { ACTIVE } from "../../model/chain";
 import { machinesDialog, useMachines, type Machine } from "../../state/machines";
 import { startDialog, usePaperRuns, useListingAt, useStartBlocks } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
-import { FieldLabel } from "../../ui/Field";
 import { TextButton } from "../../ui/TextButton";
+import { PlaceList } from "./PlaceList";
 
-const gib = (mib: number) => `${(Math.max(0, mib) / 1024).toFixed(1)} GB free for runs`;
+export const gibFree = (mib: number) => `${(Math.max(0, mib) / 1024).toFixed(1)} GB free for runs`;
 
 /** Why `candidate` cannot start at each place now, a run of it there included: a machine runs one of a version. */
 export function useRunOn(candidate: string): (place: Place) => string | null {
@@ -27,27 +27,8 @@ export function RunOn({ candidate, value, onChange, disabled }: { candidate: str
   const state = (place: Place, machine?: Machine) => {
     const blocked = why(place), free = (machine ? machine.paper.value : here)?.memory?.free;
     const version = machine?.paper.value?.start?.version, late = machine?.paper.error && machine.paper.at !== null ? ` · last answered ${ago(machine.paper.at * 1000, now)} ago` : "";
-    return blocked ? `${blocked}${late}` : [version && `Version ${version}`, free !== undefined && gib(free)].filter(Boolean).join(" · ") || "Ready";
+    return blocked ? `${blocked}${late}` : [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready";
   };
-  return (
-    <fieldset className="min-w-0" disabled={disabled}>
-      <legend className="contents"><FieldLabel>Run on</FieldLabel></legend>
-      <div className="max-h-44 overflow-y-auto rounded-control border border-line-strong bg-island">
-        {[null, ...all.map((m) => m.name)].map((place) => {
-          const machine = all.find((m) => m.name === place), blocked = why(place) !== null;
-          return (
-            <label key={place ?? ""} className="flex items-start gap-2 border-b border-line px-2 py-1.5 last:border-b-0 has-checked:bg-selection-inactive">
-              <input type="radio" name="run-on" checked={value === place} onChange={() => onChange(place)}
-                     className="mt-0.5 size-3.5 shrink-0 appearance-none rounded-full border border-line-strong bg-island outline-none checked:border-4 checked:border-primary focus-visible:ring-2 focus-visible:ring-focus/40" />
-              <span className="min-w-0 flex-1 wrap-anywhere">
-                <span className="text-fg">{placeName(place)}</span>
-                <span className={`block text-small ${blocked ? "text-misses-fg" : "text-fg-faint"}`}>{state(place, machine)}</span>
-              </span>
-            </label>
-          );
-        })}
-      </div>
-      <p className="mt-1 text-small">{register}</p>
-    </fieldset>
-  );
+  return <PlaceList places={[null, ...all.map((m) => m.name)].map((place) => ({ place, text: state(place, all.find((m) => m.name === place)), blocked: why(place) !== null }))}
+    value={value} onChange={onChange} disabled={disabled} foot={register} />;
 }

@@ -3,6 +3,7 @@
 // of its loss threshold is used. Live's rows
 // are its native events as they are (live/views.py keeps the last of them, and the older ones an order or position
 // that has not ended still needs): a position's latest event, an order's latest event while it has not ended. Paper's come from the listing (paper/serve.py held()).
+import { placeOf } from "../lib/place";
 import type { LiveEventRow } from "../lib/liveTradingDto";
 import { plural, amount, fixed } from "../lib/format";
 import type { Listing, PaperRun } from "../lib/paperApi";
@@ -168,8 +169,8 @@ export function liveStatus(run: LiveRun): LiveStatus {
 /** A Live run left unresolved, in words: "Live run rsi@1 is unresolved and left BTCUSDT long 0.002 open", or that what
  *  it left open is not known. */
 export const unresolvedLine = (run: LiveRun) => {
-  const held = liveHeld(run);
-  return `${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate} is unresolved${held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : heldUnknown(run) ? "; what it left open is unknown" : ""}`;
+  const held = liveHeld(run), { machine } = placeOf(run.id);
+  return `${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate}${machine ? ` on ${machine}` : ""} is unresolved${held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : heldUnknown(run) ? "; what it left open is unknown" : ""}`;
 };
 
 /** The Runs button's dot, on the desktop's stripe and the phone's tab: red while a Live run is unresolved or holds a

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveEvidencePresentation } = await namespace("model/liveTradingMap.ts", { sources: ["model/liveLaunchText", "model/liveHeld"], packages: [] });
-const { heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: [], packages: [] });
+const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveEvidencePresentation } = await namespace("model/liveTradingMap.ts", { sources: ["model/liveLaunchText", "model/liveHeld", "lib/place"], packages: [] });
+const { heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: ["lib/place"], packages: [] });
 const run = () => ({
   run_id: "run-fixture", source: { source_sha256: "actual", entry_class: "Actual" }, candidate: { strategy_id: "retest", revision: "1" },
   runtime: { digest: "sha256:fixture" }, symbols: null,
@@ -208,6 +208,8 @@ test("the latest comparison and the continuous facts read the control's records 
     gate: [{ event: "entries_opened", observed_ns: "20", reasons: ["disconnected", "unverified"], socket: null }] }).continuity;
   assert.deepEqual(facts.map((item) => [item.label, item.value, item.format ?? null, item.attention ?? false]), [["Trading for", "10", "since", false],
     ["Latest warm-up", "30", "nanoseconds", false], ["Entries", "Open", null, false], ["Last reconnect", "20", "nanoseconds", false], ["Replay", null, null, false]]);
+  const over = mapped(undefined, { host: { state: "clean_stopped", mode: "run" }, restarts: [{ event: "warmup", observed_ns: "10", held: null }] }).continuity[0];
+  assert.deepEqual([over.label, over.value, over.format], ["Trading from", "10", "nanoseconds"], "an ended run's time does not go on growing");
   const closed = mapped({ day: "2026-11-12", state: "done", unexplained_count: 2, measures: { groups: 9 } }, { restarts: [] }).continuity;
   assert.deepEqual(closed.filter((item) => item.attention).map((item) => [item.label, item.value]),
     [["Entries", "Closed · warming up"], ["Replay", "2026-11-12 · 2 of 9 unexplained"]]);

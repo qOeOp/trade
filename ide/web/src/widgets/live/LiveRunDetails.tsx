@@ -1,5 +1,7 @@
 import { allCredentials, reconcileRefusal, type LiveRun, type LiveTradingActions } from "../../model/liveTrading";
 import { FormButton } from "../../ui/Field";
+import { MachineBadge } from "../machines/MachineBadge";
+import { placedText, placeOf } from "../../lib/place";
 import { dateTime, utcInstant } from "../../lib/time";
 import { refusalText } from "../../model/liveLaunch";
 import { useTimeZone } from "../../state/timeZone";
@@ -49,7 +51,7 @@ export function LiveRunDetails() {
   const versions = allCredentials(view).filter((item) => item.runIds.includes(run.id)), bound = versions.length === 1 ? versions[0] : undefined;
   const recovery = <Section title="Recovery" open={unresolved}><LiveRecovery run={run} actions={actions} /></Section>;
   return <div className="space-y-3 px-3 pb-4 text-dense">
-    <div className="pt-3"><h2 className="break-words font-semibold">{run.candidate}</h2><p className="mt-1 text-small text-fg-faint">{run.symbols?.join(", ")}</p></div>
+    <div className="pt-3"><h2 className="flex flex-wrap items-center gap-2 font-semibold"><span className="break-words">{run.candidate}</span><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /></h2><p className="mt-1 text-small text-fg-faint">{run.symbols?.join(", ")}</p></div>
     {unresolved && recovery}
     <LiveFacts title="Account observation" facts={run.account} />
     {run.mode !== "run" && run.mode !== "reconcile" && <AccountCheck run={run} actions={actions} />}
@@ -60,7 +62,7 @@ export function LiveRunDetails() {
     <LiveFacts title="Frozen plan" facts={[...run.config, { label: "Bound key", value: bound?.ref ?? null },
       ...bound ? [{ label: "Key saved", value: bound.savedAt, format: "nanoseconds" as const }] : []]} />
     <Section title="Source and evidence" open={false}>
-      <LiveFacts title="Run identity" facts={[{ label: "Run", value: run.id }, { label: "Actual source", value: run.sourceHash }, { label: "Entry class", value: run.entryClass }, { label: "Runtime", value: run.runtimeDigest }]} />
+      <LiveFacts title="Run identity" facts={[{ label: "Run", value: placedText(run.id) }, { label: "Actual source", value: run.sourceHash }, { label: "Entry class", value: run.entryClass }, { label: "Runtime", value: run.runtimeDigest }]} />
       <LiveReview run={run} inspect={actions.inspect} />
       <LiveEvidenceList evidence={run.evidence} />
     </Section>
@@ -83,7 +85,7 @@ function LiveRecovery({ run, actions }: { run: LiveRun; actions: LiveTradingActi
       footer={<><FormButton onClick={() => setOpen(false)}>Cancel</FormButton>
         <FormButton primary disabled={!actions.reconcile || action.busy} onClick={() => { if (actions.reconcile) void action.submit(async () => { await actions.reconcile!(runId); setOpen(false); }); }}>{action.busy ? "Submitting…" : "Connect and reconcile"}</FormButton></>}>
       <div className="space-y-4"><p className="text-fg-muted">This opens a new real exchange connection. It does not resume strategy callbacks and is not a general close-all action. The result may remain unresolved.</p>
-        <p className="break-all font-mono text-small text-fg-faint">{runId}</p><LiveActionFailure failed={action.failed} /></div>
+        <p className="break-all font-mono text-small text-fg-faint">{placedText(runId)}</p><LiveActionFailure failed={action.failed} /></div>
     </LiveDialogFrame>
   </div>;
 }

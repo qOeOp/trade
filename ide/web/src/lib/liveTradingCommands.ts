@@ -1,4 +1,4 @@
-import { liveApi, LiveApiError, type LiveApi } from "./liveTradingApi";
+import { liveApiAt, LiveApiError, type LiveApi } from "./liveTradingApi";
 import type { LiveWriteReply } from "./liveTradingDto";
 
 /** One user command as this page sent it: `no_reply` when no answer from Live came back, so whether it took effect is
@@ -10,11 +10,16 @@ export type LiveRequest = {
   message?: string;
 };
 type Sent = { request: LiveRequest; path: string; body: Record<string, unknown> };
-type Options = { api?: LiveApi; onRequest: (request: LiveRequest) => void; onDrop?: (id: string) => void; onError: (error: LiveApiError) => void; refresh: () => Promise<void> };
+/** `runId`: the page's name of a run Live names (lib/place.ts). */
+type Options = { api?: LiveApi; runId?: (id: string) => string; onRequest: (request: LiveRequest) => void; onDrop?: (id: string) => void; onError: (error: LiveApiError) => void; refresh: () => Promise<void> };
 
 // No answer from Live itself: the page could not reach it, could not read it, the session lapsed, or Live could not
-// confirm its own records. Every other code is Live's refusal.
-const NO_REPLY = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "AUTH_REQUIRED", "LIVE_RECORD_UNAVAILABLE"]);
+// confirm its own records, or a machine's answer was lost on the way back. Every other code is Live's refusal.
+const NO_REPLY = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "AUTH_REQUIRED", "LIVE_RECORD_UNAVAILABLE",
+  "EXEC_RESPONSE_UNKNOWN"]);
+// Refusals from before a machine's Live (ide/research_graph/exec_remote.py): of a request sent again they say nothing of
+// the first one, which may still be on its way.
+const UNSENT = /^(EXEC_.*|LIVE_PAPER_UNRECONCILED)$/;
 const errorOf = (error: unknown) => error instanceof LiveApiError ? error
   : new LiveApiError("LIVE_RESPONSE_UNKNOWN", "No reply from Live could be read. The run or key shows what Live recorded.");
 const operationKey = (action: string, target: LiveRequest["target"]) =>
@@ -25,7 +30,7 @@ export const newLiveRunId = () => `web-${Array.from(crypto.getRandomValues(new U
 /** A user-command client, not a retry queue: each click sends once. A command with no reply keeps its body in this
  *  tab's memory only (never storage), so Send again repeats it with the same request ID; Live does it at most once and
  *  answers a repeat of a done command without doing it again. A reply of any kind drops the body. */
-export function createLiveCommands({ api = liveApi, onRequest, onDrop = () => {}, onError, refresh }: Options) {
+export function createLiveCommands({ api = liveApiAt(null), runId = (id) => id, onRequest, onDrop = () => {}, onError, refresh }: Options) {
   const active = new Map<string, Promise<LiveRequest>>();
   const unanswered = new Map<string, Sent>();
   const send = (sent: Sent): Promise<LiveRequest> => {
@@ -39,13 +44,14 @@ export function createLiveCommands({ api = liveApi, onRequest, onDrop = () => {}
         const reply = await api<LiveWriteReply>(sent.path, { body: { ...sent.body, request_id: id } });
         if (reply?.request_id !== id || reply.action !== request.action)
           throw new LiveApiError("LIVE_RESPONSE_UNKNOWN", "The reply did not name this request. The run or key shows what Live recorded.");
-        const target = { ...request.target, ...(typeof reply.run_id === "string" ? { run_id: reply.run_id } : {}),
+        const target = { ...request.target, ...(typeof reply.run_id === "string" ? { run_id: runId(reply.run_id) } : {}),
           ...(typeof reply.credential_ref === "string" ? { credential_ref: reply.credential_ref } : {}) };
         answered = { ...request, target, outcome: "effect_recorded" };
       } catch (error) {
         const failed = errorOf(error);
         onError(failed);
-        answered = NO_REPLY.has(failed.code) ? { ...request, outcome: "no_reply", code: failed.code }
+        answered = NO_REPLY.has(failed.code) || (unanswered.has(id) && UNSENT.test(failed.code))
+          ? { ...request, outcome: "no_reply", code: failed.code, ...(NO_REPLY.has(failed.code) ? {} : { message: failed.message }) }
           : { ...request, outcome: "refused", code: failed.code, message: failed.message };
       }
       // A passphrase goes with its one request: Send again asks for none, as Live answers a repeat of a request ID it

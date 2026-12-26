@@ -265,7 +265,9 @@ read-only:
 
 Registering, starting and removing each need the token of the page's own server; there is no command for a script to register
 with. After that a Paper start asks where to run: this computer or one of the machines, each with its version and free memory. A
-machine that does not answer, runs another version or has no room says so there and cannot be chosen. Run lists, the toolbar and
+machine that does not answer, runs another version or has no room says so there and cannot be chosen. A Live start asks which
+machine: a run on the real account never runs on this computer (the owner, 2026-12-27: 「实盘只走远程」), and a machine runs one
+Live run at a time, so one whose Live slot is held is not offered for another while Paper can still go there. Run lists, the toolbar and
 the details name the machine of each run.
 
 The IDE sends `/api/exec/remote/<name>/live/*` and `/api/exec/remote/<name>/paper/*` there, and `/api/exec/machines` lists every

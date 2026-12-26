@@ -16,6 +16,8 @@ import type { Coin, Snapshot } from "../../../../overview/src/contract";
 import { heldUnknown, liveHeld, paperHeld, type Held } from "../../model/runSnapshot";
 import { layout } from "../../model/treemap";
 import { ACTIVE } from "../../model/chain";
+import { placeOf } from "../../lib/place";
+import type { LiveRun } from "../../model/liveTrading";
 import { useLiveTrading } from "../../state/liveTrading";
 import { marketTabShown, useOverviewService, useSnapshot } from "../../state/market";
 import { usePaperRuns } from "../../state/paper";
@@ -25,6 +27,7 @@ import { heldAge } from "../../widgets/market/CoinsWindow";
 
 const FIXED = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 /** `held` null: what the run holds of the contract is not known. */
+const liveWhere = (run: LiveRun) => { const { machine } = placeOf(run.id); return machine ? `Live on ${machine}` : "Live"; };
 type Yours = { where: string; symbol: string; held: Held | null };
 
 /** The sectors at the All level, one level only: the desktop heatmap's tiles, colour and scale; no drill-down. */
@@ -56,8 +59,8 @@ export function MarketTab() {
   const service = useOverviewService(), snapshot = useSnapshot(), now = useNow(10_000);
   const live = useLiveTrading().view.runs.filter((r) => !r.ended), paper = (usePaperRuns()?.runs ?? []).filter((r) => ACTIVE.has(r.state));
   const yours = useMemo(() => [
-    ...live.flatMap((r) => heldUnknown(r) ? (r.symbols ?? []).map((symbol): Yours => ({ where: "Live", symbol, held: null }))
-      : liveHeld(r).map((held): Yours => ({ where: "Live", symbol: held.symbol, held }))),
+    ...live.flatMap((r) => heldUnknown(r) ? (r.symbols ?? []).map((symbol): Yours => ({ where: liveWhere(r), symbol, held: null }))
+      : liveHeld(r).map((held): Yours => ({ where: liveWhere(r), symbol: held.symbol, held }))),
     ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${runName(r)}`, symbol: held.symbol, held }))),
   ], [live, paper]);
   const traded = [...live.flatMap((r) => r.symbols ?? []), ...paper.flatMap((r) => r.symbols)];

@@ -25,7 +25,7 @@ const ENTRY = row("OrderAccepted", T + 2000, { client_order_id: "E-2", order_sid
 function load(r, actions = {}) {
   const view = { runs: [r], availability: "available", notify: null };
   return loader({ stubs: {
-    "state/liveTrading": { useLiveTrading: () => ({ view, actions }) },
+    "state/liveTrading": { useLiveTrading: () => ({ view, actions, places: [{ machine: null, view, actions }] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/phone": { closeRun() {}, openRun() {} },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },

@@ -16,6 +16,7 @@ import { detectOverview } from "./state/market";
 import { detectStatus } from "./state/about";
 import { detectMarketImport } from "./state/marketImport";
 import { detectLiveTrading, liveTrading } from "./state/liveTrading";
+import { liveRunOf } from "./model/liveTrading";
 import { detectPaperService, openLinked, paperRuns } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
 import { showRunsPage } from "./state/shell";
@@ -117,8 +118,9 @@ void detectLiveTrading();
 const linkedLive = new URLSearchParams(window.location.search).get("live");
 if (linkedLive && !phoneNow()) {
   const stop = liveTrading.subscribe(() => {
-    if (!liveTrading.get().view.runs.some((run) => run.id === linkedLive)) return;
+    const run = liveRunOf(liveTrading.get().view.runs, linkedLive);
+    if (!run) return;
     stop();
-    showLiveRun(linkedLive);
+    showLiveRun(run.id);
   });
 }

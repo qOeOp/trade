@@ -5,6 +5,8 @@ import { Sheet } from "../../ui/Sheet";
 import { useLiveAction, LiveActionFailure } from "../../widgets/live/LiveActionState";
 import { StopEffects } from "../../widgets/live/LiveStop";
 import { Icon } from "../../icons/Icon";
+import { placeOf } from "../../lib/place";
+import { MachineBadge } from "../../widgets/machines/MachineBadge";
 import { fixed } from "../../lib/format";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
@@ -42,7 +44,7 @@ export function StopSheet({ run, open, onClose }: { run: LiveRun; open: boolean;
       <div className="space-y-3 px-4 pb-4">
         <div>
           <h2 className="text-h2 font-semibold">{sent ? "Stopping the Live run" : "Stop this Live run?"}</h2>
-          <p className="mt-1 text-dense"><Version name={run.candidate} /></p>
+          <p className="mt-1 flex items-center gap-2 text-dense"><Version name={run.candidate} /><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /></p>
         </div>
         {sent ? <>
           <ul className="space-y-2 text-dense">
