@@ -2479,6 +2479,20 @@ class HoldoutFirstTests(unittest.TestCase):
         self.assertIn(f"{self.line}: other holdouts", refused(
             report_history.require_unfalsified, self.w.conn, ran, self.w.market).missing, "nor is it admitted to Live")
 
+    def test_a_source_that_regains_its_evidence_after_the_line_closed_blocks_nobody(self):
+        """No holdout can run any more, so waiting for its own would leave the line undecided for good."""
+        (trial_id,), = self.w.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
+                                        (self.bad,))
+        precheck.record_review(self.w.profile, self.w.review_body(
+            trial_id, "failed", causal={"status": "failed", "note": "resolved later"}), "reviewer-z")
+        self.run_test()
+        self.close()
+        with patch.object(precheck, "review_records", lambda *args: []):
+            line, rows = self.rows()
+            self.assertEqual((line["participants"], rows[self.bad]["cells"], rows[self.bad]["summary"]["missing"][-1]),
+                             (2, [], "holdout"))
+            self.assertEqual(report_history.require_unfalsified(self.w.conn, self.good, self.w.market)["line"], self.line)
+
     def test_a_segment_missing_for_any_other_reason_still_refuses_the_close(self):
         self.run_test(2)  # the holdouts alone
         self.left(*self.rest(self.good))

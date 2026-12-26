@@ -426,7 +426,8 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
           returns: Mapping[int, list[tuple[int, float]]], after_last: date, counted: list[dict] | None) -> tuple:
     """The holdout gate over every candidate's countable holdout run (`trials`: _trials_of; their `readings` and
     `returns`: _readings): (each one's deflated Sharpes and the `discount`, _discount; the holdout's prior trials,
-    _prior_trials; the candidates that fail, _failed). It reads them all: while one has no run nobody is judged (None)."""
+    _prior_trials; the candidates that fail, _failed). It reads them all: while one has no run nobody is judged (None),
+    but on a closed line, which had them all, one that lacks it regained its evidence since and can run no more."""
     found, _, kind, segments = trials
     dev_end = lines.dev_window(record)[1]
     held = datetime.combine(lines.holdout_end(dev_end.date()), time())
@@ -438,7 +439,7 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
     deflated, discount = _discount(
         {sha: row["trial_id"] if row is not None and _countable(_cell(row, "holdout", readings, until)) else None
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
-    if any(row is None or row["status"] is None for row in holdouts.values()):
+    if not record["closed"] and any(row is None or row["status"] is None for row in holdouts.values()):
         return dict.fromkeys(holdouts), discount, prior, set()
     return deflated, discount, prior, _failed(held, holdouts, deflated)
 
