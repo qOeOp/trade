@@ -19,9 +19,9 @@ export const READING: LiveTradingView = { ...LIVE_UNAVAILABLE, reason: "LIVE_REA
 export const liveFailure = (error: unknown) => error instanceof LiveApiError ? error : new LiveApiError("LIVE_UNAVAILABLE", "Live observations are unavailable. Previously received facts may be stale.");
 
 /** Which host takes what the user types: the machine's name, its address and the host key it was registered with. */
-const hostOf = (machine: Place) => {
+const hostOf = (machine: Place): [string, string][] => {
   const found = machine ? machineOf(machine) : undefined;
-  return found ? `on ${found.name} (${found.host}:${found.port}, ${found.fingerprint})` : "on this host";
+  return found ? [["Machine", found.name], ["Address", `${found.host}:${found.port}`], ["Host key", found.fingerprint ?? ""]] : [["Machine", "this host"]];
 };
 
 /** `refresh` reads the control again and hands what it answered to `take`; `changed` says there is something new. */
@@ -61,7 +61,7 @@ export function livePlace(machine: Place, refresh: () => Promise<void>, changed:
     preflight: (id) => perRun("preflight", id),
     start: async (id, source, unread) => {
       // A restart needs none, but the page cannot tell one from a first start: the host does not read it then.
-      const passphrase = home?.execution_only ? await askPassphrase(`Start this run with real orders ${hostOf(machine)}?`) : undefined;
+      const passphrase = home?.execution_only ? await askPassphrase(`Start this run with real orders on ${machine ?? "this host"}?`, hostOf(machine)) : undefined;
       if (passphrase === null) return;
       return perRun("start", id, { confirm_real_orders: source, ...(unread?.length ? { unread } : {}), ...(passphrase === undefined ? {} : { passphrase }) });
     },
@@ -72,7 +72,7 @@ export function livePlace(machine: Place, refresh: () => Promise<void>, changed:
   const notifyCall = (path: string, body: Record<string, unknown>) => async (): Promise<string | null> => {
     try {
       // The remote host's execution-only control takes a notification change (not a test message) with its passphrase.
-      const passphrase = home?.execution_only && path !== "/notify/test" ? await askPassphrase(`Change the notifications ${hostOf(machine)}?`) : undefined;
+      const passphrase = home?.execution_only && path !== "/notify/test" ? await askPassphrase(`Change the notifications of ${machine ?? "this host"}?`, hostOf(machine)) : undefined;
       if (passphrase === null) return "Cancelled: nothing was sent.";
       await api(path, { body: passphrase === undefined ? body : { ...body, passphrase } }); return null;
     }

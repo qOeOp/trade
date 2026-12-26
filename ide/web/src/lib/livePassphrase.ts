@@ -2,27 +2,33 @@
 // Live control (docs/plans/remote-execution-ssh-20261220.zh.md §6): typed into a masked field the browser neither
 // fills nor saves, handed to the one request, and never kept by this page.
 
-/** The passphrase the user typed, or null when they cancelled. */
-export function askPassphrase(purpose: string): Promise<string | null> {
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
+const BUTTON = "h-(--form-h) min-w-18 rounded-control border px-3";
+
+/** The passphrase the user typed, or null when they cancelled. `host`: which machine takes it, a name and value a line, to
+ *  be compared before typing. */
+export function askPassphrase(purpose: string, host: readonly (readonly [string, string])[]): Promise<string | null> {
   return new Promise((resolve) => {
-    const dialog = document.createElement("dialog");
-    dialog.setAttribute("aria-label", "Remote host passphrase");
-    dialog.className = "border border-line bg-bg p-3 text-dense text-fg";
-    const form = document.createElement("form");
+    const dialog = make("dialog", "m-auto w-[520px] max-w-[calc(100vw-24px)] rounded-popup border border-popup-border bg-popup p-4 text-dense text-fg shadow-popup backdrop:bg-scrim");
+    dialog.setAttribute("aria-label", purpose);
+    const form = make("form", "space-y-4");
     form.method = "dialog";
-    const label = document.createElement("label");
-    label.className = "flex flex-col gap-1";
-    label.textContent = `${purpose} Type the passphrase set on that host.`;
-    const input = document.createElement("input");
+    const facts = make("dl", "space-y-1");
+    for (const [name, value] of host) {
+      const row = make("div", "flex gap-3");
+      row.append(make("dt", "w-24 shrink-0 text-fg-muted", name), make("dd", "min-w-0 wrap-anywhere", value));
+      facts.append(row);
+    }
+    const label = make("label", "flex flex-col gap-1.5 text-fg-muted", "The passphrase set on that machine");
+    const input = make("input", "h-(--form-h) w-full rounded-control border border-line-strong bg-island px-2 text-fg outline-none focus:border-focus");
     Object.assign(input, { type: "password", autocomplete: "off", spellcheck: false, required: true, name: "trade-exec-passphrase" });
-    input.className = "border border-line bg-bg px-1";
     label.append(input);
-    const buttons = document.createElement("div");
-    buttons.className = "mt-2 flex gap-2";
-    const send = Object.assign(document.createElement("button"), { type: "submit", textContent: "Send" });
-    const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
-    buttons.append(send, cancel);
-    form.append(label, buttons);
+    const buttons = make("div", "flex justify-end gap-2");
+    const send = make("button", `${BUTTON} border-transparent bg-primary text-primary-fg hover:bg-primary-hover active:bg-primary-pressed`, "Send");
+    const cancel = make("button", `${BUTTON} border-line-strong hover:bg-hover active:bg-pressed`, "Cancel");
+    cancel.type = "button";
+    buttons.append(cancel, send);
+    form.append(make("h2", "text-ui font-semibold", purpose), facts, label, buttons);
     dialog.append(form);
     let answer: string | null = null;
     form.addEventListener("submit", () => { answer = input.value; });

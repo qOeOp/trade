@@ -1,6 +1,7 @@
 import { allCredentials, reconcileRefusal, type LiveRun, type LiveTradingActions } from "../../model/liveTrading";
 import { FormButton } from "../../ui/Field";
-import { placedText } from "../../lib/place";
+import { MachineBadge } from "../machines/MachineBadge";
+import { placedText, placeOf } from "../../lib/place";
 import { dateTime, utcInstant } from "../../lib/time";
 import { refusalText } from "../../model/liveLaunch";
 import { useTimeZone } from "../../state/timeZone";
@@ -50,7 +51,7 @@ export function LiveRunDetails() {
   const versions = allCredentials(view).filter((item) => item.runIds.includes(run.id)), bound = versions.length === 1 ? versions[0] : undefined;
   const recovery = <Section title="Recovery" open={unresolved}><LiveRecovery run={run} actions={actions} /></Section>;
   return <div className="space-y-3 px-3 pb-4 text-dense">
-    <div className="pt-3"><h2 className="break-words font-semibold">{run.candidate}</h2><p className="mt-1 text-small text-fg-faint">{run.symbols?.join(", ")}</p></div>
+    <div className="pt-3"><h2 className="flex flex-wrap items-center gap-2 font-semibold"><span className="break-words">{run.candidate}</span><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /></h2><p className="mt-1 text-small text-fg-faint">{run.symbols?.join(", ")}</p></div>
     {unresolved && recovery}
     <LiveFacts title="Account observation" facts={run.account} />
     {run.mode !== "run" && run.mode !== "reconcile" && <AccountCheck run={run} actions={actions} />}
