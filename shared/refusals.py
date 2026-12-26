@@ -235,7 +235,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REVIEW_DUE": ("Run `research status` and read its `comparison` table.",
                    "Write a `recommendation` judgment naming the recommended candidate (`judgment add --kind "
                    "recommendation --based-on COMMIT`; when it stands, one sentence citing the last full "
-                   "recommendation is enough; when no candidate can be recommended yet, one naming none), "
+                   "recommendation is enough; when none can be recommended yet, one with no candidate subject), "
                    "and a `priority` judgment for the next steps; the recommendation clears the stop."),
     # Comparability (registration/comparability.py)
     "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),

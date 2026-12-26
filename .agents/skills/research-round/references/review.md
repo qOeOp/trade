@@ -46,8 +46,7 @@ not recommended.
 A candidate whose `fee_stress.breakeven_fee_multiple` is below about 1.5, or whose
 `cost_basis.slippage_stress` annual return at 2 bp per side is at or below zero, gets a
 lower-turnover variant registered before it is recommended. Where `REVIEW_DUE` refuses that
-registration and no recommendation stands without this candidate, first record one whose body names
-no candidate. When a candidate's
+registration on a line with no recommendation, first record one with no candidate subject. When a candidate's
 `capital.participation` counts fills `above_volume`, its recommendation cites that count and either
 reruns it under `quotes` execution or states that those fills are not credible.
 
