@@ -35,6 +35,7 @@ import time
 from nautilus_trader.model import PositionSide
 from nautilus_trader.trading import Strategy
 
+from engine.contract_terms import ended
 from engine.delisting import UNSCHEDULED_MS
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, keep, strategy_ids
@@ -48,6 +49,7 @@ BOOK_SECONDS = 60  # the engine books a claimed settlement at its next position 
 @dataclass
 class Settlement:
     delivery: dict[str, int] = field(default_factory=dict)  # contract -> its delisting time (ms), of the latest read
+    ended: set[str] = field(default_factory=set)  # contracts the latest read shows delisted for good
     awaited: set[str] = field(default_factory=set)  # contracts past it whose instance holds a position not settled yet
     settled: set[str] = field(default_factory=set)  # journalled `contract_settled`
     unbooked: set[str] = field(default_factory=set)  # of those, the ones still open in the native cache
@@ -56,12 +58,21 @@ class Settlement:
 
 
 def scheduled(session, symbol: str, row: Mapping) -> None:
-    """Keep the contract's delisting time from its exchangeInfo row; none, or a postponed one, replaces it."""
+    """Keep the contract's delisting time from its exchangeInfo row; none, or a postponed one, replaces it. Whether it
+    is delisted for good (engine.contract_terms.ended) too."""
     when = row.get("deliveryDate")
     if type(when) is int and 1 <= when < UNSCHEDULED_MS:
         session.settlement.delivery[symbol] = when
     else:
         session.settlement.delivery.pop(symbol, None)
+    (session.settlement.ended.add if ended(row, time.time_ns()) else session.settlement.ended.discard)(symbol)
+
+
+def traded(session) -> list[str]:
+    """The run's contracts a trading start builds an instance for: all but those delisted for good, whose instrument rc7
+    does not load, so that no history could warm an instance up. All of them when none is left."""
+    symbols = list(session.manifest["symbols"])
+    return [symbol for symbol in symbols if symbol not in session.settlement.ended] or symbols
 
 
 def due(session, symbol: str) -> bool:

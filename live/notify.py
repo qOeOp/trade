@@ -432,15 +432,16 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
         elif event == "entries_closed" and reasons and reasons[0] == "bars_missing":
             noticed = True
             result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
-                                "exits; once the run holds nothing it starts again and warms up on Binance's complete "
-                                "bars (a minute or two), then trades."))
+                                "exits; once the run holds nothing and no contract is paused, it starts again and "
+                                "warms up on Binance's complete bars (a minute or two), then trades."))
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             noticed = True
-            why = (f"Binance lists its contract as {row['status']}" if row.get("status")
-                   else "a contract's delisting time has come")
-            result.append((key, f"{name}: {why}, so "
-                                "entries are closed: a new entry from the strategy is denied and the run goes on. "
-                                "Positions keep their exchange stops; entries reopen once it trades again."))
+            symbol = row.get("symbol") or "a contract"
+            why = (f"Binance lists {symbol} as {row['status']}" if row.get("status")
+                   else f"the delisting time of {symbol} has come")
+            result.append((key, f"{name}: {why}, so entries on it are closed: a new one from the strategy is denied and "
+                                "the run goes on. Positions keep their exchange stops; if it only paused, entries on "
+                                "it reopen once it trades again."))
         elif event == "entries_closed" and reasons and reasons[0] in HELD:
             noticed = True
             result.append((key, f"{name}: entries are closed for the rest of the run: {HELD[reasons[0]]}. "

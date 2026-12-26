@@ -14,7 +14,7 @@ from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
 from engine.live_errors import LiveRefusal as Refusal
-from engine import live_commands as commands, live_connection
+from engine import live_commands as commands, live_connection, live_settlement
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_session import PendingEntry, Session
 from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
@@ -357,8 +357,8 @@ def _own_denial(method, hook):
 
 
 def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str = "engine.live") -> dict:
-    """One instance of the source per contract of the run, each trading only its own (the user, 2026-11-13): symbol ->
-    instance. Instances coordinate through state the source shares between them, as in a replay."""
+    """One instance of the source per contract of the run that Binance has not delisted for good
+    (engine.live_settlement.traded), each trading only its own (the user, 2026-11-13): symbol -> instance. Instances coordinate through state the source shares between them, as in a replay."""
     callbacks = _ordered(strategy_runtime.guarded_callbacks(loaded.strategy_class))
     funding = callbacks.get("on_funding_rate")
     # The settlement of T's hour reaches the source as the stream's would, past the cadence (engine.history, step 6).
@@ -396,10 +396,11 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks = strategy_runtime.deferred_start(callbacks)
     combined = type("LiveSource_" + loaded.content_hash,
                     (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
-    warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
+    symbols = live_settlement.traded(session)
+    warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in symbols],  # T follows it
                                session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
     # One T for every instance: each is warmed then (engine.warmup_venue), and its input starts with the minute after it.
-    start = warmup_read.start(session.manifest["symbols"], VENUES[session.manifest["config"]["environment"]]["rest"])
+    start = warmup_read.start(symbols, VENUES[session.manifest["config"]["environment"]]["rest"])
     universe = Path(session.manifest["universe_file"])
     if hashlib.sha256(read_regular_file(universe)).hexdigest() != session.manifest["universe_sha256"]:
         raise Refusal("LIVE_IDENTITY_CHANGED", "the captured universe does not match the manifest")
@@ -407,10 +408,10 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     # beside it, as Paper's (engine.membership; live.runs.write_months_locked).
     known = month_end_ns(int(datetime.fromisoformat(session.manifest["market"]["market_day"]).replace(
         tzinfo=UTC).timestamp()) * 10**9)
-    intervals = read_universe(universe, session.manifest["symbols"])
+    intervals = read_universe(universe, symbols)
 
     def record(kind: str, **fields) -> None:
         session.event(kind, strict=False, **fields)
     return {symbol: combined(session, loaded, symbol, start, Membership(
         symbol, opening(intervals[symbol], start, known), known, universe.parent / MONTHS, now=time.time_ns,
-        record=record, stale_code="LIVE_MEMBERSHIP_STALE")) for symbol in session.manifest["symbols"]}
+        record=record, stale_code="LIVE_MEMBERSHIP_STALE")) for symbol in symbols}

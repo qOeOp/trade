@@ -84,8 +84,9 @@ class Session:
     node: Any = None
     sources: dict[str, Any] = field(default_factory=dict)  # the run's instances: contract -> instance (engine.live_source)
     # A start without sources (held, reconcile) registers each instance's identity as an inert native Strategy
-    # (engine.live_node); a held start cancels the entries it inherited through them (engine.live_connection), and a
-    # start that finishes a stop closes its positions through them too (engine.live_lifecycle).
+    # (engine.live_node), and a trading one that of each contract delisted for good; a held start cancels the entries
+    # it inherited through them (engine.live_connection), and a start that finishes a stop closes its positions through
+    # them too (engine.live_lifecycle).
     keepers: dict[str, Any] = field(default_factory=dict)
     entry_gate: Any = None  # the native ExecutionAlgorithm that denies entries, or ends cancelled unsent ones (engine.unsent)
     denied: set[str] = field(default_factory=set)  # client order IDs of the entries it denied in this start
@@ -239,9 +240,9 @@ class Session:
             else self.started is not None and time.monotonic() - self.started >= duration)
 
     def owner(self, strategy_id):
-        """The instance of `strategy_id`, which sends its orders' commands; in a start without sources, the inert
-        Strategy registered with that identity."""
-        instances = self.sources or self.keepers
+        """The instance of `strategy_id`, which sends its orders' commands; in a start without sources, or for a contract
+        delisted for good, the inert Strategy registered with that identity."""
+        instances = {**self.keepers, **self.sources}
         return next((instances.get(symbol) for symbol, found in strategy_ids(self.manifest).items()
                      if found == strategy_id), None)
 

@@ -324,10 +324,11 @@ def bar(session, bar) -> bool:
 
 def rewarm_due(session) -> bool:
     """rewarm_pending without the cache: a missing bar closed entries, and nothing else holds them closed that a
-    restart's own checks would not clear."""
-    closed = session.connection.closed
+    restart's own checks would not clear. A contract that does not trade is waited for, unless Binance has delisted it
+    for good: the next start leaves it out (engine.live_settlement.traded) while another is left."""
+    closed, ended = session.connection.closed, session.settlement.ended
     return (session.mode == "run" and not session.stopping and not session.pending_entries
-            and not session.connection.halted and "bars_missing" in closed
+            and set(session.connection.halted) <= ended < set(session.manifest["symbols"]) and "bars_missing" in closed
             and set(closed) - {"bars_missing"} <= RECOVERABLE)
 
 
@@ -639,7 +640,7 @@ def judge(session, cache, snapshot: dict) -> None:
         state.suspect = state.suspect or "stale_orders" in found  # another contract's: the next read settles it soon
         close_entries(session, "unknown_orders", orders=found["unknown_orders"])
         for symbol in found["unknown_orders"]:
-            source = session.sources.get(symbol)
+            source = session.owner(strategy_ids(session.manifest)[symbol])
             if source is not None:
                 # Every order on the contract, at the venue (HTTP cancel-all for regular and conditional orders):
                 # the cache cannot say which of them protect a position.
