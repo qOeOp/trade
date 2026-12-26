@@ -50,11 +50,11 @@ function Row({ m, now, onRemoved }: { m: Machine; now: number; onRemoved: (name:
         <div className="min-w-0 flex-1 wrap-anywhere">
           <p className="text-fg"><span className="font-semibold">{m.name}</span>{m.host && <span className="ml-2 font-mono text-small text-fg-muted">{m.host}{m.port !== 22 && `:${m.port}`}</span>}</p>
           <p className={`text-small ${at.ok ? "text-fg-muted" : "text-misses-fg"}`}>{at.text}</p>
-          {m.fingerprint && <p className="font-mono text-small text-fg-faint">{m.fingerprint}</p>}
         </div>
         <FormButton aria-label={`Check ${m.name}`} disabled={busy} onClick={() => void run(async () => { await readMachine(m.name); })}>{busy && !asked ? "Checking…" : "Check"}</FormButton>
         <FormButton aria-label={`Remove ${m.name}`} disabled={busy} onClick={() => setAsked(true)}>Remove…</FormButton>
       </div>
+      {m.fingerprint && <p className="font-mono text-small text-fg-faint wrap-anywhere">{m.fingerprint}</p>}
       {asked && <div className="space-y-2 border-l-2 border-line-strong pl-2">
         <p className="text-fg-muted">This computer forgets {m.name} and deletes its login key. A machine that still has a run is kept.</p>
         <div className="flex gap-2"><FormButton disabled={busy} onClick={() => setAsked(false)}>Keep</FormButton><FormButton primary disabled={busy} onClick={() => void remove(false)}>{busy ? "Removing…" : "Remove"}</FormButton></div>

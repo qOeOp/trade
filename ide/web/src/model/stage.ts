@@ -63,5 +63,5 @@ export const contracts = (symbols: readonly string[]) => (symbols.length > 2 ? `
 /** The stage's name as the page writes it, after the version it belongs to: "Backtest · trial 200", "Paper · BTCUSDT". */
 export function stageName(stage: Drawn, trial: Trial | null, run: PaperRun | null): string {
   if (stage === "backtest") return `Backtest · trial ${trial?.trial_id ?? ""}`;
-  return `Paper · ${run ? contracts(run.symbols) : "no run"}`;
+  return run ? `Paper${run.machine ? ` on ${run.machine}` : ""} · ${contracts(run.symbols)}` : "Paper · no run";
 }

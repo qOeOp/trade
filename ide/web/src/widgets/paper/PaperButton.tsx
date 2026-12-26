@@ -1,5 +1,6 @@
 import type { MouseEvent } from "react";
 import { Icon } from "../../icons/Icon";
+import { placeOf } from "../../lib/place";
 import { useAtom } from "../../state/atom";
 import { activeRun, isStarting, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStartClosed, useStopping } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
@@ -13,7 +14,7 @@ import { Tip } from "../../ui/Tip";
 export function PaperButton({ id }: { id: string }) {
   const service = usePaperService();
   const listing = usePaperRuns();
-  const own = useAtom(starting), since = own.get(id), pendingStart = isStarting(id, own, listing);
+  const own = useAtom(starting), since = [...own].find(([key]) => placeOf(key).id === id)?.[1], pendingStart = isStarting(id, own, listing);
   const run = activeRun(listing, id), limit = useStartClosed(id);
   const pendingStop = useStopping(run);
   if (service !== "present") return null;

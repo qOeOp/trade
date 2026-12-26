@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createContext } from "node:vm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { NO_MACHINES } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // The phone's tabs (state/phone.ts): which page each tab shows, and what another tab keeps.
@@ -64,8 +65,8 @@ import { loader } from "./load.mjs";
       "shell/phone/RunCards": { Version: ({ name }) => name },
       "state/researchLines": { useResearchLines: () => index },
       "state/researchReadings": { useLineReadings: () => ({ lines: { l1: { recommended: "a@1" } } }), followReadings: () => {} },
-      "state/paper": { startDialog: { set() {} }, starting: {}, usePaperRuns: () => ({ runs, starting: [] }) },
-      "state/atom": { useAtom: () => new Map() },
+      "state/paper": { startDialog: { set() {} }, starting: new Map(), usePaperRuns: () => ({ runs, starting: [] }) },
+      "state/atom": { useAtom: () => new Map() }, "state/machines": NO_MACHINES,
     } }).namespace("shell/phone/RunPaperSheet.tsx");
     return renderToStaticMarkup(createElement(RunPaperSheet, { open: true, onClose: () => {} }));
   }

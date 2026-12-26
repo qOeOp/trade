@@ -48,7 +48,7 @@ const fixtures = {
   },
 };
 const graph = loader({ stubs: fixtures,
-  sources: ["shell/MainToolbar", "shell/toolbar/RunsWidget", "ui/ActionGroup", "lib/paperApi", "lib/place"] });
+  sources: ["shell/MainToolbar", "shell/toolbar/RunsWidget", "ui/ActionGroup", "lib/paperApi", "lib/place", "widgets/machines/MachineBadge"] });
 const { MainToolbar } = await graph.namespace("shell/MainToolbar.tsx");
 const render = (stage, { paper = true, paperService = "present", warning = false, retainedStream = true,
   onRuns = true, version = "selected-research@2", live = true } = {}) => {
