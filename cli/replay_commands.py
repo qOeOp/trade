@@ -175,7 +175,7 @@ COMMANDS = [
         "limitations, availability (performance null without economic evidence), plus tables with --tables, "
         "--account, --exposures, --directory or --reproduction; precheck gives capture, stages, outcome, "
         "runtime_failures, audit, reports, reports_verified; directory is marked unverified; review gives "
-        "trial_id, candidate, review_directory, files, ledger_commit; a market failure only empties the market "
+        "trial_id, candidate, send_to_reviewer (the whole message to a fresh source reviewer, sent as it is), ledger_commit; a market failure only empties the market "
         "measures"), LEDGER,
          option("--trial-id", type=int, help="trial holding a sealed result or original precheck (not an explore "
                                              "trial)"),
@@ -190,7 +190,7 @@ COMMANDS = [
          option("--review", help="with a precheck's --trial-id and --directory: write the directory its source "
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
                                  "input-coverage.json; no return, fee or PnL) to this new temporary path and "
-                                 "return only its path"),
+                                 "return the message to send that reviewer"),
          epilog="For a precheck, --directory verifies its original cache; for a run, the directory `replay run` "
                 "kept at its --output. When the cache is lost, run replay reproduce and pass its --reproduction "
                 "directory and --reproduction-trial; a reproduction never replaces the original's failures. With "
