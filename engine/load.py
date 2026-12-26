@@ -25,8 +25,8 @@ from nautilus_trader.trading import Strategy
 
 from engine import index_klines, source_check
 from engine.warmup import FUNDING, declared as declared_warmup, declared_funding, flow_lacking, short_klines
-from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT, Refusal, Window,
-                           parse_window, read_regular_file, utc_text)
+from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT,
+                           Refusal, Window, parse_window, read_regular_file, utc_text)
 
 
 TIMEFRAME = f"{EXECUTION_BAR_MINUTES}m"
@@ -106,7 +106,8 @@ def load_strategy(
     if getattr(strategy_class, "USES_STOP_LOSS", True) is not True:
         raise Refusal("STOP_LOSS_REQUIRED", "every source protects its positions with a stop: USES_STOP_LOSS is True "
                                             "or absent")
-    stopping = [cls.__name__ for cls in strategy_class.__mro__ if cls.__module__ == module_name and "on_stop" in vars(cls)]
+    stopping = [cls.__name__ for cls in strategy_class.__mro__
+                if cls.__module__ == module_name and "on_stop" in vars(cls)]
     if stopping:
         raise Refusal("ON_STOP_DEFINED", f"{', '.join(stopping)} defines on_stop; the runner ends every run itself")
     declared = [name for name in ENVIRONMENT_NAMES if hasattr(strategy_class, name)]
@@ -172,14 +173,15 @@ def trading_end(episode: dict | None, end_ns: int) -> int:
 
 def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | None) -> tuple[tuple[int, int], ...]:
     """engine.episode_membership: membership cut at the listing and at the termination or an earlier
-    PRE_CLOSE; empty intervals are dropped. After a derived halt (no source) it starts with the next UTC month: the month's
-    members were fixed at its start, when the contract did not trade."""
+    PRE_CLOSE; empty intervals are dropped. After a derived halt (no source) it starts with the next UTC month: the
+    month's members were fixed at its start, when the contract did not trade."""
     if episode is None:
         return tuple(intervals)
     low = episode.get("start_ns") or 0
     if low and episode.get("sources") == []:
         resumed = datetime.fromtimestamp(low // 1_000_000_000, UTC)
-        low = int(datetime(resumed.year + resumed.month // 12, resumed.month % 12 + 1, 1, tzinfo=UTC).timestamp()) * 10**9
+        low = int(datetime(resumed.year + resumed.month // 12, resumed.month % 12 + 1, 1, tzinfo=UTC).timestamp()
+                  ) * 10**9
     stops = [termination(episode), *(int(event["ts_event"]) for event in episode.get("events") or ()
                                      if event.get("action") == "PRE_CLOSE")]
     high = min((stop for stop in stops if stop is not None), default=None)
@@ -210,7 +212,8 @@ def _settled_span(piece, episode, settled: Mapping) -> bool:
 def _derived_span(piece, settled: Mapping) -> bool:
     """Whether a piece's episode is one the exporter derived from stored trades (no evidence bundle): no source, no
     exported bar before its start, and at most one event, a CLOSE status (no price) at the close of
-    its last exported bar, or with no bar in the window; or a Paper run's own settlement at or after it (_settled_span)."""
+    its last exported bar, or with no bar in the window; or a Paper run's own settlement at or after it
+    (_settled_span)."""
     episode = piece.get("episode") if isinstance(piece, dict) else None
     if (not isinstance(episode, dict) or episode.get("sources") != [] or type(episode.get("start_ns")) is not int
             or not isinstance(episode.get("events"), list) or len(episode["events"]) > (2 if settled else 1)
@@ -343,9 +346,10 @@ def read_market(market_root: Path, symbols: list[str], market_day: str, start_ns
                 counts["trade"] = piece["counts"]["trade"]
             if "metrics" in piece["counts"]:  # likewise (--metrics)
                 counts["metrics"] = piece["counts"]["metrics"]
-            if "kline_flow" in piece["counts"]:  # likewise (--kline-flow); its count is of every period and month exported
+            if "kline_flow" in piece["counts"]:  # likewise (--kline-flow); counts every period and month exported
                 counts["kline_flow"] = piece["counts"]["kline_flow"]
-            counts.update({name: piece["counts"][name] for name in index_klines.SERIES if name in piece["counts"]})  # likewise
+            counts.update({name: piece["counts"][name]  # likewise
+                           for name in index_klines.SERIES if name in piece["counts"]})
             rows.append({"symbol": symbol, "coin": coin(symbol, index), "strategy_id": strategy_id(symbol, index),
                          "catalog_path": catalog_path, "receipt": receipt, "piece": piece,
                          "instrument": instruments[0], "instrument_id": instrument_id, "counts": counts,
@@ -389,7 +393,8 @@ def _native_lifecycle(event: dict):
         raise Refusal("LIFECYCLE_EVENT_INVALID", f"{kind} cannot be built natively: {exc}") from exc
     if built.ts_event != built.ts_init:
         raise Refusal("LIFECYCLE_EVENT_INVALID", f"{kind} of {built.instrument_id} has ts_event != ts_init")
-    if kind == "InstrumentClose" and (built.close_type.name != "CONTRACT_EXPIRED" or built.close_price.as_decimal() <= 0):
+    if kind == "InstrumentClose" and (built.close_type.name != "CONTRACT_EXPIRED"
+                                      or built.close_price.as_decimal() <= 0):
         raise Refusal("LIFECYCLE_EVENT_INVALID", f"InstrumentClose of {built.instrument_id} is not a positive "
                                                  "CONTRACT_EXPIRED close")
     return built
@@ -435,10 +440,12 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
     config = coverage["effective_config"] if isinstance(coverage.get("effective_config"), dict) else {}
     try:  # unvalidated JSON: a value that is not a string fails parse_window, as the except below records
         window = parse_window(config.get("start"), None, config.get("end"))  # type: ignore[arg-type]
-        stated = parse_window(summary.get("input_start_utc"), None, summary.get("period_end_utc"))  # type: ignore[arg-type]
+        stated = parse_window(summary.get("input_start_utc"), None,  # type: ignore[arg-type]
+                              summary.get("period_end_utc"))  # type: ignore[arg-type]
     except (Refusal, TypeError, AttributeError) as exc:
         raise Refusal("LIFECYCLE_COVERAGE_MISMATCH", f"the receipt or summary window does not parse: {exc}") from exc
-    if (coverage.get("format") != COVERAGE_FORMAT or (window.start_ns, window.end_ns) != (stated.start_ns, stated.end_ns)
+    if (coverage.get("format") != COVERAGE_FORMAT
+            or (window.start_ns, window.end_ns) != (stated.start_ns, stated.end_ns)
             or not isinstance(identity, dict) or identity.get("market_day") != summary.get("market_day")):
         raise Refusal("LIFECYCLE_COVERAGE_MISMATCH", "the coverage receipt's format, window or market day differs "
                                                      "from the native summary")
@@ -469,7 +476,8 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
         for event in item["episode"].get("events") or ():
             built = _native_lifecycle(event)
             if str(built.instrument_id) != instrument:
-                raise Refusal("LIFECYCLE_EVENT_INVALID", f"an event of {built.instrument_id} is in {instrument}'s episode")
+                raise Refusal("LIFECYCLE_EVENT_INVALID",
+                              f"an event of {built.instrument_id} is in {instrument}'s episode")
             if not window.start_ns <= built.ts_event < window.end_ns:
                 continue
             kind = event["type"]
@@ -497,7 +505,8 @@ METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's me
 # The rows a market keeps by contract month: ts_event less the time a row is filed under (an index kline's open), and
 # ts_init less that time.
 FILED = {"Metrics": (0, METRICS_VISIBLE_NS),
-         **{kind: (index_klines.STEP_NS, index_klines.STEP_NS + index_klines.VISIBLE_NS) for kind in index_klines.TYPES}}
+         **{kind: (index_klines.STEP_NS, index_klines.STEP_NS + index_klines.VISIBLE_NS)
+            for kind in index_klines.TYPES}}
 
 
 def catalog_files(row: dict, kind: str) -> list[str]:
@@ -517,15 +526,16 @@ def file_bounds(path: str) -> tuple[int, int] | None:
 
 
 def rows_absent(planned: list[tuple[dict, int]], end: int, kind: str, words: str) -> list[str]:
-    """The limitation naming the contracts of `planned` (row, trade start) without a `kind` row (FILED; `words`) on a UTC day
-    of their trading window up to `end`, if any: how many such days, from the first to the last."""
+    """The limitation naming the contracts of `planned` (row, trade start) without a `kind` row (FILED; `words`) on a
+    UTC day of their trading window up to `end`, if any: how many such days, from the first to the last."""
     import numpy as np
     import pyarrow.parquet as parquet
     day, step, found = 1440 * MINUTE_NS, 5 * MINUTE_NS, []
     before, delay = FILED[kind]
     for row, start in planned:
         due = np.arange(-(-start // step) * step, trading_end(row["episode"], end) - delay, step) // day
-        held = [(parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy() - before) // day for path in catalog_files(row, kind)]
+        held = [(parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy() - before) // day
+                for path in catalog_files(row, kind)]
         absent = np.setdiff1d(due, np.concatenate(held) if held else [])
         if len(absent):
             first, last = (utc_text(int(at) * day)[:10] for at in (absent[0], absent[-1]))
@@ -548,19 +558,22 @@ def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
     held: set[int] = set()
     for path in catalog_files(row, kind):
         if kind in FILED:
-            held.update(int(month.replace("-", "")) for month in parquet.read_schema(path).metadata[b"months"].decode().split(",") if month)
+            months = parquet.read_schema(path).metadata[b"months"].decode()
+            held.update(int(month.replace("-", "")) for month in months.split(",") if month)
             continue
         bounds = file_bounds(path)
         if bounds is None or bounds[1] < start or bounds[0] >= end:
             continue
-        first, last = (datetime.fromtimestamp(at // 10**9, UTC) for at in (max(bounds[0], start), min(bounds[1], end - 1)))
+        first, last = (datetime.fromtimestamp(at // 10**9, UTC)
+                       for at in (max(bounds[0], start), min(bounds[1], end - 1)))
         if (first.year, first.month) == (last.year, last.month):
             held.add(first.year * 100 + first.month)  # one month: the statistics suffice
             continue
         column = parquet.read_table(path, columns=["ts_init"])["ts_init"].cast(pa.int64())
         inside = column.filter(compute.and_(compute.greater_equal(column, start), compute.less(column, end)))
         stamps = inside.cast(pa.timestamp("ns", tz="UTC"))
-        held.update(compute.add(compute.multiply(compute.year(stamps), 100), compute.month(stamps)).unique().to_pylist())
+        held.update(compute.add(compute.multiply(compute.year(stamps), 100), compute.month(stamps)
+                                ).unique().to_pylist())
     first = datetime.fromtimestamp(start // 10**9, UTC)
     last = datetime.fromtimestamp((end - delay - 1) // 10**9, UTC)
     year, month, missing = first.year, first.month, []
@@ -571,30 +584,37 @@ def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
     return missing
 
 
+def listed(items: list[str], most: int, unit: str = "") -> str:
+    return "; ".join(items[:most]) + (f"; and {len(items) - most} more{unit}" if len(items) > most else "")
+
+
 def require_flow(planned: list[tuple[dict, int]], declared, end_ns: int) -> list[str]:
     """The limitation naming the klines of the declared periods that the planned instances (row and trading start) read,
     their histories' too, without trades and taker buys; KLINE_FLOW_MISSING when a contract's period is not
     imported to the end of a month they read."""
-    found = [flow_lacking(row, declared, trade_start, trading_end(row["episode"], end_ns)) for row, trade_start in planned]
+    found = [flow_lacking(row, declared, trade_start, trading_end(row["episode"], end_ns))
+             for row, trade_start in planned]
     months, klines = ([text for pair in found for text in pair[at]] for at in (0, 1))
     if months:
-        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the trades and taker buys of these periods are not "
-                      f"imported to the last kline read of these UTC months: {'; '.join(months[:20])}" + (f"; and {len(months) - 20} more" if len(months) > 20 else ""))
-    return [f"{len(klines)} klines reached the source without their trades and taker buys, which the market does not hold "
-            f"(by open): {'; '.join(klines[:200])}" + (f"; and {len(klines) - 200} more" if len(klines) > 200 else "")] if klines else []
+        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the trades and taker buys of these periods are "
+                      "not imported to the last kline read of these UTC months: " + listed(months, 20))
+    return [f"{len(klines)} klines reached the source without their trades and taker buys, which the market does not "
+            f"hold (by open): {listed(klines, 200)}"] if klines else []
 
 
 def volume_short(planned: list[tuple[dict, int]], declared, window: Window) -> list[str]:
     """The limitations naming the klines of the declared periods that the planned instances (row and trading start) read
-    and that hold less volume than their minutes, and counting those not compared (engine.warmup.short_klines), if any."""
-    read = [short_klines(row, declared, window.start_ns, start, trading_end(row["episode"], window.end_ns)) for row, start in planned]
+    and that hold less volume than their minutes, and counting those not compared (engine.warmup.short_klines), if
+    any."""
+    read = [short_klines(row, declared, window.start_ns, start, trading_end(row["episode"], window.end_ns))
+            for row, start in planned]
     found, unknown = [item for short, _ in read for item in short], sum(count for _, count in read)
-    return ([f"{len(found)} klines hold over {KLINE_VOLUME_SHORT:.0%} less volume than their own minutes, as Binance gave them "
-             "(their taker buys may be whole, so a buy share is then too high); by open, with the share of the volume held: "
-             + "; ".join(f"{name} {share:.1%}" for name, share in found[:200])
-             + (f"; and {len(found) - 200} more" if len(found) > 200 else "")] if found else []) + (
-        [f"The volume of {unknown} klines from before --start was not compared with their minutes, which the export does not "
-         "hold: a source that reads it needs market coverage --klines over those days (volume_short)"] if unknown else [])
+    return ([f"{len(found)} klines hold over {KLINE_VOLUME_SHORT:.0%} less volume than their own minutes, as Binance "
+             "gave them (their taker buys may be whole, so a buy share is then too high); by open, with the share of "
+             "the volume held: " + listed([f"{name} {share:.1%}" for name, share in found], 200)] if found else []) + (
+        [f"The volume of {unknown} klines from before --start was not compared with their minutes, which the export "
+         "does not hold: a source that reads it needs market coverage --klines over those days (volume_short)"]
+        if unknown else [])
 
 
 def fee_model(rows: list[dict]) -> MakerTakerFeeModel:
@@ -619,9 +639,9 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
 
 
 def priced_at[Made](made: Made, price: Decimal) -> tuple[Made, str]:
-    """(the instrument to publish just before a settlement at `price`, the price at its precision): `made` itself when the
-    price lies on its increment, else `made` with the price's own decimals as its increment, on which alone Nautilus
-    closes a position at exactly that price; every other term stays."""
+    """(the instrument to publish just before a settlement at `price`, the price at its precision): `made` itself when
+    the price lies on its increment, else `made` with the price's own decimals as its increment, on which alone
+    Nautilus closes a position at exactly that price; every other term stays."""
     terms = made.to_dict()  # type: ignore[attr-defined]
     increment, places = Decimal(terms["price_increment"]), int(terms["price_precision"])
     needed = max(places, -int(price.normalize().as_tuple().exponent))
