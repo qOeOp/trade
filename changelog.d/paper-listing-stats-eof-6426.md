@@ -1,0 +1,1 @@
+- Fixed — Paper: the runs' listing and a new run's memory check no longer answer `RUNTIME_UNAVAILABLE` (`docker stats failed: EOF`) when another run's container is removed while its memory is read (#6426).
