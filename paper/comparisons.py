@@ -6,8 +6,11 @@ host's, when the page asks: POST /api/paper/runs/<id>/compare and /api/paper/rem
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -16,7 +19,11 @@ from ledger import db, paper as records
 from paper import compare, runs
 from shared import page_steps
 
-COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
+# A comparison that says nothing on its stderr for this long is stopped, however long one that goes on takes: a pool's needs
+# over an hour, and more with each day (#6416). Its longest silence is an hourly run's 22 minutes of metrics
+# (crosscheck.preliminary); its REST reads and its replay (engine.run) say one line a minute.
+SILENT_SECONDS = 3600
+STOP_SECONDS = 120  # for a stopped one to remove its replay's container (replay.seams.stopping), then it is killed
 # A caller's reading of a comparison that ended, from its output directory or its refusal (code, message): its state.
 Ended = Callable[[Path, dict | None], dict]
 
@@ -46,6 +53,29 @@ def compare_root(key: str) -> Path:
     """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: the requested ones here and
     under remote/<host>, Gate B's under in-run (paper.parity.root). The temporary directory outlives the controller."""
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}"
+
+
+def watched(command: list[str], *, timeout: float, cwd: Path, env: dict[str, str], **_) -> subprocess.CompletedProcess:
+    """subprocess.run of a comparison, its output captured, whose `timeout` counts from the last it said on stderr."""
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        child, said, since = subprocess.Popen(command, stdout=out, stderr=err, cwd=cwd, env=env), 0, time.monotonic()
+        while True:
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(min(timeout, 5))
+                break
+            if (size := os.fstat(err.fileno()).st_size) != said:
+                said, since = size, time.monotonic()
+            elif time.monotonic() - since >= timeout:
+                child.terminate()
+                try:
+                    child.wait(STOP_SECONDS)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                raise Failure(500, "PAPER_FAILED", f"the comparison said nothing for {timeout / 60:g} minutes and was stopped")
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(command, child.returncode, out.read(), err.read())
 
 
 class Keeper:
@@ -86,7 +116,7 @@ class Keeper:
             place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shutil.rmtree(output, ignore_errors=True)  # only a new path is taken; an ended controller leaves one
             self.owner.cli("compare", "--paper-id", place.name, "--output", str(output), *self.owner.market_args(),
-                           *options, "--timeout-seconds", str(COMPARE_SECONDS - 60), timeout=COMPARE_SECONDS)
+                           *options, timeout=SILENT_SECONDS, run=watched)
             found = ended(output, None)
         except Exception as exc:
             error = (exc if isinstance(exc, Failure) else Failure(500, "PAPER_FAILED", type(exc).__name__)).body

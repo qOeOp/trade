@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from array import array
 from bisect import bisect_left
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC
 from http.server import BaseHTTPRequestHandler
 from itertools import chain
@@ -160,12 +160,14 @@ class Daemon:
 
     # Writes: the command line
 
-    def cli(self, *argv: str, timeout: float = CLI_SECONDS, paper: bool = True) -> dict:
+    def cli(self, *argv: str, timeout: float = CLI_SECONDS, paper: bool = True,
+            run: Callable[..., subprocess.CompletedProcess] | None = None) -> dict:
+        """What a `paper` command answers. `run`: in place of subprocess.run (paper.comparisons.watched)."""
         command = [sys.executable, "-m", "cli.main", "paper", *argv, *(["--ledger", self.ledger] if self.ledger and paper else [])]
         env = {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
         try:
-            done = subprocess.run(command, cwd=self.product, capture_output=True, text=True, timeout=timeout,
-                                  check=False, env=env)
+            done = (run or subprocess.run)(command, cwd=self.product, capture_output=True, text=True, timeout=timeout,
+                                           check=False, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failure(500, "PAPER_FAILED", f"paper {argv[0]} failed: {type(exc).__name__}") from exc
         if done.returncode:
