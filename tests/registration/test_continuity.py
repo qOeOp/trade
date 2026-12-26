@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from ledger import trials
 from registration import precheck, register, reproduction, seams
+from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
@@ -208,8 +209,11 @@ class ContinuityTests(unittest.TestCase):
         with self.on_new_runtime():
             self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
 
-    def test_a_precheck_repeated_on_another_image_is_no_new_exposure_and_anything_else_is(self):
-        """#6446: the source was prechecked on the old image, then cites a precheck on the new one."""
+    def test_only_a_repeat_on_another_image_and_one_failed_on_activity_are_no_exposure(self):
+        """Each case: the earlier trials (options, sealed, the review's items: None for no review, a list for some
+        written after the cited precheck, a tuple for some of the first trial written now), the refusal and, if not 2,
+        the days of the cited precheck on the new image.
+        #6446: the same precheck on another image. #6448: one more after a review that failed on activity alone."""
         lifecycle = "lifecycle-" + MARKET_DAY
         product_bundle(self.world.conn, lifecycle, {"lifecycle.json": b"{}"}, kind="lifecycle")
         same, quiet = {"fingerprint": {"fills": {"rows": 3}}}, {"fingerprint": {name: {"rows": 0, "sha256": "0" * 64}
@@ -217,6 +221,14 @@ class ContinuityTests(unittest.TestCase):
         old, new, other = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}, config(
             symbols=["AAAUSDT"], start="2026-01-05T00:00:00Z", trade_start="2026-01-06T00:00:00Z",
             end="2026-01-08T00:00:00Z", account={**ACCOUNT, "starting_balance_usdt": "200000"})
+        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
+        outside = {"symbols": ["CCCUSDT"]}
+        exposed, failed = "SOURCE_ALREADY_EXPOSED", "SOURCE_PRECHECK_FAILED"
+
+        traded = {"fingerprint": {"fills": {"rows": 3}}}
+
+        def at(image, days, items=never, **options):
+            return {**image, "days": days, **options}, traded, items
         cases = {"on another image": ([(old, {})], None),
                  "after one that sealed no result": ([(old, quiet), (old, {})], None),
                  "exported in other bytes": ([({**old, "identity_overrides": {"export_content_sha256": "d" * 64}}, {})], None),
@@ -233,19 +245,78 @@ class ContinuityTests(unittest.TestCase):
                                                    "SOURCE_ALREADY_EXPOSED"),
                  "on another contract": ([({**old, "identity_overrides": {"symbols": ["BBBUSDT"]}}, {})],
                                          "SOURCE_ALREADY_EXPOSED"),
-                 "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED")}
-        for label, (earlier, code) in cases.items():
+                 "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "once more": ([at(new, 3)], None, 7),
+                 "once more on another contract": ([at(new, 3, identity_overrides={"symbols": ["BBBUSDT"]})], None),
+                 "a third time": ([at(new, 3), at(new, 4)], exposed),
+                 "a third time, one on a contract it does not register": ([at(new, 3, identity_overrides=outside), at(new, 4)],
+                                                                          exposed),
+                 "a third time, the second on such a contract": ([at(new, 3), at(new, 4, identity_overrides=outside)],
+                                                                 exposed),
+                 "once more after a reproduction came before the review": (
+                     [at(new, 3, None), at(new, 3, (never,), purpose="explore")], None),
+                 "a third time after passing on such a contract": ([at(new, 3, {}, identity_overrides=outside), at(new, 4)],
+                                                                   exposed),
+                 "a third time after passing": ([at(new, 3), at(new, 4, {})], exposed),
+                 "once more for eight days": ([at(new, 3)], exposed, 8),
+                 "once more after eight days": ([at(new, 8)], exposed),
+                 "again after passing": ([at(new, 3, {})], exposed),
+                 "again before the failed review": ([at(new, 3, [never])], exposed),
+                 "again before a second reviewer failed it": ([at(new, 3, [{}, never])], exposed),
+                 "once more on another market day": ([at(new, 3, identity_overrides={"market_day": "2026-03-02"})], exposed),
+                 "after a causal failure": ([at(new, 3, {**never, "causal": {"status": "failed", "note": "next close"}})],
+                                            failed),
+                 "after activity off the signal": ([at(new, 3, {"activity": {"status": "failed", "note": "off"}})], failed),
+                 "once more on the new image": ([at(old, 3)], None),
+                 "once more, then both on the new image": ([at(old, 3), at(old, 2, {})], None),
+                 "a third window on the new image": ([at(old, 3), at(old, 4, {})], exposed),
+                 "a third time on the new image": ([at(old, 3), at(old, 2)], exposed),
+                 "the failure repeated on the new image": ([at(old, 3), at(new, 3)], exposed),
+                 "a failure after a pass": ([at(old, 2, {}), at(old, 3)], exposed)}
+
+        def seal(data, options, sealed):
+            trial_id = self.world.open_precheck(data, **options)
+            capture(self.world.conn, trial_id, data, purpose=options.get("purpose", "precheck"), **sealed)
+            return trial_id
+
+        def review(trial_id, items):
+            return precheck.record_review(self.world.profile, self.world.review_body(
+                trial_id, "failed" if items else "passed", **items), "reviewer-b")["review_id"]
+        for label, (earlier, code, *days) in cases.items():
             published = self.world.publish(label, parent=None)
-            for options, sealed in earlier:
-                trial_id = self.world.open_precheck(published["source"], **options)
-                capture(self.world.conn, trial_id, published["source"], purpose=options.get("purpose", "precheck"), **sealed)
-            ref = published["candidate"]
-            body = self.world.body([ref], {ref: self.review_on(published["source"], OTHER_RUNTIME)})
+            data, late, ran = published["source"], [], []
+            for options, sealed, *items in earlier:
+                ran.append(seal(data, options, sealed))
+                for item in items:
+                    late += [(ran[-1], again) for again in item] if isinstance(item, list) else []
+                    for now in item if isinstance(item, tuple) else [item] if isinstance(item, dict) else []:
+                        review(ran[0] if isinstance(item, tuple) else ran[-1], now)
+            options, sealed, items = at(new, *(days or [2]), {})
+            cited = review(seal(data, options, sealed), items)
+            for trial_id, items in late:
+                review(trial_id, items)
+            ref, outcome = published["candidate"], None
             with self.subTest(label=label), self.on_new_runtime():
-                if code is None:
-                    self.assertFalse(self.world.register(body)["replayed"])
-                else:
-                    self.assertEqual(refused(self.world.register, body).code, code)
+                try:
+                    self.world.register(self.world.body([ref], {ref: cited}))
+                except Refusal as exc:
+                    outcome = exc.code
+                self.assertEqual(outcome, code)
+            if label == "once more, then both on the new image":
+                with self.subTest(label="a later precheck on another contract"), self.on_new_runtime():
+                    stored, bound = self.world.body([ref], {ref: cited}), []
+                    try:
+                        first = self.register(stored)
+                        seal(data, *at(new, 5, identity_overrides=outside)[:2])
+                        bound.append(self.world.research_trial(first, data, runtime=OTHER_RUNTIME))
+                        self.world.seal_run(bound[0], "invalid")
+                        self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": first}])
+                        again = self.register({**stored, "retry_of": first})
+                        bound.append(self.world.research_trial(again, data, runtime=OTHER_RUNTIME))
+                    except Refusal as exc:
+                        bound.append(exc.code)
+                    self.assertNotIn("SOURCE_ALREADY_EXPOSED", bound)
+                    self.assertEqual(len(bound), 2)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""

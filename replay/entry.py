@@ -654,7 +654,8 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         runner, exported = _export(market, at, runner_argv, True, ledger)
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
-                            "configuration can be exempt; a technical pass alone does not grant exemption."}
+                            "configuration, and the one whose review failed on activity alone before it, can be "
+                            "exempt; a technical pass alone does not grant exemption."}
         with admitted(ledger, "the precheck", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
