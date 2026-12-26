@@ -52,6 +52,8 @@ class PairedTests(unittest.TestCase):
         swapped = comparison.paired(right, left, DESIGN, 1)
         self.assertAlmostEqual(swapped["max_drawdown_difference"], -expected, places=15)
         self.assertAlmostEqual(swapped["max_drawdown_difference_interval"][0], -high, places=12, msg="shared block starts")
+        self.assertLess(comparison.paired(left, [0.0] * 6, DESIGN, 1)["max_drawdown_difference_interval"][0], 0,
+                        "a flat candidate only lowers the drawdown (#6460)")
 
     def test_the_block_indices_keep_the_stream_of_drawing_each_row_alone(self):
         # Published comparisons are recomputed from a locked seed, so the draws must never change.
@@ -218,6 +220,10 @@ class RegressionTests(unittest.TestCase):
         bread = np.linalg.inv(x.T @ x)
         white = bread @ (x.T @ np.diag(residual ** 2) @ x) @ bread
         np.testing.assert_allclose(covariance, white, rtol=1e-12)
+        scores = x * residual[:, None]
+        lagged = scores[1:].T @ scores[:-1]
+        np.testing.assert_allclose(measures.ols_newey_west(y, x, 1)[1], white + bread @ (lagged + lagged.T) @ bread / 2,
+                                   rtol=1e-12, err_msg="one lag adds half of its symmetrised cross product (#6460)")
 
 
 def cycle(seq, instrument, side, opened, closed, realized, commissions="0", funding="0", unrealized=None,
@@ -361,6 +367,8 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(found["net_without_top_instrument"], "-4.00000000", "X's closed +20 removed; open cycles never count")
         self.assertEqual(measures.derive_measures(self.facts)["net_without_top_instrument"]["instrument"], "X")
         self.assertEqual(found["months_won_share"], 1.0)
+        self.assertEqual(list(measures.month_logs([(JAN, 0.01, None), (JAN + 31 * DAY, 0.02, None)])),
+                         ["2026-01", "2026-02"], "a month, not a year (#6460)")
         self.assertTrue(found["_reasons"]["beta_basket"].startswith("REGRESSION_UNAVAILABLE"), "four days are too few")
 
     def test_each_exit_class_carries_its_closed_cycle_net(self):
@@ -711,6 +719,8 @@ class PairTradeTests(unittest.TestCase):
         self.assertEqual((scalars["win_to_loss"], scalars["loss_to_win"], scalars["median_entry_shift_minutes"]),
                          (0, 1, 0))
         self.assertEqual(self.found["coverage"]["overlap_quantiles"], {"p10": 0.5, "p50": 0.5, "p90": 0.5})
+        later = attribution.pair_trades(self.control[1:2], self.candidate[1:2], 1000 * MINUTE)["scalars"]
+        self.assertEqual(later["median_entry_shift_minutes"], 50, "a later candidate entry is positive (#6460)")
 
     def test_a_long_cycle_opened_early_still_meets_a_late_one_after_shorter_cycles_closed(self):
         m = MINUTE

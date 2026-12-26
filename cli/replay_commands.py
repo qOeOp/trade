@@ -126,7 +126,8 @@ COMMANDS = [
          epilog=f"Exposure exemption permits at most {PRECHECK_MAX_DAYS} trading days (--trade-start, or --start, to "
                 "--end; warm-up is excluded); a longer window is refused before anything runs, since it would expose "
                 "the source and prevent its first research registration. Exemption also requires this precheck to be "
-                "cited with matching execution identity; other prior replays can still expose the source. A precheck "
+                "cited with matching execution identity, or to have failed its review on activity alone before the one "
+                "more that is cited; other prior replays can still expose the source. A precheck "
                 "that failed before any market data reached a strategy (in loading or reading inputs, or because no "
                 "contract's warm-up or lifecycle gave it a strategy instance) is no exposure. The image's runtime contract "
                 "must be this release's."),

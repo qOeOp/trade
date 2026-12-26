@@ -150,9 +150,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "no position, precheck the same source where its order paths run and cite that "
                                "precheck's passed review.",
                                "When the review failed only because activity is unresolved and its precheck sealed a "
-                               "fill or a position, precheck the same source once more, at most 7 trading days with "
-                               "the same contracts, configuration and market day, where its order paths run, and cite "
-                               "that precheck's passed review. When that one failed too, drop the source: no third "
+                               "fill or a position, precheck the same source once more, at most 7 trading days on "
+                               "contracts it registers with the same configuration and market day, where its order "
+                               "paths run, and cite that precheck's passed review. When that one failed too, drop the source: no third "
                                "precheck makes it registrable on those contracts."),
     "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
                                "invalid is tried again by a new registration naming its own in `retry_of`.",),
@@ -214,15 +214,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RESEARCH_LINE_REQUIRED": ("Select a research line with `line select`, then register.",),
     "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`).",),
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
-                               "actually consumed this source; such a rebuild on another image cites a new precheck "
-                               "on that image. Without retry_of only the cited precheck is exempt, with the same run on "
-                               "an earlier image, once per image, and one earlier precheck whose review failed on "
-                               "activity alone. When one precheck alone sealed a result on these "
-                               "contracts and the image changed since, precheck again on the new image with the same "
-                               "contracts, window and market day, and cite its passed review. Otherwise drop the source: no later precheck makes it "
-                               "registrable on these contracts. Register a new source for a new research hypothesis, "
-                               "never to get past this refusal; a copy with other comments or layout is the same "
-                               "source.",),
+                               "actually consumed this source; such a rebuild on another image cites a new precheck on "
+                               "that image. Without retry_of only the cited precheck is exempt, with the same run on "
+                               "an earlier image, once per image, and a first precheck whose review had failed on "
+                               "activity alone before the next one ran. When one precheck alone sealed a result on "
+                               "these contracts and the image changed since, precheck again on the new image with the "
+                               "same contracts, window and market day, and cite its passed review. Otherwise drop the "
+                               "source: no later precheck makes it registrable on these contracts. Register a new "
+                               "source for a new research hypothesis, never to get past this refusal; a copy with other comments or layout is the "
+                               "same source.",),
     "DUTY_HEADER_MISMATCH": ("Change the header lines of the duties the one change touches, the same lines in every "
                              "grid candidate. When a line changed whose own rule the change does not touch, publish "
                              "the source again with that line byte for byte as in the parent.",),

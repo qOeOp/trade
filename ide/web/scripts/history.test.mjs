@@ -158,8 +158,8 @@ test("the holdout's earlier searches: a count when the API gave one, zero is a c
 const summary = (extra = {}) => ({ veto: { whole_years: 2 }, holdout: {}, passes: null, judged_on: null, missing: [], ...extra });
 
 test("an undecided verdict says what it lacks, in the API's order; the veto tip names the years without a reading (20261114-12)", () => {
-  assert.deepEqual(h.missingWords(["development deflated Sharpe", "veto 2022", "veto 2023", "control", "holdout", "holdout deflated Sharpe"]),
-    ["the development run's deflated Sharpe", "the 2022 veto year", "the 2023 veto year", "the control run", "a countable holdout", "the holdout's deflated Sharpe"]);
+  assert.deepEqual(h.missingWords(["development deflated Sharpe", "veto 2022", "veto 2023", "control", "holdout", "other holdouts", "holdout deflated Sharpe"]),
+    ["the development run's deflated Sharpe", "the 2022 veto year", "the 2023 veto year", "the control run", "a countable holdout", "the other candidates' holdouts", "the holdout's deflated Sharpe"]);
   assert.deepEqual(h.missingWords(["something new"]), ["something new"], "a name the page does not know shows as it came");
   assert.deepEqual(h.missingYears(["veto 2022", "control"]), ["the 2022 veto year"]);
   assert.equal(h.listed(["a"]), "a");
@@ -292,6 +292,8 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.deepEqual(hl.partReading(row(8, [], { passes: true }), "veto"), { fails: [], passes: true, why: null });
   const noDsr = row(9, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["holdout deflated Sharpe"] });
   assert.equal(hl.partReading(noDsr, "holdout").why, "no deflated Sharpe", "a countable holdout whose deflated Sharpe cannot be computed");
+  const early = row(10, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["other holdouts"] });
+  assert.equal(hl.partReading(early, "holdout").why, "waits for other holdouts", "another candidate's holdout has no run");
 });
 
 test("the rows the filters hide are counted for the line, whole groups included", () => {

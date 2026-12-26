@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
-from registration import duties, precheck, register, seams
+from registration import duties, exposure, precheck, register, seams
 from runtime import container
 from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, close_line, coverage, market,
                                prechecked, pinned, sha, source)
@@ -345,7 +345,7 @@ class RegisterTests(unittest.TestCase):
         class Checked(Exception):
             pass
         with patch.object(db.LedgerConnection, "dicts", dicts), \
-                patch.object(register, "_check_exposure", side_effect=Checked):
+                patch.object(exposure, "check", side_effect=Checked):
             with self.assertRaises(Checked):
                 self.world.register(body)
         self.assertEqual(len(scans), 1)
