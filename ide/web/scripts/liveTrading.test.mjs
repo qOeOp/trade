@@ -25,7 +25,7 @@ await components.link(loader({ stubs: {
     FRESH_DRAFT: { version: null, edits: {}, preparedId: null },
     liveDraft: { get: () => draft, set: (next) => { draft = next; } }, useLiveDraft: () => draft,
     useLiveEnvironment: () => environment, liveEnvironment: { set: (next) => { environment = next; } } },
-  "state/paper": { usePaperRuns: () => null, usePaperService: () => paperService, activeRun: () => undefined, startPaper: async () => false, useStarting: () => false,
+  "state/paper": { usePaperRuns: () => null, useListingAt: () => null, usePaperService: () => paperService, activeRun: () => undefined, startPaper: async () => false, useStarting: () => false,
     useStartBlocked: () => startBlocked },
   "state/shell": { showRunsPage: () => {} },
   "state/atom": { useAtom: () => ({}) },

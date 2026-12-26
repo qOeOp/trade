@@ -6,7 +6,7 @@
 // closed trades say, its fills and what moved its equity; what the chart shows of it (Equity, or a contract
 // of the run or of its version's backtest), and the version's stretches the chart draws (stretches.ts).
 import { useEffect, useMemo } from "react";
-import type { PaperRun } from "../lib/paperApi";
+import { runKey, type PaperRun } from "../lib/paperApi";
 import { symbolOf } from "../lib/journal";
 import { account, tradeStats, type Account, type TradeStats } from "../model/account";
 import { bridge as bridgeOf, closedGross, type Bridge } from "../model/bridge";
@@ -45,13 +45,14 @@ export function useRunDriver(): void {
     ? (listed ? symbolOf(listed.instrument_id) : run.symbols[0]) : "equity";
   const view = tab === "equity" || (tab && tab !== "equity" && (stage === "backtest" ? tested : run?.symbols.includes(tab))) ? tab : fallback;
   const symbol = view !== "equity" && run?.symbols.includes(view) ? view : null, scope = view !== "equity" && tab === view ? view : null;
-  useEffect(() => { follow(run?.paper_id ?? null, symbol); }, [run?.paper_id, symbol]);
-  useEffect(() => { pickedDay.set(null); }, [run?.paper_id]);
-  useEffect(() => { followComparison(run?.state === "sealed" ? run.paper_id : null); }, [run?.paper_id, run?.state]);
+  const key = run && runKey(run);
+  useEffect(() => { follow(key, symbol); }, [key, symbol]);
+  useEffect(() => { pickedDay.set(null); }, [key]);
+  useEffect(() => { followComparison(run?.state === "sealed" ? key : null); }, [key, run?.state]);
   const stream = useStream();
-  const before = chain.slice(0, -1), ids = before.map((r) => r.paper_id).join(), verdicts = before.map((r) => r.status).join();
+  const before = chain.slice(0, -1), ids = before.map(runKey).join(), verdicts = before.map((r) => r.status).join();
   const earlier = useEarlier(useMemo(() => before, [ids]), symbol);
-  const own = stream && stream.paperId === run?.paper_id ? stream : null;
+  const own = stream && stream.key === key ? stream : null;
   // Joined once the run's own readings or seal arrive: before them the join would carry no equity at all, the
   // earlier runs' included. Until the earlier runs are read the chart draws the run alone, once it has readings.
   const s = useMemo(() => (own && (own.readings || own.seal) && earlier?.length && own.symbol === symbol

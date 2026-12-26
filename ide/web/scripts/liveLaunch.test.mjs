@@ -310,7 +310,7 @@ async function page(state) {
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
     react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
     "widgets/live/LiveNoReply": { LiveNoReply: () => null },
-    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },
+    "state/paper": { usePaperRuns: () => null, useListingAt: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },
     "state/stage": { chooseRun() {} }, "state/shell": { showRunsPage() {} },
     "state/liveRun": { useLaunchReading: () => null,
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,

@@ -236,12 +236,12 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
   async function page(replies, stored = {}) {
     const asked = [], kept = [];
     const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
-    const module = await namespace("state/comparison.ts", { sources: ["model/stage", "state/reads"], packages: [], stubs: {
+    const module = await namespace("state/comparison.ts", { sources: ["model/stage", "state/reads", "lib/paperApi", "lib/place"], packages: [], stubs: {
       "model/chain": { ACTIVE: new Set(), chainStart: () => null, createdNs: () => 0, latestOf: (run) => run },
       react: { useEffect: (f) => f() }, "state/atom": { atom, useAtom: (a) => a.get() },
       "model/view": { useView: () => ({ scope: { drawn_commit: "c1", ledger_commit: "c2", build: "b" } }) },
       "lib/storage": { keep: async (kind, key, value, most) => { kept.push([kind, key, value, most]); }, readKept: async (kind, key) => stored[`${kind} ${key}`] ?? null },
-      "lib/transport": { getJson: async (url) => { asked.push(url); return replies.shift(); } } } });
+      "lib/transport": { serviceApi() {}, getJson: async (url) => { asked.push(url); return replies.shift(); } } } });
     return { ...module, asked, kept };
   }
   const version = { registration: "4", trials: [{ purpose: "research", status: "passed", trial_id: 9 }] };

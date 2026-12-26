@@ -8,7 +8,8 @@ import { CATEGORIES, type Category } from "../model/paper";
 import { atom, persistedAtom, useAtom } from "./atom";
 
 export type Stream = {
-  paperId: number; symbol: string | null; lines: JournalLine[]; bars: JournalLine[];
+  /** The run followed (lib/paperApi.ts runKey). */
+  key: string; symbol: string | null; lines: JournalLine[]; bars: JournalLine[];
   /** Every contract's bar closes ([bar time ns, close]), by symbol: the Account view's stream only. */
   closes: Record<string, [number, number][]>;
   state: PaperState | null; readings: Readings | null; seal: Seal | null; failures: RuntimeFailure[];
@@ -57,31 +58,31 @@ type View = { at: string; bars: JournalLine[]; closes: Stream["closes"] };
 // What the page holds of a run, by the journal positions its streams named (an event's id, paper/journal.py Cursor): the
 // lines up to `at`, and of each contract shown (null: the Account view) its bars, or every contract's closes, up to that
 // view's own `at`. They show at once when the chart switches back; a stream is asked for what follows them.
-type Held = { paperId: number | null; at: string; lines: JournalLine[]; views: Map<string | null, View> };
-const nothing = (paperId: number | null): Held => ({ paperId, at: "", lines: [], views: new Map() });
+type Held = { key: string | null; at: string; lines: JournalLine[]; views: Map<string | null, View> };
+const nothing = (key: string | null): Held => ({ key, at: "", lines: [], views: new Map() });
 const unseen: View = { at: "", bars: [], closes: {} };
 let held = nothing(null);
 const RETRY_MS = 3_000;  // a browser's own delay before it reconnects
 
-/** Follows `paperId` with the bars of `symbol` (null: none), replacing the previous stream. */
-export function follow(paperId: number | null, symbol: string | null): void {
+/** Follows `key` with the bars of `symbol` (null: none), replacing the previous stream. */
+export function follow(key: string | null, symbol: string | null): void {
   const now = stream.get();
-  if (now && now.paperId === paperId && now.symbol === symbol && source) return;
+  if (now && now.key === key && now.symbol === symbol && source) return;
   source?.close();
   source = null;
-  if (paperId === null) { stream.set(null); return; }
+  if (key === null) { stream.set(null); return; }
   // Another contract of the same run: what the page last read of the run stays while its stream starts.
-  const kept = now?.paperId === paperId ? now : null;
-  if (held.paperId !== paperId) held = nothing(paperId);
+  const kept = now?.key === key ? now : null;
+  if (held.key !== key) held = nothing(key);
   const { bars, closes } = held.views.get(symbol) ?? unseen;
-  stream.set({ paperId, symbol, lines: kept?.lines ?? held.lines, bars, closes, state: kept?.state ?? null,
+  stream.set({ key, symbol, lines: kept?.lines ?? held.lines, bars, closes, state: kept?.state ?? null,
                readings: kept?.readings ?? null, seal: kept?.seal ?? null, failures: kept?.failures ?? [], link: "connecting",
                loaded: kept?.loaded ?? false, answered: false });
-  open(paperId, symbol);
+  open(key, symbol);
 }
 
-function open(paperId: number, symbol: string | null): void {
-  const events = new EventSource(streamUrl(paperId, symbol, held.at, held.views.get(symbol)?.at));
+function open(key: string, symbol: string | null): void {
+  const events = new EventSource(streamUrl(key, symbol, held.at, held.views.get(symbol)?.at));
   source = events;
   const update = (f: (s: Stream) => Stream) => { const s = stream.get(); if (s && source === events) stream.set(f(s)); };
   // The daemon says first whether the stream goes on from what the page holds. When it does not (another journal under the
@@ -91,7 +92,7 @@ function open(paperId: number, symbol: string | null): void {
   // What a stream sends is held once an event names a position it has not named before: a stream cut before that is asked
   // again from the last one, and starts from what is held up to there.
   const take = (event: Event, add: (s: Stream) => Partial<Stream>) => update((s) => {
-    if (!begun && !resumed) held = nothing(paperId);
+    if (!begun && !resumed) held = nothing(key);
     const { bars, closes } = held.views.get(symbol) ?? unseen;
     const from = begun ? s : { ...s, lines: held.lines, bars, closes, loaded: resumed && s.loaded }, next = { ...from, link: "open" as const, ...add(from) };
     begun = true;
@@ -132,6 +133,6 @@ function open(paperId: number, symbol: string | null): void {
     update((s) => ({ ...s, link: "lost" }));
     if (events.readyState === 2) return;
     events.close();
-    setTimeout(() => { if (source === events) open(paperId, symbol); }, RETRY_MS);
+    setTimeout(() => { if (source === events) open(key, symbol); }, RETRY_MS);
   };
 }

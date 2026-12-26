@@ -38,7 +38,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   const [ledger, setLedger] = useState<RunningLedger | null | "reading">("reading");
   const { refusal, asking, ask } = useAsk((answer) => { setLedger(answer); showLedger(answer); });
   const runs = usePaperRuns()?.runs ?? null;
-  const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
+  const running = runs && runs.filter((r) => !r.machine && ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const line = version ? lineOf(version) : null;
 

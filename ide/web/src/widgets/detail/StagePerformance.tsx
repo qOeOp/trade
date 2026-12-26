@@ -1,3 +1,4 @@
+import { runKey } from "../../lib/paperApi";
 import { Fragment, useMemo } from "react";
 import { bridge } from "../../model/bridge";
 import { useBacktest } from "../../state/backtest";
@@ -97,7 +98,7 @@ function PerformanceSkeleton() {
 export function StagePerformance() {
   const { stage, run, name } = useShown(), data = useRunData(), backtest = useBacktest(), reading = useStageReading();
   const tested = stage === "backtest" && backtest?.kind === "ready" ? backtest.body : null;
-  const paper = stage === "paper" && data && data.run.paper_id === run?.paper_id ? data : null;
+  const paper = stage === "paper" && data && run && runKey(data.run) === runKey(run) ? data : null;
   // A cycle still open at the window's end is not a closed trade: what its partial exits realized falls to Other, as
   // a paper run's still-open position's does (model/bridge.ts closedGross).
   const testedBridge = useMemo(() => (tested?.account ? bridge(tested.account, tested.cycles.filter((c) => !c.open).map((c) => ({ symbol: c.symbol, pnl: c.pnl ?? 0, gross: c.gross }))) : null), [tested]);

@@ -107,6 +107,7 @@ import { loader } from "./load.mjs";
       "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [] } }) },
       "state/market": { useOverviewService: () => "present" },
       "state/paper": { usePaperRuns: () => null, usePaperService: () => "absent" },
+      "widgets/machines/MachinesDialog": { MachinesDialog: () => null },
       "state/paperStream": { follow() {} },
       "state/researchReadings": { followReadings() {} },
       "state/phone": { choosePhoneTab() {}, phoneTab: { get: () => shown.tab }, usePhoneRoot() {}, usePhoneRun: () => shown.run },

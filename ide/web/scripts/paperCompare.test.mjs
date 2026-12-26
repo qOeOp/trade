@@ -28,7 +28,7 @@ async function render(unexplained, only = null) {
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
   } });
   const { Compare } = await namespace("widgets/paper/Compare.tsx");
-  return renderToStaticMarkup(createElement(Compare, { r: { paper_id: 1, state: "done", result: result(unexplained) }, paperId: 1,
+  return renderToStaticMarkup(createElement(Compare, { r: { key: "1", state: "done", result: result(unexplained) }, run: "1",
     only, digits: new Map() }));
 }
 

@@ -11,21 +11,29 @@ globalThis.window ??= { setTimeout: () => 0 };
 
 async function load(refused = null) {
   const asked = [];
+  let listing = { runs: [], running: 0, memory: null, starting: [] };
   const { namespace } = loader({ stubs: { "state/editors": { locate() {}, openSource() {} }, "lib/clipboard": { copyText() {} },
     "ui/ContextMenu": { Menu: () => null, MenuItem: () => null, MenuSeparator: () => null }, "state/timeZone": { useTimeZone: () => "UTC" },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
     // A server render reads each atom as it stands.
-    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() }, "state/phone": { phoneNow: () => false, usePhone: () => false, openRun() {} }, "state/stage": { chooseRun() {}, pickWanted() {} },
+    "state/atom": { atom: (initial) => { let value = initial; const heard = []; return { get: () => value, set: (next) => { value = next; heard.forEach((l) => l()); }, subscribe: (l) => heard.push(l) }; }, useAtom: (a) => a.get() }, "state/phone": { phoneNow: () => false, usePhone: () => false, openRun() {} }, "state/stage": { chooseRun() {}, pickWanted() {} },
     "state/shell": { showRunsPage() {} }, "state/session": { sessionRequired: { set() {} } }, "lib/paperApi": { ...await real("lib/paperApi.ts"),
-    async paperApi(path, init) {
+    async paperApi(path) {
+      if (path.startsWith("/starts")) return { run: null };
+      asked.push([path, "GET", []]);
+      return listing;
+    },
+    async runApi(key, action, init) {
+      const path = `/runs/${key}${action}`;
       const busy = [paper.stopping, paper.resuming, paper.deleting].map((a) => [...a.get()]);
       asked.push([path, init?.method ?? "GET", busy]);
       if (path === refused) throw new Error("no");
       return { runs: [] };
     },
   } } });
-  const paper = await namespace("state/paper.ts");
-  return { paper, asked, tile: await namespace("widgets/runs/RunTile.tsx") };
+  const paper = { ...await namespace("state/paper.ts"), ...await namespace("state/paperRunActions.ts") };
+  const list = (next) => { listing = next; return paper.refresh(null); };
+  return { paper, asked, list, tile: await namespace("widgets/runs/RunTile.tsx") };
 }
 const run = { paper_id: 7, candidate: "rsi@3" };
 
@@ -34,7 +42,7 @@ test("each action asks for its own path with the run held busy, then says so and
     ["delete", 2, /^Paper run deleted · rsi@3 · run 7/]]) {
     const { paper, asked } = await paper_(action);
     assert.deepEqual(asked.map(([path, method]) => [path, method]), [[`/runs/7/${action}`, "POST"], ["/runs", "GET"]]);
-    assert.deepEqual(asked[0][2][busy], [7]);
+    assert.deepEqual(asked[0][2][busy], ["7"]);
     assert.match(paper.notice.get().text, said);
     assert.deepEqual([paper.stopping, paper.resuming, paper.deleting].map((a) => a.get().size), [0, 0, 0]);
     assert.equal(paper.refusal.get(), null);
@@ -54,7 +62,7 @@ test("a refused action shows its own refusal, reads no listing and frees the run
 test("a second stop, resume or delete while one runs asks nothing", async () => {
   for (const [action, busy] of [["stop", "stopping"], ["resume", "resuming"], ["delete", "deleting"]]) {
     const { paper, asked } = await load();
-    paper[busy].set(new Set([7]));
+    paper[busy].set(new Set(["7"]));
     await paper[`${action}Paper`](run);
     assert.equal(asked.length, 0);
   }
@@ -63,7 +71,7 @@ test("a second stop, resume or delete while one runs asks nothing", async () => 
 test("a stop is held busy from the click, before the server answers, and a run listed stopping is not asked again", async () => {
   const { paper, asked } = await load();
   const sent = paper.stopPaper(run);
-  assert.deepEqual([...paper.stopping.get()], [7], "busy in the same frame as the click");
+  assert.deepEqual([...paper.stopping.get()], ["7"], "busy in the same frame as the click");
   await paper.stopPaper(run);
   await sent;
   assert.equal(asked.filter(([path]) => path === "/runs/7/stop").length, 1);
@@ -82,7 +90,7 @@ test("the run's Stop says Stopping… and is off from the click, and while the l
   const live = { ...run, state: "running", symbols: [], recovery: null };
   const stop = () => renderToStaticMarkup(createElement(tile.RunButton, { run: live }));
   assert.match(stop(), /<button[^>]*>.*Stop<\/button>/s);
-  paper.stopping.set(new Set([7]));
+  paper.stopping.set(new Set(["7"]));
   assert.match(stop(), /<button[^>]*disabled=""[^>]*>.*Stopping…<\/button>/s);
   paper.stopping.set(new Set());
   live.state = "stopping";
@@ -90,34 +98,34 @@ test("the run's Stop says Stopping… and is off from the click, and while the l
 });
 
 test("while another lifecycle operation holds the lock, a tile's Run again is off saying why, and a start is refused at once", async () => {
-  const { paper, tile, asked } = await load();
+  const { paper, tile, asked, list } = await load();
   const sealed = { ...run, paper_id: 3, state: "sealed", symbols: [], seal: { started_ns: 1 } };
   const again = () => renderToStaticMarkup(createElement(tile.RunButton, { run: sealed }));
-  const listed = (runs, starting = []) => paper.paperRuns.set({ runs: [sealed, ...runs], running: 0, memory: null, starting });
-  listed([]);
+  const listed = (runs, starting = []) => list({ runs: [sealed, ...runs], running: 0, memory: null, starting });
+  await listed([]);
   assert.doesNotMatch(again(), /aria-disabled="true"/);
   for (const [runs, starting, resumes, said] of [
     [[{ ...run, state: "stopping", symbols: [] }], [], [], /^Paper run 7 · rsi@3 is stopping and sealing/],
-    [[{ ...run, state: "unsealed", symbols: [] }], [], [7], /^Paper run 7 · rsi@3 is resuming/],
+    [[{ ...run, state: "unsealed", symbols: [] }], [], ["7"], /^Paper run 7 · rsi@3 is resuming/],
     [[], ["ema@2"], [], /^ema@2 is being started/]]) {
-    listed(runs, starting);
+    await listed(runs, starting);
     paper.resuming.set(new Set(resumes));
     assert.match(again(), /aria-disabled="true"/);
     assert.match(paper.startBlocked(paper.paperRuns.get(), "rsi@3"), said);
   }
   paper.resuming.set(new Set());
-  listed([]);
+  await listed([]);
   paper.starting.set(new Map([["ema@2", 0]]));  // this page's own start of another version
   assert.match(paper.startBlocked(paper.paperRuns.get(), "rsi@3"), /^ema@2 is being started/);
   assert.equal(paper.startBlocked(paper.paperRuns.get(), "ema@2"), null, "its own start is shown by its own button");
   paper.starting.set(new Map());
-  listed([{ ...run, state: "stopping", symbols: [] }]);
+  await listed([{ ...run, state: "stopping", symbols: [] }]);
   // Resume and Delete take the same lock: off, saying which run holds it, but not for the run's own state.
   const resumable = { ...run, paper_id: 5, state: "ended", symbols: [], recovery: null };
   assert.match(renderToStaticMarkup(createElement(tile.RunButton, { run: resumable })), /aria-disabled="true"[^>]*>.*Resume/s);
-  assert.match(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: 5 }), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
+  assert.match(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "5" }), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
   assert.match(renderToStaticMarkup(createElement(tile.DeleteButton, { run: sealed })), /aria-disabled="true"/);
-  assert.equal(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: 7 }), null, "a run is not held by itself");
+  assert.equal(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "7" }), null, "a run is not held by itself");
   const items = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(items) : [node, ...items(node.props?.children)];
   const menu = (r) => Object.fromEntries(items(tile.RunMenu({ run: r, children: null }).props.items)
     .filter((item) => item.props?.label).map((item) => [item.props.label, item.props.disabled === true]));

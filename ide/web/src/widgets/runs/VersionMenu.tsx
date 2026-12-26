@@ -1,10 +1,14 @@
 import type { ReactNode } from "react";
 import { copyText } from "../../lib/clipboard";
 import { versionHref } from "../../lib/lines";
+import { runKey } from "../../lib/paperApi";
+import { useAtom } from "../../state/atom";
 import { useView } from "../../model/view";
 import { locate, openSource } from "../../state/editors";
 import { select } from "../../state/selection";
-import { activeRun, startDialog, stopDialog, usePaperRuns, usePaperService, useStarting, useStopping } from "../../state/paper";
+import { useMachines } from "../../state/machines";
+import { ACTIVE } from "../../model/chain";
+import { isStopping, startDialog, stopping, stopDialog, usePaperRuns, usePaperService, useStarting } from "../../state/paper";
 import { showRunsPage, showToolWindow } from "../../state/shell";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 
@@ -12,8 +16,9 @@ import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 export function VersionMenu({ id, children }: { id: string; children: ReactNode }) {
   const { line } = useView();
   const paper = usePaperService() === "present";
-  const listing = usePaperRuns(), run = activeRun(listing, id), pending = useStarting(id), halting = useStopping(run);
-  const taken = listing?.memory?.full ? " · memory full" : "";
+  const listing = usePaperRuns(), running = (listing?.runs ?? []).filter((r) => r.candidate === id && ACTIVE.has(r.state));
+  const pending = useStarting(id), asked = useAtom(stopping), several = useMachines().length > 0;
+  const taken = !several && listing?.memory?.full ? " · memory full" : "";
   return (
     <Menu title={id} items={<>
       <MenuItem icon="locate" label="Locate in graph" run={() => locate(id)} />
@@ -22,8 +27,11 @@ export function VersionMenu({ id, children }: { id: string; children: ReactNode 
       <MenuItem icon="tool.runs" label="Open runs" run={() => { select(id); showRunsPage(); }} />
       {paper && <>
         <MenuSeparator />
-        {run ? <MenuItem icon="stop" label={halting ? "Stopping paper…" : "Stop paper…"} disabled={halting} run={() => stopDialog.set(run)} />
-          : <MenuItem icon="run" label={pending ? "Starting paper…" : `Run paper…${taken}`} disabled={pending} run={() => startDialog.set(id)} />}
+        {running.map((run) => {
+          const halting = isStopping(run, asked), where = run.machine ? ` on ${run.machine}` : "";
+          return <MenuItem key={runKey(run)} icon="stop" label={halting ? `Stopping paper${where}…` : `Stop paper${where}…`} disabled={halting} run={() => stopDialog.set(run)} />;
+        })}
+        {(several || !running.length) && <MenuItem icon="run" label={pending ? "Starting paper…" : `Run paper…${taken}`} disabled={pending} run={() => startDialog.set(id)} />}
       </>}
       <MenuSeparator />
       <MenuItem icon="copy" label="Copy version name" run={() => void copyText(id)} />

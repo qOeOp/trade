@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hooks, walk } from "./harness.mjs";
+import { hooks, walk, NO_MACHINES } from "./harness.mjs";
 import { loader, namespace } from "./load.mjs";
 
 // "Run paper" starts once however it is asked: Cmd/Ctrl+Enter while a start is in flight is ignored as the
@@ -20,11 +20,12 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false },
+      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
-      "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, useStartBlocked: () => null, useLifecycleBusy: () => null, refusal: { get: () => null, set() {} },
+      "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => null, refusal: { get: () => null, set() {} },
         usePaperRuns: () => ({ runs: [], running: 0, memory: null, starting: [] }),
-        deletePaper() {}, startDefaults: () => new Promise(() => {}), stopPaper() {}, useStarting: () => false,
+         useStarting: () => false,
         startPaper: (...args) => { starts.push(args); return starts.length > 1 ? Promise.resolve(false) : new Promise((resolve) => { settle = resolve; }); } },
       "icons/Icon": { Icon: () => null },
     } });
@@ -71,10 +72,11 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false },
+      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
-        useStartBlocked: (candidate) => paper.startBlocked(listing, candidate), useLifecycleBusy: () => null, usePaperRuns: () => listing, refusal,
-        deletePaper() {}, startDefaults: () => new Promise(() => {}), stopPaper() {}, useStarting: () => false,
+        useStartBlocks: (candidate) => () => paper.startBlocked(listing, candidate), useListingAt: () => listing, useLifecycleBusy: () => null, usePaperRuns: () => listing, refusal,
+         useStarting: () => false,
         startPaper: (...args) => startPaper(refusal, ...args) },
       "icons/Icon": { Icon: () => null },
     } });
@@ -96,7 +98,7 @@ import { loader, namespace } from "./load.mjs";
     listing.runs = [run(7, "stopping")];
     waits(/Paper run 7 · carry@39 is stopping and sealing; Start opens once it is sealed/);
     listing.runs = [run(7, "running")];
-    stopping.set(new Set([7]));  // asked from this page, before the listing shows it
+    stopping.set(new Set(["7"]));  // asked from this page, before the listing shows it
     waits(/Paper run 7 · carry@39 is stopping and sealing/);
     stopping.set(new Set());
     listing.runs = [run(7, "ended")];
@@ -149,16 +151,17 @@ import { loader, namespace } from "./load.mjs";
   const parts = { Root: part, Portal: part, Overlay: () => null, Content: part, Title: part, Description: part, Close: part, Cancel: part, Action: part };
 
   async function dialog(clicked, listed, doomed = null, locked = null) {
-    const { namespace } = loader({ stubs: {
+    const { namespace: page } = loader({ stubs: {
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false },
-      "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocked: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
+      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
+      "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
         usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
-        deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {}, useStarting: () => false },
+        startPaper() {}, useStarting: () => false },
       "icons/Icon": { Icon: () => null },
     } });
-    const { PaperDialogs } = await namespace("widgets/paper/PaperDialogs.tsx");
+    const { PaperDialogs } = await page("widgets/paper/PaperDialogs.tsx");
     return renderToStaticMarkup(createElement(PaperDialogs));
   }
 

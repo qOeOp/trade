@@ -11,7 +11,7 @@ import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiv
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { evidenceKey, replayBalance, walletAction, paperAction } from "../../model/liveLaunchRows";
-import { activeRun, usePaperRuns, startPaper, usePaperService, useStartBlocked, useStarting } from "../../state/paper";
+import { activeRun, useListingAt, startPaper, usePaperService, useStartBlocked, useStarting } from "../../state/paper";
 import type { PaperRun } from "../../lib/paperApi";
 import { chooseRun } from "../../state/stage";
 import { showRunsPage } from "../../state/shell";
@@ -41,7 +41,7 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   const history = useLiveHistory(read), paper = useLivePaper(read, symbols);
   const evidence = useLiveEvidence(read, symbols, leverage, replay?.asking === asking ? replay : null);
   // This version's unsealed Paper run, which the Paper reconciliation row offers to open instead of starting one.
-  const paperListing = usePaperRuns(), unsealed = read?.read === "found" ? activeRun(paperListing, read.candidate) : undefined;
+  const paperListing = useListingAt(null), unsealed = read?.read === "found" ? activeRun(paperListing, read.candidate) : undefined;
   const paperActive = unsealed ? { paperId: unsealed.paper_id, same: symbols !== null && unsealed.symbols.join() === symbols.join() } : null;
   const source = read && { ...read, evidence, paper, history, paperActive };
   const checked = view.runs.find((run) => run.id === preparedId) ?? null;

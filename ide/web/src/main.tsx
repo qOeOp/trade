@@ -22,7 +22,8 @@ import { showRunsPage } from "./state/shell";
 import { phoneNow } from "./state/phone";
 import { hasView, initSelection, isKnown, missing, selection } from "./state/selection";
 import { chooseRun, choiceOf, choices as runChoices, restoreLiveRun, restoreStage, pickWanted } from "./state/stage";
-import { ACTIVE } from "./model/chain";
+import { readMachines } from "./state/machines";
+import { ACTIVE, byAge } from "./model/chain";
 import { viewStatus, type Choice } from "./state/update";
 import "virtual:harmonyos-sans-sc.css";
 import "./index.css";
@@ -96,7 +97,7 @@ function serveExecution(): void {
     if (landed || !hasView() || runs === null) return;
     landed = true;
     if (pickWanted(runs) || selection.get() !== null) return;
-    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => b.paper_id - a.paper_id)[0];
+    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => byAge(b, a))[0];
     if (going) chooseRun(going);
   };
   researchLines.subscribe(() => { if (researchLines.get().loaded) known(); land(); });
@@ -105,6 +106,7 @@ function serveExecution(): void {
 
 if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); detectLedger(); }
 void detectPaperService();
+void readMachines();
 void detectMarketImport();
 detectStatus();
 void detectOverview();

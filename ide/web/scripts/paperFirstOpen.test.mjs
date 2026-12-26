@@ -13,11 +13,11 @@ const earlierRun = { paper_id: 1, state: "sealed", status: "valid", symbols: ["B
 const shownRun = { paper_id: 2, state: "running", status: null, symbols: ["BTCUSDT"], readings: { started_ns: T0 + 50 * MIN, starting_balance_usdt: "100000", final_equity_usdt: "99000", total_return: -0.01 } };
 const readings = (equity, final) => ({ fills: 0, orders_submitted: 0, positions_closed: 0, missing_bars: 0, late_bars: 0, protection_gaps: 0, bars: equity.length,
   exceptions: 0, last_bar_ns: equity.at(-1)[0], started_ns: equity[0][0], starting_balance_usdt: "100000", final_equity_usdt: String(final), funding_usdt: "0", equity });
-const earlier = { paperId: 1, lines: [{ kind: "started", wall_ns: T0, symbols: ["BTCUSDT"] }], bars: [], closes: {}, failures: [],
+const earlier = { key: "1", lines: [{ kind: "started", wall_ns: T0, symbols: ["BTCUSDT"] }], bars: [], closes: {}, failures: [],
   readings: readings([[T0, 100_000], [T0 + MIN, 101_000]], 101_000),
   seal: { stopped_ns: T0 + 2 * MIN, stop_reason: "KILLED", final_equity_usdt: "101000", reasons: [], fills: 0, positions_closed: 0, daily_returns: [] } };
 // The shown run's stream as follow() starts it: nothing of the run read yet.
-const opening = { paperId: 2, symbol: null, lines: [], bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "connecting", loaded: false };
+const opening = { key: "2", symbol: null, lines: [], bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "connecting", loaded: false };
 
 async function driver(read = [earlier], tab = "equity", run = shownRun) {
   let stream = opening;
@@ -32,7 +32,7 @@ async function driver(read = [earlier], tab = "equity", run = shownRun) {
     "state/compare": { followComparison() {} },
     "state/paper": { usePaperRuns: () => null },
     // The earlier run is already read (kept from an earlier visit); the shown run's own read has not finished.
-    "state/paperChain": { useEarlier: () => read, usePieces: (runs) => { pieced.push(runs.map((r) => r.paper_id)); return new Map(read ? [[1, earlier]] : []); } },
+    "state/paperChain": { useEarlier: () => read, usePieces: (runs) => { pieced.push(runs.map((r) => r.paper_id)); return new Map(read ? [["1", earlier]] : []); } },
     "state/paperStream": { follow: (id, symbol) => followed.push([id, symbol]), pickedDay: { set() {} }, useStream: () => stream },
   } });
   return { drive: (s) => { stream = s; useRunDriver(); return useRunData(); }, followed, pieced };
@@ -44,7 +44,7 @@ test("before the shown run's readings arrive its chain is not drawn as an empty 
   const data = drive(opening);
   const stretch = shownStretch(data);
   assert.ok(!stretch || stretch.piece.readings?.equity.length, "no stretch of the shown chain without equity: the chart reads the paper runs meanwhile");
-  assert.equal(data.s.paperId, 2);
+  assert.equal(data.s.key, "2");
   assert.equal(data.s.loaded, false, "the stream the page shows is the run's own until its readings arrive");
 });
 
@@ -79,7 +79,7 @@ test("#4910: a run opens on the contract its listing says it holds, so no first-
     positions: [{ position_id: "P", instrument_id: "ETHUSDT-PERP.BINANCE", signed_qty: "1", avg_px_open: "1", mark: null, unrealized_pnl: null, realized_pnl: "0" }] } } };
   const { drive, followed, pieced } = await driver([earlier], null, held);
   drive(opening);
-  assert.deepEqual(followed, [[2, "ETHUSDT"]]);
+  assert.deepEqual(followed, [["2", "ETHUSDT"]]);
   assert.ok(pieced.length && pieced.every((ids) => !ids.includes(2)), "the shown run is read by its own stream only");
 });
 

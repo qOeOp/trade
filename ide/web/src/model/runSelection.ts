@@ -6,7 +6,7 @@ import type { Trial } from "./types";
 import { chainOf } from "./chain";
 import { backtestTrial, shownRun, stageName, stageOf, type Stage } from "./stage";
 
-export type RunChoice = { stage?: Stage; run?: number; liveRun?: string; trial?: number };
+export type RunChoice = { stage?: Stage; run?: string; liveRun?: string; trial?: number };
 type Available = { version: string | null; trial: Trial | null; liveRun: LiveRun | null; name: string | null };
 /** Stage is the discriminant. Live has a private string identity and never a Paper stream/chain. */
 export type Shown = Available & (

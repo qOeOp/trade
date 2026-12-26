@@ -1,13 +1,15 @@
 // Paper runs on the page: whether the page's server has a paper daemon and reaches it, the runs it lists
-// (read every few seconds while it does and the page shows), starts and stops in flight, the dialogs that ask before one,
+// (read every few seconds while it does and the page shows) with those of the remote machines (machines.ts), starts and stops in flight, the dialogs that ask before one,
 // the last notice for the status bar and the last refused action. The run the Runs page shows is state/shown.ts's.
 import { ApiError, NoAnswer, errorText } from "../lib/transport";
-import { paperApi, type Listing, type PaperRun } from "../lib/paperApi";
+import { paperApi, runKey, runName, viaHere, type Listing, type PaperRun } from "../lib/paperApi";
+import { placed, placeName, placeOf, type Place } from "../lib/place";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
 import { atom, useAtom } from "./atom";
+import { machineOf, machineRuns, machines, readMachine, useMachines, type Machine } from "./machines";
 import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
@@ -22,13 +24,18 @@ const NOTICE_MS = 6000, FAILED_MS = 30_000;
  *  runs (its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down
  *  instead of vanishing. */
 export const paperService = atom<Presence>("checking");
+/** What this computer's daemon last listed. */
+const here = atom<Listing | null>(null);
+/** Every Paper run the page lists, on this computer and on each remote machine; its memory is this computer's. Null
+ *  until a daemon has listed its runs. */
 export const paperRuns = atom<Listing | null>(null);
-/** Versions being started from this page, each with when its start was asked (ms): the server answers only
+/** Versions being started from this page, by where (lib/place.ts placed: `ema@2`, `box/ema@2`), each with when its start was asked (ms): the server answers only
  *  once it has the runtime image (a pull when the host lacks it) and the run's containers are up. */
 export const starting = atom<ReadonlyMap<string, number>>(new Map());
-export const stopping = atom<ReadonlySet<number>>(new Set());
-export const resuming = atom<ReadonlySet<number>>(new Set());
-export const deleting = atom<ReadonlySet<number>>(new Set());
+/** Runs (runKey) whose stop, resume or delete this page asked for and has no answer to yet. */
+export const stopping = atom<ReadonlySet<string>>(new Set());
+export const resuming = atom<ReadonlySet<string>>(new Set());
+export const deleting = atom<ReadonlySet<string>>(new Set());
 /** "Run paper" open for a version; "Stop paper?" or "Delete run?" open for a run. */
 export const startDialog = atom<string | null>(null);
 export const stopDialog = atom<PaperRun | null>(null);
@@ -42,25 +49,56 @@ export const usePaperService = () => useAtom(paperService);
 /** The page has a paper daemon behind it: its server has a daemon, answering or not. */
 export const usePaperPanel = () => { const service = useAtom(paperService); return service === "present" || service === "offline"; };
 export const usePaperRuns = () => useAtom(paperRuns);
+/** Whether the daemon that has `run` answers: this computer's, or its machine's. */
+export const runService = (run: PaperRun | null, service: Presence): Presence => (run?.machine ? run.unread === undefined ? "present" : "offline" : service);
+export const useRunService = (run: PaperRun | null) => runService(run, usePaperService());
+
+const others = (listing: Listing | null, place: string) => (listing?.sending ?? []).filter((s) => s.machine === place).map((s) => s.candidate);
+/** What the daemon of `place` last listed; a machine's starts include the ones this computer is sending it. */
+export function listingAt(place: Place, own: Listing | null = here.get(), all: readonly Machine[] = machines.get() ?? []): Listing | null {
+  if (place === null) return own;
+  const machine = all.find((m) => m.name === place), value = machine?.paper.value;
+  return machine && value ? { ...value, runs: machineRuns(machine), starting: [...value.starting, ...others(own, place)] } : null;
+}
+export const useListingAt = (place: Place) => listingAt(place, useAtom(here), useMachines());
+
+/** Puts the machines' runs beside this computer's. A listed run settles the start this tab asked for. */
+function merge(): void {
+  const own = here.get(), all = machines.get() ?? [], runs = [...own?.runs ?? [], ...all.flatMap(machineRuns)];
+  for (const run of runs) if (run.op_id) confirmStart(run.op_id);
+  if (!own && !all.some((m) => m.paper.value)) return;
+  const answering = all.filter((m) => m.paper.value && !m.paper.error);
+  paperRuns.set(shared(paperRuns.get(), {
+    ...own ?? { memory: null, starting: [] }, runs,
+    running: (own?.running ?? 0) + answering.reduce((n, m) => n + m.paper.value!.running, 0),
+    starting: [...own?.starting ?? [], ...(own?.sending ?? []).map((s) => s.candidate), ...answering.flatMap((m) => m.paper.value!.starting)],
+  }));
+  if (!phoneNow() && pickWanted(runs)) showRunsPage();
+}
+here.subscribe(merge);
+machines.subscribe(() => { merge(); void askAgain(); });
+
 /** Whether `candidate` is being started: from this page (`own`), or from another page or device as the daemon's
- *  listing says, which refuses a second start meanwhile. */
-export const isStarting = (candidate: string, own: ReadonlyMap<string, number> = starting.get(), listing: Listing | null = paperRuns.get()) =>
-  own.has(candidate) || (listing?.starting.includes(candidate) ?? false);
-export const useStarting = (candidate: string) => isStarting(candidate, useAtom(starting), usePaperRuns());
+ *  listing says, which refuses a second start meanwhile. At `place` alone, or anywhere when none is given. */
+export const isStarting = (candidate: string, own: ReadonlyMap<string, number> = starting.get(), listing: Listing | null = paperRuns.get(), place?: Place) =>
+  [...own.keys()].some((key) => { const at = placeOf(key); return at.id === candidate && (place === undefined || at.machine === place); })
+  || (listing?.starting.includes(candidate) ?? false);
+export function useStarting(candidate: string, place?: Place): boolean {
+  const own = useAtom(starting), every = usePaperRuns(), one = useListingAt(place ?? null);
+  return isStarting(candidate, own, place === undefined ? every : one, place);
+}
 
 let shown = 0;
-function say(text: string, failed = false): void {
+export function say(text: string, failed = false): void {
   const n = ++shown;
   notice.set({ text, failed, n });
   window.setTimeout(() => { if (notice.get()?.n === n) notice.set(null); }, failed ? FAILED_MS : NOTICE_MS);
 }
-function refuse(title: string, error: unknown): void {
+export function refuse(title: string, error: unknown): void {
   if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
   refusal.set(error instanceof ApiError ? { title, code: error.code, message: error.message, next: error.next }
     : { title, code: "PAPER_FAILED", message: String(error), next: [] });
 }
-const add = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set, item]);
-const drop = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set].filter((x) => x !== item));
 
 // Polls the daemon goes unanswered before the page calls it offline: one may be a blip.
 const MISSES = 2;
@@ -74,12 +112,8 @@ const MISSING = new Set(["PAPER_UNAVAILABLE", "LEDGER_UNAVAILABLE", "RUNTIME_UNA
 async function refreshRuns(): Promise<boolean> {
   try {
     const listing = await paperApi<Listing>("/runs");
-    // A response can be lost while the server succeeds. Polling acknowledges that
-    // original operation too, so a later explicit Run again is a new user command.
-    for (const run of listing.runs) if (run.op_id) confirmStart(run.op_id);
     missed = 0;
-    paperRuns.set(shared(paperRuns.get(), listing));
-    if (!phoneNow() && pickWanted(listing.runs)) showRunsPage();
+    here.set(shared(here.get(), listing));  // merge() lists it, and settles a start whose response was lost
     return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
@@ -105,7 +139,7 @@ async function poll(): Promise<void> {
   paperService.set("present");
   // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
   // except those this page is sending now.
-  await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
+  await Promise.all(unconfirmedStarts().filter((p) => !p.machine && !starting.get().has(p.candidate)).map(checkStart));
 }
 
 /** With a daemon behind the page's server, follows it: its runs while it answers, its health while not. */
@@ -113,131 +147,151 @@ export async function detectPaperService(): Promise<void> {
   await polled(poll, () => paperService.get() === "absent" ? null : phoneNow() ? PHONE_POLL_MS : POLL_MS).read();
 }
 
+type Started = { paper_id: number; symbols: string[] };
+/** What became of a start by its operation ID: its run, or whether it is still under way. */
+const lookUp = (op: string, machine: Place) =>
+  paperApi<{ run: Started | null; starting?: boolean }>(`${viaHere(machine)}/starts?op_id=${encodeURIComponent(op)}`);
+
+/** A machine's starts that said once they have no run: a request can still be on its way there at the first look. */
+const missing = new Set<string>();
 async function checkStart(p: PendingStart): Promise<void> { // an unanswered start, never resent
-  const prior = await paperApi<{ run: unknown }>(`/starts?op_id=${encodeURIComponent(p.op_id)}`).catch(() => null);
-  if (prior?.run) confirmStart(p.op_id);
-  else if (prior && paperRuns.get()?.starting.includes(p.candidate) === false) {
+  const place = p.machine ?? null, where = p.machine ? ` on ${p.machine}` : "";
+  const prior = await lookUp(p.op_id, place).catch((error) => error instanceof ApiError && error.code === "EXEC_REMOTE_UNCONFIGURED" ? "gone" as const : null);
+  if (prior === "gone") {
+    confirmStart(p.op_id);
+    say(`Paper start not confirmed · ${p.candidate}${where} · the machine is no longer registered: look for its run there`, true);
+  } else if (prior?.run) confirmStart(p.op_id);
+  else if (prior && !prior.starting && listingAt(place)?.starting.includes(p.candidate) === false) {
+    if (p.machine && !missing.has(p.op_id)) { missing.add(p.op_id); return; }
     // No record of it and the version is not starting: it never reached the daemon, or failed before it was recorded,
     // and no run will come of it. Said once, and the command dropped: a click again is a new start. While the version
     // is still starting, it is asked again later.
     confirmStart(p.op_id);
-    say(`Paper start not confirmed · ${p.candidate} · no run was recorded; start it again`, true);
+    say(`Paper start not confirmed · ${p.candidate}${where} · no run was recorded; start it again`, true);
   }
+}
+
+const AGAIN_MS = 15_000;
+let asked = 0;
+/** Looks up the starts on machines that this tab has no answer to, each while its machine answers. */
+async function askAgain(): Promise<void> {
+  const now = Date.now(), open = unconfirmedStarts().filter((p) => p.machine && !starting.get().has(placed(p.machine, p.candidate))
+    && !machineOf(p.machine)?.paper.error);
+  if (!open.length || now - asked < AGAIN_MS) return;
+  asked = now;
+  await Promise.all(open.map(checkStart));
 }
 /** The version's run that has not been sealed yet, if any (one per version at a time). */
 export const activeRun = (listing: Listing | null, candidate: string) =>
   listing?.runs.find((r) => r.candidate === candidate && ACTIVE.has(r.state));
 
-/** Which other Paper lifecycle operation holds the one lock every start, stop, resume and delete takes
- *  (paper/recovery.py), as the listing last said and this page's starts, stops and resumes in flight, and when
+/** Why nothing can be asked of the machine `place` now, or null: it did not answer, has not been read yet, or is no longer
+ *  registered. */
+export function unreachable(place: Place, all: readonly Machine[] = machines.get() ?? []): string | null {
+  if (place === null) return null;
+  const machine = all.find((m) => m.name === place);
+  return !machine ? `${place} is not registered` : machine.paper.error ? `${place} is not answering` : machine.paper.value ? null : `${place} is being read`;
+}
+
+/** Which other Paper lifecycle operation holds the one lock every start, stop, resume and delete takes on the computer
+ *  `place` (paper/recovery.py), as its listing last said and this page's starts, stops and resumes in flight, and when
  *  `action` (Start, Resume or Delete) opens again; or null. An operation meanwhile waits and is refused
  *  PAPER_LIFECYCLE_BUSY. `own` is what the action is for and its own button already shows: a version's start, or a
- *  run. A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick), unless its recovery was
- *  refused: that is retried only briefly each tick and waits on the user. */
-export function lifecycleBusy(listing: Listing | null, action: string, own: { candidate?: string; run?: number },
-                              { starts, stops, resumes }: Held = held()): string | null {
-  const other = [...listing?.starting ?? [], ...starts.keys()].find((c) => c !== own.candidate);
+ *  run (runKey). A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick), unless its recovery
+ *  was refused: that is retried only briefly each tick and waits on the user. */
+export function lifecycleBusy(listing: Listing | null, action: string, own: { candidate?: string; run?: string },
+                              { starts, stops, resumes }: Held = held(), place: Place = null): string | null {
+  const mine = [...starts.keys()].map(placeOf).filter((s) => s.machine === place).map((s) => s.id);
+  const other = [...listing?.starting ?? [], ...mine].find((c) => c !== own.candidate);
   if (other) return `${other} is being started; ${action} opens once it runs`;
-  const run = listing?.runs.find((r) => r.paper_id !== own.run && (isStopping(r, stops) || resumes.has(r.paper_id) || (r.state === "ended" && !r.recovery)));
+  const run = listing?.runs.find((r) => runKey(r) !== own.run && (isStopping(r, stops) || resumes.has(runKey(r)) || (r.state === "ended" && !r.recovery)));
   if (!run) return null;
-  const name = `Paper run ${run.paper_id} · ${run.candidate ?? "no candidate"}`;
+  const name = `Paper ${runName(run)} · ${run.candidate ?? "no candidate"}`;
   return isStopping(run, stops) ? `${name} is stopping and sealing; ${action} opens once it is sealed`
-    : resumes.has(run.paper_id) ? `${name} is resuming; ${action} opens once it runs`
+    : resumes.has(runKey(run)) ? `${name} is resuming; ${action} opens once it runs`
     : `${name} has ended and is being sealed or resumed; ${action} opens once it is`;
 }
 
-/** Why a start of `candidate` now could only be refused: another run does not fit the paper memory, as the server's
- *  admission refuses it (paper/runs.py memory_state), or another lifecycle operation holds the lock; or null. */
-export const startBlocked = (listing: Listing | null, candidate: string, now: Held = held()) =>
-  listing?.memory?.full ? `No room for another paper run: ${listing.memory.full}` : lifecycleBusy(listing, "Start", { candidate }, now);
+/** Why a start of `candidate` at `place` now could only be refused: that daemon does not take what this computer prepares,
+ *  another run does not fit its paper memory, as its admission refuses it (paper/runs.py memory_state), or another lifecycle
+ *  operation holds its lock; or null. */
+export function startBlocked(listing: Listing | null, candidate: string, now: Held = held(), place: Place = null, own: Listing | null = here.get()): string | null {
+  if (place !== null && listing && (!listing.start || !own?.start || listing.start.format !== own.start.format))
+    return `${place} runs ${listing.start ? `version ${listing.start.version}` : "an earlier version"}, which does not take a start from this computer: release the same version there`;
+  return listing?.memory?.full ? `No room for another paper run${place ? ` on ${place}` : ""}: ${listing.memory.full}` : lifecycleBusy(listing, "Start", { candidate }, now, place);
+}
 /** This page's starts, stops and resumes in flight: as they stand, or read in a render so that it follows them. */
-type Held = { starts: ReadonlyMap<string, number>; stops: ReadonlySet<number>; resumes: ReadonlySet<number> };
+type Held = { starts: ReadonlyMap<string, number>; stops: ReadonlySet<string>; resumes: ReadonlySet<string> };
 const held = (): Held => ({ starts: starting.get(), stops: stopping.get(), resumes: resuming.get() });
 const useHeld = (): Held => ({ starts: useAtom(starting), stops: useAtom(stopping), resumes: useAtom(resuming) });
-export const useLifecycleBusy = (action: string, own: { candidate?: string; run?: number }) => lifecycleBusy(usePaperRuns(), action, own, useHeld());
-export const useStartBlocked = (candidate: string) => startBlocked(usePaperRuns(), candidate, useHeld());
+export function useLifecycleBusy(action: string, own: { candidate?: string; run?: string }): string | null {
+  const place = own.run ? placeOf(own.run).machine : null, listing = useListingAt(place), now = useHeld(), away = unreachable(place, useMachines());
+  return away ?? lifecycleBusy(listing, action, own, now, place);
+}
+/** Why a start of `candidate` at a place would be refused now, for every place at once. */
+export function useStartBlocks(candidate: string): (place: Place) => string | null {
+  const own = useAtom(here), all = useMachines(), now = useHeld();
+  return (place) => unreachable(place, all) ?? startBlocked(listingAt(place, own, all), candidate, now, place, own);
+}
+export const useStartBlocked = (candidate: string, place: Place = null) => useStartBlocks(candidate)(place);
+/** The same where "Run paper…" still asks where: null while any place would take it. */
+export function useStartClosed(candidate: string): string | null {
+  const block = useStartBlocks(candidate), here = block(null);
+  return useMachines().some((m) => block(m.name) === null) ? null : here;
+}
 
-/** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
+/** Reads again what `place` lists. */
+export const refresh = async (place: Place | undefined) => { if (place) await readMachine(place).catch(() => null); else await refreshRuns(); };
+
+/** Starts a run of `candidate` at `place`: with the contracts of its last research replay, or the ones given; the
  *  Runs page then shows it, or on a phone the run's page. */
-export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
-  if (starting.get().has(candidate)) return false;
-  if (isStarting(candidate)) {  // from another page or device: the daemon would refuse it the same way
-    refuse(`Paper run not started · ${candidate}`, new ApiError("PAPER_RUN_ACTIVE", `${candidate} is already starting`));
+export async function startPaper(candidate: string, scope: Scope = {}, place: Place = null): Promise<boolean> {
+  const at = placed(place, candidate), where = place ? ` on ${place}` : "", title = `Paper run not started · ${candidate}${where}`;
+  if (starting.get().has(at)) return false;
+  if (isStarting(candidate, starting.get(), listingAt(place), place)) {  // from another page or device: the daemon would refuse it the same way
+    refuse(title, new ApiError("PAPER_RUN_ACTIVE", `${candidate} is already starting${where}`));
     return false;
   }
-  starting.set(new Map([...starting.get(), [candidate, Date.now()]]));
-  const pending = pendingStart(candidate, scope);
+  // A start whose answer was lost may be running where it was sent: the version starts nowhere else until that is known.
+  const lost = unconfirmedStarts(), elsewhere = lost.find((p) => p.candidate === candidate && (p.machine ?? null) !== place && !starting.get().has(placed(p.machine, candidate)));
+  if (elsewhere) {
+    refuse(title, new ApiError("PAPER_RUN_ACTIVE", `Whether ${candidate} started on ${placeName(elsewhere.machine)} is not known yet: its answer was lost, and it is being looked up there.`));
+    return false;
+  }
+  starting.set(new Map([...starting.get(), [at, Date.now()]]));
+  const pending = pendingStart(candidate, scope, place), before = lost.some((p) => p.op_id === pending.op_id);
+  let answered = false;
   try {
-    type Started = { paper_id: number; symbols: string[] };
-    const prior = await paperApi<{ run: Started | null }>(`/starts?op_id=${encodeURIComponent(pending.op_id)}`);
+    const prior = await lookUp(pending.op_id, place);
+    if (prior.starting && !prior.run) throw new ApiError("PAPER_UNAVAILABLE", `This start is still under way${where}; its run is listed once it is accepted.`);
+    answered = true;
     // A start this page asked for before may have been accepted already; a new one is not sent while it could only be refused.
-    const listing = paperRuns.get(), limit = prior.run ? null : startBlocked(listing, candidate);
+    const listing = listingAt(place), limit = prior.run ? null : unreachable(place) ?? startBlocked(listing, candidate, held(), place);
     if (limit) throw new ApiError(listing?.memory?.full ? "PAPER_MEMORY_FULL" : "PAPER_LIFECYCLE_BUSY", `${limit}. Then start this again.`);
-    const run = prior.run ?? await paperApi<Started>("/runs", { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
+    const run = prior.run ?? await paperApi<Started>(`${viaHere(place)}/runs`, { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
     confirmStart(pending.op_id);
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
-    say(`Paper start accepted · ${candidate} · ${listed} · checking server status`);
-    await refreshRuns();
-    if (phoneNow()) openRun({ kind: "paper", id: run.paper_id });
+    say(`Paper start accepted · ${candidate}${where} · ${listed} · checking server status`);
+    await refresh(place);
+    const key = placed(place, run.paper_id);
+    if (phoneNow()) openRun({ kind: "paper", id: key });
     else {
-      const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
+      const started = paperRuns.get()?.runs.find((r) => runKey(r) === key);
       if (started) chooseRun(started);
       showRunsPage();
     }
     return true;
   } catch (error) {
-    if (error instanceof ApiError && !unsettled(error.code)) confirmStart(pending.op_id);
+    // A refusal settles this start, but one of the look-up itself says nothing of a start sent before.
+    if (error instanceof ApiError && (answered || !before) && !unsettled(error.code)) confirmStart(pending.op_id);
     if (error instanceof ApiError && error.code === "NO_LAST_REPLAY") startDialog.set(candidate);
-    else refuse(`Paper run not started · ${candidate}`, error);
+    else refuse(title, error);
     return false;
   } finally {
-    starting.set(new Map([...starting.get()].filter(([c]) => c !== candidate)));
-  }
-}
-
-/** Asks the server for `action` on `run`, which `busy` holds meanwhile, says `done` of its answer, then reads the
- *  listing again. */
-async function act(busy: typeof stopping, run: PaperRun, action: string, done: (state?: string) => string,
-                   failed: string): Promise<void> {
-  busy.set(add(busy.get(), run.paper_id));
-  try {
-    const answer = await paperApi<{ state?: string }>(`/runs/${run.paper_id}/${action}`, { method: "POST", body: {} });
-    say(done(answer?.state));
-    await refreshRuns();
-  } catch (error) {
-    refuse(failed, error);
-  } finally {
-    busy.set(drop(busy.get(), run.paper_id));
+    starting.set(new Map([...starting.get()].filter(([key]) => key !== at)));
   }
 }
 
 /** Whether `run` is being stopped: a stop asked from this page and not yet answered, or one the listing shows. */
-export const isStopping = (run: PaperRun, asked: ReadonlySet<number> = stopping.get()) => asked.has(run.paper_id) || run.state === "stopping";
+export const isStopping = (run: PaperRun, asked: ReadonlySet<string> = stopping.get()) => asked.has(runKey(run)) || run.state === "stopping";
 export const useStopping = (run: PaperRun | undefined) => { const asked = useAtom(stopping); return run !== undefined && isStopping(run, asked); };
-
-/** Stops and seals; open positions remain an at-stop observation, not a closing fill. A run already being
- *  stopped is not asked again. */
-export const stopPaper = async (run: PaperRun): Promise<void> => isStopping(run) ? undefined : act(stopping, run, "stop",
-  (state) => state === "sealed" ? `Paper run already sealed · ${run.candidate ?? run.paper_id}`
-    : `Paper stopping · ${run.candidate ?? run.paper_id} · its orders are cancelled, then it is sealed`,
-  `Paper run not stopped · ${run.candidate ?? run.paper_id}`);
-
-/** Continue this exact unsealed run; the server validates its native recovery originals. */
-export const resumePaper = async (run: PaperRun): Promise<void> => resuming.get().has(run.paper_id) ? undefined
-  : act(resuming, run, "resume", () => `Resume requested · run ${run.paper_id} · waiting for server status`,
-    `Paper run not resumed · run ${run.paper_id}`);
-
-/** Deletes a sealed run from the Paper database (Dolt history and its backup keep it); the Paper database never
- *  reaches the research ledger or its public copy. */
-export const deletePaper = async (run: PaperRun): Promise<void> => deleting.get().has(run.paper_id) ? undefined
-  : act(deleting, run, "delete", () => `Paper run deleted · ${run.candidate ?? run.paper_id} · run ${run.paper_id}`,
-    `Paper run not deleted · ${run.candidate ?? run.paper_id}`);
-
-/** What a page start of a version takes: its last research replay's contracts the current month's universe holds
- *  (null when it has no replay), the replay's others (`outside`, which a start is refused), and the account every
- *  page start runs with, as the controller states it. */
-export type StartDefaults = { symbols: string[] | null; outside: string[]; account: { starting_balance_usdt: string; leverage: string } };
-export async function startDefaults(candidate: string): Promise<StartDefaults> {
-  const found = await paperApi<{ last: { symbols: string[]; outside: string[] } | null; account: StartDefaults["account"] }>(`/defaults?candidate=${encodeURIComponent(candidate)}`);
-  return { symbols: found.last?.symbols ?? null, outside: found.last?.outside ?? [], account: found.account };
-}

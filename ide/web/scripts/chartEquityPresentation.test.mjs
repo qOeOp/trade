@@ -20,14 +20,15 @@ const fixtures = {
   "state/shown": { useShown: () => shown },
   "state/paperStream": { useStream: () => stream },
   "model/chain": { chainEquity: (_chain, equity) => equity, chainReturn: () => ret },
+  "lib/transport": { serviceApi() {} },
   "lib/format": { signedPct: (value) => `${value * 100}%`, amount: Number, fixed: (value, digits) => Number(value).toFixed(digits) },
   "theme/roles": { pnlClass: () => "" },
 };
 // Only the reading the switch shows is real; every other import is a fixture.
-const { ChartSwitches } = await namespace("widgets/charts/ChartSwitches.tsx", { stubs: fixtures, sources: ["widgets/charts/EquityReading"] });
+const { ChartSwitches } = await namespace("widgets/charts/ChartSwitches.tsx", { stubs: fixtures, sources: ["widgets/charts/EquityReading", "lib/paperApi", "lib/place"] });
 const render = (stage, { paper = true, streamId = 777, testing = stage === "backtest" } = {}) => {
   shown = { stage, run: paper ? run : null, chain: paper ? [run] : [] };
-  stream = { paperId: streamId, readings: { final_equity_usdt: "8765.43" } };
+  stream = { key: String(streamId), readings: { final_equity_usdt: "8765.43" } };
   return renderToStaticMarkup(createElement(ChartSwitches, {
     testing, backtest: true, paper, view: "equity", symbols: ["BTCUSDT"], sides: new Map(), traded: new Set(), loose: null,
   }));

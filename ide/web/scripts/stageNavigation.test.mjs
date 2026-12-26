@@ -67,7 +67,7 @@ for (const order of ["research-late", "paper-list-late"]) {
       assert.equal(h.stage.pickWanted([paper]), true, "picked: its caller shows the Runs page over the remembered one");
       assert.equal(h.stage.pickWanted([paper]), false, "once");
       assert.equal(h.choice().stage, backtest ? "backtest" : "paper");
-      assert.equal(h.choice().run, 7);
+      assert.equal(h.choice().run, "7");
       assert.equal(h.url().searchParams.has("run"), false);
       assert.equal(h.url().searchParams.has("stage"), false);
       assert.equal(h.url().hash, "#paper@1");

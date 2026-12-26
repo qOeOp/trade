@@ -6,13 +6,13 @@ import { Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
 import { useNow } from "../../ui/hooks/useNow";
 import { lineOf } from "../../lib/lines";
-import type { PaperRun } from "../../lib/paperApi";
+import { runKey, type PaperRun } from "../../lib/paperApi";
 import { fixed, signed } from "../../lib/format";
 import { precisions } from "../../lib/journal";
 import { orders, ordersText, priceText, quantityText } from "../../model/events";
 import { follow, useStream } from "../../state/paperStream";
 import { paperEquity, paperHeld, paperIssues, paperUnknown } from "../../model/runSnapshot";
-import { usePaperRuns, usePaperService } from "../../state/paper";
+import { usePaperRuns, runService, usePaperService } from "../../state/paper";
 import { closeRun } from "../../state/phone";
 import { useResearchLines } from "../../state/researchLines";
 import { DAY_MS } from "../../lib/time";
@@ -43,11 +43,11 @@ function facts(run: PaperRun, now: number): Facts {
 /** A paper run's page: its equity and health, its line against the start, the readings card, what it holds and the
  *  orders it placed, filled or not, from its stream (with its first contract's bars, the lightest a stream sends),
  *  followed while the page is open. */
-export function PaperPage({ id }: { id: number }) {
-  const listing = usePaperRuns(), service = usePaperService(), lines = useResearchLines().lines, zone = useTimeZone(), now = useNow(30_000);
-  const run = listing?.runs.find((r) => r.paper_id === id) ?? null, first = run?.symbols[0] ?? null;
+export function PaperPage({ id }: { id: string }) {
+  const listing = usePaperRuns(), own = usePaperService(), lines = useResearchLines().lines, zone = useTimeZone(), now = useNow(30_000);
+  const run = listing?.runs.find((r) => runKey(r) === id) ?? null, service = runService(run, own), first = run?.symbols[0] ?? null;
   useEffect(() => { follow(first ? id : null, first); return () => follow(null, null); }, [id, first]);
-  const stream = useStream(), s = stream?.paperId === id ? stream : null;
+  const stream = useStream(), s = stream?.key === id ? stream : null;
   const placed = useMemo(() => orders(s?.lines ?? []), [s?.lines]), digits = useMemo(() => precisions(s?.lines ?? []), [s?.lines]);
   const money = run ? paperEquity(run) : null;
   const levels = useMemo(() => (money ? [{ value: money.starting, title: "Start" }] : []), [money?.starting]);
@@ -74,7 +74,7 @@ export function PaperPage({ id }: { id: number }) {
   const bar = run.readings?.last_bar_ns != null ? run.readings.last_bar_ns / 1e6 : null, { start, stop } = span(run);
   return (
     <>
-      <PhoneTop back={back} aside={`Paper ${run.paper_id}`} line={line?.name ?? null} />
+      <PhoneTop back={back} aside={`Paper ${id}`} line={line?.name ?? null} />
       <PhonePage>
         <div className="space-y-1 px-3 pt-3">
           <p className="flex min-w-0 items-baseline gap-2 text-dense"><Version name={run.candidate} /><span className={`shrink-0 ${textClass(h.tone)}`}>{h.text}</span></p>

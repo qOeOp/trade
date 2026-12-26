@@ -3,7 +3,7 @@
 // them as they were (the stage also through a reload of the browser tab, so Live is not redrawn as a backtest first); and what the chart shows of the run: "equity", or a contract (null until the page
 // picks one). The trades follow the chart: a contract's alone, or all on Equity.
 import { lineOf, runHref, trialHref } from "../lib/lines";
-import type { PaperRun } from "../lib/paperApi";
+import { runKey, type PaperRun } from "../lib/paperApi";
 import type { Stage } from "../model/stage";
 import { tabStorage } from "../lib/storage";
 import { atom } from "./atom";
@@ -38,7 +38,7 @@ export const restoreStage = (stage: Stage) => choose(selection.get(), { stage })
 /** A new user choice supersedes a Paper link still waiting for its view or listing. */
 export const chooseStage = (stage: Stage) => { forgetWanted(); restoreStage(stage); };
 
-/** Live identities are private string IDs, never Paper's numeric IDs. No command is submitted. */
+/** Live identities are private string IDs, never Paper's. No command is submitted. */
 export function chooseLiveRun(id: string, candidate: string | null): void {
   forgetWanted();
   restoreLiveRun(id, candidate);
@@ -71,23 +71,23 @@ export function chooseRun(run: PaperRun): void {
   const version = run.candidate !== null && isKnown(run.candidate) ? run.candidate : null;
   const line = version === null && run.candidate !== null ? lineOf(researchLines.get().lines, run.candidate) : null;
   if (line && line.name !== new URLSearchParams(window.location.search).get("line")) {
-    window.location.assign(runHref(window.location.href, line.name, run.candidate!, run.paper_id));
+    window.location.assign(runHref(window.location.href, line.name, run.candidate!, runKey(run)));
     return;
   }
   if (version === null) deselect();
   else if (selection.get() !== version) select(version, { reveal: true });
   const tab = paperTab.get();
-  if (choiceOf(choices.get(), version).run !== run.paper_id && tab !== "equity" && !run.symbols.includes(tab ?? "")) paperTab.set(null);
-  choose(version, { stage: "paper", run: run.paper_id });
+  if (choiceOf(choices.get(), version).run !== runKey(run) && tab !== "equity" && !run.symbols.includes(tab ?? "")) paperTab.set(null);
+  choose(version, { stage: "paper", run: runKey(run) });
 }
 
 /** The Runs stage tabs, for a paper run whose version the drawn line does not hold: the backtest of `run`'s
  *  version (on `line`), on that version's page. */
-export const openBacktest = (line: string, version: string, run: number) => window.location.assign(runHref(window.location.href, line, version, run, "backtest"));
+export const openBacktest = (line: string, version: string, run: string) => window.location.assign(runHref(window.location.href, line, version, run, "backtest"));
 
 /** The run the address names (`run=`, left by chooseRun opening its line) and the stage (`stage=`, left by openBacktest). */
 const address = new URLSearchParams(window.location.search);
-let wanted = Number(address.get("run")) || null;
+let wanted = address.get("run") || null;
 
 /** The replay the address names (`trial=`, left by openTrial opening its line) of the version it names (`#version`):
  *  chosen for that version now, kept per version until the view shows it, and dropped from the address. */
@@ -115,7 +115,7 @@ function forgetWanted(): void {
  *  for the desktop to show the Runs page over the one remembered (a phone opens the run itself, state/phone.ts). */
 export function pickWanted(runs: readonly PaperRun[] | null): boolean {
   if (wanted === null || runs === null || !hasView()) return false;
-  const run = runs.find((r) => r.paper_id === wanted);
+  const run = runs.find((r) => runKey(r) === wanted);
   forgetWanted();
   if (!run) return false;
   chooseRun(run);

@@ -7,7 +7,8 @@ import { openLiveCredentials } from "../../state/liveWorkspace";
 import { useLiveTrading } from "../../state/liveTrading";
 import { DeleteButton, health, RunButton, RunMenu, StartButton } from "../../widgets/runs/RunTile";
 import { Tip } from "../../ui/Tip";
-import { usePaperRuns, usePaperService } from "../../state/paper";
+import { runKey } from "../../lib/paperApi";
+import { usePaperRuns, usePaperService, useRunService } from "../../state/paper";
 import { useStream } from "../../state/paperStream";
 import { useShown } from "../../state/shown";
 import { alarming, RunHealth, runOrder } from "../../widgets/paper/RunPicker";
@@ -16,7 +17,7 @@ import { alarming, RunHealth, runOrder } from "../../widgets/paper/RunPicker";
  *  readings are on its chart's Equity switch; each stage's actions are in the main toolbar's action group (useRunActions). A global
  *  Paper warning is explicitly labelled as an alert outside that stage. */
 export function RunsWidget() {
-  const service = usePaperService();
+  const own = usePaperService();
   const listing = usePaperRuns();
   const { version, run, liveRun, stage, trial } = useShown();
   const live = useLiveTrading();
@@ -24,7 +25,7 @@ export function RunsWidget() {
   const now = useNow();
   const runs = listing?.runs ?? [], order = runOrder(runs, now);
   const alarm = order.find((r) => r !== run && alarming(r, now)), trouble = alarm && health(alarm, now);
-  const s = run && stream?.paperId === run.paper_id ? stream : null;
+  const s = run && stream?.key === runKey(run) ? stream : null;
   const [name = "", revision] = (run?.candidate ?? "").split("@");
   const widget = (
     <div className="flex min-w-0 shrink items-center">
@@ -41,7 +42,7 @@ export function RunsWidget() {
     </div>
   );
   if (stage !== "paper") return widget;
-  if (service !== "present") return <>{widget}{service === "offline" && <span className="ml-2 truncate text-dense text-fail-fg">Paper not answering</span>}</>;
+  if (own !== "present" && !run?.machine) return <>{widget}{own === "offline" && <span className="ml-2 truncate text-dense text-fail-fg">Paper not answering</span>}</>;
   if (!run) return widget;
   return (
     <>
@@ -58,8 +59,8 @@ export function RunsWidget() {
  *  live run starts from the Live stage's canvas (its launch page, or New run over a shown run) or the command
  *  palette, not from here. */
 export function useRunActions(): ReactNode {
-  const service = usePaperService(), { version, run, stage } = useShown();
+  const { version, run, stage } = useShown(), own = usePaperService(), service = useRunService(run);
   if (stage === "live") return <ActionButton icon="settings" onClick={openLiveCredentials}>Settings</ActionButton>;
   return service !== "present" ? null : stage === "paper" && run ? <><RunButton run={run} /><DeleteButton run={run} /></>
-    : !run && version ? <StartButton candidate={version} /> : null;
+    : !run && version && own === "present" ? <StartButton candidate={version} /> : null;
 }

@@ -26,11 +26,11 @@ export function versionHref(href: string, line: string, version: string): string
   return url.href;
 }
 
-/** The page on line `line` with `version` selected and, on the Runs page, paper run `run` picked
+/** The page on line `line` with `version` selected and, on the Runs page, the paper run of identity `run` picked
  *  (`run=`, which the page drops once it has picked it), and `stage` shown of it (`stage=`, the same). */
-export function runHref(href: string, line: string, version: string, run: number, stage?: string): string {
+export function runHref(href: string, line: string, version: string, run: string, stage?: string): string {
   const url = new URL(lineHref(href, line), href);
-  url.searchParams.set("run", String(run));
+  url.searchParams.set("run", run);
   if (stage) url.searchParams.set("stage", stage);
   return `${url.pathname}${url.search}#${encodeURI(version)}`;
 }

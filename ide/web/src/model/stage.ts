@@ -1,7 +1,7 @@
 // A version's stages as the Runs page shows them: its backtest (the line's research replay), its paper
 // runs. The page describes one stage at a time and one paper run of the version (a chain
 // of runs, chain.ts, standing as one); what the user picked wins while it still exists.
-import type { PaperRun } from "../lib/paperApi";
+import { runKey, type PaperRun } from "../lib/paperApi";
 import { ACTIVE, chainStart, createdNs, latestOf } from "./chain";
 import type { Candidate, Trial } from "./types";
 import type { Backtest } from "./backtest";
@@ -43,8 +43,8 @@ export function defaultRun(mine: readonly PaperRun[]): PaperRun | null {
 /** The run shown for `version`: the one picked (`chosen`) while it is the version's, else its default;
  *  without a version only the picked run, which declares none of this line's. A run continued since
  *  stands as its chain's latest. */
-export function shownRun(runs: readonly PaperRun[], version: string | null, chosen: number | null): PaperRun | null {
-  const picked = runs.find((r) => r.paper_id === chosen) ?? null;
+export function shownRun(runs: readonly PaperRun[], version: string | null, chosen: string | null): PaperRun | null {
+  const picked = runs.find((r) => runKey(r) === chosen) ?? null;
   if (version === null) return picked && latestOf(picked, runs);
   const run = picked?.candidate === version ? picked : defaultRun(runs.filter((r) => r.candidate === version));
   return run && latestOf(run, runs);

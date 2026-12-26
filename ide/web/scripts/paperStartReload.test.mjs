@@ -18,7 +18,7 @@ function storage() {
 }
 
 const idle = async () => ({ runs: [], running: 0, memory: null, starting: [] });
-async function reload(sessionStorage, accepted, health = async () => ({}), runs = idle, phone = false) {
+async function reload(sessionStorage, accepted, health = async () => ({}), runs = idle, phone = false, machines = []) {
   const calls = [], shown = [];
   const paperApi = async (path, init = {}) => {
     calls.push(`${init.method ?? "GET"} ${path.split("?")[0]}`);
@@ -29,23 +29,25 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
   };
   const poller = {};
   const context = createContext({ window: { sessionStorage, setTimeout: () => 0 }, crypto: { randomUUID: () => `${Math.random()}` } });
-  const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage", "lib/presence"], packages: [], stubs: {
+  const graph = loader({ context, sources: ["state/paper", "state/paperRunActions", "lib/place", "lib/pendingStarts", "lib/storage", "lib/presence"], packages: [], stubs: {
     "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
-    "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
+    "state/machines": { machines: atom(machines), machineOf: () => undefined, machineRuns: () => [], readMachine: async () => {}, useMachines: () => [] },
+    "lib/paperApi": { paperApi, runApi: (key, path, init) => paperApi(`/runs/${key}${path}`, init), runKey: (r) => `${r.machine ? `${r.machine}/` : ""}${r.paper_id}`,
+      runName: (r) => `run ${r.paper_id}`, viaHere: (m) => (m ? `/remote/${m}` : "") }, "lib/shared": { shared: (_, next) => next },
     "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
     "state/phone": { phoneNow: () => phone, openRun: (r) => shown.push(["openRun", r.kind, r.id]) },
     "state/shell": { showRunsPage: () => shown.push(["showRunsPage"]) },
     "state/stage": { chooseRun: (r) => shown.push(["chooseRun", r.paper_id]), pickWanted: () => false },
     "state/session": { sessionRequired: atom(false) },
   } });
-  const paper = await graph.namespace("state/paper.ts");
+  const paper = { ...await graph.namespace("state/paper.ts"), ...await graph.namespace("state/paperRunActions.ts") };
   const pending = graph.loaded("lib/pendingStarts.ts");
   return { paper, pending, calls, shown, tick: () => poller.read() };
 }
 
 const listed = async () => ({ runs: [{ paper_id: 7, candidate: "rsi@3", symbols: ["BTCUSDT"], state: "running" }], running: 1, memory: null, starting: [] });
 for (const [phone, where, expected] of [
-  [true, "a phone opens the started run's page", [["openRun", "paper", 7]]],
+  [true, "a phone opens the started run's page", [["openRun", "paper", "7"]]],
   [false, "the desktop picks the started run and shows its Runs page", [["chooseRun", 7], ["showRunsPage"]]],
 ]) {
   test(where, async () => {
@@ -143,7 +145,7 @@ for (const code of ["LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE"]) {
     for (let i = 0; i < 5; i++) { await tick(); seen.push(paper.paperService.get()); }
     assert.deepEqual(seen, ["present", "offline", "offline", "offline", "offline"], "one refusal may be a blip; the daemon's /health still answers");
     assert.equal(paper.notice.get(), null, "the offline state says it, not a notice every poll");
-    assert.equal(paper.paperRuns.get(), running, "kept as the last facts");
+    assert.equal(JSON.stringify(paper.paperRuns.get()?.runs), JSON.stringify(running.runs), "kept as the last facts");
     refused = false;
     await tick();
     assert.equal(paper.paperService.get(), "present");

@@ -18,7 +18,7 @@ const { Shell } = await loader({ stubs: {
   "lib/keys": { bind: () => () => {} },
   "state/market": { useOverviewService: () => "absent" },
   "state/paper": { usePaperPanel: () => false },
-  "widgets/paper/PaperDialogs": { PaperDialogs: empty },
+  "widgets/paper/PaperDialogs": { PaperDialogs: empty }, "widgets/machines/MachinesDialog": { MachinesDialog: empty },
   "state/shell": { SIDES: ["left", "right", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
                    activeIsland: box("editor"), paletteOpen: box(false), hideSide() {}, showHistoryPage() {}, showLivePage() {},
                    showMarketPage() {}, showRunsPage() {}, toggleSide() {}, toggleToolWindow() {} },

@@ -1,3 +1,4 @@
+import { runKey } from "../../lib/paperApi";
 import { useState } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { TextButton } from "../../ui/TextButton";
@@ -62,7 +63,7 @@ function Home() {
         </div>
         <PhoneHeading title="Paper" aside={service === "absent" ? "Not served" : !listing ? (service === "offline" ? "Not connected" : "Reading") : `${count(going.length, "running")} · ${count(sealed, "sealed")}`} />
         <div className="space-y-2 px-3 pb-4">
-          {going.map((r) => <PaperCard key={r.paper_id} run={r} now={now} />)}
+          {going.map((r) => <PaperCard key={runKey(r)} run={r} now={now} />)}
           {listing && !going.length && <p className="flex items-center gap-1 text-dense text-fg-faint">No paper run{offer && <> · {run}</>}</p>}
           {offer && listing && going.length > 0 && <p className="text-dense">{run}</p>}
         </div>

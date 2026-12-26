@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { PaperRun } from "../../lib/paperApi";
+import { runKey, type PaperRun } from "../../lib/paperApi";
 import { precisions, symbolOf } from "../../lib/journal";
 import type { Account } from "../../model/account";
 import { chartHistory } from "../../model/stage";
@@ -49,7 +49,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const said = equity || !ready ? backtestNote(backtest, trial ?? 0) : lead ? barsNote(daily) : "Not traded in backtest";
   const note = [!testing || trial === null ? null : said, paper].filter(Boolean).join(" · ") || null;
   // The shown run's stretch, read once it holds equity or its stream has sent its first batch.
-  const shown = !testing && run ? stretches.find((x) => x.chain.some((r) => r.paper_id === run.paper_id)) : undefined;
+  const shown = !testing && run ? stretches.find((x) => x.chain.some((r) => runKey(r) === runKey(run))) : undefined;
   // A contract whose own stream has not sent its first batch whole (another contract of the run picked: its lines and
   // readings carry over, its bars come with that batch, which a long journal sends only after reading it whole) is
   // being read, not waiting for its first bar, and never drawn in part (#4654).
@@ -61,7 +61,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const contracts = useMemo(() => [...new Set(drawn?.cycles.map((c) => c.symbol))].sort(), [drawn]);
   const { closes: holdCloses, note: holdNote } = useBuyAndHold(testing && equity ? contracts : [], drawn, market);
   const line = useMemo(() => continuous(equity ? stretches : [], true, drawn, testing, holdCloses), [stretches, equity, drawn, testing, holdCloses]);
-  const remembers = `${testing ? "backtest" : "paper"}:${version ?? ""}:${symbol}:${(drawn && equity) || lead ? `trial ${trial},` : ""}${stretches.map((x) => x.chain[0]!.paper_id).join()}`;
+  const remembers = `${testing ? "backtest" : "paper"}:${version ?? ""}:${symbol}:${(drawn && equity) || lead ? `trial ${trial},` : ""}${stretches.map((x) => runKey(x.chain[0]!)).join()}`;
   // The contract's candles over every stretch, and the offline stretches inside each chain.
   const bars = useMemo(() => (ours ? stretches.flatMap((x) => x.piece.bars) : []), [ours, stretches]);
   const breaks = useMemo<Restart[]>(() => stretches.flatMap((x) => {
@@ -84,7 +84,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const warmup = useMemo(() => { const at = !testing && s && !s.seal ? warmupAt(s.lines) : null; return at !== null && at > Date.now() ? at : null; }, [testing, s?.seal, s?.lines]);
   // The replay's equity shows while the Trades window shows the comparison it belongs to.
   const r = useComparison(), comparing = useAtom(tradesTab) === "compare";
-  const replay = useMemo(() => (!testing && comparing && run && r?.paper_id === run.paper_id && r.result ? r.result.equity.replay.map(([ns, v]) => [ns, Number(v)] as [number, number]) : null), [testing, r, run?.paper_id, comparing]);
+  const replay = useMemo(() => (!testing && comparing && run && r?.key === runKey(run) && r.result ? r.result.equity.replay.map(([ns, v]) => [ns, Number(v)] as [number, number]) : null), [testing, r, run, comparing]);
   const openFrom = spans.find(([, to]) => to === null)?.[0] ?? null;
   // The equity chart's closes and the stretches any contract held a position and which way, in seconds: the shown
   // stretch's, the backtest's cycles (its closes the closed ones) or the paper run's fills.

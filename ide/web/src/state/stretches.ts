@@ -3,6 +3,7 @@
 // as their own streams gave them (paperChain.ts), selected while the paper stage is shown. A contract's
 // are the chains that trade it: the time between two of them is when no run traded it. A run that declares
 // no version of this line is a stretch alone.
+import { runKey } from "../lib/paperApi";
 import { useMemo } from "react";
 import { chainsOf } from "../model/chain";
 import type { Piece } from "../model/joined";
@@ -20,6 +21,6 @@ export function useStretches(own: Piece | null, symbol: string | null): Stretch[
   const shown = chain.at(-1);
   // A chain the shown run ends comes from the stream the page follows (`own`): that run is never read a second
   // time (#4910). An earlier run of a chain, shown, is still read with the rest of its chain.
-  const pieces = usePieces(useMemo(() => traded.flatMap((c) => (c.at(-1)!.paper_id === shown?.paper_id ? c.slice(0, -1) : c)), [traded, shown]), symbol);
+  const pieces = usePieces(useMemo(() => traded.flatMap((c) => (shown && runKey(c.at(-1)!) === runKey(shown) ? c.slice(0, -1) : c)), [traded, shown]), symbol);
   return useMemo(() => stretchesOf(traded, pieces, own, shown, stage !== "backtest"), [traded, pieces, own, shown, stage]);
 }
