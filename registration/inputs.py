@@ -104,7 +104,8 @@ def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
 def record_lifecycle(profile, market, at: str | None, codes: list[str], check: bool = False) -> dict:
     """Write the lifecycle evidence bundle lifecycle-<market_day> of one market day from Binance's notices
     (market.notice_episodes): the announcements `codes` and every announcement the newest earlier lifecycle bundle
-    cites, read again from the exchange and matched against the halts of the market day's stored trades. The manifest
+    cites, read again from the exchange and matched against the halts of the market day's stored trades and the delisting
+    times of Binance's exchangeInfo; a contract that shows delisted and no announcement read covers is refused. The manifest
     (lifecycle.json, native-lifecycle-v1) and the notice files it cites are validated by market.validate_lifecycle
     before anything is written; `check` writes nothing. The bundle is immutable; a correction is a new market day's
     bundle. Halts whose clocks the notices do not give are reported uncovered, and the spans of trading they start or end
@@ -122,11 +123,17 @@ are left out (the export derives them)."""
         held = evidence.load_bundle(conn, extends)["files"] if extends else {}
     earlier = sorted(match.group(1) for name in held if (match := notices.FILE.fullmatch(name)))
     wanted = list(dict.fromkeys([*earlier, *(codes or ())]))
-    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted), market_day)
+    read = notices.read_notices([*wanted, notices.DELIVERIES])
+    deliveries = read.pop(notices.DELIVERIES)
+    found = notices.notice_episodes(adapter.trade_halts(market_day), read, deliveries, market_day)
     if found["manifest"] is None:  # `missing` names every halted contract no notice covers, each needing a code
         raise refuse("LIFECYCLE_INPUT", "the notices cover no halted contract of the market day" + (
             "" if wanted else ": this ledger has no earlier lifecycle bundle and no --notice-code was given"),
                      missing=tuple(sorted(found["uncovered"])) or ("--notice-code",))
+    if found["unnoticed"]:
+        raise refuse("LIFECYCLE_INPUT", "Binance's exchangeInfo shows contracts delisted that no announcement read gives a "
+                     "clock: " + ", ".join(f"{symbol} at {at}" for symbol, at in sorted(found["unnoticed"].items())),
+                     missing=tuple(sorted(found["unnoticed"])))
     files = {LIFECYCLE: (json.dumps(found["manifest"], indent=1, sort_keys=True) + "\n").encode("utf-8"),
              **found["files"]}
     episodes = adapter.validate_lifecycle(found["manifest"], market_day, files)

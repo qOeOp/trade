@@ -1,8 +1,9 @@
 """Lifecycle episodes from the exchange's notices (`market.fetch_notice`, `market.notice_episodes`).
 
 The clocks of a lifecycle bundle are a trust boundary: a PRE_CLOSE chosen by hand could end a replay's exposure before
-a loss. So the clocks come only from Binance's official announcements, read through its CMS API, and from fixed
-rules against the stored trades (`market.trade_halts`); whoever runs the command chooses only which notices to read.
+a loss. So the clocks come only from Binance's official announcements, read through its CMS API, its public exchangeInfo
+and fixed rules against the stored trades (`market.trade_halts`); whoever runs the command chooses only which notices
+to read.
 
 - A notice names a contract when its title or text holds the contract's symbol or its base asset as a whole word.
 - A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" or "D1 T1, D2 T2, and D3 T3 (UTC)" each is UTC.
@@ -12,6 +13,10 @@ rules against the stored trades (`market.trade_halts`); whoever runs the command
   published before the stop, whose every clock after their publication lies after the stop and up to a day after it
   (the archive lacks the settlement day), give the halt its PRE_CLOSE (the first one's publication) and CLOSE at the
   data end, the derived clock (#4677).
+- exchangeInfo keeps the deliveryDate of a delisted perpetual: its delisting time. Where it belongs to the contract's
+  last halt (up to 10 minutes before the stop or a day after it) and a notice states it, it is the clock, whatever
+  other clocks the notices state. Where it does and no notice gives that halt a clock, a notice is missing: the
+  contract is `unnoticed`, and no bundle is written without it (registration.record_lifecycle).
 - PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
   notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
   under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
@@ -45,6 +50,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from shared.errors import Refusal
 from shared.files import atomic_write
@@ -53,6 +59,8 @@ from shared.refusals import refuse
 
 API = "https://www.binance.com/bapi/composite/v1/public/cms/article/detail/query?articleCode={}"
 PAGE = "https://www.binance.com/en/support/announcement/{}"
+DELIVERIES_API = "https://fapi.binance.com/fapi/v1/exchangeInfo"
+DELIVERIES = "deliveries"  # the name exchangeInfo's delisting times are read under, beside the announcements' codes
 CODE = re.compile(r"[0-9a-f]{32}")
 FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
@@ -80,28 +88,50 @@ def fetch_notice(code: str) -> bytes:
     if not CODE.fullmatch(code):
         raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
                      missing=(code,))
-    request = urllib.request.Request(API.format(code), headers={"User-Agent": "trade-research"})
+    return _get(API.format(code), f"announcement {code}", code)
+
+
+def fetch_deliveries() -> bytes:
+    """The response of Binance's public exchangeInfo."""
+    return _get(DELIVERIES_API, "exchangeInfo", DELIVERIES)
+
+
+def _get(url: str, what: str, name: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "trade-research"})
     try:
         with urllib.request.urlopen(request, timeout=30) as answer:
             if answer.status != 200:
-                raise refuse("SOURCE_UNREACHABLE", f"announcement {code} answered {answer.status}", missing=(code,))
+                raise refuse("SOURCE_UNREACHABLE", f"{what} answered {answer.status}", missing=(name,))
             return answer.read()
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
-        raise refuse("SOURCE_UNREACHABLE", f"announcement {code} could not be read: {exc}", missing=(code,)) from exc
+        raise refuse("SOURCE_UNREACHABLE", f"{what} could not be read: {exc}", missing=(name,)) from exc
 
 
-def read_notices(codes: list[str]) -> dict[str, Notice]:
-    """{code: Notice} of each code, read one after another, PACE_S seconds apart; the first failure stops it. Where
-    CACHE names a directory (a service without internet: the MCP service), each is read from the CMS API response the
-    market-import service fetched there (serve), and those not fetched yet are NOTICE_PENDING, all of them named."""
+def _fetch(name: str) -> bytes:
+    return fetch_deliveries() if name == DELIVERIES else fetch_notice(name)
+
+
+def _parse(name: str, raw: bytes) -> Any:
+    return parse_deliveries(raw) if name == DELIVERIES else parse_notice(name, raw)
+
+
+def _known(name: str) -> bool:
+    return name == DELIVERIES or CODE.fullmatch(name) is not None
+
+
+def read_notices(codes: list[str]) -> dict[str, Any]:
+    """{code: Notice} of each code, and under DELIVERIES (when named) parse_deliveries' times, read one after another,
+    PACE_S seconds apart; the first failure stops it. Where CACHE names a directory (a service without internet: the
+    MCP service), each is read from the response the market-import service fetched there (serve), and those not
+    fetched yet are NOTICE_PENDING, all of them named."""
     cache = os.environ.get(CACHE)
     if cache:
         return _cached(Path(cache), codes)
-    found: dict[str, Notice] = {}
+    found: dict[str, Any] = {}
     for index, code in enumerate(codes):
         if index:
             time.sleep(PACE_S)
-        found[code] = parse_notice(code, fetch_notice(code))
+        found[code] = _parse(code, _fetch(code))
     return found
 
 
@@ -126,27 +156,27 @@ def _requested(path: Path) -> dict[str, int]:
         codes = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {code: attempt for code, attempt in codes.items() if CODE.fullmatch(code) and type(attempt) is int
+    return {code: attempt for code, attempt in codes.items() if _known(code) and type(attempt) is int
             and attempt >= 0} if isinstance(codes, dict) else {}
 
 
-def _cached(cache: Path, codes: list[str]) -> dict[str, Notice]:
+def _cached(cache: Path, codes: list[str]) -> dict[str, Any]:
     """read_notices from the cache: every code without a fresh response of its attempt is asked for (again, after a
     refusal), then the first refusal of an attempt is raised, else NOTICE_PENDING, naming all of them."""
     for code in codes:
-        if not CODE.fullmatch(code):
+        if not _known(code):
             raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
                          missing=(code,))
     requests = Path(os.environ[REQUESTS])
     asked = _requested(requests)
-    found: dict[str, Notice] = {}
+    found: dict[str, Any] = {}
     pending, refusals = [], []
     for code in codes:
         attempt = asked.get(code)
         response = None if attempt is None else _answer(cache, code, attempt)
         try:
             if response is not None and time.time() - response.stat().st_mtime < FRESH_S:
-                found[code] = parse_notice(code, response.read_bytes())
+                found[code] = _parse(code, response.read_bytes())
                 continue
         except FileNotFoundError:
             pass
@@ -162,13 +192,13 @@ def _cached(cache: Path, codes: list[str]) -> dict[str, Notice]:
     if refusals:
         raise refuse(refusals[0]["code"], f"market-import could not fetch it (asked again): {refusals[0]['message']}",
                      missing=tuple(pending))
-    raise refuse("NOTICE_PENDING", f"{len(pending)} announcements are not fetched yet: market-import fetches them, "
+    raise refuse("NOTICE_PENDING", f"{len(pending)} answers of Binance are not fetched yet: market-import fetches them, "
                  f"{PACE_S} s apart", missing=tuple(pending))
 
 
 def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.sleep, log=print) -> None:
     """market-import's side, until `stopped`: every REQUEST_POLL seconds, answer each requested attempt not answered
-    yet, PACE_S seconds apart, from the CMS API into `cache` (the response once it parses as that announcement, else
+    yet, PACE_S seconds apart, from Binance into `cache` (the response once it parses as what was asked for, else
     the refusal), and remove the code's earlier attempts. Nothing a fetch raises stops it."""
     while not stopped():
         for code, attempt in _requested(requests).items():
@@ -176,8 +206,8 @@ def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.slee
             if response.exists() or refused.exists():
                 continue
             try:
-                raw = fetch_notice(code)
-                parse_notice(code, raw)
+                raw = _fetch(code)
+                _parse(code, raw)
                 atomic_write(response, raw)
             except Refusal as exc:
                 with contextlib.suppress(OSError):
@@ -189,6 +219,21 @@ def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.slee
                     earlier.unlink(missing_ok=True)
             sleep(PACE_S)
         sleep(REQUEST_POLL)
+
+
+def parse_deliveries(raw: bytes) -> dict[str, int]:
+    """{symbol: deliveryDate in ms} of the perpetuals exchangeInfo gives a delisting time, past or scheduled
+    (SOURCE_SHAPE when it is no exchangeInfo)."""
+    from engine import delisting  # the Paper and Live reading of the same field; it loads the adapters
+    try:
+        rows = json.loads(raw.decode("utf-8"))["symbols"]
+        times = {row["symbol"]: row["deliveryDate"] for row in rows if row["contractType"] in delisting.PERPETUALS}
+        if not times or any(type(at) is not int for at in times.values()):
+            raise ValueError("no perpetual, or one without its deliveryDate")
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise refuse("SOURCE_SHAPE", f"exchangeInfo lacks its contracts' delivery dates ({exc})",
+                     missing=(DELIVERIES,)) from exc
+    return {symbol: at for symbol, at in times.items() if 1 <= at < delisting.UNSCHEDULED_MS}
 
 
 def parse_notice(code: str, raw: bytes) -> Notice:
@@ -291,14 +336,16 @@ def _status(instrument_id: str, action: str, ns: int, reason: str) -> dict:
 
 
 def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: Mapping[str, Notice],
-                    market_day: str) -> dict:
-    """market.notice_episodes: {manifest, files, uncovered, unused} of the halted contracts (`market.trade_halts`, in
-    ms) and the notices read, by the rules of this module. `manifest` is the native-lifecycle-v1 body (None when no
-    contract is covered), `files` the notice files it cites, `uncovered` {symbol: [{stop, resume, reason}]} and
-    `unused` the codes no episode cites."""
+                    deliveries: Mapping[str, int], market_day: str) -> dict:
+    """market.notice_episodes: {manifest, files, uncovered, unnoticed, unused} of the halted contracts
+    (`market.trade_halts`, in ms), the notices read and exchangeInfo's delisting times (`parse_deliveries`), by the rules
+    of this module. `manifest` is the native-lifecycle-v1 body (None when no contract is covered), `files` the notice
+    files it cites, `uncovered` {symbol: [{stop, resume, reason}]}, `unnoticed` {symbol: delisting time} of the contracts
+    exchangeInfo shows delisted at a halt no notice read gives a clock, and `unused` the codes no episode cites."""
     from market.lifecycle import native_symbol
     episodes: list[dict] = []
     uncovered: dict[str, list[dict]] = {}
+    unnoticed: dict[str, str | None] = {}
     cited: dict[str, set[int]] = {}  # code -> the clocks it is cited for
     for symbol in sorted(halts):
         named = [notice for notice in notices.values() if _names(notice, symbol)]
@@ -310,8 +357,12 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
         problems = []
         for number, (stop, resume) in enumerate(halts[symbol], start=1):
             instrument_id = native_symbol(symbol, number)
-            close, why = _one({at for notice in named if DELISTING.search(notice.title + " " + notice.text)
-                               for at in stating[notice.code] if notice.published_ms < at and 0 <= stop - at <= LEAD_MS},
+            delisted = deliveries.get(symbol) if resume is None else None
+            if delisted is not None and not -LATE_MS <= stop - delisted <= LEAD_MS:
+                delisted = None  # another delisting's: the stored trades stopped for another reason
+            stated = {at for notice in named if DELISTING.search(notice.title + " " + notice.text)
+                      for at in stating[notice.code] if notice.published_ms < at and 0 <= stop - at <= LEAD_MS}
+            close, why = _one({delisted} if delisted in stated else stated,
                               "settlement clock 0 to 10 minutes before the data stop")
             firsts: list[tuple[int, str]] = []
             earlier: dict[str, set[int]] = {}
@@ -322,8 +373,13 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                     and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)
                     and not any(notice.published_ms < at and not 0 < at - stop <= LATE_MS for at in stating[notice.code])}
             late = {code: clocks for code, clocks in late.items() if clocks}
+            if close is None and delisted is not None and delisted > stop:  # exchangeInfo says which of the clocks it is
+                late = {notice.code: {delisted} for notice in named if delisted in stating[notice.code]
+                        and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)} or late
             if late:
                 close, why, earlier = stop, None, late
+            if close is None and delisted is not None:
+                unnoticed[symbol] = _iso(delisted)
             if close is not None and start is None:
                 close, why = None, "no notice states the launch clock that starts the span this halt ends"
             if close is not None and start is not None and late:
@@ -383,7 +439,7 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
     files = {f"binance-{code}.json": _notice_file(notices[code], cited.get(code)) for code in sorted(notices)}
     manifest = None if not episodes else {"format": "native-lifecycle-v1", "market_day": market_day,
                                           "episodes": episodes}
-    return {"manifest": manifest, "files": files, "uncovered": uncovered,
+    return {"manifest": manifest, "files": files, "uncovered": uncovered, "unnoticed": unnoticed,
             "unused": sorted(set(notices) - set(cited))}
 
 

@@ -60,8 +60,8 @@ class ClockTests(unittest.TestCase):
 
 
 class EpisodeTests(unittest.TestCase):
-    def build(self, halts, *read):
-        return notices.notice_episodes(halts, {item.code: item for item in read}, "2025-03-01")
+    def build(self, halts, *read, deliveries=None):
+        return notices.notice_episodes(halts, {item.code: item for item in read}, deliveries or {}, "2025-03-01")
 
     def test_each_clock_comes_from_the_rules(self):
         found = self.build({"RAYUSDT": [(ms("2024-12-20 04:01"), None)],
@@ -169,6 +169,45 @@ class EpisodeTests(unittest.TestCase):
             self.assertIn("no notice states a set", [item["reason"][:22] for item in again["uncovered"]["AERGOUSDT"]],
                           halts)
 
+    def test_a_contract_exchange_info_shows_delisted_needs_a_notice_of_that_halt(self):
+        """MOVRUSDT, 2026-12-14: its notice was not read, so a held position met a CLOSE without PRE_CLOSE."""
+        halt, at = (ms("2024-12-20 04:01"), None), ms("2024-12-20 04:00")
+
+        def missing(halts, delivery, *read):
+            return self.build({"RAYUSDT": halts}, *read, deliveries={"RAYUSDT": delivery})["unnoticed"]
+        self.assertEqual(missing([halt], at), {"RAYUSDT": "2024-12-20T04:00:00+00:00"})
+        self.assertEqual(missing([halt], at, DELIST), {})
+        # Not this halt's delisting, or a halt the contract traded again after: nothing says a notice is missing.
+        self.assertEqual(missing([halt], ms("2024-12-20 03:50")), {})
+        self.assertEqual(missing([halt], ms("2024-12-21 04:02")), {})
+        self.assertEqual(missing([(halt[0], ms("2025-02-01 08:00"))], at), {})
+        # Noticed, but its relaunch states no clock: uncovered as before, since no notice of the delisting is missing.
+        relaunched = self.build({"RAYUSDT": [(ms("2023-01-01 00:00"), ms("2023-02-01 00:00")), halt]}, DELIST,
+                                deliveries={"RAYUSDT": at})
+        self.assertEqual((relaunched["unnoticed"], len(relaunched["uncovered"]["RAYUSDT"])), ({}, 3))
+
+    def test_exchange_info_says_which_of_several_stated_clocks_is_the_delisting(self):
+        two = notice("m", "2024-12-06 03:00", "Binance Futures Will Delist RAYUSDT", "Orders on RAYUSDT end at 2024-12-20 "
+                     "03:55 (UTC). It is settled at 2024-12-20 04:00 (UTC). Withdrawals end at 2025-02-20 04:00 (UTC).")
+
+        def closing(stop, deliveries):
+            found = self.build({"RAYUSDT": [(ms(stop), None)]}, two, deliveries=deliveries)["manifest"]
+            return found and [(e["action"], e["ts_event"] // 10**6) for e in found["episodes"][0]["events"]]
+        at, announced = {"RAYUSDT": ms("2024-12-20 04:00")}, ("PRE_CLOSE", ms("2024-12-06 03:00"))
+        self.assertIsNone(closing("2024-12-20 04:01", {}))
+        self.assertEqual(closing("2024-12-20 04:01", at), [announced, ("CLOSE", ms("2024-12-20 04:00"))])
+        self.assertIsNone(closing("2024-12-20 00:00", {}))  # the stored data ends before the settlement
+        self.assertEqual(closing("2024-12-20 00:00", at), [announced, ("CLOSE", ms("2024-12-20 00:00"))])
+
+    def test_delisting_times_are_the_perpetuals_scheduled_or_past_ones(self):
+        def row(symbol, at, kind="PERPETUAL"):
+            return {"symbol": symbol, "contractType": kind, "deliveryDate": at}
+        rows = [row("AUSDT", 5), row("BUSDT", 4133404800000), row("CUSDT_270326", 7, "CURRENT_QUARTER")]
+        self.assertEqual(notices.parse_deliveries(json.dumps({"symbols": rows}).encode()), {"AUSDT": 5})
+        for raw in (b"no", b"[]", b'{"symbols": []}', json.dumps({"symbols": [row("AUSDT", None)]}).encode()):
+            assert_refused(self, "SOURCE_SHAPE", lambda raw=raw: notices.parse_deliveries(raw))
+
+
 def answer(code: str) -> bytes:
     return json.dumps({"success": True, "data": {"code": code, "publishDate": 1, "title": "t",
                                                  "body": "<p>x</p>"}}).encode()
@@ -214,6 +253,13 @@ class RequestTests(unittest.TestCase):
         os.utime(stale, (1, 1))  # a day old: fetched again, as the CMS API is read for each bundle
         assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices([good]))
         self.assertEqual(json.loads(self.requests.read_text())[good], 1)
+
+    def test_the_delisting_times_come_through_the_same_requests(self):
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices(["a" * 32, notices.DELIVERIES]))
+        raw = json.dumps({"symbols": [{"symbol": "AUSDT", "contractType": "PERPETUAL", "deliveryDate": 5}]}).encode()
+        with mock.patch.object(notices, "fetch_deliveries", lambda: raw):
+            self.serve(answer)
+        self.assertEqual(notices.read_notices(["a" * 32, notices.DELIVERIES])[notices.DELIVERIES], {"AUSDT": 5})
 
     def test_what_a_fetch_raises_does_not_stop_the_fetching(self):
         assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices(["a" * 32]))
