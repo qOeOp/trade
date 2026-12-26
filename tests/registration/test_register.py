@@ -788,8 +788,8 @@ class LineRecordTests(unittest.TestCase):
         with RegisterTests.body_first():
             exc = refused(world.register, body)
         self.assertEqual((exc.code, exc.missing), ("REVIEW_DUE", ("recommendation",)))
-        world.judge("recommendation", subjects=[{"role": "recommended", "candidate": "rsi@1"}])
-        self.assertFalse(world.register(body)["replayed"], "the recommendation clears it")
+        world.judge("recommendation", subjects=[])  # none can be recommended yet (#6453)
+        self.assertFalse(world.register(body)["replayed"], "a recommendation naming no candidate clears it too")
 
     def test_the_control_must_be_a_comparable_passed_run_with_economic_evidence(self):
         world = self.world
