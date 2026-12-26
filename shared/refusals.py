@@ -232,8 +232,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                    "recommendation is enough), and a `priority` judgment for the next steps; the recommendation clears the stop."),
     # Comparability (registration/comparability.py)
     "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),
-    "COMPARABILITY_MISMATCH": ("Choose a comparable control, or replay the control under the new execution "
-                               "identity first.",),
+    "COMPARABILITY_MISMATCH": ("Choose a comparable control. When image_digest differs, move the control to the "
+                               "new image with `replay reproduce --trial-id TRIAL_ID --image IMAGE --output DIR`: "
+                               "when its results are the same it stays the control. Otherwise replay it under the "
+                               "new execution identity first.",),
     "IDENTITY_MALFORMED": ("Replay through the product entry points, which record complete identities.",),
     "ECONOMIC_EVIDENCE_UNAVAILABLE": ("Choose a control with economic evidence, or diagnose and fix the run "
                                       "first.",),
