@@ -55,10 +55,10 @@ def compare_root(key: str) -> Path:
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}"
 
 
-def watched(command: list[str], *, timeout: float, cwd: Path, env: dict[str, str], **_) -> subprocess.CompletedProcess:
+def watched(command: list[str], *, timeout: float, cwd: Path, **_) -> subprocess.CompletedProcess:
     """subprocess.run of a comparison, its output captured, whose `timeout` counts from the last it said on stderr."""
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
-        child, said, since = subprocess.Popen(command, stdout=out, stderr=err, cwd=cwd, env=env), 0, time.monotonic()
+        child, said, since = subprocess.Popen(command, stdout=out, stderr=err, cwd=cwd), 0, time.monotonic()
         while True:
             with suppress(subprocess.TimeoutExpired):
                 child.wait(min(timeout, 5))

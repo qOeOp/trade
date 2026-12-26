@@ -1,0 +1,1 @@
+- Fixed — Paper: on Docker Desktop, the comparison of a running run with its replay after a day's end, and the preliminary one a page asks for, run again. Each was refused with `LOCK_UNSAFE`, and the page showed "Not compared with replay", because the service did not pass the place of its locks on to them.
