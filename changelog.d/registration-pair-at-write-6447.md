@@ -1,0 +1,1 @@
+- Fixed — registration: in the service image, giving a registration's body again after its export changed is refused `RUNTIME_NOT_PAIRED` when its runtime is not the release's pair, as any other new registration is; it was written on the old runtime (#6447). The same body with an unchanged export still returns the stored registration.

@@ -19,6 +19,7 @@ from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RU
                                       capture,
                                        config, stored_body)
 from tests.helpers import refused
+from tests.runtime.test_pairing import in_image
 
 OTHER_DIGEST = "sha256:" + "c" * 64
 OTHER_RUNTIME = {**RUNTIME, "image_ref": "ghcr.io/qoeop/trade-runtime@" + OTHER_DIGEST, "image_digest": OTHER_DIGEST}
@@ -144,6 +145,16 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(said[1:], [None], "a registration given no room probes with no label")
         self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")
         self.assertEqual(self.world.plan(registered["registration_id"])["execution"]["image_ref"], RUNTIME["image_ref"])
+        export = self.world.market.export_catalogs
+
+        def changed(*args, **kwargs):
+            found = export(*args, **kwargs)
+            (found["root"] / "AAAUSDT/bars.parquet").write_bytes(b"a new exporter's bytes")
+            return found
+        with in_image():  # it pairs another runtime than the one the registration, not run yet, is on
+            self.assertTrue(self.world.register(body)["replayed"], "the same registration again pins nothing new")
+            with patch.object(self.world.market, "export_catalogs", changed):
+                self.assertEqual(self.code(body), "RUNTIME_NOT_PAIRED", "#6447: a changed export registers anew")
         other = self.world.publish("other-image")
         trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)
         capture(self.world.conn, trial_id, other["source"])
