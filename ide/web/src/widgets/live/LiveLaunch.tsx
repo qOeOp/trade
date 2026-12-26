@@ -6,9 +6,11 @@ import { LiveLaunchStart } from "./LiveLaunchStart";
 import { LiveNoReply } from "./LiveNoReply";
 import { TextButton } from "../../ui/TextButton";
 import { checkBlocker, startBlocker, launchColumns, launchLeverage, launchSymbols, launchValues, ready, refusalText, unavailableReason } from "../../model/liveLaunch";
-import { preparedWith, type LiveRequest, type LiveTradingActions, type LiveTradingView, type LivePaperRead } from "../../model/liveTrading";
+import { preparedWith, type LiveRequest, type LivePaperRead } from "../../model/liveTrading";
 import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiveSource } from "../../state/liveRun";
-import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
+import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, useLivePlace, type LiveDraft } from "../../state/liveWorkspace";
+import { useLiveTrading } from "../../state/liveTrading";
+import { LiveRunOn } from "./LiveRunOn";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { evidenceKey, replayBalance, walletAction, paperAction } from "../../model/liveLaunchRows";
 import { activeRun, useListingAt, startPaper, usePaperService, useStartBlocked, useStarting } from "../../state/paper";
@@ -26,7 +28,8 @@ const LIMITS = ["drawdown_brake", "duration_seconds"];
  *  version selected (the research graph, or the release host's version picker); its contracts and leverage are typed in Strategy. Check account prepares
  *  the run and reads the account read-only; Start opens only once every row passes, and asks once more in place.
  *  Where Live cannot take a run the columns are still drawn, greyed, each row saying why. */
-export function LiveLaunch({ version, view, actions }: { version: string | null; view: LiveTradingView; actions: LiveTradingActions }) {
+export function LiveLaunch({ version }: { version: string | null }) {
+  const { machine, view, actions } = useLivePlace(), { places } = useLiveTrading();
   const held = useLiveDraft(), draft = held?.version === version ? held : null;
   const { edits, preparedId, backed } = draft ?? FRESH_DRAFT;
   const update = (change: (draft: LiveDraft) => Partial<LiveDraft>) => {
@@ -47,7 +50,11 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   const checked = view.runs.find((run) => run.id === preparedId) ?? null;
   const reading = useLaunchReading(source?.candidate ?? null);
   const environment = useLiveEnvironment();
-  const input = { view, source, edits, checked, reading, environment };
+  // The other machines may trade the same account: their runs, and those that do not answer until the user says of each
+  // that it trades nothing on it (asked again for another start).
+  const others = places.filter((place) => place.machine !== machine), unread = others.flatMap((place) => place.machine && place.view.availability !== "ready" ? [place.machine] : []);
+  const [excused, setExcused] = useState<readonly string[]>([]), trusted = excused.filter((name) => unread.includes(name));
+  const input = { view, source, edits, checked, reading, environment, elsewhere: others.flatMap((place) => place.view.runs), unread, excused: trusted };
   const columns = launchColumns(input), values = launchValues(view, edits);
   const closed = unavailableReason(view) !== null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);
@@ -59,14 +66,14 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   // The check's or start's request that had no reply, while it has none: its card offers Send again.
   const [unanswered, setUnanswered] = useState<string | null>(null);
   const unknown = view.requests.find((request) => request.request_id === unanswered && request.outcome === "no_reply") ?? null;
-  const shape = JSON.stringify([source?.candidate, symbols, values, environment]);
+  const shape = JSON.stringify([source?.candidate, symbols, values, environment, machine]);
   useEffect(() => { setArmed(false); say(null); }, [shape]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const answer = (receipt: LiveRequest | null | void, at: "check" | "start") => {
     if (!mounted.current || !receipt) return;
-    if (receipt.outcome === "refused") say({ text: refusalText(receipt.code), at });
+    if (receipt.outcome === "refused") say({ text: refusalText(receipt.code, receipt.message), at });
     else if (receipt.outcome === "no_reply") setUnanswered(receipt.request_id);
   };
   /** Send again from the card: a preparation Live then answers becomes the run this page checks. */
@@ -97,7 +104,7 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
     begin();
     const id = await prepared("start");
     if (!id || !source?.sourceHash || !actions.start) return;
-    const receipt = await actions.start(id, source.sourceHash);
+    const receipt = await actions.start(id, source.sourceHash, trusted);
     if (receipt && receipt.outcome === "refused") { answer(receipt, "start"); if (mounted.current) setArmed(false); return; }
     showLiveRun(id);
   });
@@ -115,6 +122,7 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   const wallet = checked?.venue?.wallet ?? null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
+    <LiveRunOn className="shrink-0 border-b border-line px-3 py-2" disabled={busy || running} />
     {(closed || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
       {closed && <p className="text-fg">{unavailableReason(view)} Each row below says what it needs.</p>}
       <LiveActionFailure failed={checking.failed || starting.failed} />
@@ -135,8 +143,11 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
         {said?.at === "check" ? <p role="alert" className="text-small text-fail-fg">{said.text}</p>
           : blocker && !closed && <p className="text-small text-fg-faint">{blocker}</p>}
       </LiveLaunchColumn>
-      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={edit}>
-        <LiveLaunchStart demo={environment === "demo"} ready={canStart} waiting={closed ? null : waiting} blocker={startBlocker(input)} armed={armed} busy={starting.busy} sourceHash={source?.sourceHash ?? null}
+      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={edit}
+        actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">
+          <input type="checkbox" disabled={busy} checked={trusted.includes(name)} onChange={(event) => setExcused(event.target.checked ? [...trusted, name] : trusted.filter((n) => n !== name))} />
+          {name} trades nothing on this account</label>) }}>
+        <LiveLaunchStart machine={machine} demo={environment === "demo"} ready={canStart} waiting={closed ? null : waiting} blocker={startBlocker(input)} armed={armed} busy={starting.busy} sourceHash={source?.sourceHash ?? null}
           refused={said?.at === "start" ? said.text : null}
           reset={limitsEdited && !busy ? () => update((base) => ({ edits: Object.fromEntries(Object.entries(base.edits).filter(([id]) => !LIMITS.includes(id))) })) : null}
           arm={() => { say(null); setArmed(true); }} disarm={() => setArmed(false)} start={start} />

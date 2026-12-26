@@ -22,7 +22,7 @@ const HELD = { ...EMPTY, positions: [LONG] };
 const words = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const draw = (element) => words(renderToStaticMarkup(createElement(Tooltip.Provider, null, element)));
 const load = (r, stubs = {}) => loader({ stubs: {
-  "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [r], requests: [], availability: "ready", notify: null }, actions: {} }) },
+  "state/liveTrading": { useLiveTrading: () => { const own = { machine: null, view: { runs: [r], requests: [], availability: "ready", notify: null }, actions: {} }; return { ...own, places: [own] }; } },
   "state/timeZone": { useTimeZone: () => "UTC" }, "state/phone": { closeRun() {}, openRun() {}, phoneNow: () => false, usePhone: () => true },
   "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) }, "ui/hooks/useNow": { useNow: () => T },
   "icons/Icon": { Icon: () => null }, "shell/phone/PhoneTop": { PhoneTop: () => null }, "shell/phone/LossTrack": { LossTrack: () => null },

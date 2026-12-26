@@ -30,14 +30,15 @@ function shownLive(runs: readonly LiveRun[]): LiveRun[] {
 /** What needs a look before anything else: a Live run left unresolved (what it left open and where to deal with it),
  *  Telegram failing, a service not answering. */
 function Notices() {
-  const { view } = useLiveTrading(), own = useListingAt(null), paper = usePaperService(), machines = useMachines(), zone = useTimeZone();
+  const { view, places } = useLiveTrading(), own = useListingAt(null), paper = usePaperService(), machines = useMachines(), zone = useTimeZone();
   const unresolved = view.runs.filter((r) => liveStatus(r).word === "Unresolved");
   const failed = view.notify?.lastError, at = nsMilliseconds(failed?.atNs);
   return (
     <div className="space-y-2 px-3 pt-3 empty:hidden">
       {unresolved.map((r) => <UnresolvedNotice key={r.id} run={r} />)}
       {failed && <PhoneNotice tone="misses">Telegram failed{at !== null ? ` at ${clock(at, zone)}` : ""} ({failed.code}). Alerts are not reaching you.</PhoneNotice>}
-      {view.availability === "unavailable" && view.runs.length > 0 && <PhoneNotice tone="misses">Live is not answering. These are its last facts.</PhoneNotice>}
+      {places.filter((p) => p.view.availability === "unavailable" && p.view.runs.length > 0).map((p) =>
+        <PhoneNotice key={p.machine} tone="misses">{p.machine ? `Live on ${p.machine}` : "Live"} is not answering. These are its last facts.</PhoneNotice>)}
       {machines.map((m) => m.paper.error && <PhoneNotice key={m.name} tone="misses">Paper: {m.name} {awayText(m.paper.error)}.{m.paper.value ? " These are its last facts." : ""}</PhoneNotice>)}
       {paper === "offline" && <PhoneNotice tone="misses">Paper is not answering.{own ? " These are its last facts." : ""}</PhoneNotice>}
     </div>

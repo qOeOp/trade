@@ -1,6 +1,7 @@
 /** Read-only selection shared by Runs, Details, Trades and both shell layouts.
  * Navigation keeps its existing per-version choice shape; this projection never writes it. */
 import type { PaperRun } from "../lib/paperApi";
+import { placedText } from "../lib/place";
 import type { LiveRun } from "./liveTrading";
 import type { Trial } from "./types";
 import { chainOf } from "./chain";
@@ -19,7 +20,7 @@ export function resolveRunSelection({ version, runs, trials, live, choice }: {
 }): Shown {
   const trial = backtestTrial(trials, choice.trial ?? null), run = shownRun(runs, version, choice.run ?? null);
   const liveRun = shownLiveRun(live, version, choice.liveRun);
-  if (choice.stage === "live") return { version, stage: "live", trial, run: null, liveRun, chain: [], name: liveRun ? `Live · ${liveRun.id}` : "Live" };
+  if (choice.stage === "live") return { version, stage: "live", trial, run: null, liveRun, chain: [], name: liveRun ? `Live · ${placedText(liveRun.id)}` : "Live" };
   const stage = version === null ? (run ? "paper" : null) : stageOf(choice.stage ?? null, { backtest: trial !== null, paper: run !== null });
   return { version, stage, trial, run, liveRun, chain: run ? chainOf(run, runs) : [], name: stage && stageName(stage, trial, run) };
 }

@@ -5,6 +5,9 @@ import type { LiveTradingView } from "./liveTrading";
 /** A fraction as the launch rows say it: one decimal of a percent. */
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
+/** How a remote machine's keys are saved: typed on the host itself, never here. */
+export const KEYS_ON_HOST = "The machine's API keys are typed on the machine itself: sudo /opt/trade-exec/live-key save.";
+
 /** Why Live cannot take a run at all, said plainly with who can change it; null when it can. */
 export function unavailableReason(view: LiveTradingView): string | null {
   const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : null);
@@ -16,15 +19,16 @@ export function unavailableReason(view: LiveTradingView): string | null {
     AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
     LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
     LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
-    EXEC_REMOTE_UNCONFIGURED: "No remote machine is registered on this computer (deploy/README.md, Remote machines).",
-    EXEC_MACHINE_CHOICE: "Several remote machines are registered and this page cannot choose between them yet. Keep one to use Live here.",
-    EXEC_REMOTE_UNAVAILABLE: "The remote machine is not answering over SSH. Check that it is on, then refresh.",
-    EXEC_REMOTE_HOST_KEY: "The remote host's key is not the one registered. Check the host before you register it again.",
+    EXEC_REMOTE_UNCONFIGURED: "Live runs on a remote machine, and none is registered on this computer yet.",
+    EXEC_MACHINE_CHOICE: "Choose the machine this run trades on.",
+    EXEC_REMOTE_UNAVAILABLE: "This machine is not answering over SSH. Check that it is on, then refresh.",
+    EXEC_REMOTE_HOST_KEY: "This machine's host key is not the one registered. Check the machine before you register it again.",
   }[code] ?? "Live takes no new runs right now. You can check its service on the server.";
 }
 
-/** A refused launch step's code in plain words, with who can change it. */
-export function refusalText(code: string | undefined): string {
+/** A refused launch step's code in plain words, with who can change it; `message`: what the server said with it. */
+export function refusalText(code: string | undefined, message?: string): string {
+  if (message && code?.startsWith("EXEC_ACCOUNT_")) return message;  // it names the machine and its run
   return (code && {
     LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. The Agent runs a replay of it at your wallet's balance on Live's contracts.",
     LIVE_EVIDENCE_BALANCE: "No replay started near your wallet's balance. The Agent replays the candidate at the wallet.",
@@ -63,8 +67,11 @@ export function refusalText(code: string | undefined): string {
     LIVE_PASSPHRASE_LOCKED: "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
     LIVE_PASSPHRASE_UNSET: "The remote host has no start passphrase yet. Its owner sets one there: sudo /opt/trade-exec/exec-passphrase.",
     LIVE_PASSPHRASE_UNAVAILABLE: "The remote host could not check the passphrase now. Try again; nothing was started.",
-    LIVE_KEY_ON_HOST: "The remote host's API keys are typed on the host itself: sudo /opt/trade-exec/live-key save.",
+    LIVE_KEY_ON_HOST: KEYS_ON_HOST,
     EXEC_ADMISSION_UNAVAILABLE: "This computer's Live control, which reads the research checks for the remote host, is not answering. Nothing was sent to the host.",
+    EXEC_REMOTE_UNAVAILABLE: "The machine is not answering over SSH, so nothing was started. Check that it is on, then try again.",
+    EXEC_ACCOUNT_BUSY: "Another machine still holds the real account. Only one machine trades it at a time; nothing was started.",
+    EXEC_ACCOUNT_UNREAD: "Another machine does not answer, so it cannot say whether it trades the real account. Check it, or confirm that it does not; nothing was started.",
     EXEC_BUSY: "The remote host is receiving other preparations. Send this one again in a moment.",
   }[code]) || "Live refused this step. Requests shows what it recorded.";
 }

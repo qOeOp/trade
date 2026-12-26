@@ -1,15 +1,18 @@
-/** Live's Runs data owner. Views receive observations/actions; mounting only reads the chosen run. */
+/** Live's Runs data owner. Views receive observations/actions, those of the chosen run's own machine; mounting only
+ *  reads the chosen run. */
 import { runKey } from "../lib/paperApi";
+import { placeOf } from "../lib/place";
 import { useEffect, useState } from "react";
 import type { LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveSource, LiveTradingActions, LiveTradingView } from "../model/liveTrading";
 import { liveEvidencePresentation, liveSourcePresentation } from "../model/liveTradingMap";
 import type { LineageWidget } from "../model/types";
 import { useWidget } from "../model/view";
-import { liveApi, LiveApiError } from "../lib/liveTradingApi";
+import { LiveApiError, researchApi } from "../lib/liveTradingApi";
 import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHistoryReadDto, LivePaperReadDto } from "../lib/liveTradingDto";
 import { polled } from "../lib/polled";
 import { useLineReadings } from "./researchReadings";
 import { useAtom } from "./atom";
+import { liveAt } from "../model/livePlaces";
 import { useLiveTrading } from "./liveTrading";
 import { useLiveDraft } from "./liveWorkspace";
 import { usePaperRuns } from "./paper";
@@ -22,12 +25,12 @@ export type LiveCanvasView = LiveRunView & {
 };
 
 export function useLiveRunView(): LiveRunView {
-  const { liveRun: run } = useShown(), { view, actions } = useLiveTrading();
+  const { liveRun: run } = useShown(), state = useLiveTrading(), { view, actions } = run ? liveAt(state, placeOf(run.id).machine) : state;
   return { run, view, actions };
 }
 
 export function useLiveCanvas(): LiveCanvasView {
-  const { liveRun: run, version, trial } = useShown(), { view, actions } = useLiveTrading(), draft = useLiveDraft();
+  const { version, trial } = useShown(), { run, view, actions } = useLiveRunView(), draft = useLiveDraft();
   // The launch page is drawn even where Live cannot take a run, greyed, saying why.
   const first = !run || draft?.version === version;
   const paper = usePaperRuns()?.runs ?? [], choice = choiceOf(useAtom(choices), version);
@@ -65,7 +68,7 @@ function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (val
  *  but not on an IDE served without Live (`LIVE_NOT_CONFIGURED`, which does not change until a reload). */
 export function useLiveSource(version: string | null): LiveSource | null {
   const candidate = version && REF.test(version) ? version : null;
-  const found = usePolledByKey(candidate, () => liveApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
+  const found = usePolledByKey(candidate, () => researchApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
     !(error instanceof LiveApiError) ? "unknown" : error.code === "LIVE_SOURCE_MISSING" ? "absent" : error.code === "LIVE_NOT_CONFIGURED" ? "no-live" : "unknown"),
   (read) => read === "unknown" ? UNKNOWN_MS : null);
   if (!version) return null;
@@ -77,7 +80,7 @@ export function useLiveSource(version: string | null): LiveSource | null {
  *  control once per found candidate, again after a while when it did not answer. Null until a candidate is found. */
 export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | null {
   const candidate = source?.read === "found" ? source.candidate : null;
-  const found = usePolledByKey(candidate, () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
+  const found = usePolledByKey(candidate, () => researchApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
     state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
   (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] })), (read) => read.state === "unknown" ? UNKNOWN_MS : null);
   return !candidate ? null : found ?? { state: "checking", line: null, judgedOn: null, missing: [] };
@@ -99,9 +102,9 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
     if (wallet !== null) {
       const at = wallet;
       wallet = null;  // asked once: later asks only read how it goes
-      try { return liveEvidencePresentation(await liveApi<LiveEvidenceReadDto>(`${path}/wallet/${at}`, { body: {} }), refusal); } catch (error) { refusal = error instanceof LiveApiError ? error.code : "LIVE_RECORD_UNAVAILABLE"; }
+      try { return liveEvidencePresentation(await researchApi<LiveEvidenceReadDto>(`${path}/wallet/${at}`, { body: {} }), refusal); } catch (error) { refusal = error instanceof LiveApiError ? error.code : "LIVE_RECORD_UNAVAILABLE"; }
     }
-    const read = await liveApi<LiveEvidenceReadDto>(path).catch(() => null);
+    const read = await researchApi<LiveEvidenceReadDto>(path).catch(() => null);
     return read ? liveEvidencePresentation(read, refusal) : { state: "unknown", replays: [], tolerance: "0", walletRefusal: refusal };
   }, (read) => read.state === "checking" || read.wallet?.some((item) => item.state === "replaying") ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : null);
   return found ?? (key ? { state: "checking", replays: [], tolerance: "0" } : null);
@@ -113,7 +116,7 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
 export function useLivePaper(source: LiveSource | null, symbols: readonly string[] | null): LivePaperRead | null {
   const candidate = source?.read === "found" ? source.candidate : null, hash = source?.sourceHash ?? null;
   const key = candidate && symbols ? `${candidate}/${symbols.join(",")}/${hash}` : null;
-  const found = usePolledByKey(key, () => liveApi<LivePaperReadDto>(`${candidatePath(candidate!)}/paper/${symbols!.join(",")}`).then((read): LivePaperRead =>
+  const found = usePolledByKey(key, () => researchApi<LivePaperReadDto>(`${candidatePath(candidate!)}/paper/${symbols!.join(",")}`).then((read): LivePaperRead =>
     read.source_sha256 !== hash ? { state: "checking", paperId: null, reasons: [] } : { state: read.state, paperId: read.paper_id, reasons: read.reasons },
   (): LivePaperRead => ({ state: "unknown", paperId: null, reasons: [] })),
   (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" || read.state === "failed" ? UNRECONCILED_MS : null);

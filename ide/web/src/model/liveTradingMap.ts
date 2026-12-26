@@ -1,4 +1,5 @@
 import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
+import { placed, type Place } from "../lib/place";
 import { heldAlert, heldNotice } from "./liveHeld";
 import { refusalText } from "./liveLaunchText";
 import type { LiveAccountCheck, LiveEvidenceRead, LiveFact, LiveRun, LiveSource, LiveTradingView } from "./liveTrading";
@@ -114,10 +115,10 @@ function marksOf(run: LiveRunDto, marks: LiveHomeDto["marks"]): Record<string, n
 }
 
 /** Preserve source distinctions and unknowns; no fill aggregation or account-state inference. */
-export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto, marks?: LiveHomeDto["marks"]): LiveRun {
+export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto, marks?: LiveHomeDto["marks"], machine: Place = null): LiveRun {
   const candidate = run.candidate, account = run.account, entries = entriesOf(run), compared = comparedOf(run), open = !ENDED.has(run.host.state ?? "");
   return {
-    environment: run.config.environment, id: run.run_id, candidate: candidate.strategy_id ? `${candidate.strategy_id}${candidate.revision === null ? "" : `@${candidate.revision}`}` : "Candidate unknown",
+    environment: run.config.environment, id: placed(machine, run.run_id), candidate: candidate.strategy_id ? `${candidate.strategy_id}${candidate.revision === null ? "" : `@${candidate.revision}`}` : "Candidate unknown",
     sourceHash: run.source.source_sha256, entryClass: run.source.entry_class,
     runtimeDigest: run.runtime.digest, symbols: run.symbols, accountCheck: accountCheck(run), mode: run.host.mode,
     observedNs: { account: account?.observed_ns ?? null, terminal: run.terminal?.observed_ns ?? null }, running: run.host.state === "running", ended: ENDED.has(run.host.state ?? ""),
@@ -143,24 +144,24 @@ export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto, marks?
   };
 }
 
-const credentialsOf = (items: LiveHomeDto["credentials"]["live"]) => items.map((item) => ({ ref: item.credential_ref,
-  savedAt: item.observed_ns, selected: item.selected, available: item.available, removed: item.removed, runIds: item.referenced_runs }));
+const credentialsOf = (items: LiveHomeDto["credentials"]["live"], machine: Place) => items.map((item) => ({ ref: item.credential_ref,
+  savedAt: item.observed_ns, selected: item.selected, available: item.available, removed: item.removed, runIds: item.referenced_runs.map((id) => placed(machine, id)) }));
 
-export function liveHomePresentation(home: LiveHomeDto, reviews: ReadonlyMap<string, LiveRunDto>): LiveTradingView {
+export function liveHomePresentation(home: LiveHomeDto, reviews: ReadonlyMap<string, LiveRunDto>, machine: Place = null): LiveTradingView {
   const unavailable = home.write_reason === "LIVE_RELEASE_UNAVAILABLE"
     ? "The Live service cannot currently confirm that it is ready to accept new actions. Wait, then refresh observations. (LIVE_RELEASE_UNAVAILABLE)"
     : home.write_reason ?? "Live actions are unavailable in this deployment.";
   return {
     availability: "ready", notice: home.write_enabled ? null : unavailable,
     reason: home.write_enabled ? null : home.write_reason ?? "LIVE_WRITE_DISABLED",
-    credentials: { live: credentialsOf(home.credentials.live), demo: credentialsOf(home.credentials.demo) },
+    credentials: { live: credentialsOf(home.credentials.live, machine), demo: credentialsOf(home.credentials.demo, machine) }, keysOnHost: home.execution_only === true,
     planFields: [
       // Shown and typed as a percentage; the server takes a fraction (state/liveTrading.ts).
       { id: "drawdown_brake", label: "Drawdown brake", value: String(Math.round(Number(home.defaults.drawdown_brake) * 1e6) / 1e4) },
       { id: "duration_seconds", label: "Duration (seconds)", value: home.defaults.duration_seconds === null ? "" : String(home.defaults.duration_seconds) },
       { id: "leverage", label: "Leverage", value: home.defaults.leverage },
     ],
-    runs: home.runs.map((run) => liveRunPresentation(run, reviews.get(run.run_id), home.marks)), requests: [],
+    runs: home.runs.map((run) => liveRunPresentation(run, reviews.get(run.run_id), home.marks, machine)), requests: [],
     notify: { configured: home.notify.configured, lastSentNs: home.notify.last_sent_ns,
       lastError: home.notify.last_error ? { code: home.notify.last_error.code, atNs: home.notify.last_error.at_ns } : null, dropped: home.notify.dropped },
   };

@@ -11,10 +11,10 @@ async function harness(saved = new Map(), stateMode = false) {
   const calls = [], observations = [], errors = [], meta = { content: "old-nonce" };
   let count = 0, handler = () => refused("UNEXPECTED");
   const timers = [];
+  const document = { querySelector: () => meta, hidden: false, addEventListener: () => {}, removeEventListener: () => {} };
   const context = createContext({
-    Headers, Response, console,
+    Headers, Response, console, document,
     crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`, getRandomValues: (bytes) => bytes.fill(3) },
-    document: { querySelector: () => meta, hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
     window: { setTimeout: (callback) => { timers.push(callback); return callback; }, clearTimeout: (callback) => { if (timers.includes(callback)) timers.splice(timers.indexOf(callback), 1); }, sessionStorage: storage(saved) },
     fetch: async (url, init) => { const call = { url, method: init.method, token: init.headers?.get?.("x-trade-paper-token"), body: init.body === undefined ? null : JSON.parse(init.body) }; calls.push(call); return handler(call); },
   });
@@ -22,7 +22,7 @@ async function harness(saved = new Map(), stateMode = false) {
   const commands = await graph.namespace(stateMode ? "state/liveTrading.ts" : "lib/liveTradingCommands.ts");
   const client = stateMode ? null : commands.createLiveCommands({ onRequest: (v) => observations.push(v), onError: (e) => errors.push(e), refresh: async () => {} });
   return {
-    client, commands, state: stateMode ? commands : null, timers, calls, observations, errors, saved, meta, handle: (next) => { handler = next; },
+    client, commands, state: stateMode ? commands : null, timers, calls, observations, errors, saved, meta, document, handle: (next) => { handler = next; },
     api: graph.loaded("lib/liveTradingApi.ts"),
   };
 }
@@ -132,7 +132,7 @@ test("Live bootstrap, refresh and visible polling only read; disabled deployment
 });
 
 test("an IDE without Live is read once, not every 15 s: its answer does not change by itself (#4119, #6193)", async () => {
-  for (const code of ["LIVE_NOT_CONFIGURED", "EXEC_REMOTE_UNCONFIGURED"]) {
+  for (const code of ["LIVE_NOT_CONFIGURED"]) {
     const h = await harness(new Map(), true);
     h.handle(() => refused(code, 503));
     await h.state.detectLiveTrading();
@@ -161,7 +161,7 @@ test("on an IDE without Live the launch page reads the selected candidate once, 
     fetch: async (url) => { calls.push(url); return refused("LIVE_NOT_CONFIGURED", 503); } });
   let effect = null;
   const graph = loader({ context, stubs: { react: { useEffect: (f) => { effect = f; }, useState: (v) => [v, () => {}] },
-    "state/researchLines": { useResearchLines: () => ({}) }, "state/researchReadings": { useLineReadings: () => ({ lines: {} }) }, "state/atom": { useAtom: () => null }, "state/liveTrading": { useLiveTrading: () => ({}) },
+    "state/researchLines": { useResearchLines: () => ({}) }, "state/researchReadings": { useLineReadings: () => ({ lines: {} }) }, "state/atom": { useAtom: () => null }, "state/liveTrading": { useLiveTrading: () => ({ places: [] }) },
     "state/liveWorkspace": { useLiveDraft: () => null }, "state/paper": { usePaperRuns: () => null }, "state/shown": { useShown: () => ({}) },
     "state/stage": { choices: null, choiceOf: () => ({}) }, "model/view": { useView: () => ({}), useWidget: () => null }, "lib/lines": { lineOf: () => null } } });
   const { useLiveSource } = await graph.namespace("state/liveRun.ts");
@@ -218,18 +218,82 @@ test("release admission never hides STOP", async () => {
 });
 
 
-test("remote Live goes to the one registered machine, never to a guess, and a candidate's research to this computer", async () => {
-  const h = await harness(); h.meta.content = "remote";
-  let machines = [];
-  const { liveApi } = h.api;
-  h.handle((call) => call.url === "/api/exec/machines" ? new Response(JSON.stringify({ machines })) : ok({}));
-  const sent = async (path) => { h.calls.length = 0; const failed = await liveApi(path).then(() => null, (e) => e.code); return [failed, h.calls.at(-1)?.url]; };
-  assert.deepEqual(await sent("/candidates/s/2"), [null, "/api/exec/live/candidates/s/2"]);
-  assert.deepEqual(await sent("/runs/r"), ["EXEC_REMOTE_UNCONFIGURED", "/api/exec/machines"]);
-  machines = [{ name: "box" }];
-  assert.deepEqual(await sent("/runs/r"), [null, "/api/exec/remote/box/live/runs/r"]);
-  machines = [{ name: "alpha" }, { name: "box" }];
-  assert.deepEqual(await sent("/runs/r"), ["EXEC_MACHINE_CHOICE", "/api/exec/machines"]);
+const DEFAULTS = { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" };
+const NOTIFY = { configured: false, last_sent_ns: null, last_error: null, dropped: 0 };
+const liveRun = (id, { state = "running", owned = true } = {}) => ({
+  run_id: id, source: { source_sha256: "source", entry_class: "Strategy" }, candidate: { strategy_id: "fixture", revision: "1" }, runtime: { digest: "d" }, symbols: ["BTCUSDT"],
+  config: { environment: "live", drawdown_brake: "0.15", duration_seconds: null, leverage: "3" }, host: { state, mode: "run", account_owned: owned, exit_code: null },
+  stop_requested: false, terminal: null, custody: { released: false, release_reason: null, archived: false }, account: null, orders: null, positions: null, evidence: [], complete: false });
+const liveHome = (runs) => ({ availability: "ready", write_enabled: true, write_reason: null, execution_only: true, runs, defaults: DEFAULTS, notify: NOTIFY,
+  credentials: { live: [{ credential_ref: "k", observed_ns: "1", selected: true, available: true, removed: false, referenced_runs: runs.map((r) => r.run_id) }], demo: [] } });
+const PAPER = { at: 1, value: { runs: [] }, error: null };
+const machine = (name, live) => ({ name, host: "h", port: 22, fingerprint: `SHA256:${name}`, reading: false, paper: PAPER, live });
+const says = (runs) => ({ at: 1, value: liveHome(runs), error: null });
+const down = (value = null) => ({ at: value && 1, value, error: { code: "EXEC_REMOTE_UNAVAILABLE", message: "It does not answer." } });
+
+/** The page's Live state on a workstation whose fleet answers `fleet()`; POSTs go to `post`. */
+async function remote(fleet, post = () => refused("UNEXPECTED")) {
+  const h = await harness(new Map(), true); h.meta.content = "remote";
+  h.handle((call) => call.method === "POST" ? post(call)
+    : call.url === "/api/exec/machines" ? new Response(JSON.stringify({ machines: fleet() }))
+    : new Response(JSON.stringify(fleet().find((m) => call.url === `/api/exec/machines/${m.name}`) ?? {}), { status: 200 }));
+  // The page's meta tag for the execution plane is asked by another selector: this page is a workstation's.
+  h.document.querySelector = (selector) => selector.includes("trade-plane") ? null : h.meta;
+  await h.state.detectLiveTrading();
+  return h;
+}
+
+test("remote Live: every machine's runs in one list, an action goes to the machine of its run, whatever another says", async () => {
+  const fleet = [machine("osaka", down(liveHome([liveRun("web-1")]))), machine("tokyo", says([liveRun("web-1"), liveRun("web-2")]))];
+  const h = await remote(() => fleet, (call) => done(call, "stop", { run_id: "web-1" }));
+  const { view, actions, places } = h.state.liveTrading.get();
+  assert.deepEqual(Array.from(view.runs, (r) => r.id), ["osaka/web-1", "tokyo/web-1", "tokyo/web-2"]);
+  assert.deepEqual(Array.from(view.runs, (r) => r.silent === true), [true, false, false], "one that does not answer keeps its last facts, said to be old");
+  assert.equal(view.availability, "ready", "one unreachable machine closes nothing for the others");
+  assert.deepEqual(Array.from(places, (p) => [p.machine, p.view.availability, typeof p.actions.prepare].join()), ["osaka,unavailable,undefined", "tokyo,ready,function"]);
+  assert.deepEqual(Array.from(view.credentials.live.flatMap((c) => Array.from(c.runIds))), ["osaka/web-1", "tokyo/web-1", "tokyo/web-2"]);
+  await actions.stop("tokyo/web-1");
+  await actions.stop("osaka/web-1");
+  assert.deepEqual(h.calls.filter((c) => c.method === "POST").map((c) => c.url), ["/api/exec/remote/tokyo/live/runs/web-1/stop", "/api/exec/remote/osaka/live/runs/web-1/stop"]);
+  assert.equal(h.state.liveTrading.get().view.requests.at(-1).target.run_id.endsWith("/web-1"), true);
+});
+
+test("remote Live: no machine registered, one removed, and one read for the first time later", async () => {
+  let fleet = [];
+  const h = await remote(() => fleet), state = () => h.state.liveTrading.get();
+  assert.equal(state().view.reason, "EXEC_REMOTE_UNCONFIGURED");
+  fleet = [machine("tokyo", { at: null, value: null, error: null })];
+  await h.state.refreshLiveTrading();
+  assert.equal(state().read, false, "a machine not read yet is being read, not failed");
+  fleet = [machine("tokyo", says([liveRun("web-1")]))];
+  await h.state.refreshLiveTrading();
+  assert.deepEqual(Array.from(state().view.runs, (r) => r.id), ["tokyo/web-1"]);
+  fleet = [];
+  await h.state.refreshLiveTrading();
+  assert.equal(state().view.runs.length, 0);
+  assert.equal(state().view.reason, "EXEC_REMOTE_UNCONFIGURED");
+});
+
+test("a prepared run is known by its machine; a lost answer is not sent again by itself, and Send again repeats it there", async () => {
+  let lost = true;
+  const h = await remote(() => [machine("osaka", says([])), machine("tokyo", says([]))], (call) => lost ? refused("EXEC_RESPONSE_UNKNOWN", 502) : done(call, "prepare", { run_id: call.body.run_id }));
+  const place = () => h.state.liveTrading.get().places[1];
+  const request = await place().actions.prepare({ candidate: "s@1", symbols: ["BTCUSDT"], environment: "live", values: { drawdown_brake: "15", duration_seconds: "", leverage: "3" } });
+  assert.equal(request.outcome, "no_reply");
+  const posts = () => h.calls.filter((c) => c.method === "POST");
+  assert.equal(posts().length, 1);
+  lost = false;
+  const again = await h.state.liveTrading.get().actions.resend(request.request_id);
+  assert.deepEqual(posts().map((c) => c.url), Array(2).fill("/api/exec/remote/tokyo/live/runs"));
+  assert.deepEqual(posts()[0].body, posts()[1].body);
+  assert.equal(again.target.run_id, `tokyo/${posts()[0].body.run_id}`);
+});
+
+test("a candidate's research is read on this computer, whichever machine runs it", async () => {
+  const h = await harness(); h.meta.content = "remote"; h.handle(() => ok({}));
+  await h.api.researchApi("/candidates/s/2");
+  h.meta.content = ""; await h.api.researchApi("/candidates/s/2");
+  assert.deepEqual(h.calls.map((c) => c.url), ["/api/exec/live/candidates/s/2", "/api/live/candidates/s/2"]);
 });
 
 test("coalesced prepares return the same receipt while another operation finishes between them", async () => {

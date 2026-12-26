@@ -34,7 +34,7 @@ import { namespace } from "./load.mjs";
 
 // The side an order event reads (model/liveEvents.ts), from the order evidence Live retained.
 {
-  const { eventSideReader } = await namespace("model/liveEvents.ts", { sources: ["lib/time"], packages: [] });
+  const { eventSideReader } = await namespace("model/liveEvents.ts", { sources: ["lib/time", "lib/place"], packages: [] });
   const row = (event_type, fields = {}) => ({ event_type, client_order_id: "same-order", instrument_id: "BTCUSDT-PERP.BINANCE",
     observed_ns: "1", event_ref: { source: "native", cursor: event_type }, ...fields });
 

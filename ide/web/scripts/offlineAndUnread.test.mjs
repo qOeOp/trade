@@ -9,7 +9,7 @@ import { loader } from "./load.mjs";
 async function home(read, availability) {
   const view = { runs: [], availability, notify: null };
   const { namespace } = loader({ stubs: {
-    "state/liveTrading": { useLiveTrading: () => ({ view, actions: {}, read }) },
+    "state/liveTrading": { useLiveTrading: () => ({ view, actions: {}, read, places: [{ machine: null, view, actions: {}, read }] }) },
     "state/paper": { usePaperRuns: () => ({ runs: [] }), useListingAt: () => ({ runs: [] }), usePaperService: () => "present" },
     "state/machines": { useMachines: () => [], awayText: () => "" },
     "state/phone": { usePhoneRun: () => null },

@@ -2,8 +2,8 @@
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
-import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
-import { historyBlocker, historyRow, paperRow, readingRow, walletRow } from "./liveLaunchRows";
+import { contractsOf, KEYS_ON_HOST, refusalText, unavailableReason } from "./liveLaunchText";
+import { aloneRow, historyBlocker, historyRow, paperRow, readingRow, walletRow, type Elsewhere } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { someOf } from "../lib/format";
 import { brakeFraction, durationSeconds } from "./liveSettings";
@@ -19,7 +19,7 @@ type LaunchInput = {
   checked: LiveRun | null; // the run this page prepared to check the account; its check and observation fill the account rows
   // The candidate's research reading, when the drawn graph or the line list has it: shown only.
   reading: { annual_return: number | null; max_drawdown: number | null } | null;
-};
+} & Elsewhere;
 const CHECK = "Account check", NO_VERSION = "Select a version: in the research graph, or on the release host in the toolbar's Version.";
 const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =>
   edits[id] ?? view.planFields.find((field) => field.id === id)?.value ?? null;
@@ -41,10 +41,6 @@ export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"
   const leverage = value(view, edits, "leverage");
   return leverage !== null && /^(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-5])$/.test(leverage) ? leverage : null;
 };
-
-/** Runs other than `self` that still hold the account or may: running, unresolved, or holding its slot. */
-export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
-  runs.filter((run) => run.id !== self && (run.running || run.hostState === "unresolved" || run.accountOwned === true));
 
 function strategy({ view, source, edits, reading }: LaunchInput, closed: string | null): LaunchRow[] {
   const found = source?.read === "found" ? source : null, symbols = launchSymbols(source, edits), contracts = contractsText(source, edits);
@@ -92,7 +88,7 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
   ];
 }
 
-function account({ source, edits, checked, environment }: LaunchInput, closed: string | null, credential: LiveCredential | undefined): LaunchRow[] {
+function account({ view, source, edits, checked, environment }: LaunchInput, closed: string | null, credential: LiveCredential | undefined): LaunchRow[] {
   const demo = environment === "demo";
   const check = checked?.accountCheck ?? null, venue = checked?.venue ?? null, passed = check?.state === "passed";
   const notYet = !checked ? "Shown after the account check." : check?.state === "running" ? "The account check is running." : null;
@@ -109,10 +105,10 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   const missing = evidence?.state === "missing", unbacked = missing && !!check?.code?.startsWith("LIVE_EVIDENCE_");
   return [
     { id: "key", label: "API key", value: credential ? `${demo ? "Binance Demo" : "Binance Futures"} · ${credential.ref.slice(0, 8)}` : null,
-      source: demo ? "Demo key saved in Settings" : "Live key saved in Settings", editable: false,
+      source: `${demo ? "Demo" : "Live"} key saved ${view.keysOnHost ? "on the machine" : "in Settings"}`, editable: false,
       required: true, mark: credential ? credential.available === false ? "fail" : "pass" : "fail",
       reason: credential ? credential.available === false ? "Its copy on the server is gone. Save the key again in Settings." : null
-        : closed ?? (demo ? "Save a Binance Demo Trading API key (binance.com demo trading, API Management) in Settings, under Demo."
+        : closed ?? (view.keysOnHost ? KEYS_ON_HOST : null) ?? (demo ? "Save a Binance Demo Trading API key (binance.com demo trading, API Management) in Settings, under Demo."
           : "Save a Binance Futures API key (no withdrawals, restricted to this server's IP) in Settings, under Live.") },
     { id: "check", label: "Account check", source: "Read-only, by the Live service", editable: false, required: true,
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
@@ -143,11 +139,12 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   ];
 }
 
-function limits({ view, edits, checked }: LaunchInput, closed: string | null): LaunchRow[] {
+function limits(input: LaunchInput, closed: string | null): LaunchRow[] {
+  const { view, edits } = input;
   const brake = value(view, edits, "drawdown_brake"), duration = value(view, edits, "duration_seconds");
   const fraction = brake === null || !brake.trim() ? null : brakeFraction(brake);
   const until = durationSeconds(duration);
-  const others = holding(view.runs, checked?.id ?? null), notify = view.notify;
+  const notify = view.notify;
   return [
     { id: "drawdown_brake", label: "Drawdown brake", value: brake, unit: "%", source: `Default ${BRAKE_MAX_PERCENT} %, or tighter`,
       editable: true, required: true,
@@ -162,10 +159,7 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
     { id: "notify", label: "Notifications", source: "Settings", editable: false, required: false, mark: "shown",
       value: notify ? notify.configured ? "Telegram on" : "Off" : null,
       reason: notify ? notify.configured ? null : "Set up Telegram in Settings to hear about fills and stops." : closed },
-    { id: "alone", label: "No other run on the account", source: "Live runs on the release host", editable: false, required: true,
-      value: view.availability === "ready" ? others.length ? `${others.length} holding it` : "None" : null,
-      mark: view.availability !== "ready" ? "fail" : others.length ? "fail" : "pass",
-      reason: view.availability !== "ready" ? closed : others.length ? `${others.map((run) => run.id).join(", ")} still holds the account. Stop or reconcile it first.` : null },
+    aloneRow(input, closed),
   ];
 }
 

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading", "lib/place"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -228,7 +228,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
   // The row's action (widgets/live/LiveLaunch.tsx LivePaperAction): start a Paper run here, or open the version's unsealed one and
   // say what remains, never a second run of the version.
-  const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText"], packages: [] });
+  const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
   const read = (state) => ({ state, paperId: null, reasons: [] });
   assert.deepEqual(["reconciled", "unknown", "checking", "unreconciled"].map((state) => paperModel.paperAction(read(state), null)), [null, null, "start", "start"]);
   assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
@@ -259,7 +259,7 @@ test("the account rows answer from the check: modes, funds, and a replay that st
 });
 
 test("a replay from the wallet: offered once the wallet is read and no replay is near it, then said as it goes (live/wallet_replay.py)", async () => {
-  const wallet = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText"], packages: [] });
+  const wallet = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
   const item = (state, over = {}) => ({ trialId: 12, balance: "200.00", state, problems: [], reason: null, annualReturn: null, maxDrawdown: null, ...over });
   const far = { ...found, wallet: [] }, missing = { state: "missing", replays: [], tolerance: "0.1", wallet: [] };
   assert.equal(wallet.walletAction(far, null), false, "not before the account check reads the wallet");
@@ -304,6 +304,20 @@ test("readings are shown, never judged, and never hold back the start; another r
   assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "at most the product's brake (15%)");
 });
 
+test("the real account is held over every machine: another's run, and one that does not answer until the user excuses it", () => {
+  const other = { id: "osaka/web-9", environment: "live", running: true, hostState: "running" };
+  const alone = (extra) => row(columns(view(), checked(), extra), "alone");
+  assert.match(alone({ elsewhere: [other] }).reason, /web-9 on osaka still holds the account/);
+  assert.equal(alone({ elsewhere: [{ ...other, environment: null }] }).mark, "fail", "a run whose account is not known counts");
+  assert.equal(alone({ elsewhere: [{ ...other, environment: "demo" }] }).mark, "pass");
+  assert.equal(alone({ elsewhere: [other], environment: "demo" }).mark, "pass", "a demo run needs only its own machine's slot");
+  const silent = alone({ unread: ["osaka"] });
+  assert.equal(silent.mark, "fail");
+  assert.match(silent.reason, /osaka does not answer/);
+  assert.equal(alone({ unread: ["osaka"], excused: ["osaka"] }).mark, "pass");
+  assert.equal(alone({ unread: ["osaka"], excused: ["osaka"], elsewhere: [other] }).mark, "fail", "its last facts still count");
+});
+
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.
 async function page(state) {
   const { react, render } = hooks();
@@ -316,11 +330,12 @@ async function page(state) {
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,
       useLiveHistory: (read) => read ? passed : null,
       useLivePaper: (read, symbols) => read && symbols ? reconciled : null },
-    "state/liveWorkspace": { FRESH_DRAFT: { version: null, edits: {}, preparedId: null }, liveDraft: { get: () => state.draft, set: (next) => { state.draft = next; } },
+    "state/liveTrading": { useLiveTrading: () => ({ places: state.places ?? [] }) }, "widgets/live/LiveRunOn": { LiveRunOn: () => null },
+    "state/liveWorkspace": { useLivePlace: () => state.place, FRESH_DRAFT: { version: null, edits: {}, preparedId: null }, liveDraft: { get: () => state.draft, set: (next) => { state.draft = next; } },
       useLiveDraft: () => state.draft, openLiveCredentials: () => {}, showLiveRun: (id) => state.shown.push(id),
       useLiveEnvironment: () => state.environment ?? "live", liveEnvironment: { set: (next) => { state.environment = next; } } },
   } });
-  return (props) => render(exports.LiveLaunch, props);
+  return ({ version, view, actions }) => { state.place = { machine: state.machine ?? null, view, actions, read: true }; return render(exports.LiveLaunch, { version }); };
 }
 const named = (tree, name) => walk(tree).find((node) => node.type?.name === name);
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -396,7 +411,7 @@ test("check account prepares the selected version on its contracts and asks for 
 });
 
 test("typed contracts take a non-ASCII coin as the market names it (market/sources.py SYMBOL)", async () => {
-  const { contractsOf } = await namespace("model/liveLaunchText.ts", { sources: [], packages: [] });
+  const { contractsOf } = await namespace("model/liveLaunchText.ts", { sources: ["lib/place"], packages: [] });
   assert.deepEqual(contractsOf("币安人生usdt, BTCUSDT"), ["币安人生USDT", "BTCUSDT"]);
   assert.equal(contractsOf("BTC_USDT"), null);
 });

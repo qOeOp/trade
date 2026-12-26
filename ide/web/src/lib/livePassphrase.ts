@@ -12,7 +12,7 @@ export function askPassphrase(purpose: string): Promise<string | null> {
     form.method = "dialog";
     const label = document.createElement("label");
     label.className = "flex flex-col gap-1";
-    label.textContent = `${purpose} Type the passphrase set on the remote host.`;
+    label.textContent = `${purpose} Type the passphrase set on that host.`;
     const input = document.createElement("input");
     Object.assign(input, { type: "password", autocomplete: "off", spellcheck: false, required: true, name: "trade-exec-passphrase" });
     input.className = "border border-line bg-bg px-1";

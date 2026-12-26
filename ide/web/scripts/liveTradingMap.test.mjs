@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveEvidencePresentation } = await namespace("model/liveTradingMap.ts", { sources: ["model/liveLaunchText", "model/liveHeld"], packages: [] });
-const { heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: [], packages: [] });
+const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveEvidencePresentation } = await namespace("model/liveTradingMap.ts", { sources: ["model/liveLaunchText", "model/liveHeld", "lib/place"], packages: [] });
+const { heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: ["lib/place"], packages: [] });
 const run = () => ({
   run_id: "run-fixture", source: { source_sha256: "actual", entry_class: "Actual" }, candidate: { strategy_id: "retest", revision: "1" },
   runtime: { digest: "sha256:fixture" }, symbols: null,
