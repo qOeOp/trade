@@ -162,6 +162,7 @@
 - [Eval cases for skills served over MCP, with the Atelier check run by hand (#6078, 2026-12-23)](skill-eval-served-over-mcp-20261223.md)
 - [策略源码缺陷的三个检测器，三轮（#5352，2026-12-25，D1、D2 不定，D3 无效，等待新的真实缺陷）](source-defect-detectors-20261225.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL，不改）](specialist-preresearch-experiment-20261222.zh.md)
+- [上线后分阶段加仓（#5301，2026-12-27）：能分辨好坏，但代价大，待所有者选](staged-live-sizing-20261227.zh.md)
 - [research-start after a line is chosen (#6155, 2026-12-23, landed)](start-after-choice-20261223.md)
 - [写假说前告知模型训练截止日期：五次尝试，最后判 FAIL，不采用](training-cutoff-disclosure-experiment-20261222.zh.md)
 - [A pending upgrade holds line history (#5898, 2026-12-22, built)](upgrade-holds-line-history-20261222.md)
