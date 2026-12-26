@@ -98,7 +98,7 @@ export function livePlace(machine: Place, refresh: () => Promise<void>, changed:
   function publish(): void {
     const view = home ? liveHomePresentation(home, reviews, machine) : { ...LIVE_UNAVAILABLE };
     if (!read) { view.reason = READING.reason; view.notice = READING.notice; }
-    if (readError) { view.availability = "unavailable"; view.reason = readCode; if (machine) view.runs = view.runs.map((run) => ({ ...run, silent: true })); }
+    if (readError) { view.availability = "unavailable"; view.reason = machine && readCode === "LIVE_NOT_CONFIGURED" ? "EXEC_LIVE_ABSENT" : readCode; if (machine) view.runs = view.runs.map((run) => ({ ...run, silent: true })); }
     view.notice = readError ?? commandNotice ?? view.notice;
     view.requests = [...requests.values()];
     // STOP remains available during a release or failed observation; the server rechecks it under the custody lock.

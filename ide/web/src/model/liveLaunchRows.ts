@@ -143,21 +143,22 @@ export const slotHeld = (runs: readonly LiveRun[], self: string | null): string 
 };
 
 /** The other registered machines, which may trade the same Binance account: what they last listed (`elsewhere`), those that
- *  do not answer (`unread`) and those of them the user says trade nothing on it (`excused`). */
-export type Elsewhere = { elsewhere?: readonly LiveRun[]; unread?: readonly string[]; excused?: readonly string[] };
+ *  do not answer (`unread`) or are not read yet (`awaited`), and those of them the user says trade nothing on it (`excused`). */
+export type Elsewhere = { elsewhere?: readonly LiveRun[]; unread?: readonly string[]; awaited?: readonly string[]; excused?: readonly string[] };
 
 /** The account's row: a run holds its account alone, on its own machine (the host's slot) and, for the real account, over
  *  every registered one (ide/research_graph/exec_remote.py account_free, which reads them again at the start). */
-export function aloneRow({ view, checked, environment, elsewhere = [], unread = [], excused = [] }: Elsewhere & {
+export function aloneRow({ view, checked, environment, elsewhere = [], unread = [], awaited = [], excused = [] }: Elsewhere & {
   view: LiveTradingView; checked: LiveRun | null; environment: LiveEnvironment;
 }, closed: string | null): LaunchRow {
   const real = environment === "live", others = [...holding(view.runs, checked?.id ?? null),
     ...real ? holding(elsewhere, null).filter((run) => run.environment !== "demo") : []];
-  const silent = real ? unread.filter((name) => !excused.includes(name)) : [], ready = view.availability === "ready";
-  return { id: "alone", label: "No other run on the account", source: real && (elsewhere.length || unread.length) ? "Live runs on every remote machine" : "Live runs on the release host",
-    editable: false, required: true, value: !ready ? null : others.length ? `${others.length} holding it` : silent.length ? "Not known" : "None",
-    mark: ready && !others.length && !silent.length ? "pass" : "fail",
+  const silent = real ? unread.filter((name) => !excused.includes(name)) : [], ready = view.availability === "ready", reading = real && !others.length && !silent.length && awaited.length > 0;
+  return { id: "alone", label: "No other run on the account", source: real && (elsewhere.length || unread.length || awaited.length) ? "Live runs on every remote machine" : "Live runs on the release host",
+    editable: false, required: true, value: !ready ? null : others.length ? `${others.length} holding it` : silent.length ? "Not known" : reading ? null : "None",
+    mark: ready && reading ? "wait" : ready && !others.length && !silent.length ? "pass" : "fail",
     reason: !ready ? closed : others.length ? `${others.map((run) => placedText(run.id)).join(", ")} still holds the account. Stop or reconcile it first.`
       : silent.length ? `${silent.join(", ")} does not answer, so it cannot say whether it trades this account. Check it, or confirm that it does not.`
+      : reading ? `Reading ${awaited.join(", ")}.`
       : real && unread.length ? `You confirmed that ${unread.join(", ")} trades nothing on it.` : null };
 }

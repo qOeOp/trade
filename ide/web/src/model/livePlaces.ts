@@ -9,6 +9,14 @@ export type LivePlace = { machine: Place; view: LiveTradingView; actions: LiveTr
 /** `places`: each control on its own; one, this server's, where Live is not remote. */
 export type LiveState = Omit<LivePlace, "machine"> & { places: readonly LivePlace[] };
 
+/** What the other places say of the real account beside `machine`: their runs, the machines that do not answer (`unread`) and
+ *  those not read yet (`awaited`). One that runs no Live trades nothing. */
+export function besides(places: readonly LivePlace[], machine: Place) {
+  const others = places.filter((place) => place.machine !== machine), named = (some: (place: LivePlace) => boolean) => others.flatMap((place) => place.machine && some(place) ? [place.machine] : []);
+  return { elsewhere: others.flatMap((place) => place.view.runs), awaited: named((place) => !place.read),
+    unread: named((place) => place.read && place.view.availability !== "ready" && place.view.reason !== "EXEC_LIVE_ABSENT") };
+}
+
 /** The state of `machine`'s Live alone; with none chosen among several, why the page needs one. */
 export function liveAt(state: LiveState, machine: Place): LivePlace {
   const found = state.places.find((place) => place.machine === machine);

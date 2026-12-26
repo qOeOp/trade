@@ -2,7 +2,7 @@
 // machines (state/machines.ts reads them, one apart from the other), their runs in one list. An action goes to the control
 // of the run it names; the launch page and the Live settings work with one place at a time (state/liveWorkspace.ts).
 import { atom, useAtom } from "./atom";
-import { machines, readMachine, readMachines, type Machine } from "./machines";
+import { LOST, machines, machinesLost, readMachine, readMachines, type Machine } from "./machines";
 import { liveAt, type LiveState } from "../model/livePlaces";
 import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from "../model/liveTrading";
 import type { LiveHomeDto } from "../lib/liveTradingDto";
@@ -28,8 +28,8 @@ const offered = ["preflight", "start", "stop", "reconcile", "inspect"] as const;
 function publish(): void {
   const places = [...controls.values()].map((control) => control.shown());
   if (!remoteLive()) { const [own] = places; if (own) liveTrading.set({ view: own.view, actions: own.actions, read: own.read, places }); return; }
-  const read = machines.get() !== null && places.every((place) => place.read), ready = places.filter((place) => place.view.availability === "ready");
-  const view: LiveTradingView = !places.length ? { ...LIVE_UNAVAILABLE, reason: read ? "EXEC_REMOTE_UNCONFIGURED" : READING.reason, notice: read ? null : READING.notice } : {
+  const lost = machines.get() === null && machinesLost.get(), read = lost || machines.get() !== null && places.every((place) => place.read), ready = places.filter((place) => place.view.availability === "ready");
+  const view: LiveTradingView = !places.length ? { ...LIVE_UNAVAILABLE, reason: lost ? LOST.code : read ? "EXEC_REMOTE_UNCONFIGURED" : READING.reason, notice: lost ? LOST.message : read ? null : READING.notice } : {
     // A place that does not answer says so on its own runs and where a run is started, not over the others' runs.
     ...(ready[0] ?? places[0]!).view, availability: ready.length ? "ready" : "unavailable",
     credentials: { live: places.flatMap((place) => place.view.credentials.live), demo: places.flatMap((place) => place.view.credentials.demo) },
@@ -46,21 +46,21 @@ function publish(): void {
 const readOf = ({ live }: Machine): LiveRead | null => live.error ?? (live.value ? { home: live.value as LiveHomeDto } : null);
 /** Takes the machines as they were last read: one registered since joins, one removed goes. */
 function takeMachines(all: readonly Machine[]): void {
-  for (const name of [...controls.keys()]) if (!all.some((machine) => machine.name === name)) controls.delete(name);
+  // A name registered again is another machine: what the one before it said is not its.
+  for (const [name, key] of keys) if (!all.some((machine) => machine.name === name && machine.fingerprint === key)) { controls.delete(name); taken.delete(name); keys.delete(name); }
   for (const machine of all) {
+    keys.set(machine.name, machine.fingerprint);
     if (!controls.has(machine.name)) controls.set(machine.name, livePlace(machine.name, () => readMachine(machine.name).then(() => {}, () => {}), publish));
     const found = readOf(machine), had = taken.get(machine.name);
     if (!found || (had && had.live === machine.live)) continue;
     taken.set(machine.name, machine);
-    if ("home" in found && machine.live.value === null) continue;
-    // An unreachable machine still lists what it last said, which a page opened since has not read.
-    if (!("home" in found) && machine.live.value && !had?.live.value) controls.get(machine.name)!.take({ home: machine.live.value as LiveHomeDto });
+    // An unreachable machine still lists what it last said, which this page may not have read.
+    if (!("home" in found) && machine.live.value && machine.live.value !== had?.live.value) controls.get(machine.name)!.take({ home: machine.live.value as LiveHomeDto });
     controls.get(machine.name)!.take(found);
   }
-  for (const name of [...taken.keys()]) if (!controls.has(name)) taken.delete(name);
   publish();
 }
-const taken = new Map<string, Machine>();
+const taken = new Map<string, Machine>(), keys = new Map<string, string | null>();
 
 let reading: Promise<void> | null = null, without = false, listed = false;
 async function readOwn(): Promise<void> {
@@ -85,7 +85,7 @@ export async function refreshLiveTrading(): Promise<void> {
  *  refreshed or reloaded. The machines are read with their Paper (state/machines.ts). */
 export async function detectLiveTrading(): Promise<void> {
   if (poll) return;
-  if (remoteLive()) { machines.subscribe(() => takeMachines(machines.get() ?? [])); await readMachines(); return; }
+  if (remoteLive()) { machines.subscribe(() => takeMachines(machines.get() ?? [])); machinesLost.subscribe(publish); await readMachines(); return; }
   poll = polled(readOwn, () => without ? null : 15_000);
   await poll.read();
 }

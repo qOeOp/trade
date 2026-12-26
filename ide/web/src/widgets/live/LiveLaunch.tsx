@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { besides } from "../../model/livePlaces";
 import { FormButton } from "../../ui/Field";
 import { LiveActionFailure, useLiveAction } from "./LiveActionState";
 import { LiveLaunchColumn } from "./LiveLaunchColumn";
@@ -52,9 +53,10 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const environment = useLiveEnvironment();
   // The other machines may trade the same account: their runs, and those that do not answer until the user says of each
   // that it trades nothing on it (asked again for another start).
-  const others = places.filter((place) => place.machine !== machine), unread = others.flatMap((place) => place.machine && place.view.availability !== "ready" ? [place.machine] : []);
+  const others = besides(places, machine), { unread } = others;
   const [excused, setExcused] = useState<readonly string[]>([]), trusted = excused.filter((name) => unread.includes(name));
-  const input = { view, source, edits, checked, reading, environment, elsewhere: others.flatMap((place) => place.view.runs), unread, excused: trusted };
+  useEffect(() => setExcused((names) => names.filter((name) => unread.includes(name))), [unread.join()]);  // it answered: a later silence is asked again
+  const input = { view, source, edits, checked, reading, environment, ...others, excused: trusted };
   const columns = launchColumns(input), values = launchValues(view, edits);
   const closed = unavailableReason(view) !== null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);

@@ -1,7 +1,8 @@
 import { ago } from "../../lib/format";
 import type { Place } from "../../lib/place";
 import { remoteLive } from "../../lib/plane";
-import { refusalText } from "../../model/liveLaunch";
+import { unavailableReason } from "../../model/liveLaunch";
+import type { LiveTradingView } from "../../model/liveTrading";
 import { slotHeld } from "../../model/liveLaunchRows";
 import { machinesDialog, useMachines, type Machine } from "../../state/machines";
 import { useLiveTrading } from "../../state/liveTrading";
@@ -13,8 +14,9 @@ import { PlaceList } from "../machines/PlaceList";
 
 /** What a machine is for a Live run now: its version and free room, or why it takes none: a machine
  *  runs one Live run at a time, and any number of Paper runs its memory holds. */
-function state({ live, paper }: Machine, held: string | null, now: number): { text: string; blocked: boolean } {
-  if (live.error) return { blocked: true, text: `${refusalText(live.error.code, live.error.message)}${live.at !== null ? ` Last answered ${ago(live.at * 1000, now)} ago.` : ""}` };
+function state({ live, paper }: Machine, view: LiveTradingView | undefined, held: string | null, now: number): { text: string; blocked: boolean } {
+  const closed = view && unavailableReason(view);
+  if (live.error && closed) return { blocked: true, text: `${closed}${live.at !== null ? ` Last answered ${ago(live.at * 1000, now)} ago.` : ""}` };
   if (!live.value) return { blocked: true, text: "Reading it" };
   if (held) return { blocked: true, text: held };
   const version = paper.value?.start?.version, free = paper.value?.memory?.free;
@@ -28,7 +30,10 @@ export function LiveRunOn({ disabled, className }: { disabled: boolean; classNam
   if (!remoteLive()) return null;
   const register = <TextButton className="-mx-1" onClick={() => machinesDialog.set({ page: "register" })}>Register a machine…</TextButton>;
   if (!all.length) return <div className={`text-dense ${className ?? ""}`}>{register}</div>;
-  return <div className={className}><PlaceList wide places={all.map((m): { place: Place; text: string; blocked: boolean } => ({ place: m.name, ...state(m, slotHeld(places.find((p) => p.machine === m.name)?.view.runs ?? [], prepared), now) }))} value={machine ?? undefined}
+  return <div className={className}><PlaceList wide places={all.map((m): { place: Place; text: string; blocked: boolean } => {
+      const view = places.find((p) => p.machine === m.name)?.view;
+      return { place: m.name, ...state(m, view, slotHeld(view?.runs ?? [], prepared), now) };
+    })} value={machine ?? undefined}
     onChange={(place) => liveMachine.set(place)} disabled={disabled}
     foot={register} /></div>;
 }

@@ -319,6 +319,11 @@ test("the real account is held over every machine: another's run, and one that d
   assert.match(silent.reason, /osaka does not answer/);
   assert.equal(alone({ unread: ["osaka"], excused: ["osaka"] }).mark, "pass");
   assert.equal(alone({ unread: ["osaka"], excused: ["osaka"], elsewhere: [other] }).mark, "fail", "its last facts still count");
+  assert.equal(alone({ awaited: ["osaka"] }).mark, "wait");
+  const { unavailableReason } = await namespace("model/liveLaunchText.ts");
+  const said = (reason) => unavailableReason(view({ reason, availability: "unavailable" }));
+  assert.match(said("EXEC_REMOTE_HOST_KEY"), /host key is not the one registered/);
+  assert.match(said("EXEC_LIVE_ABSENT"), /runs Paper only/);
 });
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.

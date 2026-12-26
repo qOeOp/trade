@@ -17,6 +17,9 @@ type Options = { api?: LiveApi; runId?: (id: string) => string; onRequest: (requ
 // confirm its own records, or a machine's answer was lost on the way back. Every other code is Live's refusal.
 const NO_REPLY = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "AUTH_REQUIRED", "LIVE_RECORD_UNAVAILABLE",
   "EXEC_RESPONSE_UNKNOWN"]);
+// A request sent again that did not get to Live says nothing of the first one, but for a refusal of the account, which
+// the machine's own word of the run came before (ide/research_graph/exec_remote.py).
+const UNSENT = /^EXEC_(?!ACCOUNT_)/;
 const errorOf = (error: unknown) => error instanceof LiveApiError ? error
   : new LiveApiError("LIVE_RESPONSE_UNKNOWN", "No reply from Live could be read. The run or key shows what Live recorded.");
 const operationKey = (action: string, target: LiveRequest["target"]) =>
@@ -47,7 +50,7 @@ export function createLiveCommands({ api = liveApiAt(null), runId = (id) => id, 
       } catch (error) {
         const failed = errorOf(error);
         onError(failed);
-        answered = NO_REPLY.has(failed.code) ? { ...request, outcome: "no_reply", code: failed.code }
+        answered = NO_REPLY.has(failed.code) || (unanswered.has(id) && UNSENT.test(failed.code)) ? { ...request, outcome: "no_reply", code: failed.code }
           : { ...request, outcome: "refused", code: failed.code, message: failed.message };
       }
       // A passphrase goes with its one request: Send again asks for none, as Live answers a repeat of a request ID it

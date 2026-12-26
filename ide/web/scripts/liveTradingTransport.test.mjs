@@ -311,3 +311,53 @@ test("coalesced prepares return the same receipt while another operation finishe
   assert.equal(await second, receipt);
   assert.equal(h.calls.filter((call) => call.url === "/api/live/runs").length, 1);
 });
+
+test("remote Live: a newer listing a machine left before it went silent is taken, and a page server that is down makes nothing look current", async () => {
+  let fleet = [machine("osaka", says([]))], dead = false;
+  const h = await remote(() => { if (dead) throw new Error("down"); return fleet; }), state = () => h.state.liveTrading.get();
+  fleet = [machine("osaka", down(liveHome([liveRun("web-9")])))];
+  await h.state.refreshLiveTrading();
+  assert.deepEqual(Array.from(state().view.runs, (r) => [r.id, r.silent].join()), ["osaka/web-9,true"]);
+  fleet = [machine("osaka", says([liveRun("web-9")]))];
+  await h.state.refreshLiveTrading();
+  assert.equal(state().view.runs[0].silent, undefined);
+  dead = true;
+  await h.state.refreshLiveTrading(); await h.state.refreshLiveTrading();
+  assert.equal(state().view.availability, "unavailable");
+  assert.equal(state().view.runs[0].silent, true);
+  assert.equal(state().view.reason, "EXEC_PAGE_UNAVAILABLE");
+});
+
+test("remote Live: a page whose server never answered says so, not that it is reading", async () => {
+  const h = await remote(() => { throw new Error("down"); });
+  await h.state.refreshLiveTrading();
+  const { read, view } = h.state.liveTrading.get();
+  assert.deepEqual([read, view.reason], [true, "EXEC_PAGE_UNAVAILABLE"]);
+});
+
+test("remote Live: a machine registered again under its name does not inherit the old one's runs", async () => {
+  let fleet = [machine("osaka", says([liveRun("web-1")]))];
+  const h = await remote(() => fleet);
+  fleet = [{ ...machine("osaka", down()), fingerprint: "SHA256:another" }];
+  await h.state.refreshLiveTrading();
+  assert.equal(h.state.liveTrading.get().view.runs.length, 0);
+});
+
+test("a machine that runs Paper only is no place to ask about the account", async () => {
+  const h = await remote(() => [machine("paperbox", { at: null, value: null, error: { code: "LIVE_NOT_CONFIGURED", message: "none" } }), machine("osaka", down()),
+    machine("new", { at: null, value: null, error: null }), machine("tokyo", says([]))]);
+  const { besides } = await loader().namespace("model/livePlaces.ts"), found = besides(h.state.liveTrading.get().places, "tokyo");
+  assert.deepEqual([Array.from(found.unread), Array.from(found.awaited)], [["osaka"], ["new"]]);
+});
+
+test("Send again that does not get to the machine says nothing of the start it repeats", async () => {
+  const h = await harness();
+  h.handle(() => refused("EXEC_RESPONSE_UNKNOWN", 502));
+  const lost = await h.client.invoke("start", "/runs/run-a/start", { run_id: "run-a" }, () => ({}));
+  h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
+  assert.equal((await h.client.resend(lost.request_id)).outcome, "no_reply");
+  h.handle(() => refused("EXEC_ACCOUNT_BUSY", 409));
+  assert.equal((await h.client.resend(lost.request_id)).outcome, "refused", "the machine said first that the run does not hold the account");
+  h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
+  assert.equal((await h.client.invoke("start", "/runs/run-b/start", { run_id: "run-b" }, () => ({}))).outcome, "refused", "a first one was never sent");
+});
