@@ -126,7 +126,7 @@ export function HoldoutCells({ row, line }: { row: HistoryRow; line: HistoryLine
   const dsr = h.deflated_sharpe_with_prior_trials;
   return <>
     <GateCell at={5} k="DSR" slot="dsr" value={dsr} ok={h.passes} text={dsr == null ? MISSING : dsr.toFixed(2)} rule={`the deflated Sharpe with prior trials at least ${HOLDOUT_GATE.toFixed(2)}`}
-              tip={<PriorTip line={line} lead={dsr == null ? `${lead}. It cannot be computed: the holdout is undecided` : lead} />} />
+              tip={<PriorTip line={line} lead={dsr == null ? `${lead}. The holdout is undecided: ${unjudged(row, "holdout").word}` : lead} />} />
     <ReadingCell at={6} k="Return" slot="return" value={h.annual_return} tip={readings} />
     <ReadingCell at={7} k="DD" slot="DD" value={h.mark_max_drawdown} tip={readings} />
   </>;

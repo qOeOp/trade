@@ -1,0 +1,1 @@
+- Fixed — Research: `research history --holdout` and the Live check judge no candidate's holdout while another candidate of the line has a holdout without a run: the verdict is undecided and `missing` names `other holdouts` (#6442).

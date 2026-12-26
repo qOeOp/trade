@@ -2495,9 +2495,28 @@ class HoldoutFirstTests(unittest.TestCase):
         self.assertEqual(([item["segment"] for item in done["ran"]], done["left"], done["not_run"]), (["holdout"], 9, 0))
         ran = done["ran"][0]["source_sha256"]
         (other,) = {self.bad, self.good} - {ran}
-        self.deflated[ran] = 0.1
-        self.left((other, "holdout"), *self.rest(self.bad, self.good))
-        self.assertEqual(self.rows()[1][ran]["not_run"], [])
+        for value in (0.1, 0.9):  # a gate read now would fail it, or pass it
+            self.deflated[ran] = value
+            self.left((other, "holdout"), *self.rest(self.bad, self.good))
+            row = self.rows()[1][ran]
+            self.assertEqual((row["not_run"], row["summary"]["holdout"]["passes"], row["summary"]["missing"][-1],
+                              row["summary"]["holdout"]["deflated_sharpe_with_prior_trials"]), ([], None, "other holdouts", None))
+        self.assertIn(f"{self.line}: other holdouts", refused(
+            report_history.require_unfalsified, self.w.conn, ran, self.w.market).missing, "nor is it admitted to Live")
+
+    def test_a_source_that_regains_its_evidence_after_the_line_closed_blocks_nobody(self):
+        """No holdout can run any more, so waiting for its own would leave the line undecided for good."""
+        (trial_id,), = self.w.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
+                                        (self.bad,))
+        precheck.record_review(self.w.profile, self.w.review_body(
+            trial_id, "failed", causal={"status": "failed", "note": "resolved later"}), "reviewer-z")
+        self.run_test()
+        self.close()
+        with patch.object(precheck, "review_records", lambda *args: []):
+            line, rows = self.rows()
+            self.assertEqual((line["participants"], rows[self.bad]["cells"], rows[self.bad]["summary"]["missing"][-1]),
+                             (2, [], "holdout"))
+            self.assertEqual(report_history.require_unfalsified(self.w.conn, self.good, self.w.market)["line"], self.line)
 
     def test_a_segment_missing_for_any_other_reason_still_refuses_the_close(self):
         self.run_test(2)  # the holdouts alone
