@@ -152,7 +152,9 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
   A complete strategy source the user gives mid-line is a new root, not evidence for this line nor changes
   of its source; the user chooses its line.
 - Resolving duty scope or stance: [duty-directory.md](references/duty-directory.md).
-- Authoring a complete report: [report.md](templates/report.md).
+- Writing a report on a run or a comparison: open it with one line, the development gate (deflated Sharpe at the
+  effective trial count, `development_passes`), the raw development Sharpe (in a comparison, the
+  candidate's) and its main reason; only a plateau passes the gate.
 - A candidate the user means to run in Live, the replay at the wallet before its launch included:
   [live-candidate.md](references/live-candidate.md).
 - Runtime, data, contract or execution environment identity changes: [changes.md](references/changes.md).
