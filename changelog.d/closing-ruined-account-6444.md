@@ -1,0 +1,1 @@
+- Fixed — Research: in the closing test an account whose daily returns stop compounding because its equity reached zero no longer passes the holdout gate on them (its deflated Sharpe is undefined, so undecided), and a whole veto year in which equity reached zero counts as a losing year at -100%, not as a missing one (#6444).

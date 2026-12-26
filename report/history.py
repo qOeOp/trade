@@ -237,6 +237,13 @@ def not_run(item: Mapping, failed: set[str]) -> bool:
             and item["source_sha256"] in failed)
 
 
+def _year_return(cell: Mapping) -> float | None:
+    """A veto year's annual return; -1 when its equity reached zero, the whole account lost: a day's return of -1 or
+    less, from which its series is unusable, or a drawdown of 1 or more at a bar's MARK."""
+    read = cell["measures"]
+    return -1.0 if max(-(read["worst_day_return"] or 0), read["mark_max_drawdown"] or 0) >= 1 else read["annual_return"]
+
+
 def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[str]]:
     """The whole veto years' counts, readings and verdict (an `untradable` one is none, _cell), and the years the
     verdict lacks (`veto YEAR`): the `planned` years (history_plan's veto segments with something to trade, each with
@@ -251,9 +258,9 @@ def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[st
     years = [cell for cell in tradable.values() if cell["whole_year"]]
     read = [cell for cell in years if cell["status"] == "passed"]
     for cell in read:
-        cell["passes"] = None if cell["short"] else closing_rule.veto_year(cell["measures"]["annual_return"])
+        cell["passes"] = None if cell["short"] else closing_rule.veto_year(_year_return(cell))
     judged = [cell for cell in read if cell["passes"] is not None]
-    annual = [cell["measures"]["annual_return"] for cell in judged]
+    annual = [value for cell in judged if (value := _year_return(cell)) is not None]
     drawdown, days = ([value for cell in read if (value := cell["measures"][name]) is not None]
                       for name in ("mark_max_drawdown", "worst_day_return"))
     whole = {label for label, cell in tradable.items() if cell["status"] == "passed"
@@ -278,7 +285,7 @@ def _holdout(cells: list[dict], deflated: tuple[float | None, float | None] | No
     """The holdout's readings and verdict (closing_rule.holdout on `deflated`'s second, the deflated Sharpe with its
     prior trials), and what the verdict lacks: `holdout` without a countable run (_countable); with one, `other holdouts`
     while another candidate's has no run (`deflated` None, _gate), else `holdout deflated Sharpe` when it is undefined
-    (under two participants' holdouts with returns, or the earlier searches not read)."""
+    (under two participants' holdouts with returns, the earlier searches not read, or its own series unusable)."""
     judged = next(filter(_countable, cells), None)
     read = {} if judged is None else judged["measures"]
     plain, prior = deflated or (None, None)
@@ -441,6 +448,9 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
     if not record["closed"] and any(row is None or row["status"] is None for row in holdouts.values()):
         return dict.fromkeys(holdouts), discount, prior, set()
+    for sha, row in holdouts.items():  # a series that does not compound to the equity: past zero, a loss reads as a gain
+        if row is not None and row["status"] == "passed" and readings[row["trial_id"]]["measures"]["annual_return"] is None:
+            deflated[sha] = (None, None)
     return deflated, discount, prior, _failed(held, holdouts, deflated)
 
 
