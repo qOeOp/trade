@@ -52,7 +52,7 @@ from collections.abc import Callable
 import uuid
 
 from nautilus_trader.model import (
-    ClientId, ClientOrderId, Currency, OrderType, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
+    ClientId, ClientOrderId, Currency, OrderSide, OrderType, PositionSide, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
 )
 from nautilus_trader.trading import Strategy
 
@@ -322,7 +322,7 @@ class OrderRules:
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None, reduce_only=None,
                        quote_quantity=None, params=None):
-        # Native close_position sends its MARKET order past submit_order (rules 5 and 8); a GTD one panics natively.
+        # Its MARKET order is sent past submit_order (rules 5 and 8); a GTD one panics natively.
         if str(_strategy_id(self)) in WARMING:
             return self._runner_rule("no close before the warm-up has ended and on_start has run")
         if (position is None or not position.is_open or position.strategy_id != _strategy_id(self)
@@ -332,7 +332,11 @@ class OrderRules:
             return self._runner_rule(f"Live cannot send a {time_in_force.name} MARKET order")
         if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
             return self._runner_rule(f"{position.id}: a MARKET close {found}")
-        return super().close_position(position, client_id, tags, time_in_force, True, False)  # type: ignore[misc]
+        # The native close's own order, with the factory's ID; sent natively, past a submit_order of the source's.
+        order = self.order_factory.market(
+            position.instrument_id, OrderSide.SELL if position.side == PositionSide.LONG else OrderSide.BUY,
+            position.quantity, time_in_force, reduce_only=True, tags=tags)
+        return Strategy.submit_order(self, order, position_id=position.id, client_id=client_id)  # type: ignore[arg-type]
 
     def market_exit(self):
         # The native exit sends its MARKET closes past submit_order and closes again every 100 ms (rule 8).

@@ -241,7 +241,8 @@ from nautilus_trader.trading import Strategy
 
 class Resting(Strategy):
     """Eight resting buys at one bar, withdrawn four bars later: the first time by cancel_all_orders, the second
-    one by one as the cache lists them."""
+    one by one as the cache lists them. Then eight positions, closed at one bar by close_position, and a resting buy
+    of the size of the last close the cache lists."""
 
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
@@ -264,6 +265,19 @@ class Resting(Strategy):
         elif self.n == 15:
             for order in self.cache.orders_open(instrument_id=self.iid):
                 self.cancel_order(order.client_order_id)
+        elif self.n == 21:
+            instrument = self.cache.instrument(self.iid)
+            for step in range(1, 9):
+                self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, instrument.make_qty(Decimal(step)),
+                                                           instrument.make_price(bar.close.as_decimal() + 1)))
+        elif self.n == 25:
+            for position in self.cache.positions_open(instrument_id=self.iid):
+                self.close_position(position)
+        elif self.n == 27:
+            instrument = self.cache.instrument(self.iid)
+            last = [order for order in self.cache.orders_closed(instrument_id=self.iid) if order.is_reduce_only][-1]
+            self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, last.quantity,
+                                                       instrument.make_price(Decimal("50.00"))))
 
     def replay_diagnostics(self):
         return {}
@@ -708,7 +722,7 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(caught.code, "SOURCE_SHUTDOWN")
             self.assertIn("target reached", str(caught))
 
-    def test_two_replays_of_one_run_have_one_fingerprint_when_a_source_cancels_several_orders(self):
+    def test_two_replays_of_one_run_have_one_fingerprint_when_a_source_cancels_or_closes_several_orders(self):
         """The native cache lists and cancels orders by client order ID, so random IDs gave each replay other account
         rows between the cancels, and `replay reproduce` refused the run (#6418). A row of another order differs."""
         with tempfile.TemporaryDirectory() as temp:
@@ -729,7 +743,7 @@ class StreamTests(unittest.TestCase):
                 finally:
                     finished.engine.dispose()
                 found.append(report_fingerprint(output))
-        self.assertEqual(found[0]["account"]["rows"], 1 + 4 * 8)
+        self.assertEqual((found[0]["orders"]["rows"], found[0]["fills"]["rows"]), (4 * 8 + 1, 2 * 8))
         self.assertEqual(found[1], found[0])
         self.assertNotEqual(found[2]["account"], found[0]["account"])
 
