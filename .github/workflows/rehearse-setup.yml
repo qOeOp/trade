@@ -2,7 +2,7 @@ name: rehearse-setup
 
 # A real first install and a real upgrade on throwaway runners, through the entry container as an Agent calls it
 # (.github/scripts/rehearse-setup.py): the newest released version, then main's images as the next one. Started by hand
-# before a release, or for a pull request's change, whose images hold GitHub's merge commit
+# before a release, or for an open pull request's change, whose images hold GitHub's merge commit
 # (`gh pr view N --json potentialMergeCommit`): name it as the revision. It publishes nothing: the images, the release
 # list and Binance's hosts are answered by the runner itself (.github/scripts/rehearse-host.sh).
 

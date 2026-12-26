@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare a throwaway hosted runner for rehearse-setup.py: nothing is published.
 #
-#   rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a main commit whose images CI built; VERSION: the next
+#   rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a commit whose images CI built; VERSION: the next
 #                                                  release's number, which these images are given)
 #
 # - The images of the newest released version and of REVISION are copied by digest into a registry on this runner, which

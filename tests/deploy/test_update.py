@@ -120,7 +120,10 @@ class CleanTests(unittest.TestCase):
             "container replay-temp-trial-4-native", "volume v1",
             "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7, ghcr.io/qoeop/trade-runtime@sha256:7)",
             f"image sha256:old ({old})"])
-        self.assertEqual((docker.ran("rm", "-v"), docker.ran("volume", "rm")), (["replay-temp-trial-4-native"], ["v1"]))
+        self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
+                         [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
+                          ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7", "ghcr.io/qoeop/trade-runtime@sha256:7"),
+                          ("image", "rm", old), ("image", "rm", held)])
         self.assertEqual(there, ["sha256:dangling", "sha256:held", "sha256:other"])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
