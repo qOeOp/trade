@@ -342,7 +342,21 @@ def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
         except BlockingIOError:
             raise refuse("HISTORY_RUNNING", f"another line history of line {line_id} of {ledger.name} is running; "
                                             "nothing was started") from None
-        yield
+        with open(f"{handle.name}-alive", "a") as alive:
+            fcntl.flock(alive.fileno(), fcntl.LOCK_EX)  # waits for no more than a look (_alive)
+            yield
+
+
+def _alive(ledger: db.LedgerProfile, line_id: int) -> bool:
+    """Whether a `line history` of the line runs, as this process's lock directory says; a look never refuses one (#6452)."""
+    try:
+        with open(room.folder(ledger) / f"history-{ledger.database}-{line_id}-alive") as alive:
+            fcntl.flock(alive.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except (OSError, Refusal):  # none ever ran here, or none can
+        pass
+    return False
 
 
 def _outcome(future: Future) -> str:
@@ -573,8 +587,8 @@ def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
 
 
 def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
-    """How far `line`'s closing history test got, from any process at any time, read from the ledger and the running
-    replay containers alone, at the line's own market day:
+    """How far `line`'s closing history test got, from any process at any time, read from the ledger, the running
+    replay containers and the line's lock in this lock directory (_alive) alone, at the line's own market day:
 
     - `total`: the segments `line close` requires, without those `not_run` since their candidate's holdout failed. While
       `holdouts_left` (without a run) is not 0 nobody has failed yet, so total, left and the work left are the most it
@@ -582,7 +596,7 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     - `passed`, `invalid`: by the latest history run (`line close` takes both);
     - `running`: a trial opened whose stage container runs, with its seconds since; None, and nothing estimated, when
       Docker does not answer;
-    - `left`: without a run; of them `interrupted`, an attempt no container runs, which the next call replays;
+    - `left`: without a run; of them `interrupted`, an attempt no container runs, which the test alive or the next call replays;
     - the mean seconds a passed run took from its trial's opening to its seal, the work left at that mean and, while
       segments run, an `estimated_finish` with that work shared by as many at once as run now."""
     with db.connect(ledger, "reader") as conn:
@@ -593,7 +607,7 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
         needed = [item for item in plan if not report_history.not_run(item, failed)]
         sealed = [row for row in lines.history_trials(conn, record["line_id"]) if row["status"] == "passed"]
         (now,), = conn.rows("SELECT UTC_TIMESTAMP(6)")
-    containers = running_trials(ledger)
+    containers, alive = running_trials(ledger), _alive(ledger, record["line_id"])
     running, interrupted, passed, invalid, left = [], 0, 0, 0, 0
     for item in needed:
         attempt = item["attempt"]
@@ -618,6 +632,9 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
         steps = ["Docker does not answer, so what runs is unknown: ask again once it does."]
     elif running:
         steps = [f"The test runs: ask `line progress --line {name}` again later; never start a second one."]
+    elif alive:
+        steps = ["The test is alive with no segment's container running now: it waits for memory room, exports inputs or "
+                 f"is between two steps. Ask `line progress --line {name}` again later; never start a second one."]
     elif left:
         steps = [f"No segment runs: `line history --line {name}` resumes from the {left} segments left."]
     else:

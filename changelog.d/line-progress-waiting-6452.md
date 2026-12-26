@@ -1,0 +1,1 @@
+- Fixed — History: `line progress` no longer says that nothing runs, and advises starting `line history`, while a test is alive and waits for memory room or exports inputs; it now says so (#6452).
