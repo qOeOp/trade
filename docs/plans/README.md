@@ -94,7 +94,7 @@
 - [在页面上登记多台远程机器，并选择在哪台机器上运行（#6481，2026-12-26）：实施中](remote-machines-20261226.zh.md)
 - [远程执行主机走 SSH：实施设计（2026-12-20）：C2 在上一条里做，其余已合并](remote-execution-ssh-20261220.zh.md)
 - [研究展示与远程 Paper 的数据路径分离：部分已被取代](remote-paper-data-split.zh.md)
-- [研究回放里合约下架后按结算价平仓（2026-12-27）：设计，待决定](replay-delisting-settlement-20261227.zh.md)
+- [研究回放里合约下架后按结算价平仓（2026-12-27）：设计存档，暂不实施](replay-delisting-settlement-20261227.zh.md)
 - [回放镜像：换镜像不再整线搬运行（2026-11-11）：已实施](replay-image-20261111.zh.md)
 - [回放按大小预留内存（#6179）：已实施](replay-reservation-by-size-20261224.zh.md)
 - [回放预约按引擎计数：两处启动的回放互相看得见（2026-12-23，#6188）：已实施](replay-room-one-engine-20261223.zh.md)
