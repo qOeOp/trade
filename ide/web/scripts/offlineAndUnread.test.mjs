@@ -33,7 +33,8 @@ test("an unread Live is reading, a failed read is not connected", async () => {
   assert.doesNotMatch(unread, /Not connected|No Live run/);
   const failed = await home(true, "unavailable");
   assert.match(failed, /Not connected/);
-  assert.match(failed, /No Live run/);
+  assert.doesNotMatch(failed, /No Live run/, "it may have one");
+  assert.match(await home(true, "ready"), /No Live run/);
 });
 
 // #3885: the desktop launch page says why Live takes no run from the atom's view; before the first read it is reading.

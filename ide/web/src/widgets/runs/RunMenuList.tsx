@@ -9,6 +9,7 @@ import { stepping } from "../../ui/roving";
 import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
+import { allListed } from "../../model/livePlaces";
 import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { openLiveLaunch, showLiveRun } from "../../state/liveWorkspace";
@@ -36,7 +37,7 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
  *  picker is as wide as the wider of them and switching lists, phases or searching never changes its width. */
 export function RunMenuList({ close }: { close: () => void }) {
   const paper = usePaperRuns()?.runs ?? [], service = usePaperService(), { run, liveRun, stage } = useShown();
-  const { view } = useLiveTrading(), machines = useMachines(), now = useNow();
+  const state = useLiveTrading(), { view } = state, machines = useMachines(), now = useNow();
   const [kind, setKind] = useState<Kind>(stage === "live" || view.runs.some((r) => livePhase(r) === "unresolved") ? "live" : "paper"), [phase, setPhase] = useState<Phase>("all"), [query, setQuery] = useState("");
   const order = runOrder(paper, now);
   const paperPhase = (state: string): Phase => (ACTIVE.has(state) ? "active" : "ended");
@@ -56,7 +57,7 @@ export function RunMenuList({ close }: { close: () => void }) {
           <span className="mt-0.5 block truncate text-small text-fg-faint">{item.symbols?.join(", ")}</span>
         </TextButton>)}
       </div>)}
-      {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : "No live runs available"}</p>}
+      {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : allListed(state) ? "No live runs available" : "No live run listed yet. Not every machine answers."}</p>}
       {!view.runs.length && <TextButton size="form" onClick={() => { openLiveLaunch(); close(); }} className="mx-3 mb-2">New live run</TextButton>}
     </div>;
   };

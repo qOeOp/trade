@@ -116,8 +116,12 @@ def _holding(remote: Remote) -> str | None:
     listed = _data((status, value), "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.").get("runs")
     if not isinstance(listed, list) or not all(isinstance(run, dict) for run in listed):
         raise RemoteRefusal(502, "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.")
-    # What is not known of a run counts against the start: its hold on the account, and which account it is.
-    return next((str(run.get("run_id")) for run in listed if (run.get("host") or {}).get("account_owned") is not False
+    # What is not known of a run counts against the start: its hold on the account, and which account it is. A run only
+    # prepared has never traded; its host knows no hold until the first start there makes the slot's journal.
+    def may_hold(host: dict) -> bool:
+        owned = host.get("account_owned")
+        return owned is not False and (owned is not None or host.get("state") != "prepared")
+    return next((str(run.get("run_id")) for run in listed if may_hold(run.get("host") or {})
                  and (run.get("config") or {}).get("environment") != "demo"), None)
 
 

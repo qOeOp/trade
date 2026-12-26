@@ -298,7 +298,7 @@ test("readings are shown, never judged, and never hold back the start; another r
   // An unresolved run whose custody sample is missing (account_owned null, live/views.py) still holds it.
   const unresolved = { ...checked(), id: "web-lost", running: false, hostState: "unresolved", accountOwned: null };
   const lost = columns(view({ runs: [unresolved] }), checked());
-  assert.match(row(lost, "alone").reason, /web-lost still holds the account/);
+  assert.match(row(lost, "alone").reason, /web-lost (still holds|may still hold) the account/);
   assert.equal(model.ready(lost), false);
   const brake = (percent) => row(columns(view(), checked(), { edits: { drawdown_brake: percent } }), "drawdown_brake").mark;
   assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "at most the product's brake (15%)");
@@ -310,6 +310,9 @@ test("the real account is held over every machine: another's run, and one that d
   assert.match(alone({ elsewhere: [other] }).reason, /web-9 on osaka still holds the account/);
   assert.equal(alone({ elsewhere: [{ ...other, environment: null }] }).mark, "fail", "a run whose account is not known counts");
   assert.equal(alone({ elsewhere: [{ ...other, environment: "demo" }] }).mark, "pass");
+  const untold = { ...other, running: false, hostState: null, accountOwned: null };
+  assert.match(alone({ elsewhere: [untold] }).reason, /web-9 on osaka may still hold the account/, "the start would refuse it");
+  assert.equal(alone({ elsewhere: [{ ...untold, hostState: "prepared" }] }).mark, "pass", "only prepared: it never traded");
   assert.equal(alone({ elsewhere: [other], environment: "demo" }).mark, "pass", "a demo run needs only its own machine's slot");
   const { slotHeld } = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
   assert.match(slotHeld([{ ...other, environment: "demo" }], null), /web-9 holds its one Live slot\. Paper can still run there/, "one Live run a machine, whatever its key");

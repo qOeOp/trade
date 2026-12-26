@@ -50,7 +50,8 @@ export function createLiveCommands({ api = liveApiAt(null), runId = (id) => id, 
       } catch (error) {
         const failed = errorOf(error);
         onError(failed);
-        answered = NO_REPLY.has(failed.code) || (unanswered.has(id) && UNSENT.test(failed.code)) ? { ...request, outcome: "no_reply", code: failed.code }
+        answered = NO_REPLY.has(failed.code) || (unanswered.has(id) && UNSENT.test(failed.code))
+          ? { ...request, outcome: "no_reply", code: failed.code, ...(NO_REPLY.has(failed.code) ? {} : { message: failed.message }) }
           : { ...request, outcome: "refused", code: failed.code, message: failed.message };
       }
       // A passphrase goes with its one request: Send again asks for none, as Live answers a repeat of a request ID it

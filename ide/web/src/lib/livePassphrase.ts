@@ -9,7 +9,8 @@ const BUTTON = "h-(--form-h) min-w-18 rounded-control border px-3";
  *  be compared before typing. */
 export function askPassphrase(purpose: string, host: readonly (readonly [string, string])[]): Promise<string | null> {
   return new Promise((resolve) => {
-    const dialog = make("dialog", "m-auto w-[520px] max-w-[calc(100vw-24px)] rounded-popup border border-popup-border bg-popup p-4 text-dense text-fg shadow-popup backdrop:bg-scrim");
+    // It can open over a dialog of the page's own, which turns pointer events off for the body.
+    const dialog = make("dialog", "pointer-events-auto m-auto w-[520px] max-w-[calc(100vw-24px)] rounded-popup border border-popup-border bg-popup p-4 text-dense text-fg shadow-popup backdrop:bg-scrim");
     dialog.setAttribute("aria-label", purpose);
     const form = make("form", "space-y-4");
     form.method = "dialog";

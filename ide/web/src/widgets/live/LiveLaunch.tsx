@@ -76,10 +76,14 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const answer = (receipt: LiveRequest | null | void, at: "check" | "start") => {
     if (!mounted.current || !receipt) return;
     if (receipt.outcome === "refused") say({ text: refusalText(receipt.code, receipt.message), at });
-    else if (receipt.outcome === "no_reply") setUnanswered(receipt.request_id);
+    else if (receipt.outcome === "no_reply") {
+      setUnanswered(receipt.request_id);
+      if (receipt.message) say({ text: refusalText(receipt.code, receipt.message), at });  // a Send again that did not reach Live
+    }
   };
   /** Send again from the card: a preparation Live then answers becomes the run this page checks. */
   const sendAgain = async (id: string) => {
+    say(null);
     const receipt = await actions.resend?.(id), run = receipt?.outcome === "effect_recorded" && receipt.action === "prepare" ? receipt.target.run_id : null;
     if (run) update(() => ({ preparedId: run, backed: evidenceKey(source?.evidence) })); else answer(receipt, receipt?.action === "start" ? "start" : "check");
   };
@@ -107,7 +111,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
     const id = await prepared("start");
     if (!id || !source?.sourceHash || !actions.start) return;
     const receipt = await actions.start(id, source.sourceHash, trusted);
-    if (receipt && receipt.outcome === "refused") { answer(receipt, "start"); if (mounted.current) setArmed(false); return; }
+    if (!receipt || receipt.outcome === "refused") { answer(receipt, "start"); if (mounted.current) setArmed(false); return; }  // none: its passphrase was not given
     showLiveRun(id);
   });
   /** A value back at its default (the Live settings', or the last research replay's contracts) is no edit, so Reset

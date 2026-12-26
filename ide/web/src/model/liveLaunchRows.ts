@@ -136,6 +136,13 @@ export const evidenceKey = (evidence: LiveEvidenceRead | null | undefined): stri
 export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
   runs.filter((run) => run.id !== self && (run.running || run.hostState === "unresolved" || run.accountOwned === true));
 
+/** Runs of another machine on the real account that hold it or may: what that machine cannot tell counts, but a run only
+ *  prepared has never traded (exec_remote.py _holding). */
+const mayHoldThere = (runs: readonly LiveRun[]): LiveRun[] => {
+  const held = holding(runs, null);
+  return runs.filter((run) => run.environment !== "demo" && (held.includes(run) || (run.accountOwned == null && run.hostState !== "prepared")));
+};
+
 /** The run that holds a machine's one Live slot, which all its keys share, demo ones too, in words; null while it is free. */
 export const slotHeld = (runs: readonly LiveRun[], self: string | null): string | null => {
   const [run] = holding(runs, self);
@@ -152,12 +159,12 @@ export function aloneRow({ view, checked, environment, fleet = [], elsewhere = [
   view: LiveTradingView; checked: LiveRun | null; environment: LiveEnvironment;
 }, closed: string | null): LaunchRow {
   const real = environment === "live", others = [...holding(view.runs, checked?.id ?? null),
-    ...real ? holding(elsewhere, null).filter((run) => run.environment !== "demo") : []];
+    ...real ? mayHoldThere(elsewhere) : []];
   const silent = real ? unread.filter((name) => !excused.includes(name)) : [], ready = view.availability === "ready", reading = real && !others.length && !silent.length && awaited.length > 0;
   return { id: "alone", label: "No other run on the account", source: real && fleet.length ? `Live runs on the chosen machine and ${fleet.join(", ")}` : "Live runs on the machine it trades on",
     editable: false, required: true, value: !ready ? null : others.length ? `${others.length} holding it` : silent.length ? "Not known" : reading ? null : "None",
     mark: ready && reading ? "wait" : ready && !others.length && !silent.length ? "pass" : "fail",
-    reason: !ready ? closed : others.length ? `${others.map((run) => placedText(run.id)).join(", ")} still holds the account. Stop or reconcile it first.`
+    reason: !ready ? closed : others.length ? `${others.map((run) => placedText(run.id)).join(", ")} ${others.some((run) => run.accountOwned === null) ? "may still hold" : "still holds"} the account. Stop or reconcile it first.`
       : silent.length ? `${silent.join(", ")} does not answer, so it cannot say whether it trades this account. Check it, or confirm that it does not.`
       : reading ? `Reading ${awaited.join(", ")}.`
       : real && unread.length ? `You confirmed that ${unread.join(", ")} trades nothing on it.` : null };

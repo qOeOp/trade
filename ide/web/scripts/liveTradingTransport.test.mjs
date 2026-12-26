@@ -348,6 +348,9 @@ test("a machine that runs Paper only is no place to ask about the account", asyn
     machine("new", { at: null, value: null, error: null }), machine("tokyo", says([]))]);
   const { besides } = await loader().namespace("model/livePlaces.ts"), found = besides(h.state.liveTrading.get().places, "tokyo");
   assert.deepEqual([Array.from(found.unread), Array.from(found.awaited)], [["osaka"], ["new"]]);
+  const { allListed } = await loader().namespace("model/livePlaces.ts"), state = h.state.liveTrading.get();
+  const but = (...names) => allListed({ ...state, read: true, places: state.places.filter((place) => !names.includes(place.machine)) });
+  assert.deepEqual([but(), but("osaka"), but("new"), but("osaka", "new")], [false, false, false, true], "no Live run is said only once all have listed theirs");
 });
 
 test("Send again that does not get to the machine says nothing of the start it repeats", async () => {
@@ -355,7 +358,9 @@ test("Send again that does not get to the machine says nothing of the start it r
   h.handle(() => refused("EXEC_RESPONSE_UNKNOWN", 502));
   const lost = await h.client.invoke("start", "/runs/run-a/start", { run_id: "run-a" }, () => ({}));
   h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
-  assert.equal((await h.client.resend(lost.request_id)).outcome, "no_reply");
+  const again = await h.client.resend(lost.request_id);
+  assert.equal(again.outcome, "no_reply");
+  assert.ok(again.message, "why it did not get there is said on the launch page too");
   for (const code of ["EXEC_ACCOUNT_BUSY", "EXEC_ACCOUNT_UNREAD", "LIVE_PAPER_UNRECONCILED"]) {
     h.handle(() => refused(code, 409));
     assert.equal((await h.client.resend(lost.request_id)).outcome, "no_reply", `${code}: the first may still be under way`);
