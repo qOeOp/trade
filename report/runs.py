@@ -230,7 +230,7 @@ Check only those four items, bound to this precheck, and record them with `sourc
 def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: str | None = None) -> dict:
     """Write the directory a fresh reviewer of a precheck receives into `output` (new, under the temporary root):
     its brief, source, parent and diff, input coverage and the technical part of its verified report cache, none
-    holding a return, fee or PnL (the review items read none)."""
+    holding a return, fee or PnL (the review items read none). Returns `send_to_reviewer`, the whole message to it."""
     output = paths.temporary_path(output)
     report = precheck_report(ledger, trial_id, at, directory=directory)
     with db.read_as_of(db.profile(ledger), report["ledger_commit"]) as conn:
@@ -266,8 +266,10 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
     for name, data in files.items():
         with open(os.open(output / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
             stream.write(data if isinstance(data, bytes) else data.encode("utf-8"))
-    return {"trial_id": trial_id, "candidate": strategies.name(candidate), "review_directory": str(output),
-            "files": sorted(files), "ledger_commit": report["ledger_commit"]}
+    # Agents that had only a directory and its file names to go on wrote the brief themselves, with their view (#4061).
+    return {"trial_id": trial_id, "candidate": strategies.name(candidate),
+            "send_to_reviewer": f"Read {output / 'brief.md'} and do the source review it describes.",
+            "ledger_commit": report["ledger_commit"]}
 
 
 def _typed_cycles(cycles: list[dict]) -> list[dict]:

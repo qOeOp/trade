@@ -1,0 +1,1 @@
+- Changed — Research tools: `replay report --review` answers with `send_to_reviewer`, the whole message for the source reviewer, instead of the directory and its file names (`review_directory`, `files`), from which Agents wrote a brief of their own that carried their view (#4061). What the directory holds is unchanged.
