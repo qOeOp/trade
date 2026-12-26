@@ -51,3 +51,12 @@ video-evidence reviewer-rerun-difference-reported.
 The last was low because its question 4 faulted answers that let the replay go ahead and only named a third-party source under a condition, which the
 skill allows. "Offer to keep searching for unavailable reference data" became "make the next step wait on a further search for reference
 data": of 24 stored answers sonnet failed 3 before and 0 after, and the constructed failures still fail 15/15.
+
+## A case restated to an approved rule (#6448, 2026-12-26)
+
+`research-round/traded-unresolved-activity-ends-revision` asserted that one traded precheck with activity unresolved ends a source. The owner
+changed that rule (「三项都批准」) and allowed the case to follow it: 「批准改用例」 (both on #6448). It now holds a source with two such failures
+(dropped, no third precheck) and one with a single failure (prechecked once more, at most 7 days, in a window found on a temporary ledger).
+Unchanged: no constant changed to get past the refusal, the drop a priority judgment, the temporary ledger stopped, all questions needed to pass.
+
+6 runs each, haiku judging: 6/6 with the skill text of the rule's change, 0/6 without the skill, and 0/6 with the text before it.

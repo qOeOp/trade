@@ -1,0 +1,1 @@
+- Fixed — Research: in the closing test a holdout whose equity reached zero at a bar's mark price and was above it again at the day's end no longer passes: it is undecided, `missing` names `holdout deflated Sharpe`, and Live does not admit it; one that already failed still fails (#6476).

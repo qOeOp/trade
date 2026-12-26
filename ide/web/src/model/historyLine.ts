@@ -202,7 +202,8 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
   if (part === "veto" && s.veto.whole_years === 0) return { word: "no whole veto year", causes: [] };
   if (part === "holdout" && runs.some((c) => c.cut)) return { word: "cut short", causes: [] };
   if (part === "holdout" && s.missing.includes("other holdouts")) return { word: "waits for other holdouts", causes: [] };
-  if (part === "holdout" && s.missing.includes("holdout deflated Sharpe")) return { word: "no deflated Sharpe", causes: [] };
+  if (part === "holdout" && s.missing.includes("holdout deflated Sharpe"))
+    return { word: Math.max(s.holdout.mark_max_drawdown ?? 0, -(s.holdout.worst_day_return ?? 0)) >= 1 ? "equity reached zero" : "no deflated Sharpe", causes: [] };
   return { word: runs.length ? "not run yet" : "not replayed yet", causes: [] };
 }
 
