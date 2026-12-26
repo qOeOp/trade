@@ -6,7 +6,7 @@ A precheck is a replay declared as such before it starts (trial purpose precheck
 image and inputs the registration will use; it never consumes a grid point. It exposes its source
 only when it sealed an economic result the researcher could read: the one precheck a registration
 cites does not when its trading window is short, nor an earlier short one whose review failed on activity
-alone, once (register._check_exposure), nor does a precheck that sealed no result at all
+alone, once (registration.exposure), nor does a precheck that sealed no result at all
 (it stopped before market data reached the strategy, or a short one sealed no fill and no position).
 An Agent that did not write the source reviews the sealed precheck capture under four items; the
 review is one source_review row of that precheck trial and its source. Passing says the source runs,
@@ -73,7 +73,7 @@ def _capture(conn: db.LedgerConnection, trial_id: int) -> dict:
 
 def exposure_exempt(conn: db.LedgerConnection, trial_id: int, source_sha256: str, identity: Mapping) -> bool:
     """True when the trial is a declared native precheck matching the execution `identity` whose trading
-    window is at most PRECHECK_MAX_DAYS long and whose instruments are among the identity's. (register._check_exposure
+    window is at most PRECHECK_MAX_DAYS long and whose instruments are among the identity's. (registration.exposure
     decides which trials it asks of.)"""
     trial = trial_identity(conn, trial_id)
     if (trial["purpose"] != "precheck" or trial["source_sha256"] != source_sha256

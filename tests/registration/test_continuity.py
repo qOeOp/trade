@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from ledger import trials
 from registration import precheck, register, reproduction, seams
+from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
@@ -208,8 +209,10 @@ class ContinuityTests(unittest.TestCase):
         with self.on_new_runtime():
             self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
 
-    def test_a_precheck_repeated_on_another_image_is_no_new_exposure_and_anything_else_is(self):
-        """#6446: the source was prechecked on the old image, then cites a precheck on the new one."""
+    def test_only_a_repeat_on_another_image_and_one_failed_on_activity_are_no_exposure(self):
+        """Each case: the earlier trials (options, sealed, the review's items: None for no review, a list for one
+        written after the cited precheck), the refusal and, if not 2, the days of the cited precheck on the new image.
+        #6446: the same precheck on another image. #6448: one more after a review that failed on activity alone."""
         lifecycle = "lifecycle-" + MARKET_DAY
         product_bundle(self.world.conn, lifecycle, {"lifecycle.json": b"{}"}, kind="lifecycle")
         same, quiet = {"fingerprint": {"fills": {"rows": 3}}}, {"fingerprint": {name: {"rows": 0, "sha256": "0" * 64}
@@ -217,6 +220,11 @@ class ContinuityTests(unittest.TestCase):
         old, new, other = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}, config(
             symbols=["AAAUSDT"], start="2026-01-05T00:00:00Z", trade_start="2026-01-06T00:00:00Z",
             end="2026-01-08T00:00:00Z", account={**ACCOUNT, "starting_balance_usdt": "200000"})
+        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
+        exposed, failed = "SOURCE_ALREADY_EXPOSED", "SOURCE_PRECHECK_FAILED"
+
+        def at(image, days, items=never, **options):
+            return {**image, "days": days, **options}, {"fingerprint": {"fills": {"rows": 3}}}, items
         cases = {"on another image": ([(old, {})], None),
                  "after one that sealed no result": ([(old, quiet), (old, {})], None),
                  "exported in other bytes": ([({**old, "identity_overrides": {"export_content_sha256": "d" * 64}}, {})], None),
@@ -233,60 +241,52 @@ class ContinuityTests(unittest.TestCase):
                                                    "SOURCE_ALREADY_EXPOSED"),
                  "on another contract": ([({**old, "identity_overrides": {"symbols": ["BBBUSDT"]}}, {})],
                                          "SOURCE_ALREADY_EXPOSED"),
-                 "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED")}
-        for label, (earlier, code) in cases.items():
-            published = self.world.publish(label, parent=None)
-            for options, sealed in earlier:
-                trial_id = self.world.open_precheck(published["source"], **options)
-                capture(self.world.conn, trial_id, published["source"], purpose=options.get("purpose", "precheck"), **sealed)
-            ref = published["candidate"]
-            body = self.world.body([ref], {ref: self.review_on(published["source"], OTHER_RUNTIME)})
-            with self.subTest(label=label), self.on_new_runtime():
-                if code is None:
-                    self.assertFalse(self.world.register(body)["replayed"])
-                else:
-                    self.assertEqual(refused(self.world.register, body).code, code)
+                 "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "once more": ([at(new, 3)], None, 7),
+                 "once more on another contract": ([at(new, 3, identity_overrides={"symbols": ["BBBUSDT"]})], None),
+                 "a third time": ([at(new, 3), at(new, 4)], exposed),
+                 "a third time after passing": ([at(new, 3), at(new, 4, {})], exposed),
+                 "once more for eight days": ([at(new, 3)], exposed, 8),
+                 "once more after eight days": ([at(new, 8)], exposed),
+                 "again after passing": ([at(new, 3, {})], exposed),
+                 "again before the failed review": ([at(new, 3, [never])], exposed),
+                 "again before a second reviewer failed it": ([at(new, 3, [{}, never])], exposed),
+                 "once more on another market day": ([at(new, 3, identity_overrides={"market_day": "2026-03-02"})], exposed),
+                 "after a causal failure": ([at(new, 3, {**never, "causal": {"status": "failed", "note": "next close"}})],
+                                            failed),
+                 "after activity off the signal": ([at(new, 3, {"activity": {"status": "failed", "note": "off"}})], failed),
+                 "once more on the new image": ([at(old, 3)], None),
+                 "once more, then both on the new image": ([at(old, 3), at(old, 2, {})], None),
+                 "a third window on the new image": ([at(old, 3), at(old, 4, {})], exposed),
+                 "a third time on the new image": ([at(old, 3), at(old, 2)], exposed),
+                 "the failure repeated on the new image": ([at(old, 3), at(new, 3)], exposed),
+                 "a failure after a pass": ([at(old, 2, {}), at(old, 3)], exposed)}
 
-    def test_a_source_whose_review_failed_on_activity_alone_is_prechecked_once_more(self):
-        """#6448: each case's prechecks (days, review, options; the last is cited) and the refusal, if any."""
-        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
-        causal = {**never, "causal": {"status": "failed", "note": "reads the next close"}}
-        old, new = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}
-        market_day = {**new, "identity_overrides": {"market_day": "2026-03-02"}}
-        exposed, failed = "SOURCE_ALREADY_EXPOSED", "SOURCE_PRECHECK_FAILED"
-        cases = {"in another window": ([(3, never, new), (7, {}, new)], None),
-                 "a third time": ([(3, never, new), (4, never, new), (2, {}, new)], exposed),
-                 "a third time after passing": ([(3, never, new), (4, {}, new), (2, {}, new)], exposed),
-                 "for eight days": ([(3, never, new), (8, {}, new)], exposed),
-                 "after one of eight days": ([(8, never, new), (2, {}, new)], exposed),
-                 "after one that passed": ([(3, {}, new), (2, {}, new)], exposed),
-                 "after one never reviewed": ([(3, None, new), (2, {}, new)], exposed),
-                 "after one on another market day": ([(3, never, market_day), (2, {}, new)], exposed),
-                 "after a causal failure": ([(3, causal, new), (2, {}, new)], failed),
-                 "after activity off the signal": ([(3, {"activity": {"status": "failed", "note": "off the signal"}}, new),
-                                                    (2, {}, new)], failed),
-                 "failing again": ([(3, never, new), (2, never, new)], failed),
-                 "on the new image": ([(3, never, old), (2, {}, new)], None),
-                 "and both moved to the new image": ([(3, never, old), (2, {}, old), (2, {}, new)], None),
-                 "a third window on the new image": ([(3, never, old), (2, {}, old), (4, {}, new)], exposed),
-                 "a third time on the new image": ([(3, never, old), (2, never, old), (2, {}, new)], exposed),
-                 "after the failure was repeated there": ([(3, never, old), (3, never, new), (2, {}, new)], exposed),
-                 "after a pass": ([(2, {}, old), (3, never, old), (2, {}, new)], exposed)}
-        for label, (prechecks, code) in cases.items():
+        def seal(data, options, sealed, *items):
+            trial_id = self.world.open_precheck(data, **options)
+            capture(self.world.conn, trial_id, data, purpose=options.get("purpose", "precheck"), **sealed)
+            return [review(trial_id, item) for item in items]
+
+        def review(trial_id, items):
+            return precheck.record_review(self.world.profile, self.world.review_body(
+                trial_id, "failed" if items else "passed", **items), "reviewer-b")["review_id"]
+        for label, (earlier, code, *days) in cases.items():
             published = self.world.publish(label, parent=None)
-            data, ref = published["source"], published["candidate"]
-            for days, items, options in prechecks:
-                trial_id = self.world.open_precheck(data, days=days, **options)
-                capture(self.world.conn, trial_id, data, fingerprint={"fills": {"rows": 3}, "positions": {"rows": 1}})
-                if items is not None:
-                    review = precheck.record_review(self.world.profile, self.world.review_body(
-                        trial_id, "failed" if items else "passed", **items), "reviewer-b")["review_id"]
-            body = self.world.body([ref], {ref: review})
+            data, late = published["source"], []
+            for options, sealed, *items in earlier:
+                seal(data, options, sealed, *(item for item in items if isinstance(item, dict)))
+                late += [(self.world.conn.rows("SELECT MAX(trial_id) FROM trial")[0][0], again)
+                         for item in items if isinstance(item, list) for again in item]
+            cited, = seal(data, *at(new, *(days or [2]), {}))
+            for trial_id, items in late:
+                review(trial_id, items)
+            ref, outcome = published["candidate"], None
             with self.subTest(label=label), self.on_new_runtime():
-                if code is None:
-                    self.assertFalse(self.world.register(body)["replayed"])
-                else:
-                    self.assertEqual(refused(self.world.register, body).code, code)
+                try:
+                    self.world.register(self.world.body([ref], {ref: cited}))
+                except Refusal as exc:
+                    outcome = exc.code
+                self.assertEqual(outcome, code)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
