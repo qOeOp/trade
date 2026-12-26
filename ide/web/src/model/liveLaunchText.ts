@@ -22,6 +22,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
     EXEC_REMOTE_UNCONFIGURED: "A run on the real account needs a remote machine, and none is registered yet. Register one first.",
     EXEC_MACHINE_CHOICE: "Choose the machine this run trades on.",
     EXEC_PAGE_UNAVAILABLE: "This page's own server does not answer, so no machine can be read. Check that the IDE runs on this computer.",
+    EXEC_MACHINE_READING: "This machine is being read again.",
     EXEC_LIVE_ABSENT: "This machine runs Paper only: it has no Live.",
     EXEC_RESPONSE_UNKNOWN: "This machine did not answer clearly. It is asked again in a moment.",
     EXEC_REMOTE_UNAVAILABLE: "This machine is not answering over SSH. Check that it is on, then refresh.",

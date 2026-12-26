@@ -356,8 +356,27 @@ test("Send again that does not get to the machine says nothing of the start it r
   const lost = await h.client.invoke("start", "/runs/run-a/start", { run_id: "run-a" }, () => ({}));
   h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
   assert.equal((await h.client.resend(lost.request_id)).outcome, "no_reply");
-  h.handle(() => refused("EXEC_ACCOUNT_BUSY", 409));
-  assert.equal((await h.client.resend(lost.request_id)).outcome, "refused", "the machine said first that the run does not hold the account");
+  for (const code of ["EXEC_ACCOUNT_BUSY", "EXEC_ACCOUNT_UNREAD", "LIVE_PAPER_UNRECONCILED"]) {
+    h.handle(() => refused(code, 409));
+    assert.equal((await h.client.resend(lost.request_id)).outcome, "no_reply", `${code}: the first may still be under way`);
+  }
+  h.handle(() => refused("LIVE_ACCOUNT_NOT_FLAT", 409));
+  assert.equal((await h.client.resend(lost.request_id)).outcome, "refused", "Live's own answer to this request");
   h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
   assert.equal((await h.client.invoke("start", "/runs/run-b/start", { run_id: "run-b" }, () => ({}))).outcome, "refused", "a first one was never sent");
+});
+
+test("remote Live: a page server started again leaves a machine as being read, and one whose Live is gone holds nothing", async () => {
+  let fleet = [machine("osaka", says([liveRun("web-9")])), machine("tokyo", says([]))];
+  const h = await remote(() => fleet), { besides } = await loader().namespace("model/livePlaces.ts");
+  const found = () => { const { elsewhere, unread, awaited } = besides(h.state.liveTrading.get().places, "tokyo"); return [elsewhere.map((r) => r.id), [...unread], [...awaited]]; };
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(found()), [["osaka/web-9"], [], []]);
+  fleet = [machine("osaka", { at: null, value: null, error: null }), fleet[1]];
+  await h.state.refreshLiveTrading();
+  assert.deepEqual(plain(found()), [["osaka/web-9"], [], ["osaka"]], "its last facts count while it is read");
+  assert.equal(h.state.liveTrading.get().view.runs[0].silent, true);
+  fleet = [machine("osaka", { at: null, value: null, error: { code: "LIVE_NOT_CONFIGURED", message: "none" } }), fleet[1]];
+  await h.state.refreshLiveTrading();
+  assert.deepEqual(plain(found()), [[], [], []]);
 });
