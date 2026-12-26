@@ -333,25 +333,28 @@ class ContinuityTests(unittest.TestCase):
         again = self.register({**body, "retry_of": stored})
         self.world.research_trial(again, data)
 
-    def test_a_copy_shares_the_one_more_precheck_of_its_original(self):
-        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
-        for earlier, code in ((1, None), (2, "SOURCE_ALREADY_EXPOSED")):
-            published = self.world.publish(f"{earlier} failed", parent=None)
-            for days in range(3, 3 + earlier):
-                trial_id = self.world.open_precheck(published["source"], days=days)
-                capture(self.world.conn, trial_id, published["source"], fingerprint={"fills": {"rows": 3}})
-                precheck.record_review(self.world.profile, self.world.review_body(trial_id, "failed", **never), "reviewer-b")
+    def test_a_copy_is_judged_by_the_prechecks_of_its_original(self):
+        """#6448: the original's one more precheck is the copy's; one that traded nothing exposes neither."""
+        exposed, outside = "SOURCE_ALREADY_EXPOSED", {"symbols": ["CCCUSDT"]}
+        for label, (earlier, code) in {"one failed": ([(3, 3, {})], None), "two failed": ([(3, 3, {}), (4, 3, {})], exposed),
+                                       "one failed, one on another contract": ([(3, 3, {}), (4, 3, outside)], exposed),
+                                       "one traded nothing, one failed": ([(3, 0, {}), (4, 3, {})], None)}.items():
+            published = self.world.publish(label, parent=None)
+            for days, fills, identity in earlier:
+                trial_id = self.world.open_precheck(published["source"], identity, days=days)
+                capture(self.world.conn, trial_id, published["source"], fingerprint={
+                    name: {"rows": fills, "sha256": "0" * 64} for name in ("fills", "positions")})
+                precheck.record_review(self.world.profile, self.world.review_body(trial_id, "failed", activity={
+                    "status": "unresolved", "note": "one order path never ran"}), "reviewer-b")
             data = published["source"] + b"# the same code\n"
             ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
-            trial_id = self.world.open_precheck(data)
-            capture(self.world.conn, trial_id, data, fingerprint={"fills": {"rows": 3}})
-            review = precheck.record_review(self.world.profile, self.world.review_body(trial_id), "reviewer-b")["review_id"]
-            body = self.world.body([ref], {ref: review})
-            with self.subTest(earlier=earlier):
-                if code is None:
-                    self.assertFalse(self.world.register(body)["replayed"])
-                else:
-                    self.assertEqual(refused(self.world.register, body).code, code)
+            review = self.world.prechecked(data, fingerprint={"fills": {"rows": 3}})
+            with self.subTest(label):
+                try:
+                    outcome = self.world.register(self.world.body([ref], {ref: review})) and None
+                except Refusal as exc:
+                    outcome = exc.code
+                self.assertEqual(outcome, code)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
