@@ -93,8 +93,8 @@ def write(path: Path, lines: list[dict], tail: str = "") -> None:
 class FootprintTests(unittest.TestCase):
     def test_the_controller_loads_neither_nautilus_nor_the_markets_readers(self):
         # Measured in the release image: Nautilus held ~62 MiB of the idle controller, pyarrow, numpy and pandas
-        # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself; then the 15 s
-        # seal pass's check for a run's new months (engine.membership.month_due).
+        # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself; then the
+        # check each minute for a run's next month (engine.membership.month_due).
         heavy = repr({"nautilus_trader", "pyarrow", "numpy", "pandas"})
         for script in ("import paper.serve", "import pathlib, paper.serve; "
                                              "paper.serve.month_due(pathlib.Path('/'), '2026-11', 0)"):
@@ -704,6 +704,15 @@ class RestartTests(unittest.TestCase):
                     self.assertRaises(KeyboardInterrupt):
                 daemon.seal_ended()
             self.assertEqual(err.getvalue().count("paper sealing: OSError"), 2)
+
+    def test_the_months_thread_serves_the_running_runs_and_outlives_a_failed_pass(self):
+        daemon = self.daemon(Path("/nonexistent"))
+        daemon.write_months, daemon.active = mock.Mock(side_effect=[ValueError("odd"), None]), mock.Mock(side_effect=[True, True, False])
+        with redirect_stderr(io.StringIO()) as err, mock.patch.object(serve.time, "sleep", side_effect=[None] * 3 + [KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            daemon.keep_months()
+        self.assertEqual([call.args[0]["paper_id"] for call in daemon.write_months.call_args_list], [6, 6])
+        self.assertEqual(err.getvalue().count("paper months: ValueError"), 1)
 
     def test_the_runs_listing_carries_a_failed_recovery_on_ended_and_unsealed_runs_only(self):
         """The release tick's probe reads `recovery: {code, message}` from /api/paper/runs (#2628)."""

@@ -582,9 +582,9 @@ class LiveWebControlTests(unittest.TestCase):
                             patch.object(serve.universe, "month_file", side_effect=[answer]):
                         serve.write_months(self.config, binding=self.binding)
         self.assertEqual([line for line in said.getvalue().splitlines() if "logged-once" in line], [
-            "live run logged-once: maintenance failed (OSError: disk gone); the next pass retries",
+            "live run logged-once: maintenance failed (OSError: disk gone); a later pass retries",
             "live run logged-once: maintenance passes again",
-            "live run logged-once: membership write failed (OSError: Binance silent); the next pass retries",
+            "live run logged-once: membership write failed (OSError: Binance silent); a later pass retries",
             "live run logged-once: membership write passes again"])
 
     def test_only_a_run_that_may_still_enter_gets_its_next_month(self):

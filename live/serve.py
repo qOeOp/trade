@@ -314,7 +314,7 @@ _failing: dict[str, tuple[str, str]] = {}
 def _failed(step: str, exc: Exception) -> None:
     said = f"{type(exc).__name__}: {exc}"
     if _failing.get(step, ("", ""))[0] != said:  # once per step and failure, not every pass
-        print(f"live run {step} failed ({said}); the next pass retries", file=sys.stderr)
+        print(f"live run {step} failed ({said}); a later pass retries", file=sys.stderr)
     _failing[step] = said, exc.code if isinstance(exc, LiveRefusal) else type(exc).__name__
 
 
