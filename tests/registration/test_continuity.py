@@ -305,9 +305,9 @@ class ContinuityTests(unittest.TestCase):
             if label == "once more, then both on the new image":
                 with self.subTest(label="a later precheck on another contract"), self.on_new_runtime():
                     stored, bound = self.world.body([ref], {ref: cited}), []
-                    first = self.register(stored)
-                    seal(data, *at(new, 5, identity_overrides=outside)[:2])
                     try:
+                        first = self.register(stored)
+                        seal(data, *at(new, 5, identity_overrides=outside)[:2])
                         bound.append(self.world.research_trial(first, data, runtime=OTHER_RUNTIME))
                         self.world.seal_run(bound[0], "invalid")
                         self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": first}])
