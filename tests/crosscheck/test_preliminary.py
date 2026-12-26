@@ -7,14 +7,18 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import urllib.parse
 
 import numpy as np
 
+from engine.config import METRICS_RHYTHMS, MINUTE_NS
+from engine.metrics import PUBLISHED_NS
 from market import export, files, index_klines, kline_flow, klines, read, series, sources
 from registration import seams as registration_seams
 from crosscheck import fed, preliminary, rerun
@@ -85,6 +89,7 @@ class Overlay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", rest_rows), \
                 mock.patch.object(sources, "rest_funding", return_value=[]), \
+                mock.patch.object(preliminary, "_after_hourly_reads"), \
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
                                              ["metrics"], Path(temporary) / "market")
@@ -230,6 +235,47 @@ class Overlay(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
+        """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's
+        reads (engine.metrics) find the whole of theirs."""
+        now, asked = [DAY_MS / 1000 + 30 * 60], []  # 00:30 UTC
+
+        def get(url, path=None, patient=True):
+            parts = urllib.parse.urlsplit(url)
+            query = dict(urllib.parse.parse_qsl(parts.query))
+            limit = int(query.get("limit", 0))
+            weight = 0 if "klines" not in parts.path.lower() else \
+                1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10
+            asked.append((now[0], parts.path, weight))
+            now[0] += 0.05  # an answer's time
+            return b"[]" if weight == 0 else json.dumps(
+                [[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
+
+        def sleep(seconds):
+            now[0] += seconds
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0] + 10 * 86_400, sleep=sleep,
+                                time_ns=lambda: int(now[0] * 1e9))
+        with mock.patch.object(sources, "_get", get), mock.patch.object(sources, "time", clock), \
+                mock.patch.object(preliminary, "time", clock), mock.patch.dict(sources._NEXT_REST, clear=True):
+            for _ in range(200):
+                for price_type in ("LAST", "MARK"):
+                    sources.rest_klines(price_type, "BTCUSDT", "1m", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
+                sources.rest_funding("BTCUSDT", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
+                preliminary._after_hourly_reads()
+                preliminary.stored_metrics.rest_metrics("BTCUSDT", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
+
+        def most(window, drawn):
+            return max(sum(drawn(path, weight) for at, path, weight in asked if start <= at < start + window)
+                       for start in {at for at, _, _ in asked})
+        self.assertLessEqual(most(60, lambda path, weight: weight), 602)
+        self.assertLessEqual(most(300, lambda path, weight: path.endswith("fundingRate")), 241)
+        self.assertLessEqual(most(300, lambda path, weight: path.startswith("/futures/data")), 501)
+        rhythm = METRICS_RHYTHMS["1-HOUR"]
+        first = rhythm.offset_ns + PUBLISHED_NS - 5 * MINUTE_NS  # what is asked from here still counts at the run's first read
+        self.assertFalse([at for at, path, _ in asked if path.startswith("/futures/data")
+                          and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
+        self.assertGreater(asked[-1][0] * 1e9 % (24 * rhythm.period_ns), rhythm.period_ns)  # past the first hour's
+
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)
         connection = SimpleNamespace(request=lambda *args, **kwargs: None, getresponse=lambda: response)

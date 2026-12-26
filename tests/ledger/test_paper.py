@@ -241,7 +241,7 @@ class ReadingTests(unittest.TestCase):
         funding.assert_not_called()  # a run that held nothing asks the exchange nothing
 
     def test_a_seal_reads_the_marks_of_settlements_a_page_apart_in_one_request(self):
-        """Held across nine 8-hour settlements, a seal asks for the MARK minutes of four settlements a request (#4787)
+        """Held across nine 8-hour settlements, a seal asks for the MARK minutes of two settlements a request (#4787)
         and reads each settlement's MARK only within its own window: a minute published before the window is never
         its MARK."""
         hour_ms, start_ms = 3_600_000, START // 10**6
@@ -263,7 +263,7 @@ class ReadingTests(unittest.TestCase):
         expected = [Decimal((at - 60_000) // 60_000) for at in times]
         expected[3], expected[5] = None, Decimal((times[5] - 120_000) // 60_000)
         self.assertEqual(marks, expected)
-        self.assertEqual(len(requests), 3)
+        self.assertEqual(len(requests), 5)
 
     def test_settlements_read_before_the_capture_seal_the_same_files_with_no_request_under_the_lock(self):
         """#4787: Paper reads Binance's published settlements before it takes the lifecycle lock; the capture under the

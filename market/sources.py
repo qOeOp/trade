@@ -24,6 +24,7 @@ import zipfile
 
 
 from engine.config import SYMBOL
+from engine.rest_pace import kline_weight
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -376,24 +377,26 @@ def funding_rows(path: Path) -> list[tuple[int, str]]:
 # Public REST (market.rest_klines, market.rest_funding, market.rest_exchange_info)
 
 _THROTTLE = threading.Lock()
-_LAST_REST: dict[str, float] = {}
-# Seconds between requests in one process (an import divides the budget among its workers):
-# klines weigh 10 against 2400 a minute; fundingRate has its own 500 per 5 minutes.
-REST_INTERVAL = 0.25
-FUNDING_INTERVAL = 0.7
-# futures/data allows 1000 requests per 5 minutes per IP, shared with a Paper or Live run's metrics reads.
-METRICS_INTERVAL = 0.6
-PAGE = {"/fapi/v1/klines": 1500, "/fapi/v1/markPriceKlines": 1500, "/fapi/v1/fundingRate": 1000}
+_NEXT_REST: dict[str, float] = {}  # by Binance limit: time.monotonic() from which its next request may start
+# Seconds a request holds back the next one on the same Binance limit, whichever path asks, in one process (an import
+# divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, whose own reads
+# take up to half of the first two (engine.rest_pace):
+REST_INTERVAL = 0.1  # per request weight: 600 of the 2400 a minute, so two runs may warm up beside it
+FUNDING_INTERVAL = 1.25  # 240 of fundingRate's 500 requests in 5 minutes
+METRICS_INTERVAL = 0.6  # 500 of futures/data's 1000 requests in 5 minutes
+# Rows a request asks for at most: 499 klines weigh 2, 1500 weigh 10 (engine.rest_pace.kline_weight).
+PAGE = {"/fapi/v1/klines": 499, "/fapi/v1/markPriceKlines": 499, "/fapi/v1/fundingRate": 1000}
 
 
 def _rest(path: str, params: dict, patient: bool = True):
-    interval = (FUNDING_INTERVAL if path == "/fapi/v1/fundingRate" else METRICS_INTERVAL
-                if path.startswith("/futures/data/") else REST_INTERVAL)
+    limit, interval = (("fundingRate", FUNDING_INTERVAL) if path == "/fapi/v1/fundingRate" else
+                       ("futures/data", METRICS_INTERVAL) if path.startswith("/futures/data/") else
+                       ("weight", REST_INTERVAL * kline_weight(params["limit"])))
     with _THROTTLE:
-        wait = _LAST_REST.get(path, 0.0) + interval - time.monotonic()
+        wait = _NEXT_REST.get(limit, 0.0) - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        _LAST_REST[path] = time.monotonic()
+        _NEXT_REST[limit] = time.monotonic() + interval
     try:
         return json.loads(_get(f"{REST}{path}?{urllib.parse.urlencode(params)}", patient=patient))
     except _NotPublished as exc:
@@ -419,7 +422,7 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
     rows, cursor = [], start_ms
     while cursor < end_ms:
         page = _rest(path, {"symbol": symbol, "interval": interval, "startTime": cursor, "endTime": end_ms - 1,
-                            "limit": PAGE[path]}, patient)
+                            "limit": min(PAGE[path], (end_ms - cursor) // STEP_MS[interval])}, patient)
         if not isinstance(page, list):
             raise refuse("SOURCE_SHAPE", f"{path} for {symbol} did not answer a list", missing=(symbol,))
         if not page:

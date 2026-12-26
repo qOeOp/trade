@@ -307,7 +307,7 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
                 created = int(item["timestamp"])
                 if start_ms <= created < end_ms and item.get(field) not in (None, ""):
                     found.setdefault(created, {})[name] = str(item[field])
-            following = int(page[-1]["timestamp"]) + 1
+            following = int(page[-1]["timestamp"]) + STEP
             if following <= cursor:
                 break
             cursor = following

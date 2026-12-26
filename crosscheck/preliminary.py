@@ -9,8 +9,8 @@ klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.in
 new directory, and a link is replaced, never written through. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
-The requests are paced (market.sources) and the first refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends
-the comparison instead of being waited out.
+The requests are paced to leave open runs on the same IP their room (market.sources, _after_hourly_reads), and the first
+refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends the comparison instead of being waited out.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ from collections.abc import Callable, Collection, Iterable
 from datetime import date
 import os
 from pathlib import Path
+import time
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from engine.config import utc_text
+from engine.config import METRICS_RHYTHMS, MINUTE_NS, utc_text
 from engine.index_klines import STEP_NS, VISIBLE_NS
 from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
@@ -147,11 +148,23 @@ def _funding(market: files.Market, symbols: list[str], start: int, end: int, fet
             for month, rows in sorted(new.items())]
 
 
+def _after_hourly_reads() -> None:
+    """Wait out the minutes in which open runs on several hundred contracts take all of futures/data's requests in 5
+    minutes for the hour's row (engine.metrics, from 4 minutes after it until its delivery), and the 5 minutes before,
+    whose requests still count then."""
+    rhythm = METRICS_RHYTHMS["1-HOUR"]
+    now = time.time_ns() % rhythm.period_ns
+    if rhythm.offset_ns - 2 * MINUTE_NS <= now < rhythm.offset_ns + rhythm.visible_ns:
+        time.sleep((rhythm.offset_ns + rhythm.visible_ns - now) / 1e9)
+
+
 def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     written = []
     for symbol in symbols:
         last = _last(market, "metrics", symbol, "create_time", start - SEARCH_MS, end)
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
+        if low < end:
+            _after_hourly_reads()
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
         fetched.setdefault(symbol, {})["metrics"] = len(rows)
         # A month REST gives no row of gets its file too: a replay runs through a contract without metrics.

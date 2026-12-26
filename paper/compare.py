@@ -34,8 +34,7 @@ from paper.remote import Fetched, host_key
 # An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
 # at most in_run_stage_mib, the one limit of its first attempt and any retry (replay.entry), which paper.parity waits
 # for; its catalog export reads with one worker (four took 4.7-5.3 GiB, one 1.4-1.6 GiB, #5236), its process a lower
-# CPU priority, and its REST reads half the klines budget an import may (market.sources.REST_INTERVAL), the rest left
-# to the runners and seals on the same IP.
+# CPU priority.
 IN_RUN_CPUS = "1"
 IN_RUN_WORKERS = 1
 
@@ -211,10 +210,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             # Its window ends a minute before the cut, as a sealed run's at its stop: the bar that closes at the cut
             # reaches the runner after it.
             sealed = {"stopped_ns": until - shared.MINUTE_NS}
-            from market import export, sources
-            sources.REST_INTERVAL *= 2  # this process only, as the stage limits, its export and its CPU priority
-            sources.FUNDING_INTERVAL *= 2
-            export.MOST_WORKERS = IN_RUN_WORKERS
+            from market import export
+            export.MOST_WORKERS = IN_RUN_WORKERS  # this process only, as the stage limits and its CPU priority
             os.nice(10)
             with suppress(OSError):  # not Linux: the kernel's first choice in the controller when it runs out (#5241)
                 Path("/proc/self/oom_score_adj").write_text("1000")
