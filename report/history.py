@@ -238,10 +238,10 @@ def not_run(item: Mapping, failed: set[str]) -> bool:
 
 
 def _year_return(cell: Mapping) -> float | None:
-    """A veto year's annual return; -1 when its equity reached zero (a day's return of -1 or less), the whole account
-    lost, whose own series is unusable from there on."""
+    """A veto year's annual return; -1 when its equity reached zero, the whole account lost: a day's return of -1 or
+    less, from which its series is unusable, or a drawdown of 1 or more at a bar's MARK."""
     read = cell["measures"]
-    return -1.0 if (read["worst_day_return"] or 0) <= -1 else read["annual_return"]
+    return -1.0 if max(-(read["worst_day_return"] or 0), read["mark_max_drawdown"] or 0) >= 1 else read["annual_return"]
 
 
 def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[str]]:

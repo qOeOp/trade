@@ -257,7 +257,9 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual((self.verdict(found), ruined["passes"]), ((False, "veto", []), False))
         self.assertEqual((found["veto"]["losing_years"], found["veto"]["worst_annual_return"],
                           found["veto"]["median_annual_return"]), (1, -1.0, -0.25))
-        ruined["measures"]["worst_day_return"] = -0.99  # no annual return for another reason: still missing
+        intraday = self.cell("veto", 0.067, 1.12, label="2021")  # below zero at a bar, above it again at the day's close
+        self.assertEqual(self.verdict(self.summary(kept, intraday, self.HOLDOUT)), (False, "veto", []))
+        ruined["measures"].update(worst_day_return=-0.99, mark_max_drawdown=0.99)  # no annual return for another reason
         self.assertEqual(self.verdict(self.summary(kept, ruined, self.HOLDOUT)), (None, None, ["veto 2021"]))
 
     def test_a_test_without_a_whole_veto_year_is_judged_on_the_holdout_alone(self):
