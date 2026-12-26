@@ -10,6 +10,7 @@ import type { LiveRun } from "../../model/liveTrading";
 import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { openLiveLaunch, showLiveRun } from "../../state/liveWorkspace";
+import { useMachines } from "../../state/machines";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { useShown } from "../../state/shown";
 import { chooseRun } from "../../state/stage";
@@ -33,7 +34,7 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
  *  picker is as wide as the wider of them and switching lists, phases or searching never changes its width. */
 export function RunMenuList({ close }: { close: () => void }) {
   const paper = usePaperRuns()?.runs ?? [], service = usePaperService(), { run, liveRun, stage } = useShown();
-  const { view } = useLiveTrading(), now = useNow();
+  const { view } = useLiveTrading(), machines = useMachines(), now = useNow();
   const [kind, setKind] = useState<Kind>(stage === "live" || view.runs.some((r) => livePhase(r) === "unresolved") ? "live" : "paper"), [phase, setPhase] = useState<Phase>("all"), [query, setQuery] = useState("");
   const order = runOrder(paper, now);
   const paperPhase = (state: string): Phase => (ACTIVE.has(state) ? "active" : "ended");
@@ -59,7 +60,7 @@ export function RunMenuList({ close }: { close: () => void }) {
   };
   const paperList = (shown: typeof order, q: string) => paper.length
     ? <RunList query={q} order={shown} runs={paper} front={run} now={now} pick={(item) => { chooseRun(item); close(); }} />
-    : <p className="px-3 py-2 text-small text-fg-faint">{service === "absent" ? "Paper runs are not served" : "No paper runs available"}</p>;
+    : <p className="px-3 py-2 text-small text-fg-faint">{service === "absent" ? "Paper runs are not served" : machines.every((m) => m.paper.value && !m.paper.error) ? "No paper runs available" : "No paper run listed yet. Not every machine answers."}</p>;
   const switchKind = (k: Kind) => { setKind(k); setPhase("all"); };
   return <div className="min-w-0 text-dense">
     <div data-run-menu onKeyDown={stepping("[role=option]")}>

@@ -4,7 +4,7 @@
 // An invalid chain's evidence is untrusted, so nothing joins onto it: it is a stretch alone, and the chains
 // after it another. A chain that starts before the one before it ended starts a stretch of its own (the
 // equity chart leaves it out). A chain is left out until all its runs are read.
-import type { PaperRun } from "../lib/paperApi";
+import { runKey, type PaperRun } from "../lib/paperApi";
 import type { JournalLine } from "../lib/journal";
 import { ending } from "./ending";
 import { joined, type Piece } from "./joined";
@@ -25,10 +25,10 @@ function idle(l: JournalLine, stopped: Piece): JournalLine {
 
 /** The stretches of `chains` (oldest first), each run's piece in `pieces` by id, the chain whose latest run
  *  is `shown` as `own` has it, alone or joined (null: as its pieces give it), selected when `selectable`. */
-export function stretchesOf(chains: readonly (readonly PaperRun[])[], pieces: ReadonlyMap<number, Piece>, own: Piece | null, shown: PaperRun | undefined, selectable: boolean): Stretch[] {
+export function stretchesOf(chains: readonly (readonly PaperRun[])[], pieces: ReadonlyMap<string, Piece>, own: Piece | null, shown: PaperRun | undefined, selectable: boolean): Stretch[] {
   const groups: Group[] = [];
   for (const c of chains) {
-    const mine = c.at(-1)!.paper_id === shown?.paper_id, found = c.map((r) => pieces.get(r.paper_id));
+    const mine = !!shown && runKey(c.at(-1)!) === runKey(shown), found = c.map((r) => pieces.get(runKey(r)));
     if (!(mine && own) && found.some((p) => p === undefined)) continue;
     const piece = mine && own ? own : joined(found.slice(0, -1).map((p, k) => ({ ...p!, status: c[k]!.status })), found.at(-1)!);
     const g = groups.at(-1), before = g?.pieces.at(-1), end = before && last(before), start = first(piece);
@@ -38,10 +38,10 @@ export function stretchesOf(chains: readonly (readonly PaperRun[])[], pieces: Re
   }
   return groups.map(({ runs, pieces: all, mine }) => {
     // The restarts joined wrote between two chains: from one chain's latest run to the next's.
-    const joint = joined(all.slice(0, -1), all.at(-1)!), seams = new Map(all.slice(1).map((p, k) => [p.paperId, all[k]!]));
+    const joint = joined(all.slice(0, -1), all.at(-1)!), seams = new Map(all.slice(1).map((p, k) => [p.key, all[k]!]));
     const lines = joint.lines.map((l) => {
-      const stopped = l.kind === "restart" ? seams.get(Number(l.started)) : undefined;
-      return stopped && stopped.paperId === Number(l.stopped) ? idle(l, stopped) : l;
+      const stopped = l.kind === "restart" ? seams.get(String(l.started)) : undefined;
+      return stopped && stopped.key === l.stopped ? idle(l, stopped) : l;
     });
     return { chain: runs, piece: { ...joint, lines }, selected: mine && selectable, run: mine && shown ? shown : runs.at(-1)! };
   });

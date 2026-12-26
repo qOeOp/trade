@@ -29,13 +29,13 @@ export function onPhoneChange(listener: () => void): () => void {
 }
 
 export type PhoneTab = "runs" | "market" | "research";
-/** A run's page over the Runs tab: a Live run by its id, a paper run by its number. */
-type PhoneRun = { kind: "live"; id: string } | { kind: "paper"; id: number };
+/** A run's page over the Runs tab: a Live run by its id, a paper run by its identity (lib/paperApi.ts runKey). */
+type PhoneRun = { kind: "live" | "paper"; id: string };
 
 const address = new URLSearchParams(window.location.search);
 const linked = (): PhoneRun | null => {
-  const live = address.get("live"), paper = Number(address.get("run"));
-  return live ? { kind: "live", id: live } : paper > 0 ? { kind: "paper", id: paper } : null;
+  const live = address.get("live"), paper = address.get("run");
+  return live ? { kind: "live", id: live } : paper && /^(?:[a-z0-9-]+\/)?[1-9]\d*$/.test(paper) ? { kind: "paper", id: paper } : null;
 };
 /** Runs when it opens; Research when the address names a line or asks for the lines. */
 export const phoneTab = atom<PhoneTab>(!linked() && (address.has("line") || window.location.hash === "#lines") ? "research" : "runs");
@@ -75,7 +75,7 @@ window.addEventListener("popstate", () => { pushed = false; phoneRun.set(null); 
 export function desktopHref(href: string, run: PhoneRun | null, line: string | null): string {
   const url = new URL(href), keep = new URL(url.pathname, url.origin);
   if (run?.kind === "live") keep.searchParams.set("live", run.id);
-  else if (run?.kind === "paper") keep.searchParams.set("run", String(run.id));
+  else if (run?.kind === "paper") keep.searchParams.set("run", run.id);
   else if (line) keep.searchParams.set("line", line);
   return keep.href;
 }

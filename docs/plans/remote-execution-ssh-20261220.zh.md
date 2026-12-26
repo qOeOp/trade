@@ -1,6 +1,6 @@
 # 远程执行主机走 SSH：实施设计（2026-12-20）
 
-状态：A、B、C、D1（#5781）、D2（#5800）、E1（#5810）已合并，**C2 未实施**，E2 至 E4 见 [撤除计划](remote-execution-removal-20261220.zh.md)。上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。[精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/remote-execution-ssh-20261220.zh.md)。
+状态：A、B、C、D1（#5781）、D2（#5800）、E1（#5810）已合并，C2 接着做，连同多台机器，见 [登记多台机器](remote-machines-20261226.zh.md)；E2 至 E4 见 [撤除计划](remote-execution-removal-20261220.zh.md)。上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。[精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/remote-execution-ssh-20261220.zh.md)。
 
 所有者的原话：
 
@@ -55,7 +55,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 - Live 与回放的每日比较（`live/daily.py`、`live/compare.py`）同理，从远程读回 Live 执行目录的事件和成交。
 - 远程 Paper 的源码也由本地发：`paper start` 请求体带源码、成分、条款，远程不读账本。Paper 启动前的"最近两天回放复现"检查（`recovery_diverges`）在本地跑。
 
-**市场数据（9.3 的待核实）。** Paper 运行器在远程要读月度成分文件和预热 K 线。成分文件由本地在启动时随请求发送，每个月的新文件由本地在月初补发（与 Live 的 `write_months_locked` 同样只写一次）。预热 K 线：先实测池子策略的预热跨度；若本地能在请求的 4 MiB 上限内发送就本地发，否则远程保留按运行需要的最小导入（只导这次运行的合约、只导预热跨度），不跑全量导入。这一项在第 5 节对应的 PR 里先测再定，结论写回本文。
+**市场数据（9.3 的待核实）。** Paper 运行器在远程要读月度成分文件和预热 K 线。成分文件由本地在启动时随请求发送，每个月的新文件由本地在月初补发（与 Live 的 `write_months_locked` 同样只写一次）。预热 K 线：先实测池子策略的预热跨度；若本地能在请求的 4 MiB 上限内发送就本地发，否则远程保留按运行需要的最小导入（只导这次运行的合约、只导预热跨度），不跑全量导入。**实测（2026-12-26）：不用发。** 运行器自己从 Binance 读预热数据，主机不为启动保留市场目录；要发的成分和条款，518 个合约共 188 KB（[数字](remote-machines-20261226.zh.md)）。
 
 ## 6. 启动口令
 

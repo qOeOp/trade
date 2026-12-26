@@ -310,13 +310,13 @@ class WorkspacePathTests(unittest.TestCase):
                     "if a.startswith(o + '=')).removeprefix(o + '='); cache = pathlib.Path(value('--directory')); "
                     "review = pathlib.Path(value('--review')); review.mkdir(); "
                     "shutil.copy(cache / 'reports' / 'fills.csv', review / 'report.json'); "
-                    "print(json.dumps({'source': 'review', 'review_directory': str(review), "
+                    "print(json.dumps({'source': 'review', 'send_to_reviewer': f'Read {review}/brief.md', "
                     "'cache_in_workspace': str(cache).startswith(sys.argv[1])}))")
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", stand_in, str(self.workspace), *line]):
             answer, error = tools.call(registry()["replay_report"], {"trial_id": 7, "directory": "runs/p",
                                                                     "review": "reviews/p"}, self.workspace)
         self.assertFalse(error, answer)
-        self.assertEqual(answer, {"source": "review", "review_directory": str(self.workspace / "reviews" / "p"),
+        self.assertEqual(answer, {"source": "review", "send_to_reviewer": f"Read {self.workspace / 'reviews' / 'p'}/brief.md",
                                   "cache_in_workspace": False})  # the command read the service's copy
         self.assertEqual((self.workspace / "reviews" / "p" / "report.json").read_text(), "fill")
 

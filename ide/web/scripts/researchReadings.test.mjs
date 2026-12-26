@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { runServices } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const empty = () => null;
@@ -36,7 +37,7 @@ test("20261113-106: a sealed run without a plan win rate shows none, never the c
   const { Readings } = await loader({ stubs: {
     "state/backtest": { useBacktest: () => ({ kind: "ready", body: { account, stats: { winRate: 0.75 } } }) },
     "state/runData": { useRunData: () => null },
-    "state/paper": { usePaperService: () => "present" },
+    "state/paper": { usePaperService: () => "present", ...runServices(() => "present") },
     "state/shell": { useOnRunsPage: () => false },
     "state/shown": { useShown: () => shown },
     "ui/Eased": { Eased: pass },
@@ -57,7 +58,7 @@ test("readings being read show pulsing skeleton placeholders instead of missing 
   const { Readings } = await loader({ stubs: {
     "state/backtest": { useBacktest: () => backtest },
     "state/runData": { useRunData: () => data },
-    "state/paper": { usePaperService: () => "present" },
+    "state/paper": { usePaperService: () => "present", ...runServices(() => "present") },
     "state/shell": { useOnRunsPage: () => runsPage },
     "state/shown": { useShown: () => shown },
     "ui/Eased": { Eased: pass },
@@ -75,12 +76,12 @@ test("readings being read show pulsing skeleton placeholders instead of missing 
 });
 
 test("a paper run whose stream has sent its first batch but no readings shows missing values, not placeholders", async () => {
-  const run = { paper_id: 7 }, s = { paperId: 7, lines: [], state: null, readings: null, seal: null, failures: [], connected: true, loaded: true };
+  const run = { paper_id: 7 }, s = { key: "7", lines: [], state: null, readings: null, seal: null, failures: [], connected: true, loaded: true };
   let data = { run, s, a: null, stats: null };
   const { Readings } = await loader({ stubs: {
     "state/backtest": { useBacktest: () => null },
     "state/runData": { useRunData: () => data },
-    "state/paper": { usePaperService: () => "present" },
+    "state/paper": { usePaperService: () => "present", ...runServices(() => "present") },
     "state/shell": { useOnRunsPage: () => true },
     "state/shown": { useShown: () => ({ stage: "paper", run, name: "Paper · BTCUSDT" }) },
     "ui/Eased": { Eased: pass },

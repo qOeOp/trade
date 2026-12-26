@@ -18,7 +18,7 @@ async function chain() {
   const window = { setTimeout: (f, ms) => timers.push({ f, ms }) };
   const module = await namespace("state/paperChain.ts", { context: createContext({ EventSource, window }), sources: [], packages: [],
     stubs: { react: { useEffect() {}, useMemo: (f) => f() }, "state/atom": { atom, useAtom: (a) => a.get() },
-             "lib/paperApi": { streamUrl: (id, symbol) => `/stream/${id}/${symbol ?? ""}` } } });
+             "lib/paperApi": { runKey: (run) => String(run.paper_id), streamUrl: (id, symbol) => `/stream/${id}/${symbol ?? ""}` } } });
   return { ...module, opened, timers, atoms };
 }
 const sealed = (paper_id) => ({ paper_id, state: "sealed" });

@@ -1,3 +1,4 @@
+import { runKey } from "../../lib/paperApi";
 import { DAY_MS } from "../../lib/time";
 import type { Candidate } from "../../model/types";
 import { ANNUAL_DAYS, annualized, type Account, type TradeStats } from "../../model/account";
@@ -69,7 +70,7 @@ function StageReadings({ loading = false }: { loading?: boolean }) {
   if (stage !== "paper") {
     return loading ? <Readout of={{ annual: null, maxDrawdown: null, sharpe: null, winRate: null, reading: true }} basis={MINUTES} full stale /> : null;
   }
-  const a = data && data.run.paper_id === run?.paper_id ? data.a : null, stats = a ? data!.stats : null;
+  const a = data && run && runKey(data.run) === runKey(run) ? data.a : null, stats = a ? data!.stats : null;
   const days = a?.start == null ? 0 : (a.end - a.start) / DAY_MS;
   const annual = annualized(a?.ret, days);
   return (

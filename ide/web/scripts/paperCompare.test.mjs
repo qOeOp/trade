@@ -22,15 +22,25 @@ const result = (unexplained) => ({ kind: "paper", window: { start: "2026-12-01T0
   equity: { run: [], replay: [], differences: unexplained ? [{ minute: "2026-12-01T00:07:00Z", minute_ns: 0, run: "100012.5",
     replay: "100000", difference: "12.5", cause: "unexplained", orders: [] }] : [] } });
 
-async function render(unexplained, only = null) {
+async function component() {
   const { namespace } = loader({ stubs: {
     "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { pickTrade() {}, usePickedTrade: () => null },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
   } });
   const { Compare } = await namespace("widgets/paper/Compare.tsx");
-  return renderToStaticMarkup(createElement(Compare, { r: { paper_id: 1, state: "done", result: result(unexplained) }, paperId: 1,
-    only, digits: new Map() }));
+  return Compare;
 }
+
+const render = async (unexplained, only = null) => renderToStaticMarkup(createElement(await component(),
+  { r: { key: "1", state: "done", result: result(unexplained) }, run: "1", only, digits: new Map() }));
+
+test("a run on a remote machine is not offered the comparison on Binance REST, which only this computer's runs have", async () => {
+  const Compare = await component();
+  const shown = (run) => renderToStaticMarkup(createElement(Compare, { run, only: null, digits: new Map(),
+    r: { key: run, state: "failed", error: { code: "COMPARE_UNCOVERED", message: "no minutes" } } }));
+  assert.match(shown("2"), /Compare now on Binance REST/);
+  assert.doesNotMatch(shown("tokyo/2"), /Binance REST/);
+});
 
 test("an unexplained equity minute shows with no differing order, beside the metrics and late longer klines", async () => {
   const shown = await render(1);

@@ -7,6 +7,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -22,6 +24,21 @@ def load(name: str):
     module = module_from_spec(spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
+
+
+class SshdFileTests(unittest.TestCase):
+    def test_sshd_accepts_the_file_and_applies_the_forced_command_to_the_account_alone(self):
+        sshd = shutil.which("sshd", path="/usr/sbin:/usr/bin")
+        assert sshd is not None
+        with tempfile.TemporaryDirectory() as directory:
+            key = f"{directory}/key"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+            for user, applied in (("trade-exec", True), ("root", False)):
+                found = subprocess.run([sshd, "-T", "-h", key, "-f", str(REMOTE / "trade-exec.sshd.conf"), "-C",
+                                        f"user={user},host=w,addr=192.0.2.1,laddr=192.0.2.2,lport=22"],
+                                       capture_output=True, text=True, check=False)
+                self.assertEqual(found.returncode, 0, found.stderr)
+                self.assertEqual("forcecommand /opt/trade-exec/exec-gateway " in found.stdout, applied)
 
 
 class PassphraseCommandTests(unittest.TestCase):

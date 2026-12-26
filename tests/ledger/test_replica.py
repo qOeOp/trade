@@ -61,7 +61,7 @@ class ReplicaTests(unittest.TestCase):
     def test_sync_advances_research_only_and_keeps_pinned_old_reads(self):
         before = replica.status(self.mirror)["ledger_commit"]
         with db.read_as_of(self.mirror) as pinned:
-            paper.copy_source(self.execution, pinned, "root@1")
+            paper.copy_source(self.execution, strategies.read_runnable(pinned, "root@1"))
         with db.connect(self.execution, "reader") as conn:
             execution_before = db.head_commit(conn)
         strategies.publish_candidate(self.research, source("child"), "root", "Fixture", "child",
@@ -87,7 +87,8 @@ class ReplicaTests(unittest.TestCase):
             self.assertEqual(db.head_commit(conn), execution_before)
             self.assertEqual(paper.paper_runs(conn), [])
         with db.read_as_of(self.mirror) as current:
-            copied = paper.copy_source(self.execution, current, "root@2")
+            copied = strategies.read_runnable(current, "root@2")
+            paper.copy_source(self.execution, copied)
         with db.connect(self.execution, "reader") as conn:
             self.assertEqual(paper.read_source(conn, copied["source_sha256"])["source"], source("child"))
 

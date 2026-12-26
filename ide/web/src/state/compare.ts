@@ -2,7 +2,7 @@
 // daemon): the latest one of the run the Runs page shows, read when the run is picked and every few
 // seconds while one is running.
 import { ApiError } from "../lib/transport";
-import { paperApi } from "../lib/paperApi";
+import { comparePath, paperApi } from "../lib/paperApi";
 import { polled, type Poll } from "../lib/polled";
 import { atom, useAtom } from "./atom";
 
@@ -75,7 +75,8 @@ type Result = {
   equity: { run: [number, string][]; replay: [number, string][]; differences: EquityDifference[] };
 };
 export type Comparison = {
-  paper_id: number; state: "none" | "comparing" | "failed" | "done";
+  /** The run compared (lib/paperApi.ts runKey). */
+  key: string; state: "none" | "comparing" | "failed" | "done";
   /** `next_actions`: what the refusal says to do next. */
   error?: { code: string; message: string; next_actions?: string[] }; result?: Result;
 };
@@ -83,30 +84,30 @@ export type Comparison = {
 const comparison = atom<Comparison | null>(null);
 export const useComparison = () => useAtom(comparison);
 
-let followed: number | null = null, poll: Poll | null = null;
-const failed = (paperId: number, error: unknown): Comparison => ({ paper_id: paperId, state: "failed",
+let followed: string | null = null, poll: Poll | null = null;
+const failed = (key: string, error: unknown): Comparison => ({ key, state: "failed",
   error: error instanceof ApiError ? { code: error.code, message: error.message, next_actions: error.next }
     : { code: "PAPER_FAILED", message: String(error) } });
 
-/** Follows the latest comparison of `paperId` (null, or a run not sealed yet: none). */
-export function followComparison(paperId: number | null): void {
-  if (followed === paperId) return;
-  followed = paperId;
+/** Follows the latest comparison of the run `key` (null, or a run not sealed yet: none). */
+export function followComparison(key: string | null): void {
+  if (followed === key) return;
+  followed = key;
   poll?.stop();
   comparison.set(null);
-  poll = paperId === null ? null : polled(() => paperApi<Comparison>(`/runs/${paperId}/compare`).catch((error) => failed(paperId, error)),
+  poll = key === null ? null : polled(() => paperApi<Omit<Comparison, "key">>(comparePath(key)).then((found): Comparison => ({ ...found, key }), (error) => failed(key, error)),
     (found) => found.state === "comparing" ? POLL_MS : null, comparison.set);
 }
 
 /** Replays a sealed run on the archive and compares it (`preliminary`: on Binance's REST where the archive does not
  *  reach yet); the result is read back as it lands. */
-export async function compare(paperId: number, preliminary = false): Promise<void> {
-  comparison.set({ paper_id: paperId, state: "comparing" });
+export async function compare(key: string, preliminary = false): Promise<void> {
+  comparison.set({ key, state: "comparing" });
   try {
-    await paperApi(`/runs/${paperId}/compare`, { method: "POST", body: preliminary ? { preliminary: true } : {} });
+    await paperApi(comparePath(key), { method: "POST", body: preliminary ? { preliminary: true } : {} });
   } catch (error) {
-    comparison.set(failed(paperId, error));
+    comparison.set(failed(key, error));
     return;
   }
-  if (followed === paperId) await poll?.read();
+  if (followed === key) await poll?.read();
 }

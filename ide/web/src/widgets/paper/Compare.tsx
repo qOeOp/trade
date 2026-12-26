@@ -3,6 +3,7 @@ import { useTimeZone } from "../../state/timeZone";
 import { Fragment, useState, type ReactNode } from "react";
 import { fixed, marketThrough, MISSING, plural } from "../../lib/format";
 import { symbolOf, type Precision } from "../../lib/journal";
+import { placeOf } from "../../lib/place";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { TextButton } from "../../ui/TextButton";
@@ -31,7 +32,7 @@ const WRAPPING = CELL.replace("whitespace-nowrap", "whitespace-normal");  // the
 
 /** The head's right side on Comparison: the interval replayed (the last day of market data under the pointer),
  *  and "Replay again". */
-export function CompareTools({ r, paperId }: { r: Comparison | null; paperId: number }) {
+export function CompareTools({ r, run }: { r: Comparison | null; run: string }) {
   const zone = useTimeZone();
   if (r?.state !== "done" || !r.result) return null;
   const { window: w, market_day: day, data_source: source, preliminary } = r.result;
@@ -40,7 +41,7 @@ export function CompareTools({ r, paperId }: { r: Comparison | null; paperId: nu
       <Tip content={source === "rest" ? <>Preliminary: {preliminary?.market_day ? <>market {marketThrough(preliminary.market_day)}, then </> : null}Binance REST</> : <>Replayed with market {marketThrough(day)}</>}>
         <span className="whitespace-nowrap tabular-nums">{dateTime(utcInstant(w.start), zone, "minute")} → {dateTime(utcInstant(w.end), zone, "minute")}</span>
       </Tip>
-      <TextButton onClick={() => void compare(paperId)}>Replay again</TextButton>
+      <TextButton onClick={() => void compare(run)}>Replay again</TextButton>
     </>
   );
 }
@@ -118,12 +119,12 @@ function Prompt({ children, action, label, extra }: { children: ReactNode; actio
  *  warm-up, the contract terms or fee rates, the stop, or none of these, which for something only the replay did
  *  marks a look-ahead suspect. Once a contract's paths part, its later differences follow from the first and are
  *  grey. Differences are amber, suspects red. When nothing differs, the matching groups fold into one row. */
-export function Compare({ r, paperId, only, digits }: {
-  r: Comparison | null; paperId: number; only: string | null; digits: ReadonlyMap<string, Precision>;
+export function Compare({ r, run, only, digits }: {
+  r: Comparison | null; run: string; only: string | null; digits: ReadonlyMap<string, Precision>;
 }) {
   const [open, setOpen] = useState(false);
   const zone = useTimeZone();
-  if (!r || r.paper_id !== paperId || r.state === "comparing") {
+  if (!r || r.key !== run || r.state === "comparing") {
     return (
       <div className="flex flex-col">
         <div className="flex flex-wrap items-center gap-3 px-3 py-2 text-dense">
@@ -134,11 +135,12 @@ export function Compare({ r, paperId, only, digits }: {
       </div>
     );
   }
-  if (r.state === "none") return <Prompt action={() => void compare(paperId)} label="Replay and compare">Replay this run on the archived bars of the same interval, with the same source, image and warm-up, and compare every order. Nothing is recorded.</Prompt>;
+  if (r.state === "none") return <Prompt action={() => void compare(run)} label="Replay and compare">Replay this run on the archived bars of the same interval, with the same source, image and warm-up, and compare every order. Nothing is recorded.</Prompt>;
   if (r.state === "failed" || !r.result) {
     const uncovered = r.error?.code === "COMPARE_UNCOVERED";
-    return <Prompt action={() => void compare(paperId)} label="Try again"
-      extra={uncovered && <TextButton size="form" onClick={() => void compare(paperId, true)}>Compare now on Binance REST</TextButton>}>
+    // a remote machine's run ("tokyo/2") is compared on the archive only
+    return <Prompt action={() => void compare(run)} label="Try again"
+      extra={uncovered && !placeOf(run).machine && <TextButton size="form" onClick={() => void compare(run, true)}>Compare now on Binance REST</TextButton>}>
       <span className={uncovered ? "" : "text-fail-fg"}>{uncovered ? "The market does not hold this run's minutes yet. " : `${r.error?.code ?? "Failed"}: `}</span>{r.error?.message}
       <NextSteps steps={r.error?.next_actions} className="mt-2 text-left" />
     </Prompt>;

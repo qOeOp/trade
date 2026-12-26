@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { runServices } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const paperRun = { paper_id: 777, candidate: "fixture-retest@1", state: "running", readings: { final_equity_usdt: "9876.54" } };
@@ -37,7 +38,8 @@ const fixtures = {
     health: (run) => ({ tone: run.alarm ? "fail" : "meets", text: run.alarm ? "Needs attention" : "Paper running" }),
   },
   "ui/Tip": { Tip: ({ content, children }) => createElement("span", { title: content }, children) },
-  "state/paper": { usePaperRuns: () => ({ runs: listing }), usePaperService: () => service },
+  "lib/transport": { serviceApi() {} },
+  "state/paper": { usePaperRuns: () => ({ runs: listing }), usePaperService: () => service, ...runServices(() => service) },
   "state/paperStream": { useStream: () => stream },
   "state/shown": { useShown: () => shown },
   "widgets/paper/RunPicker": {
@@ -46,14 +48,14 @@ const fixtures = {
   },
 };
 const graph = loader({ stubs: fixtures,
-  sources: ["shell/MainToolbar", "shell/toolbar/RunsWidget", "ui/ActionGroup"] });
+  sources: ["shell/MainToolbar", "shell/toolbar/RunsWidget", "ui/ActionGroup", "lib/paperApi", "lib/place", "widgets/machines/MachineBadge"] });
 const { MainToolbar } = await graph.namespace("shell/MainToolbar.tsx");
 const render = (stage, { paper = true, paperService = "present", warning = false, retainedStream = true,
   onRuns = true, version = "selected-research@2", live = true } = {}) => {
   runsPage = onRuns;
   service = paperService;
   listing = [...(paper ? [paperRun] : []), ...(warning ? [{ ...paperRun, paper_id: 888, candidate: "other-paper@1", alarm: true }] : [])];
-  stream = retainedStream ? { paperId: 777, readings: { final_equity_usdt: "8765.43" } } : null;
+  stream = retainedStream ? { key: "777", readings: { final_equity_usdt: "8765.43" } } : null;
   shown = { stage, run: paper ? paperRun : null, chain: paper ? [paperRun] : [], version,
     trial: { trial_id: 321 }, liveRun: live ? { id: "fixture-live-run", candidate: "live-retest@3" } : null };
   return renderToStaticMarkup(createElement(MainToolbar));
@@ -155,7 +157,8 @@ test("the Runs page heads a selected version's unread or missing chart with its 
     "lib/plane": { executionPlane: () => execution },
     "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items } : undefined) },
     "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
-    "state/paper": { usePaperService: () => service },
+    "lib/transport": { serviceApi() {} },
+    "state/paper": { usePaperService: () => service, ...runServices(() => service) },
     "state/atom": { useAtom: () => null },
     "state/runData": { useRunData: () => null },
     "state/stage": { paperTab: {} },
@@ -164,7 +167,7 @@ test("the Runs page heads a selected version's unread or missing chart with its 
     "widgets/paper/ChartCard": { ChartCard: ({ run, paper }) => createElement("p", { "data-run": run?.paper_id, "data-paper": paper }, "chart") },
     "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
     "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
-  }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton"] });
+  }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton", "lib/paperApi", "lib/place"] });
   const { RunsPage } = await pageGraph.namespace("widgets/paper/RunsPage.tsx");
   const draw = (shown) => { page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*data-kind="equity">Reading the backtest/, "while the backtest is read, its equity's outline");

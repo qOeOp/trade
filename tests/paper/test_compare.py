@@ -398,7 +398,7 @@ class InputTests(unittest.TestCase):
             fetched = None
             if remote:  # a remote run's records come read back (paper.remote), never from this Paper database
                 from paper.remote import Fetched
-                fetched = Fetched("exec.example", 7, row, {}, {"source": b"", "entry_class": "E"},
+                fetched = Fetched("box", "0123456789ab", 7, row, {}, {"source": b"", "entry_class": "E"},
                                   {"reports/order_events.jsonl.gz": b"", "events/0.jsonl.gz": b""})
                 self.journal_file = cut.enter_context(
                     mock.patch.object(compare.run_journal, "JournalFile", return_value=lines))
@@ -408,7 +408,7 @@ class InputTests(unittest.TestCase):
             self.overlaid = overlay.call_args
             self.sealed_read = [call.args[2:] for call in sealed_files.call_args_list]
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
-            key = "remote-" + compare.host_key("exec.example") if remote else "k"
+            key = "remote-0123456789ab" if remote else "k"
             locked.assert_called_once_with(profile, f"paper-compare-{key}-7" if remote else "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
                              [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
@@ -452,10 +452,10 @@ class InputTests(unittest.TestCase):
         _, result = self.compared_run(events_written=True, remote=True)
         self.assertEqual(self.sealed_read, [])
         self.journal_file.assert_called_once_with({"events/0.jsonl.gz": b""})  # the fetched journal, not the database's
-        self.assertEqual((result["remote"], result["paper_id"], result["source_sha256"]), ("exec.example", 7, "s" * 64))
+        self.assertEqual((result["remote"], result["paper_id"], result["source_sha256"]), ("box", 7, "s" * 64))
         from paper.remote import Fetched
         from shared.errors import Refusal
-        fetched = Fetched("exec.example", 8, {}, {}, {}, {})
+        fetched = Fetched("box", "0123456789ab", 8, {}, {}, {}, {})
         for paper_id, until in ((7, None), (8, 1)):
             with self.subTest(paper_id=paper_id, until=until), self.assertRaises(Refusal) as refused:
                 compare.compare(object(), {}, None, paper_id, Path("/nowhere"), until=until, remote=fetched)

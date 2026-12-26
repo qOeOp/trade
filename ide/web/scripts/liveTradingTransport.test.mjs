@@ -218,6 +218,20 @@ test("release admission never hides STOP", async () => {
 });
 
 
+test("remote Live goes to the one registered machine, never to a guess, and a candidate's research to this computer", async () => {
+  const h = await harness(); h.meta.content = "remote";
+  let machines = [];
+  const { liveApi } = h.api;
+  h.handle((call) => call.url === "/api/exec/machines" ? new Response(JSON.stringify({ machines })) : ok({}));
+  const sent = async (path) => { h.calls.length = 0; const failed = await liveApi(path).then(() => null, (e) => e.code); return [failed, h.calls.at(-1)?.url]; };
+  assert.deepEqual(await sent("/candidates/s/2"), [null, "/api/exec/live/candidates/s/2"]);
+  assert.deepEqual(await sent("/runs/r"), ["EXEC_REMOTE_UNCONFIGURED", "/api/exec/machines"]);
+  machines = [{ name: "box" }];
+  assert.deepEqual(await sent("/runs/r"), [null, "/api/exec/remote/box/live/runs/r"]);
+  machines = [{ name: "alpha" }, { name: "box" }];
+  assert.deepEqual(await sent("/runs/r"), ["EXEC_MACHINE_CHOICE", "/api/exec/machines"]);
+});
+
 test("coalesced prepares return the same receipt while another operation finishes between them", async () => {
   const h = await harness(); let replyPrepare;
   h.handle((call) => call.url === "/api/live/runs" ? new Promise((resolve) => { replyPrepare = resolve; }) : done(call, "stop", { run_id: "other-run" }));

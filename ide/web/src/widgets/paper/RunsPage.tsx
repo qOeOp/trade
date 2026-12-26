@@ -1,6 +1,7 @@
+import { runKey } from "../../lib/paperApi";
 import type { ReactNode } from "react";
 import { backtestNote, useBacktest } from "../../state/backtest";
-import { usePaperService } from "../../state/paper";
+import { runService, usePaperService } from "../../state/paper";
 import { useAtom } from "../../state/atom";
 import { useRunData } from "../../state/runData";
 import { paperTab } from "../../state/stage";
@@ -46,20 +47,22 @@ function Offline() {
  *  A version with no paper run shows its backtest alone, on Equity or a contract it traded. Details and
  *  the Trades window describe the stage shown. */
 export function RunsPage() {
-  const service = usePaperService();
-  const { version, trial, run: listed, stage, liveRun } = useShown(), backtest = useBacktest();
+  const { version, trial, run: listed, stage, liveRun } = useShown(), service = runService(listed, usePaperService()), backtest = useBacktest();
   const data = useRunData(), tab = useAtom(paperTab);
   const versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
 
   const card = { version, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
   if (stage === "live") return <Crashed name="Live" reset={[version, liveRun?.id]}><LiveRunCanvas /></Crashed>;
   // The stage tabs stay while Paper does not answer: a backtest is read from the ledger, without the run's last facts.
-  const offline = service === "offline", run = offline ? null : listed;
+  // A machine that stops answering leaves its run as this page read it; one not read yet says why.
+  const away = listed?.machine && service === "offline" && !(data && runKey(data.run) === runKey(listed) && data.s?.loaded);
+  const offline = service === "offline" && !listed?.machine, run = offline ? null : listed;
   const stages = version === null ? null : <RunStages backtest={trial !== null} paper={listed !== null} />;
   if (offline && stage !== "backtest") return <Empty stages={stages}><Offline /></Empty>;
+  if (away && stage !== "backtest") return <Empty stages={stages}>{`${listed.machine} ${listed.away}. This run shows once it does.`}</Empty>;
   // The chart to come, as state/runData.ts picks it: a backtest shows Equity until it is read, a paper run opens on a contract.
   const coming = stage === "backtest" || tab === "equity" ? "equity" : "candles";
-  if (!run || !data || data.run.paper_id !== run.paper_id) {
+  if (!run || !data || runKey(data.run) !== runKey(run)) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
     const pick = executionPlane() ? "Pick a version or a run in the toolbar" : versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show";

@@ -141,7 +141,7 @@ import { loader } from "./load.mjs";
     "widgets/live/DemoBadge": { DemoBadge: nothing }, "widgets/paper/PaperHistory": { PaperHistory: nothing }, "widgets/paper/Exceptions": { exceptionsText: nothing, raised: nothing },
     "widgets/runs/RunTile": { Ended: nothing, health: () => ({ tone: "meets", late: false }) },
     "widgets/runs/RunRow": { RunRow: ({ run }) => createElement("div", { role: "option" }, run.candidate) },
-    "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [] } }) }, "state/liveWorkspace": { openLiveLaunch: nothing, showLiveRun: nothing },
+    "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [] } }) }, "state/machines": { useMachines: () => [] }, "state/liveWorkspace": { openLiveLaunch: nothing, showLiveRun: nothing },
     "state/paper": { usePaperRuns: () => ({ runs }), usePaperService: () => "present" }, "state/paperStream": { tradesTab: {} },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) }, "state/selection": { isKnown: () => true },
     "state/shown": { useShown: () => ({ run: null, liveRun: null, stage: "paper" }) }, "state/stage": { chooseRun: nothing }, "state/timeZone": { useTimeZone: () => "UTC" },

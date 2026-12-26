@@ -73,7 +73,10 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
   if (signIn && response.status === 401) throw new ApiError("AUTH_REQUIRED", signIn);
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => ({ code: `${name}_FAILED`, message: `${response.status} ${response.statusText}` }));
-  if (!response.ok) throw new ApiError(body.code ?? `${name}_FAILED`, body.message ?? "", steps(body.next_actions));
+  if (!response.ok) {
+    const refused = body.error ?? body;  // the page's server wraps its own refusals of /api/exec (live_proxy.py failure)
+    throw new ApiError(refused.code ?? `${name}_FAILED`, refused.message ?? "", steps(refused.next_actions));
+  }
   return body as T;
 }
 

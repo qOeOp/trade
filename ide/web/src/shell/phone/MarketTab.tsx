@@ -1,3 +1,4 @@
+import { runName } from "../../lib/paperApi";
 import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
@@ -57,7 +58,7 @@ export function MarketTab() {
   const yours = useMemo(() => [
     ...live.flatMap((r) => heldUnknown(r) ? (r.symbols ?? []).map((symbol): Yours => ({ where: "Live", symbol, held: null }))
       : liveHeld(r).map((held): Yours => ({ where: "Live", symbol: held.symbol, held }))),
-    ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${r.paper_id}`, symbol: held.symbol, held }))),
+    ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${runName(r)}`, symbol: held.symbol, held }))),
   ], [live, paper]);
   const traded = [...live.flatMap((r) => r.symbols ?? []), ...paper.flatMap((r) => r.symbols)];
   const updated = snapshot?.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : null;

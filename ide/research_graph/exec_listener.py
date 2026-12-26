@@ -9,8 +9,8 @@ deploy/remote/compose.yaml `exec`), apart from the Web (docs/plans/remote-execut
 A Live action is forwarded only while the Live control says, in its listing read just before, that it only executes
 (TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and checks the material the
 workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does not have,
-so its actions answer EXEC_LIVE_READ_ONLY. A preparation's body carries that material: it may be up to MATERIAL_BODY,
-and at most LARGE of them are read at once.
+so its actions answer EXEC_LIVE_READ_ONLY. A Live preparation's body carries that material and a Paper start's what the
+workstation prepared for it: each may be up to MATERIAL_BODY, and at most LARGE of them are read at once.
 """
 
 from __future__ import annotations
@@ -35,8 +35,9 @@ from . import live_proxy
 from .live_proxy import failure
 
 DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413: the gateway's request limit
-PREPARE = "/api/live/runs"  # a Live preparation, whose body carries the run's material (live.dossier)
-LARGE = threading.BoundedSemaphore(2)  # preparations read at once: each holds up to MATERIAL_BODY here and upstream
+# A Live preparation (live.dossier) and a Paper start (paper.remote_start), whose bodies carry the run's source.
+PREPARED = ("/api/live/runs", "/api/paper/runs")
+LARGE = threading.BoundedSemaphore(2)  # read at once: each holds up to MATERIAL_BODY here and upstream
 PAPER = "/api/paper/"
 EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is required."),
         "size": ("EXEC_REQUEST", "The request is too large."),
@@ -117,9 +118,9 @@ def handler(live: Callable[[], Path | None], paper: str | None):
         def handle_any(self) -> None:
             # The body is read before any refusal but its size's: an answer that leaves it unread closes the
             # socket on a client still writing it, which then sees a broken pipe instead of the answer.
-            large = self.command == "POST" and urlsplit(self.path).path == PREPARE
+            large = self.command == "POST" and urlsplit(self.path).path in PREPARED
             if large and not LARGE.acquire(blocking=False):
-                self.answer(503, failure("EXEC_BUSY", "Other preparations are being sent; send this one again with the "
+                self.answer(503, failure("EXEC_BUSY", "Other runs are being sent; send this one again with the "
                                                       "same request ID."))
                 with suppress(ValueError):
                     _drain(self, int(self.headers.get("Content-Length") or 0))
@@ -136,8 +137,8 @@ def handler(live: Callable[[], Path | None], paper: str | None):
                 if self.command not in ("GET", "POST"):
                     raise RemoteRefusal(405, "EXEC_METHOD", "Only GET and POST are served here.")
                 if STREAM.fullmatch(urlsplit(self.path).path):
-                    # A stream does not end, and one request is one SSH connection: the page polls instead.
-                    raise RemoteRefusal(404, "EXEC_NO_STREAM", "Streams are not sent over SSH; poll the run.")
+                    # A stream does not end, and one request is one SSH connection: exec_remote reads parts instead.
+                    raise RemoteRefusal(404, "EXEC_NO_STREAM", "Streams are not sent over SSH; read the run in parts.")
                 upstream, unknown = self.service()
                 try:
                     self.answer(*live_proxy.relay(upstream, self.command, self.path, body))

@@ -621,6 +621,15 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                     "capital", "cost_basis", "annual_return", "sharpe", "win_rate", "pnl", "final_equity", "commission")
         self.assertEqual([name for name in sorted(names) if any(word in name for word in economic)], [])
 
+    def test_a_precheck_says_why_its_daily_returns_are_unusable(self):
+        published = self.world.publish("technical-reason", parent=None)
+        self.world.scenario = {"summary": {"final_equity_usdt": "100100.00000000"}}
+        with contextlib.redirect_stderr(io.StringIO()):
+            technical = entry.precheck(self.world.profile, self.world.market, MARKET_DAY, published["candidate"], None,
+                                       WEEK, self.world.output("technical-reason"))["technical"]
+        self.assertEqual(technical["activity"]["returns_compound_to_equity"]["code"], "RETURN_SERIES_UNUSABLE")
+        self.assertTrue(any(text.startswith("RETURN_COMPOUNDING_MISMATCH") for text in technical["limitations"]))
+
     def test_precheck_refuses_a_window_over_the_exemption_before_anything_runs(self):
         published = self.world.publish("exposure-window", parent=None)
         for end, allowed in (("2026-01-08T00:00:00Z", True), ("2026-01-08T00:01:00Z", False)):

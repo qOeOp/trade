@@ -5,11 +5,11 @@ Read before a candidate's precheck and its independent `source_review`.
 ## Review requirements
 
 1. Precheck the published source on the shortest window and fewest contracts the change needs.
-2. Give a fresh reviewer with no authoring context only the directory `replay_report` writes with
-   `trial_id` P, `directory` D (the precheck's `output`) and `review` R (a new workspace path):
-   source, diff against the parent, technical report and input coverage, no returns, fees or PnL.
-   Tell it to read its `brief.md`; nothing else, no explanation of an item, earlier verdict or the
-   author's view.
+2. Call `replay_report` with `trial_id` P, `directory` D (the precheck's `output`) and `review` R (a
+   new workspace path). It writes what the review reads (source, diff against the parent, technical
+   report and input coverage, no returns, fees or PnL) and answers with `send_to_reviewer`: send a
+   fresh reviewer with no authoring context that line as it is and nothing else, no explanation of
+   an item, earlier verdict or the author's view.
 3. It keeps the review bound to the precheck trial, checks only the four items below and records
    `source_review`. Use a new reviewer after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in
    numeric constants may share one reviewer, which records one four-item review per candidate on

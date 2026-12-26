@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -109,9 +109,9 @@ test("contracts are typed as words, default to the last research replay's, and i
   assert.equal(row(cols, "contracts").value, null);
   assert.match(row(cols, "contracts").reason, /No research replay of this candidate to take them from/);
   // #4911: the contracts the current month's universe holds are offered, as Paper offers them, and the rest named
-  const less = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "ETHUSDT"], outside: ["ANTUSDT"] }) }), "contracts");
+  const less = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "ETHUSDT"], outside: ["ANTUSDT"], stopped: ["MOVRUSDT"] }) }), "contracts");
   assert.equal(less.value, "BTCUSDT, ETHUSDT");
-  assert.match(less.reason, /1 of its last research replay's contracts are not in the current month's universe: ANTUSDT\./);
+  assert.match(less.reason, /1 of its last research replay's contracts are not in the current month's universe: ANTUSDT\. 1 of its last research replay's contracts are not trading on Binance now: MOVRUSDT\./);
   const gone = row(columns(view(), null, { source: source(null, { lastSymbols: [], outside: ["A1USDT", "A2USDT", "A3USDT", "A4USDT", "A5USDT"] }) }), "contracts");
   assert.equal(gone.value, null);
   assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);
@@ -310,7 +310,7 @@ async function page(state) {
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
     react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
     "widgets/live/LiveNoReply": { LiveNoReply: () => null },
-    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },
+    "state/paper": { usePaperRuns: () => null, useListingAt: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },
     "state/stage": { chooseRun() {} }, "state/shell": { showRunsPage() {} },
     "state/liveRun": { useLaunchReading: () => null,
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,

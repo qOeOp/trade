@@ -12,11 +12,12 @@ import threading
 import time
 import urllib.request
 
+from engine import binance_ban, contract_terms
 from engine.live_errors import LiveRefusal
-from engine.live_venue import VENUES, BinanceReadOnly, _NoRedirect
+from engine.live_venue import VENUES, BinanceReadOnly, _NoRedirect, _Passing
 from live.runs import ENDED
 
-PREMIUM_INDEX, KLINES = "/fapi/v1/premiumIndex", "/fapi/v1/klines"
+PREMIUM_INDEX, KLINES, EXCHANGE_INFO = "/fapi/v1/premiumIndex", "/fapi/v1/klines", "/fapi/v1/exchangeInfo"
 REFRESH_SECONDS = 10
 # No page asked for this long: no more reads until one asks again.
 IDLE_SECONDS = 60
@@ -31,12 +32,24 @@ MAX_MINUTES, PAGE, MINUTE_MS, KEPT = 3 * 24 * 60, 1500, 60_000, 32
 class _PublicRead(BinanceReadOnly):
     """Public reads only: no credential is held or sent."""
 
-    PUBLIC = frozenset({PREMIUM_INDEX, KLINES})
+    PUBLIC = frozenset({PREMIUM_INDEX, KLINES, EXCHANGE_INFO})
     PRIVATE = frozenset()
 
     def __init__(self, origin: str):
         self.origin = origin
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
+
+
+def not_trading(symbols: list[str]) -> dict[str, str] | None:
+    """The contracts of `symbols` the real venue does not trade now, with its status (engine.contract_terms.not_trading),
+    which a page does not offer; None when Binance does not answer. One attempt, as the page waits for it; the account
+    check refuses such a contract all the same."""
+    venue = _PublicRead(VENUES["live"]["rest"])
+    try:
+        return None if binance_ban.left(venue.origin) else contract_terms.not_trading(
+            venue._get_once(EXCHANGE_INFO, {})["symbols"], symbols)
+    except (_Passing, LiveRefusal, KeyError, TypeError, AttributeError):
+        return None
 
 
 def premium_index(environment: str) -> dict[str, str]:

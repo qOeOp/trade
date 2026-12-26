@@ -83,9 +83,21 @@ def identity(row: dict, universe: bytes) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def bind(row: dict, directory: Path) -> None:
-    value = identity(row, (directory / "inputs" / "universe.json").read_bytes())
-    atomic_write(directory / "inputs" / "recovery.json", json.dumps({"identity": value}).encode())
+def bind(row: dict, directory: Path, terms: bool = False) -> None:
+    """Bind the run's checkpoint to its declaration and, for a run another computer prepared (`terms`), its contract
+    terms, which this host has no market to export again (bound_terms)."""
+    value = {"identity": identity(row, (directory / "inputs" / "universe.json").read_bytes())}
+    if terms:
+        value["terms_sha256"] = hashlib.sha256((directory / "inputs" / "terms.json").read_bytes()).hexdigest()
+    atomic_write(directory / "inputs" / "recovery.json", json.dumps(value).encode())
+
+
+def bound_terms(directory: Path) -> str | None:
+    """The hash of the contract terms bound at the start of a run another computer prepared, None for any other."""
+    try:
+        return json.loads((directory / "inputs" / "recovery.json").read_bytes()).get("terms_sha256")
+    except (OSError, ValueError):
+        return None
 
 
 def launched(directory: Path, action: str) -> None:

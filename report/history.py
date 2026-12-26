@@ -316,7 +316,7 @@ def _summary(cells: list[dict], development: float | None, deflated: tuple[float
     judged_on the parts that fail), since no missing reading can change that; but not without a
     control run, which may yet void the row (line_history); otherwise it is undecided (passes and judged_on
     None). A passing verdict's `judged_on` names what it read: every part, or those but the veto when the test has no
-    whole veto year. The veto part names its `uncovered` years:
+    whole veto year to judge. The veto part names its `uncovered` years:
     whole years of the line its participant's data did not cover (history_plan) or left untradable, so read in no
     verdict of it. The segments `skipped` since the holdout failed (not_run, by label) are not missing, and that failure
     decides without them, the control included; the veto part is still undecided without its years."""
@@ -335,7 +335,7 @@ def _summary(cells: list[dict], development: float | None, deflated: tuple[float
     if failing and (skipped or control):
         passes, judged = False, " and ".join(failing)
     elif not missing:
-        passes, judged = True, " and ".join(name for name in parts if name != "veto" or veto["whole_years"])
+        passes, judged = True, " and ".join(name for name in parts if name != "veto" or veto["worst_annual_return"] is not None)
     return {**parts, "passes": passes, "judged_on": judged, "missing": missing}
 
 

@@ -47,8 +47,9 @@ def main(argv: list[str] | None = None) -> int:
                          help="serve Paper, Live, the line list and its recommendations only: the research graph and the "
                               "reads behind it answer RESEARCH_ON_WORKSTATION (the release host)")
     command.add_argument("--remote", type=Path,
-                         help="directory registering the remote execution host (host.json, known_hosts, id_ed25519): "
-                              "/api/exec/remote/live and /api/exec/remote/paper go there over SSH")
+                         help="where remote machines are registered, a directory each (host.json, known_hosts, "
+                              "id_ed25519): /api/exec/remote/<machine>/live and /paper go there over SSH, and "
+                              "/api/exec/machines lists them")
     command.add_argument("--live-admission", type=Path,
                          help="socket of this computer's research-only Live control (deploy/compose.yaml live): "
                               "remote Live's candidate reads and a run's material (the workstation)")

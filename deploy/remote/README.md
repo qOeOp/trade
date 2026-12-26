@@ -518,10 +518,9 @@ that account's key. To install, as root from `/opt/trade-app`:
      docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
      -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec up -d --no-deps exec
    ```
-3. On the workstation, `python3 -m deploy.exec_register --data <TRADE_DATA> --host <this host>`
-   ([Remote execution](../README.md#remote-execution)); compare the fingerprint it prints with
-   `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` here, and add the line it prints to
-   `/etc/trade-exec/authorized_keys`.
+3. Register this host on the workstation ([Remote machines](../README.md#remote-machines)): run the one line it gives here. It
+   adds the workstation's login key to `/etc/trade-exec/authorized_keys` and prints this host's fingerprint, which goes back
+   to the workstation.
 
 Then check, with that key: `ssh -tt`, `ssh ... ls`, `ssh -N -L 1:localhost:1`, `ssh -W localhost:22`, `scp` and `sftp`
 all fail to give a shell, a forward or a file; `echo x | ssh ...` answers 400; and

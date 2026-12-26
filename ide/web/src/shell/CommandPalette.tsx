@@ -1,3 +1,4 @@
+import { runKey } from "../lib/paperApi";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Command } from "cmdk";
 import { ACTIVE } from "../model/chain";
@@ -8,6 +9,8 @@ import { showCoin, showVersion } from "../state/navigate";
 import { useSelection } from "../state/selection";
 import { paletteOpen } from "../state/shell";
 import { isStopping, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../state/paper";
+import { executionPlane } from "../lib/plane";
+import { machinesDialog, useMachines } from "../state/machines";
 import { plural } from "../lib/format";
 import { Kbd, SCRIM } from "../ui/primitives";
 import { VersionLine } from "../widgets/VersionLine";
@@ -34,7 +37,8 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   const paper = usePaperService() === "present";
   const listing = usePaperRuns(), runs = listing?.runs.filter((r) => ACTIVE.has(r.state)) ?? [];
   const asked = useAtom(stopping), stoppable = runs.filter((r) => !isStopping(r, asked));
-  const busy = new Set([...runs.map((r) => r.candidate), ...useAtom(starting).keys(), ...(listing?.starting ?? [])]);
+  // With a remote machine registered a running version can still start elsewhere: the dialog says where.
+  const own = useAtom(starting), several = useMachines().length > 0, busy = new Set(several ? [] : [...runs.map((r) => r.candidate), ...own.keys(), ...(listing?.starting ?? [])]);
   const idle = nodes.filter((n) => !busy.has(n.id)), first = idle.find((n) => n.id === selected);
   const pickable = first ? [first, ...idle.filter((n) => n !== first)] : idle;
   const back = (e: KeyboardEvent) => { if (page && !query && e.key === "Backspace") { e.preventDefault(); setPage(null); } };
@@ -67,15 +71,17 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
         {paper && (
           <Command.Group heading="Paper">
             {stoppable.map((r) => (
-              <Command.Item key={`stop:${r.paper_id}`} value={`Stop paper: ${r.candidate}`} onSelect={close(() => stopDialog.set(r))}
-                            className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Stop paper: {r.candidate}</Command.Item>
+              <Command.Item key={`stop:${runKey(r)}`} value={`Stop paper: ${r.candidate} ${r.machine ?? ""}`} onSelect={close(() => stopDialog.set(r))}
+                            className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Stop paper: {r.candidate}{r.machine && ` on ${r.machine}`}</Command.Item>
             ))}
             {idle.length > 0 && (
               <Command.Item key="run" value="Run paper…" onSelect={() => { setPage("paper"); setQuery(""); }}
                             className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">
-                Run paper…<span className="ml-auto text-small text-fg-faint">{plural(idle.length, "version")} not running</span>
+                Run paper…<span className="ml-auto text-small text-fg-faint">{plural(idle.length, "version")}{!several && " not running"}</span>
               </Command.Item>
             )}
+            {!executionPlane() && <Command.Item key="machines" onSelect={close(() => machinesDialog.set({ page: "list" }))}
+                          className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Remote machines…</Command.Item>}
           </Command.Group>
         )}
         {query && coins.length > 0 && (

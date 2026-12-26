@@ -392,7 +392,7 @@ def history_segments(dev_start: date, dev_end: date, first_day: date, after_last
     return segments
 
 
-SHORT_DAYS = 90  # about three months: a segment with fewer days left to trade is read on its drawdown alone
+SHORT_DAYS = 90  # about three months: a segment with fewer days left to trade is shown and judged on nothing
 FUNDING_INTERVAL = timedelta(hours=8)  # Binance's usual funding interval; a shorter one holds a funding history sooner
 
 

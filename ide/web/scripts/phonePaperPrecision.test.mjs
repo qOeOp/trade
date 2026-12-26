@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { runServices } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const NOW = 1_763_700_000_000, NS = 1_000_000;
@@ -27,9 +28,10 @@ const LINES = [fill("BTCUSDT", "SELL", "0.125", "97123.5"), fill("1000PEPEUSDT",
 
 async function page(positions, lines, listed = run(positions)) {
   const listing = { runs: [listed], running: 1, memory: null, starting: [] };
-  const stream = { paperId: 41, symbol: "BTCUSDT", lines, bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "open", loaded: true };
+  const stream = { key: "41", symbol: "BTCUSDT", lines, bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "open", loaded: true };
   const { namespace } = loader({ stubs: {
-    "state/paper": { usePaperRuns: () => listing, usePaperService: () => "present" },
+    "state/paper": { useListingAt: () => listing, usePaperService: () => "present", ...runServices(() => "present") },
+    "state/machines": { machines: null, awayText: () => "" }, "state/atom": { useAtom: () => null },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/paperStream": { follow() {}, useStream: () => stream },
@@ -46,7 +48,7 @@ async function page(positions, lines, listed = run(positions)) {
     "lib/lines": { lineOf: () => null },
   } });
   const { PaperPage } = await namespace("shell/phone/PaperPage.tsx");
-  return renderToStaticMarkup(createElement(PaperPage, { id: 41 }));
+  return renderToStaticMarkup(createElement(PaperPage, { id: "41" }));
 }
 
 test("several positions: each entry and mark at its contract's price decimals", async () => {

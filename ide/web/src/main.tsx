@@ -16,13 +16,14 @@ import { detectOverview } from "./state/market";
 import { detectStatus } from "./state/about";
 import { detectMarketImport } from "./state/marketImport";
 import { detectLiveTrading, liveTrading } from "./state/liveTrading";
-import { detectPaperService, paperRuns } from "./state/paper";
+import { detectPaperService, openLinked, paperRuns } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
 import { showRunsPage } from "./state/shell";
 import { phoneNow } from "./state/phone";
 import { hasView, initSelection, isKnown, missing, selection } from "./state/selection";
-import { chooseRun, choiceOf, choices as runChoices, restoreLiveRun, restoreStage, pickWanted } from "./state/stage";
-import { ACTIVE } from "./model/chain";
+import { chooseRun, choiceOf, choices as runChoices, restoreLiveRun, restoreStage } from "./state/stage";
+import { readMachines } from "./state/machines";
+import { ACTIVE, byAge } from "./model/chain";
 import { viewStatus, type Choice } from "./state/update";
 import "virtual:harmonyos-sans-sc.css";
 import "./index.css";
@@ -51,7 +52,7 @@ function show(next: View | null): void {
     else restoreStage("live");
   }
   root.render(<StrictMode><Crashed reset={view}><App view={view} /></Crashed></StrictMode>);
-  if (!phoneNow() && pickWanted(paperRuns.get()?.runs ?? null)) showRunsPage();
+  if (!phoneNow()) openLinked();
 }
 
 // Before a view: what the shell's editor says instead of the graph.
@@ -95,8 +96,8 @@ function serveExecution(): void {
     const runs = paperRuns.get()?.runs ?? null;
     if (landed || !hasView() || runs === null) return;
     landed = true;
-    if (pickWanted(runs) || selection.get() !== null) return;
-    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => b.paper_id - a.paper_id)[0];
+    if (openLinked() || selection.get() !== null) return;
+    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => byAge(b, a))[0];
     if (going) chooseRun(going);
   };
   researchLines.subscribe(() => { if (researchLines.get().loaded) known(); land(); });
@@ -105,6 +106,7 @@ function serveExecution(): void {
 
 if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); detectLedger(); }
 void detectPaperService();
+void readMachines();
 void detectMarketImport();
 detectStatus();
 void detectOverview();

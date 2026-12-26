@@ -405,7 +405,7 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
 # What an open line without a gate calls for, and what the answer to a recorded recommendation or priority says
 # (cli.candidate_commands.judgment_add): a session read either last before it stopped to ask for the closing test (#6196).
 GO_ON = ("Go on in this turn with the line's next experiment, unless a gate of `research state` or the user stops it. "
-         "Passing the development gate is no stop, and neither is a closing test that only the user can start.")
+         "Passing the development gate is no stop, nor is the closing test, which you run once the user ends the line.")
 MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
                "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 

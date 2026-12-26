@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
+import { someOf } from "../../lib/format";
+import { runKey, runName, startDefaults, type StartDefaults } from "../../lib/paperApi";
+import type { Place } from "../../lib/place";
+import { executionPlane } from "../../lib/plane";
+import { readMachine, useMachines } from "../../state/machines";
+import { RunOn, useRunOn } from "../machines/RunOn";
 import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld, paperUnknown } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
-import { deleteDialog, deletePaper, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, useLifecycleBusy, usePaperRuns, useStartBlocked, useStarting } from "../../state/paper";
+import { deleteDialog, refusal, startDialog, startPaper, stopDialog, useLifecycleBusy, usePaperRuns, useStarting } from "../../state/paper";
+import { deletePaper, stopPaper } from "../../state/paperRunActions";
 import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/Field";
 import { PANEL, SCRIM } from "../../ui/primitives";
@@ -15,28 +22,32 @@ import { HeldLine } from "../../ui/Position";
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
  *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
- *  a start could only be refused (state/paper.ts useStartBlocked), and a paper refusal is said here, where the modal lets
+ *  a start could only be refused (machines/RunOn.tsx useRunOn), and a paper refusal is said here, where the modal lets
  *  it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false), elsewhere = useStarting(candidate) && !busy;
+  const [busy, setBusy] = useState(false), machines = useMachines(), why = useRunOn(candidate);
+  // Where it starts: this computer unless it cannot take it now and a machine can; the user's choice stays.
+  const [picked, setPicked] = useState<Place | undefined>(undefined), open = [null, ...machines.map((m) => m.name)].find((place) => why(place) === null) ?? null;
+  const place = picked === undefined || (picked !== null && !machines.some((m) => m.name === picked)) ? open : picked, elsewhere = useStarting(candidate, place) && !busy;
+  const pick = (next: Place) => { setPicked(next); if (next) void readMachine(next).catch(() => null); };
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof refusal.get>>(null);
-  const blocked = useStartBlocked(candidate);
+  const blocked = why(place);
   // A paper refusal, this start's or another action's, is taken off the page while the dialog is open: there the
   // modal would cover it until the dialog closes.
   const arrived = useAtom(refusal);
   useEffect(() => { if (arrived) { setRefused(arrived); refusal.set(null); } }, [arrived]);
   useEffect(() => {
-    startDefaults(candidate).then(({ symbols: found, outside, account }) => {
+    startDefaults(candidate).then(({ symbols: found, outside, stopped, account }) => {
       setAccount(account);
       if (found) setText(found.join(", "));
-      const left = outside.length > 4 ? `${outside.slice(0, 3).join(", ")} and ${outside.length - 3} more` : outside.join(", ");
+      const less = [outside.length && `${outside.length} the current month's universe does not hold (${someOf(outside)})`,
+        stopped.length && `${stopped.length} Binance does not trade now (${someOf(stopped)})`].filter(Boolean).join(" and ");
       setNote(!found ? "It has no research replay: name the contracts."
-        : outside.length ? `From this version's last research replay, less ${outside.length} the current month's universe does not hold: ${left}.`
-        : "From this version's last research replay.");
+        : `From this version's last research replay${less && `, less ${less}`}.`);
     }).catch(() => setNote("The last research replay could not be read: name the contracts."));
   }, [candidate]);
   const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);
@@ -44,8 +55,9 @@ function StartDialog({ candidate }: { candidate: string }) {
   const ready = !blocked && (pool || (symbols.length > 0 && bad.length === 0));
   const start = async () => {
     setBusy(true);
+    setPicked(place);
     setRefused(null);
-    const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols });
+    const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols }, place);
     setBusy(false);
     if (started) startDialog.set(null);
   };
@@ -53,6 +65,7 @@ function StartDialog({ candidate }: { candidate: string }) {
     <Dialog.Content className={PANEL} onOpenAutoFocus={(e) => { if (phoneNow()) e.preventDefault(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
       <Dialog.Title className="text-ui font-semibold">Run paper</Dialog.Title>
       <Dialog.Description className="font-mono text-fg-muted">{candidate}</Dialog.Description>
+      {!executionPlane() && <RunOn candidate={candidate} value={place} onChange={pick} disabled={busy} />}
       <label className="block space-y-1">
         <span className="text-fg-muted">Contracts</span>
         <textarea value={text} disabled={pool} onChange={(e) => setText(e.target.value)} rows={3} spellCheck={false}
@@ -83,7 +96,7 @@ function StartDialog({ candidate }: { candidate: string }) {
       </div>}
       <div className="flex justify-end gap-2 pt-1">
         <Dialog.Close asChild><FormButton>Cancel</FormButton></Dialog.Close>
-        <FormButton primary icon="run" disabled={!ready || busy || elsewhere} onClick={() => void start()}>{busy || elsewhere ? "Starting…" : "Start"}</FormButton>
+        <FormButton primary icon="run" disabled={!ready || busy || elsewhere} onClick={() => void start()}>{busy || elsewhere ? "Starting…" : place ? `Start on ${place}` : "Start"}</FormButton>
       </div>
     </Dialog.Content>
   );
@@ -94,8 +107,8 @@ export function PaperDialogs() {
   const candidate = useAtom(startDialog);
   const run = useAtom(stopDialog), listing = usePaperRuns();
   // What the run holds as the listing last says, not as it stood when the dialog opened.
-  const shown = run && (listing?.runs.find((r) => r.paper_id === run.paper_id) ?? run), held = shown ? paperHeld(shown) : [];
-  const doomed = useAtom(deleteDialog), locked = useLifecycleBusy("Delete", { run: doomed?.paper_id });
+  const shown = run && (listing?.runs.find((r) => runKey(r) === runKey(run)) ?? run), held = shown ? paperHeld(shown) : [];
+  const doomed = useAtom(deleteDialog), locked = useLifecycleBusy("Delete", { run: doomed ? runKey(doomed) : undefined });
   return (
     <>
       <Dialog.Root open={candidate !== null} onOpenChange={(open) => { if (!open) startDialog.set(null); }}>
@@ -110,7 +123,7 @@ export function PaperDialogs() {
           <AlertDialog.Content className={PANEL}>
             <AlertDialog.Title className="text-ui font-semibold">Stop paper?</AlertDialog.Title>
             <AlertDialog.Description className="text-fg-muted">
-              <span className="font-mono text-fg">{run?.candidate}</span> · run {run?.paper_id}. Its working orders are
+              <span className="font-mono text-fg">{run?.candidate}</span> · {run && runName(run)}. Its working orders are
               cancelled; then the run ends and is sealed into the ledger. Open positions remain recorded at their last
               observed price; stopping does not create a closing fill. A sealed run cannot be resumed.
             </AlertDialog.Description>
@@ -135,7 +148,7 @@ export function PaperDialogs() {
           <AlertDialog.Content className={PANEL}>
             <AlertDialog.Title className="text-ui font-semibold">Delete run?</AlertDialog.Title>
             <AlertDialog.Description className="text-fg-muted">
-              <span className="font-mono text-fg">{doomed?.candidate}</span> · run {doomed?.paper_id}. Its declaration and
+              <span className="font-mono text-fg">{doomed?.candidate}</span> · {doomed && runName(doomed)}. Its declaration and
               sealed results are removed from the Paper database and this panel; you can't undo this here. Earlier
               Paper database versions and its backup keep them.
             </AlertDialog.Description>

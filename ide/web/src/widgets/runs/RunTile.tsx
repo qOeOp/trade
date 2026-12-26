@@ -1,25 +1,27 @@
 import { dateTime, type TimeZone } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import type { ReactNode } from "react";
-import type { PaperRun } from "../../lib/paperApi";
+import { runKey, runName, type PaperRun } from "../../lib/paperApi";
 import { ACTIVE, continuable } from "../../model/chain";
 import { ending } from "../../model/ending";
 import { unresumable } from "../../model/recovery";
 import { LAG_MS, waitingText, waitingUntil } from "../../model/observation";
 import { copyText } from "../../lib/clipboard";
 import { locate, openSource } from "../../state/editors";
-import { activeRun, deleteDialog, deleting, startDialog, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useLifecycleBusy, useStartBlocked, useStarting, useStopping } from "../../state/paper";
+import { activeRun, deleteDialog, deleting, startDialog, startPaper, stopDialog, resuming, useLifecycleBusy, useListingAt, useStartBlocked, useStartClosed, useStarting, useStopping } from "../../state/paper";
+import { resumePaper } from "../../state/paperRunActions";
 import { usePhone } from "../../state/phone";
 import { useAtom } from "../../state/atom";
 import type { DataRole } from "../../theme/roles";
 import { ActionButton } from "../../ui/ActionGroup";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 
-/** A run's health in words and its tone: running, data late, stopping, or how it ended (model/ending.ts),
+/** A run's health in words and its tone: on a machine that does not answer (what it shows is of its last answer), running, data late, stopping, or how it ended (model/ending.ts),
  *  in the warning tone when its evidence is untrusted; an ended run whose recovery was refused says whether a
  *  resume can still pass (model/recovery.ts): Cannot resume in the fail tone, Recovery paused in the warning
  *  tone. The refusal's code is in the sentence beside the charts (widgets/paper/Observation.tsx). */
 export function health(run: PaperRun, now: number, zone: TimeZone = "UTC"): { tone: DataRole; text: string; late: boolean } {
+  if (run.unread !== undefined && run.state !== "sealed") return { tone: "misses", text: `${run.machine} ${run.away}`, late: true };
   if (run.recovery) return unresumable(run) ? { tone: "fail", text: "Cannot resume", late: false } : { tone: "misses", text: "Recovery paused", late: false };
   const lastBar = run.readings?.last_bar_ns != null ? run.readings.last_bar_ns / 1e6 : null;
   if (run.state === "running") {
@@ -56,16 +58,16 @@ export function Ended({ run, errors }: { run: PaperRun; errors?: ReactNode }) {
  *  (useStartBlocked). An ended run's Resume is off, saying why, when resuming can only be refused (model/recovery.ts)
  *  or another lifecycle operation holds the lock. Each says what it does beside its icon (ActionGroup). */
 export function RunButton({ run }: { run: PaperRun }) {
-  const listing = usePaperRuns(), runs = listing?.runs ?? [], go = continuable(run, runs), limit = useStartBlocked(run.candidate ?? "");
-  const busy = useAtom(resuming).has(run.paper_id), pending = useStarting(run.candidate ?? "");
+  const place = run.machine ?? null, listing = useListingAt(place), runs = listing?.runs ?? [], go = continuable(run, runs), limit = useStartBlocked(run.candidate ?? "", place);
+  const busy = useAtom(resuming).has(runKey(run)), pending = useStarting(run.candidate ?? "", place);
   const other = run.candidate === null ? undefined : activeRun(listing, run.candidate), refused = unresumable(run), halting = useStopping(run);
-  const locked = useLifecycleBusy("Resume", { run: run.paper_id }), held = refused ? null : locked;
+  const locked = useLifecycleBusy("Resume", { run: runKey(run) }), held = refused ? null : locked;
   if (!ACTIVE.has(run.state)) return (
     <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined || limit !== null}
                   tone={pending || go || limit ? undefined : "meets"}
                   className={`${limit ? "text-fg-muted" : go ? "text-link" : "text-fg"} disabled:cursor-progress`}
                   hint={pending ? undefined : other ? `Run ${other.paper_id} of this version is running; stop it first` : limit ?? undefined}
-                  onClick={(e) => { e.stopPropagation(); if (!other && !limit) void startPaper(run.candidate ?? "", { symbols: run.symbols }); }}>
+                  onClick={(e) => { e.stopPropagation(); if (!other && !limit) void startPaper(run.candidate ?? "", { symbols: run.symbols }, place); }}>
       {pending ? "Starting…" : ending(run).kind === "unstarted" ? "Start" : "Run again"}
     </ActionButton>
   );
@@ -84,7 +86,7 @@ export function RunButton({ run }: { run: PaperRun }) {
 /** The ▶ Run paper… for a version with no paper run: a click asks first, showing the contracts (its last
  *  research replay's to start with). */
 export function StartButton({ candidate }: { candidate: string }) {
-  const busy = useStarting(candidate), limit = useStartBlocked(candidate);
+  const busy = useStarting(candidate), limit = useStartClosed(candidate);
   return (
     <ActionButton icon={busy ? "loading" : "run"} spinning={busy} tone={busy || limit ? undefined : "meets"} disabled={busy} className={`${limit ? "text-fg-muted" : "text-fg"} disabled:cursor-progress`}
                   hint={limit ?? undefined}
@@ -98,7 +100,7 @@ export function StartButton({ candidate }: { candidate: string }) {
  *  has to be stopped first, so it is off until then, and while another lifecycle operation holds the lock;
  *  aria-disabled rather than disabled so that its tooltip still says why. */
 export function DeleteButton({ run }: { run: PaperRun }) {
-  const busy = useAtom(deleting).has(run.paper_id), sealed = run.state === "sealed", held = useLifecycleBusy("Delete", { run: run.paper_id });
+  const busy = useAtom(deleting).has(runKey(run)), sealed = run.state === "sealed", held = useLifecycleBusy("Delete", { run: runKey(run) });
   const off = !sealed || busy || held !== null;
   return (
     <ActionButton icon="delete" className="text-fg" aria-disabled={off} hint={!sealed ? "Stop and seal the run first" : held ?? "Delete this run…"}
@@ -109,15 +111,15 @@ export function DeleteButton({ run }: { run: PaperRun }) {
 /** A run's actions on right-click: stop, find its version in the graph, open its source, copy its id. Resume and
  *  Delete are off while another lifecycle operation holds the lock, as on the tile. */
 export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode }) {
-  const id = run.candidate ?? "", halting = useStopping(run), held = useLifecycleBusy("Resume", { run: run.paper_id }) !== null;
+  const id = run.candidate ?? "", halting = useStopping(run), held = useLifecycleBusy("Resume", { run: runKey(run) }) !== null;
   if (usePhone()) return children;  // a phone reads: starting, stopping and deleting wait for Desktop layout
   return (
-    <Menu title={`${id} · run ${run.paper_id}`} items={<>
+    <Menu title={`${id} · ${runName(run)}`} items={<>
       {ACTIVE.has(run.state) && <MenuItem icon="stop" label={halting ? "Stopping…" : "Stop and seal…"} disabled={halting} run={() => stopDialog.set(run)} />}
       {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" disabled={held} run={() => void resumePaper(run)} />}
       <MenuItem icon="locate" label="Locate version in graph" run={() => locate(id)} />
       <MenuItem icon="file.python" label="Open source" run={() => openSource(id)} />
-      <MenuItem icon="copy" label="Copy run id" run={() => void copyText(String(run.paper_id))} />
+      <MenuItem icon="copy" label="Copy run id" run={() => void copyText(runKey(run))} />
       {run.state === "sealed" && <><MenuSeparator /><MenuItem icon="delete" label="Delete run…" disabled={held} run={() => deleteDialog.set(run)} /></>}
     </>}>{children}</Menu>
   );
