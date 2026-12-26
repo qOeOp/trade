@@ -86,7 +86,7 @@ class ReplayTests(unittest.TestCase):
         window = parse_window(utc_text(start * 10**6), utc_text((trade_start or start) * 10**6), utc_text(END * 10**6))
         rows = read_market(self.root / "market", self.symbols, "c" * 32, START * 10**6, END * 10**6)
         finished, strategies, limitations = run.replay(rows, window, self.strategy(follow), read_universe(None, self.symbols),
-                                                       self.root, account, index=index)
+                                                       self.root, account, tracks=index)
         finished.engine.dispose()
         return {name: strategy.seen for name, strategy in strategies.items()}, limitations
 

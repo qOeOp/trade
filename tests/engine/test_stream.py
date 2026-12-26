@@ -940,7 +940,7 @@ class StreamTests(unittest.TestCase):
             finally:
                 finished.engine.dispose()
             seen = {row["coin"]: strategies[row["coin"]].seen for row in rows}
-            caught = refused(run.replay, rows, window, loaded, read_universe(None, symbols), root, metrics=True,
+            caught = refused(run.replay, rows, window, loaded, read_universe(None, symbols), root, tracks=("metrics",),
                              error=Refusal)
             self.assertEqual(caught.code, "METRICS_MISSING")
             self.assertIn("CCCUSDT 2026-01", str(caught))
@@ -948,7 +948,7 @@ class StreamTests(unittest.TestCase):
             contract_c = next(row for row in rows if row["symbol"] == "CCCUSDT")
             writers.write_metrics(contract_c["catalog_path"], str(contract_c["instrument_id"]), [], [date(2026, 1, 1)])
             self.assertEqual(list(run.metrics_events(contract_c, METRICS_RHYTHMS["5-MINUTE"], END * 10**6)), [])
-            _, limitations, _, _ = run.plan(rows, window, loaded, read_universe(None, symbols), False, True)
+            _, limitations, _, _ = run.plan(rows, window, loaded, read_universe(None, symbols), False, ("metrics",))
             self.assertEqual([text for text in limitations if "usable open interest" in text],
                              ["The market holds no usable open interest or long/short ratios of these contracts on this many UTC days, "
                               "and the source got none: CCCUSDT 2 (2026-01-01 to 2026-01-02)"])
@@ -1038,7 +1038,7 @@ class StreamTests(unittest.TestCase):
         """January's last rows (23:50, 23:55) are delivered on 1 February; they never make February held. A
         window starting in January's last minutes needs January's rows it still delivers, and a window ending in
         March's first ten minutes delivers no March row, so neither needs a month it cannot see."""
-        self.assertEqual(load.METRICS_VISIBLE_NS, writers.METRICS_VISIBLE_MS * 10**6)
+        self.assertEqual(load.FILED["Metrics"], (0, writers.METRICS_VISIBLE_MS * 10**6))
         with tempfile.TemporaryDirectory() as temp:
             catalog_path = Path(temp)
             native = lifecycle.native_symbol("AAAUSDT", None)

@@ -72,7 +72,7 @@ start, end = option("--start"), option("--end")
 trade_start = option("--trade-start") or start
 symbols = option("--symbols", many=True)
 # Every replay passes the execution binding; the stand-in reads it with the runner's own field set
-# (engine.run.execution_metadata), so a replay path that omits or misnames it fails here as in the image.
+# (engine.config.execution_metadata), so a replay path that omits or misnames it fails here as in the image.
 from engine.config import EXECUTION_BINDING_FIELDS, key_difference
 named = option("--execution-binding")
 execution = Path(mounts["/strategy"]) / Path(named).name if named else None
