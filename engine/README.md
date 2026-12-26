@@ -307,7 +307,8 @@ code of `config.REFUSALS`.
 
 The runner allocates every source: replay, Paper and Live call `Strategy.__new__` with
 `engine.strategy.source_config`, which holds the run's strategy ID, HEDGING (a position per entry order), UUID order
-IDs, no native stop, GTD or
+IDs (the order factory's sort in the order the orders were made, `engine.order_rules.OrderFactory`: the native cache lists
+and cancels orders by ID; only a native `market_exit`'s closes keep random ones), no native stop, GTD or
 contingent-order management (the venue expires GTD orders, the runner ends the run, and the order rules below refuse
 contingent orders) and a market exit that only reduces. The source's `__init__(self, instrument_id, bar_type, **kwargs)` calls `super().__init__()`. A source that
 defines `__new__` or names `StrategyConfig` is `SOURCE_REACH`; one whose configuration differs after construction is
