@@ -173,3 +173,19 @@ test("removing the last machine while this computer's daemon is down leaves none
   await fleet.removeMachine("box", false);
   assert.equal(paper.paperRuns.get(), null);
 });
+
+test("while this page's own server does not answer, no machine's runs look current", async () => {
+  let down = false;
+  const { fleet, paper } = await page({ ...base([]), "GET /api/exec/machines": () => (down ? "PAGE_DOWN" : { machines: [machine("box", listing([run(7)]))] }) });
+  const [seen] = paper.paperRuns.get().runs;
+  assert.equal(seen.unread, undefined);
+  down = true;
+  await fleet.readMachines();
+  assert.equal(paper.paperRuns.get().runs[0].unread, undefined, "one miss may be a blip");
+  await fleet.readMachines();
+  assert.match(paper.paperRuns.get().runs[0].away, /this page's own server does not answer/);
+  assert.match(paper.unreachable("box"), /cannot be read/);
+  down = false;
+  await fleet.readMachines();
+  assert.equal(paper.unreachable("box"), null);
+});

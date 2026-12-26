@@ -26,6 +26,15 @@ export const machineOf = (name: string) => machines.get()?.find((m) => m.name ==
  *  again once it closes. */
 export const machinesDialog = atom<{ page: "list" | "register"; back?: string } | null>(null);
 
+// What each machine says while this page's own server does not answer: nothing newer than it last said.
+const LOST = { code: "EXEC_PAGE_UNAVAILABLE", message: "This page's own server does not answer, so no machine can be read." };
+// One unanswered list may be a blip.
+const MISSES = 2;
+let missed = 0;
+const lose = () => {
+  const all = machines.get();
+  if (all && ++missed >= MISSES) take(all.map((m) => ({ ...m, reading: false, paper: { ...m.paper, error: LOST }, live: { ...m.live, error: LOST } })));
+};
 const take = (next: readonly Machine[]) => machines.set(shared(machines.get(), next));
 const url = (name = "") => `/api/exec/machines${name && `/${name}`}`;
 let poll: Poll | null = null;
@@ -44,7 +53,7 @@ export async function readMachines(): Promise<void> {
   poll = polled(readList, (found) => {
     const now = found ?? machines.get();
     return now?.some((m) => m.reading) ? READING_MS : now?.length ? POLL_MS : NONE_MS;
-  }, (found) => { if (found) take(found); });
+  }, (found) => { if (found) { missed = 0; take(found); } else lose(); });
   await poll.read();
 }
 
@@ -57,7 +66,8 @@ export async function readMachine(name: string): Promise<Machine> {
 }
 
 /** Why nothing is heard of a machine, after its name: a changed host key is said, since something else may be answering. */
-export const awayText = (error: { code: string }) => error.code === "EXEC_REMOTE_HOST_KEY" ? "shows another host key than the registered one" : "is not answering";
+export const awayText = (error: { code: string }) => error.code === "EXEC_REMOTE_HOST_KEY" ? "shows another host key than the registered one"
+  : error.code === LOST.code ? "cannot be read: this page's own server does not answer" : "is not answering";
 
 /** Its runs as the page lists them: each knows its machine, and when that last answered while it does not. */
 export const machineRuns = (m: Machine): PaperRun[] =>
