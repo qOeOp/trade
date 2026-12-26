@@ -108,21 +108,23 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
                 patch.object(wallet_replay.admission, "unfalsified", judged), \
                 patch.object(wallet_replay, "runner_argv",
-                             lambda *_: ({"market_day": "2026-01-01"}, ["--lifecycle-bundle", "lifecycle-2026-01-01"])), \
+                             lambda *_: ["--symbols", "AUSDT", "BUSDT"]), \
+                patch("market.files.open_market"), patch("market.files.resolve_day", return_value="2026-12-26"), \
                 patch.object(seams, "current", stops), \
                 patch.object(entry, "replay_unrecorded", side_effect=replayed) as replay:
             with self.assertRaises((RuntimeError, LiveRefusal)):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, ["AUSDT", "BUSDT"], "1000", "image")
         return profile, replay
 
-    def test_a_sealed_run_with_a_lifecycle_bundle_reads_it_from_the_research_ledger(self):
+    def test_the_market_is_read_at_its_latest_day_as_lives_terms_are(self):
+        """A contract listed since the sealed run is unknown at that run's own market day (#6508)."""
         from pathlib import Path
         import tempfile
-        profile, replayed = self.replay_one(Path(tempfile.mkdtemp()), [])
-        self.assertIs(replayed.call_args.args[0].research, profile)
+        _, replayed = self.replay_one(Path(tempfile.mkdtemp()), [])
+        given = replayed.call_args.args[0]
+        self.assertEqual((given.at, given.market.get("name")), ("2026-12-26", "live"))  # the export reads its name (#5026)
         from registration import seams
-        self.assertEqual(replayed.call_args.args[0].market.get("name"), "live")  # the export reads its name (#5026)
-        seams.Market(replayed.call_args.args[0].market)
+        seams.Market(given.market)
 
     def test_a_candidate_its_closing_test_did_not_pass_is_not_replayed(self):
         """#6508: only a candidate judged passing, read before the replay reads any window."""
@@ -157,9 +159,8 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(sealed_runs, "load_run", lambda *_: stored), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
                 patch.object(wallet_replay.admission, "unfalsified", lambda *_: {}), \
-                patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01",
-                                                                      "symbols": ["OLDUSDT"]},  # its own contracts
-                                                                     ["--universe", "pool", "--leverage", "3"])), \
+                patch.object(wallet_replay, "runner_argv", lambda *_: ["--symbols", "AUSDT", "BUSDT", "--leverage", "3"]), \
+                patch("market.files.open_market"), patch("market.files.resolve_day", return_value="2026-12-26"), \
                 patch.object(replay_seams, "current", replace(replay_seams.DEFAULT, stop=lambda name: None)), \
                 patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):

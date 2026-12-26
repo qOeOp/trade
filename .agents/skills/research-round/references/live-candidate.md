@@ -9,7 +9,7 @@ is in `live/README.md`.
   leverage and from within 10% of the account's USDT wallet (`LIVE_EVIDENCE_MISSING`,
   `LIVE_EVIDENCE_BALANCE`). When the candidate has a passed research or closing run in `bars` at that
   leverage, on whatever symbols, point the user to Replay at wallet on the launch page, which makes
-  it on the run's symbols, after `line_close` too. Its result changes or chooses no strategy. For
+  it on the run's symbols once the closing test passed the candidate, after `line_close` too. Its result changes or chooses no strategy. For
   another leverage make it before the user starts and before `line_close` (a closed line refuses it, `LINE_ENDED`):
   `candidate_export`, then `replay_explore` of that file on those symbols in `bars`, with the runner
   arguments `--starting-balance` the wallet the user names and `--leverage` the run's, inside one of

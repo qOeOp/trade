@@ -4,14 +4,16 @@ Live 运行清单).
 A run starts only near a replay of its source on its own contracts (engine.live_venue.require_evidence: within 10% of the
 USDT wallet), and a sealed run starts at the research balance, a pool's on contracts some of which Binance has since
 delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the source, in the
-bars environment, at Live's leverage (`base`), by its own recorded identity (replay.reproduce.stored_runner_argv: window,
-warm-up, metrics, membership and market day), changing only the contracts, to Live's, the starting balance, to the wallet
-an account check read, and the image, to Live's execution image. Only a candidate its line's closing test judged passing
+bars environment, at Live's leverage (`base`), over its own window with its own warm-up and tracks
+(replay.reproduce.stored_runner_argv), on Live's contracts at the market's latest day, whose terms Live trades on, from
+the wallet an account check read, on Live's execution image. A contract with no data in the window trades nothing there;
+where the run read a track such a contract has none of (metrics), the replay fails and says so. Only a candidate its line's closing test judged passing
 is replayed, so the window is one its own research or closing test ran, and no other (owner, 2026-12-27, #6508); a closed
 line stays closed and its trial counts as they were, since no trial is written. The replay says that this image trades
-these contracts from this wallet; it is no reading to change the strategy or choose another one by. It runs in a child container of the control's own image (`live wallet-replay`, `replay_one`, under
-the root's wallet-replay.lock in wallet-replay-tmp/), as the Paper comparison does, and passes when the replay's audit
-does (replay.entry.replay_unrecorded).
+these contracts from this wallet; it is no reading to change the strategy or choose another one by. It runs in a child
+container of the control's own image (`live wallet-replay`, `replay_one`, under the root's wallet-replay.lock in
+wallet-replay-tmp/), as the Paper comparison does, and passes when the replay's audit does
+(replay.entry.replay_unrecorded).
 
 Nothing is stored: the control holds each attempt, passed or not, in memory (`WalletReplays`) and the page shows them;
 a restart loses them. Preparation reads the passed ones through the serving control's evidence view (`ask`) and
@@ -66,15 +68,15 @@ def base(reader: db.ReadConnection, source_sha256: str, leverage: str) -> int | 
     return next((trial_id for trial_id in runs if admission.leverage(captures.get(trial_id)) == leverage), None)
 
 
-def runner_argv(stored: dict, symbols: list[str], starting_balance: str) -> tuple[dict, list[str]]:
-    """(its recorded input identity, the runner argv) of a sealed run (`stored`: sealed_runs.load_run) replayed by its
-    identity over its own window, on `symbols` and from `starting_balance` instead of its own."""
+def runner_argv(stored: dict, symbols: list[str], starting_balance: str) -> list[str]:
+    """The runner argv of a sealed run (`stored`: sealed_runs.load_run) replayed over its own window, on `symbols` and from
+    `starting_balance` instead of its own."""
     from replay import reproduce
     trial = stored["trial"]
-    recorded, argv, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
-                                                     trial["trade_end"], symbols)
+    _, argv, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
+                                              trial["trade_end"], symbols)
     argv[argv.index("--starting-balance") + 1] = starting_balance
-    return recorded, argv
+    return argv
 
 
 def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at: str, trial_id: int,
@@ -82,10 +84,12 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     """live wallet-replay: {trial_id, starting_balance_usdt, status (passed | invalid), problems, market_day,
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime`, on `symbols` and from
     `starting_balance`; its source is first refused as Live refuses it unless its closing test judged it passing
-    (admission.unfalsified). It runs in a new working directory under wallet-replay-tmp/, removed after; its stage containers are
+    (admission.unfalsified). The market is read at its latest day, as Live's terms are (dossier.market_terms): at the
+    run's own, a contract listed since would be unknown. It runs in a new working directory under wallet-replay-tmp/, removed after; its stage containers are
     named after `name` (default stage_name)."""
     from ledger import sealed_runs, strategies
     from crosscheck import rerun
+    from market import files
     from replay import entry, seams
     from report import runs as report_runs
     symbols, starting_balance = configuration.symbols(symbols), balance(starting_balance)
@@ -100,21 +104,23 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
             stored = sealed_runs.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
         admission.unfalsified(profile, research_at, stored["trial"]["source_sha256"], market_root)
-        recorded, argv = runner_argv(stored, symbols, starting_balance)
+        argv = runner_argv(stored, symbols, starting_balance)
         # Its stages limited as a replay of these contracts with its sealed fills; a run whose fills cannot be read gets
         # the whole stage limit.
         fills = ((stored.get("run", {}).get("fingerprints") or {}).get("fills") or {}).get("rows")
         memory = rerun.stage_memory(len(symbols), fills) if type(fills) is int else None
+        market = admission.market(market_root)
+        market_day = files.resolve_day(files.open_market(market, "reader"), None)
         replayed = entry.replay_unrecorded(entry.Unrecorded(
-            market=admission.market(market_root), at=recorded.get("market_day"), source=revision["source"],
-            entry_class=revision["entry_class"], runtime=runtime, argv=argv, name=name, research=profile,
+            market=market, at=market_day, source=revision["source"],
+            entry_class=revision["entry_class"], runtime=runtime, argv=argv, name=name,
             memory=memory), attempt / "replay")
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
         except Refusal:  # reports that cannot be read leave the outcome to the audit
             headline = None
         return {"trial_id": trial_id, "starting_balance_usdt": starting_balance, "status": replayed["status"],
-                "problems": replayed["problems"], "market_day": recorded.get("market_day"), "headline": headline}
+                "problems": replayed["problems"], "market_day": market_day, "headline": headline}
 
 
 def stage_name(root: Path) -> str:

@@ -242,6 +242,18 @@ class WalletReplayEvidenceTests(unittest.TestCase):
         with db.read_as_of(self.world.profile, db.head_commit(self.world.conn)) as reader:
             self.assertEqual(wallet_replay.base(reader, self.sha, "3"), self.sealed)
         self.assertEqual(self.evidence(explored, symbols=["AAAUSDT"]), [], "nor accepted from the control")
+
+    def test_a_passed_run_on_other_contracts_backs_a_run_only_through_the_controls_replay(self):
+        """#6508: exactly the run's contracts stay, on the image's own replay code too."""
+        def found(symbols, rescaled=()):
+            with patch.object(runs.admission, "replay_code", return_value=CODE):
+                return dossier.evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, symbols,
+                                        admission.Probe({"image_ref": "live@sha256:" + "e" * 64}, CODE, []), "3", rescaled)
+        self.assertEqual([row["trial_id"] for row in found(self.symbols)], [self.sealed])
+        self.assertEqual(found(["AAAUSDT"]), [])
+        replayed = [{"trial_id": self.sealed, "starting_balance_usdt": "250"}]
+        self.assertEqual([row["starting_balance_usdt"] for row in found(["AAAUSDT"], replayed)], ["250"])
+
     def test_the_replay_at_the_wallet_changes_only_the_sealed_runs_contracts_and_starting_balance(self):
         from ledger import sealed_runs
         from live import wallet_replay
@@ -250,7 +262,7 @@ class WalletReplayEvidenceTests(unittest.TestCase):
             stored = sealed_runs.load_run(reader, self.sealed)
         trial = stored["trial"]
         _, own, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"], trial["trade_end"])
-        _, argv = wallet_replay.runner_argv(stored, ["CCCUSDT"], "250")
+        argv = wallet_replay.runner_argv(stored, ["CCCUSDT"], "250")
         wanted = list(own)
         wanted[own.index("--starting-balance") + 1] = "250"
         at = own.index("--universe")

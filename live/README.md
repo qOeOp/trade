@@ -45,11 +45,12 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the account read is at most 30 seconds old when judged | `LIVE_OBSERVATION_STALE` |
 
 - **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
-  by its own recorded identity, over its own window, changing only the contracts (the run's), the starting balance (the wallet
-  the account check read) and the image (`live/wallet_replay.py`). That run is one of its research or its closing test, and
-  only a candidate the closing test judged passing is replayed, its line closed or not. It shows that this image trades
-  these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's `evidence` entry in the manifest of the run prepared
-  after it: a run prepared without evidence is prepared again.
+  over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
+  the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
+  the closing test judged passing is replayed, its line closed or not. A contract with no data in that window trades nothing
+  in it, and fails the replay of a run that read open interest (`METRICS_MISSING`). The replay shows that this image trades
+  these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
+  `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and
   Live's replay code, not held after an interruption, whose `paper compare` on the archive (never the preliminary REST minutes)
   has at least one order group that agrees with its replay, no group of cause `unexplained`, no look-ahead suspect and no

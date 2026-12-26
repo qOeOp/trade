@@ -32,8 +32,9 @@ def _iso(moment: datetime) -> str:
 
 def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: datetime,
                        trade_end: datetime, symbols: list[str] | None = None) -> tuple[dict, list[str], tuple[str, ...]]:
-    """(recorded input identity, runner argv, the tracks registration.inputs.market_inputs exports)
-    that replay a stored trial's capture (`stored`: its trial and capture) by its identity over another window, and on `symbols` instead of its own when given."""
+    """(recorded input identity, runner argv, the tracks registration.inputs.market_inputs exports) that replay a stored
+    trial's capture (`stored`: its trial and capture) by its identity over another window. On `symbols` instead of its
+    own contracts, without its lifecycle bundle, which is of its own at its own market day."""
     start = stored["capture"]["start"]
     recorded = start.get("input_identity") if isinstance(start.get("input_identity"), Mapping) else {}
     coverage = stored["capture"].get("input_coverage") or {}
@@ -41,7 +42,7 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
     selection, tracks = given["selection"] if symbols is None else {"symbols": symbols}, given["tracks"]
     runner_argv = ["--start", _iso(input_start), "--trade-start", _iso(trade_start), "--end", _iso(trade_end),
                    *(["--symbols", *selection["symbols"]] if "symbols" in selection else ["--universe", "pool"])]
-    if recorded.get("lifecycle_bundle"):
+    if symbols is None and recorded.get("lifecycle_bundle"):
         runner_argv += ["--lifecycle-bundle", recorded["lifecycle_bundle"]]
     account = trials.config_key(coverage.get("effective_config"))["account"]
     if "quote" in tracks:
