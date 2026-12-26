@@ -50,7 +50,7 @@ export function vetoTip(s: HistorySummary): string {
   const years = missingYears(s.missing), uncovered = s.veto.uncovered ?? [];
   const rule = years.length && s.veto.passes === false ? `Fails: a whole veto year read lost money, which no reading of ${listed(years)} can change`
     : years.length ? `No verdict: no readings for ${listed(years)}, so the veto years are not judged`
-    : s.veto.whole_years ? "Every whole veto year's annual return at least 0; drawdowns are readings only" : "No whole veto year to judge";
+    : s.veto.whole_years ? "Every whole veto year's annual return at least 0; equity at zero counts as -100%, drawdowns are otherwise readings only" : "No whole veto year to judge";
   return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole or long enough for its warm-up` : rule;
 }
 

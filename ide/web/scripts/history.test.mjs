@@ -174,7 +174,7 @@ test("an undecided verdict says what it lacks, in the API's order; the veto tip 
 
 test("the veto tip names the years read in no verdict; a cell names its segment's other trials (#4179)", () => {
   assert.equal(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: ["2019-10", "2020-10"] } })),
-    "Every whole veto year's annual return at least 0; drawdowns are readings only. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole or long enough for its warm-up");
+    "Every whole veto year's annual return at least 0; equity at zero counts as -100%, drawdowns are otherwise readings only. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole or long enough for its warm-up");
   assert.match(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: [] } })), /readings only$/, "nothing uncovered: the rule alone");
   assert.equal(h.supersededWords(cell("veto", "2020", 0.1, 0.1, { superseded: [7, 9] })), "Other trials of this segment: 7 and 9, kept in the ledger");
   assert.equal(h.supersededWords(cell("holdout", "holdout", 0.1, 0.1, { superseded: [4] })), "Other trial of this segment: 4, kept in the ledger", "an earlier or a later one: the words say neither");

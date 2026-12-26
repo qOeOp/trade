@@ -48,7 +48,7 @@ export type HistorySummary = {
   /** What the combined verdict lacks (it is then null unless a part read fails: #3895): `development
    *  deflated Sharpe` when it cannot be computed, `veto YEAR` for a whole veto
    *  year without its reading, `control` without a control run (on a corrected image, a passed one), `holdout` without
-   *  a countable holdout, `other holdouts` while another candidate's has no run, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed or whose equity reached zero. */
+   *  a countable holdout, `other holdouts` while another candidate's has no run, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed or that would pass though equity reached zero. */
   missing: string[];
 };
 export type HistoryRow = {
