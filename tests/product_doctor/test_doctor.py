@@ -11,11 +11,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import unittest
 from unittest import mock
+import uuid
 
-from tests.helpers import RepositoryCase, load_script, tempdir
+from tests.helpers import RepositoryCase, load_script, scratch, tempdir
+from tests.ledger.dolt import BINARY, SKIP
 
 ROOT = Path(__file__).resolve().parents[2]
 doctor = load_script(".agents/skills/product-doctor/assets/doctor.py")
@@ -779,3 +783,46 @@ class DoctorTests(RepositoryCase):
                     with self.assertRaisesRegex(SystemExit, "exec-sha-abc"):
                         doctor.image_of("HEAD")
                     self.assertEqual([argv[0] for argv in calls], ["pull"])
+
+    @unittest.skipUnless(shutil.which("docker"), "needs Docker")
+    @unittest.skipUnless(BINARY, SKIP)
+    def test_sandbox_down_removes_what_the_sandbox_made_and_nothing_else(self):
+        """#6431: `main` read a --tree that sandbox-down does not take, so it ended before it removed anything."""
+        self.enterContext(contextlib.chdir(ROOT))
+        self.evidence = tempdir(self.addCleanup, dir=str(scratch()))
+        box, kept = self.evidence / "sandbox", self.evidence / "evidence.jsonl"
+        (box / "home").mkdir(parents=True)
+        kept.write_text("")
+        state = {"home": str(box / "home")}
+        for name in ("research", "paper"):
+            state[name] = doctor.product(ROOT, box / "home", "ledger", "init", "--name", f"doctor-{name}", "--kind",
+                                         "temporary", "--holds", name, "--service-root", str(box / name), timeout=120)["profile"]
+        servers = [int((box / name / "server.pid").read_text()) for name in ("research", "paper")]
+
+        def running() -> list[int]:
+            found = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-p", ",".join(map(str, servers))],
+                                   capture_output=True, text=True, check=False).stdout
+            return [int(line.split()[0]) for line in found.splitlines() if str(box) in line]
+        self.addCleanup(lambda: [os.kill(pid, signal.SIGTERM) for pid in running()])
+        self.assertEqual(sorted(running()), sorted(servers))
+        mine, other = (f"doctor-test-{uuid.uuid4().hex[:12]}" for _ in range(2))
+        state["label"] = f"trade.paper.ledger={mine}"
+        (box / "sandbox.json").write_text(json.dumps(state))
+        with tarfile.open(self.home / "empty.tar", "w"):
+            pass
+        doctor.docker("import", str(self.home / "empty.tar"), mine)
+        self.addCleanup(doctor.docker, "image", "rm", "--force", mine, check=False)
+        for name in (mine, other):
+            self.addCleanup(doctor.docker, "network", "rm", name, check=False)
+            self.addCleanup(doctor.docker, "rm", "--force", name, check=False)
+            doctor.docker("network", "create", "--internal", "--label", f"trade.paper.ledger={name}", name)
+            doctor.docker("create", "--name", name, "--label", f"trade.paper.ledger={name}", mine, "none")
+
+        removed = json.loads(self.call("sandbox-down"))
+        self.assertEqual([len(removed["containers"]), len(removed["networks"])], [1, 1])
+        self.assertEqual(removed["services_stopped"], ["research", "paper"])
+        self.assertEqual(running(), [])
+        self.assertEqual(list(self.evidence.iterdir()), [kept])
+        for kind in ("container", "network"):
+            self.assertEqual([bool(doctor.docker(kind, "inspect", name, check=False)) for name in (mine, other)],
+                             [False, True], kind)
