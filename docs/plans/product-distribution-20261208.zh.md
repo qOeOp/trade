@@ -199,7 +199,7 @@ Docker 里跑的东西分四类，生命周期各不相同：
 - 开题与审查：`source review`（没有它第一次登记会拒绝；2026-12-16 起 `line select` 只要一次干净完成的预检，见 ceremony audit B4）；
 - 候选：`candidate new`、`candidate publish`、`candidate show`、`candidate list`、`candidate export`；
 - 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay report`、`replay analyze`、`replay source`；
-- 研究状态：`research status`、`research state`、`research runs`、`research history`、`research counts`、`research unchanged`、`research comparison`、`research graph`、`research multiple-testing`、`hypothesis compare`；
+- 研究状态：`research status`、`research state`、`research runs`、`research history`、`research comparison`、`research graph`、`research multiple-testing`、`hypothesis compare`；
 - 证据与判断：`evidence add`、`evidence export`、`judgment add`；
 - 账本：只读 `ledger sql`；`ledger temp` 与停止临时账本（技能用临时账本试运行，AGENTS.md 对临时账本不要求授权）；
 - 市场：`market coverage`、`market state`、`market bars`、`market lifecycle`，以及设定导入范围的 `market_follow` 工具（长任务，4.5）；技能现在让 Agent 自己运行的 `market import`、`import-trades`、`import-klines`、`import-metrics` 改为由市场导入服务执行；

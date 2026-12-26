@@ -49,10 +49,9 @@ from shared.refusals import refuse
 
 # Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
 READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("candidate", "list"), ("hypothesis", "compare"),
-             ("research", "status"), ("research", "runs"), ("research", "history"), ("research", "unchanged"),
-             ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
-             ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
-             ("market", "bars"), ("research", "state"))
+             ("research", "status"), ("research", "runs"), ("research", "history"),
+             ("research", "multiple-testing"), ("research", "graph"), ("research", "comparison"), ("ledger", "sql"),
+             ("market", "coverage"), ("market", "state"), ("market", "bars"), ("research", "state"))
 # The writes that run Docker (a replay's stages, a runtime image's probe), and so may outlast a client's wait for one
 # call (§5.7): each runs as a task. So does replay report, which writes nothing to the ledger but reads a replay's
 # directory (a long run's native reports are hundreds of MB, read for tens of seconds) and writes a source reviewer's,
