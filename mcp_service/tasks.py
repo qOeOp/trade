@@ -33,13 +33,13 @@ from mcp_service import tools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
-# Commands of each kind (tools.ROOM, the others) running at once at most, each a process of this service, whose
-# memory is capped (compose's mcp): the replays' memory is the host's replay reservations' (replay.room). The width
-# the 98 GiB engine gave before #5920.
+# Commands of each kind (tools.ROOM, the others; READING for the market reads) running at once at most, each a
+# process of this service, whose memory is capped (compose's mcp): the replays' memory is the host's replay
+# reservations' (replay.room). The width the 98 GiB engine gave before #5920.
 RUNNING = 6
 WAITING = 16  # tasks queued or running at most, and as many market reads; another is refused TASK_LIMIT
 KEPT = 64  # tasks remembered at most, and as many market reads; the oldest finished one is forgotten first
-READING = 4  # of RUNNING, for the market reads (tools.LONG_READS): as many as ran at once as calls (server.CALLS)
+READING = 4  # market reads (tools.LONG_READS) running at once at most: as many as ran as calls (server.CALLS)
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
 GRACE_SECONDS = tools.GRACE_SECONDS  # a stop waits this long for the commands it sent SIGTERM
 
