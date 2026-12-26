@@ -638,7 +638,7 @@ class EffectiveConfiguration:
 
 
 HOST_PATH_KEYS = ("market_root", "universe_path")
-# The execution binding the replay entry writes and engine.run.execution_metadata checks.
+# The execution binding the replay entry writes and execution_metadata checks.
 EXECUTION_BINDING_FIELDS = frozenset({"runtime_identity", "effective_config", "effective_config_sha256"})
 
 
@@ -747,3 +747,34 @@ def describe(config: RunnerConfiguration) -> dict:
         "effective_config": effective.values,
         "effective_config_sha256": effective.digest,
     }
+
+
+def execution_metadata(config) -> dict:
+    """The execution binding checked against the configuration this runner resolves itself."""
+    if config.execution_binding is None:
+        return {}
+    try:
+        binding = json.loads(read_regular_file(config.execution_binding))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise Refusal("EXECUTION_BINDING_MISMATCH",
+                      f"the execution binding is unreadable or not JSON: {error}") from error
+    if not isinstance(binding, dict) or set(binding) != EXECUTION_BINDING_FIELDS:
+        found = key_difference(binding, EXECUTION_BINDING_FIELDS) if isinstance(binding, dict) else \
+            f"it is a {type(binding).__name__}, not an object"
+        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding must hold exactly the runtime and "
+                                                    f"effective configuration: {found}")
+    effective = effective_configuration(config)
+    stated = binding["effective_config"]
+    if stated != effective.values or binding["effective_config_sha256"] != effective.digest:
+        differing = (sorted(key for key in set(stated) | set(effective.values)
+                            if stated.get(key) != effective.values.get(key))
+                     if isinstance(stated, dict) else ["effective_config"])
+        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding differs from the resolved runner "
+                                                    "configuration in " + (", ".join(differing) or
+                                                                           "effective_config_sha256"))
+    identity = binding["runtime_identity"]
+    if not isinstance(identity, dict) or identity.get("runtime_contract") != RUNTIME_CONTRACT:
+        named = identity.get("runtime_contract") if isinstance(identity, dict) else None
+        raise Refusal("EXECUTION_BINDING_MISMATCH", f"the execution binding names runtime contract {named!r}, the "
+                                                    f"runner is {RUNTIME_CONTRACT}")
+    return {"runtime_identity": identity, "effective_config_sha256": effective.digest}

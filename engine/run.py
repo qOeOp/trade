@@ -56,20 +56,17 @@ from engine.config import (
     AccountContract,
     execution_account,
     EXECUTION_BAR_MINUTES,
-    EXECUTION_BINDING_FIELDS,
     MARK_CARRY_MAX_MINUTES,
     METRICS_RHYTHMS,
     MINUTE_NS,
-    RUNTIME_CONTRACT,
     Refusal,
     Window,
     describe,
-    key_difference,
+    execution_metadata,
     read_universe,
     utc_text,
     effective_configuration,
     parse_configuration,
-    read_regular_file,
     runtime_source_metadata,
 )
 from engine.load import (
@@ -90,37 +87,6 @@ from engine.load import (
 from engine import flow, held as held_replay, history, index_klines, recovery, settle_at, warmup
 from engine.strategy import metrics_events, metrics_held
 from engine.tracks import TRACKS
-
-
-def execution_metadata(config) -> dict:
-    """The execution binding checked against the configuration this runner resolves itself."""
-    if config.execution_binding is None:
-        return {}
-    try:
-        binding = json.loads(read_regular_file(config.execution_binding))
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        raise Refusal("EXECUTION_BINDING_MISMATCH",
-                      f"the execution binding is unreadable or not JSON: {error}") from error
-    if not isinstance(binding, dict) or set(binding) != EXECUTION_BINDING_FIELDS:
-        found = key_difference(binding, EXECUTION_BINDING_FIELDS) if isinstance(binding, dict) else \
-            f"it is a {type(binding).__name__}, not an object"
-        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding must hold exactly the runtime and "
-                                                    f"effective configuration: {found}")
-    effective = effective_configuration(config)
-    stated = binding["effective_config"]
-    if stated != effective.values or binding["effective_config_sha256"] != effective.digest:
-        differing = (sorted(key for key in set(stated) | set(effective.values)
-                            if stated.get(key) != effective.values.get(key))
-                     if isinstance(stated, dict) else ["effective_config"])
-        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding differs from the resolved runner "
-                                                    "configuration in " + (", ".join(differing) or
-                                                                           "effective_config_sha256"))
-    identity = binding["runtime_identity"]
-    if not isinstance(identity, dict) or identity.get("runtime_contract") != RUNTIME_CONTRACT:
-        named = identity.get("runtime_contract") if isinstance(identity, dict) else None
-        raise Refusal("EXECUTION_BINDING_MISMATCH", f"the execution binding names runtime contract {named!r}, the "
-                                                    f"runner is {RUNTIME_CONTRACT}")
-    return {"runtime_identity": identity, "effective_config_sha256": effective.digest}
 
 
 # Engine components. The capital observer registers itself here however it was built: a replay keeps the one
