@@ -1,6 +1,6 @@
 # 平台可以由哪些运行组成（#6449，2026-12-27）：关线前补跑邻点 PASS，但证据只支持这一处，待所有者决定
 
-状态：**待所有者决定**（变更类别 S4，放宽开发期门槛的取证方式）。技能未改，草稿在单独的 PR。[两次的预登记与脚本](https://github.com/qOeOp/trade/blob/cf81de075102a1ac3a1217522583ed8bafa1228b/docs/plans/plateau-any-registration-20261227.zh.md)，都在各自运行前提交。
+状态：**第三次预登记，第 4 节的建议作废，等第 6 节的结果。原状态：待所有者决定**（变更类别 S4，放宽开发期门槛的取证方式）。技能未改，草稿在单独的 PR。[两次的预登记与脚本](https://github.com/qOeOp/trade/blob/cf81de075102a1ac3a1217522583ed8bafa1228b/docs/plans/plateau-any-registration-20261227.zh.md)，都在各自运行前提交。
 
 所有者：「你的任务是想办法处理issue并关闭 不能因为麻烦或者有其他阻塞就直接不尝试」「功效不够的也是深挖 功效不够就像rd一样继续探索」。
 
@@ -48,3 +48,37 @@
 - 只模拟了三个常数、之前没有调过参的核心。两次登记最多装下 5 个常数的邻点；已经调过一次的核心，三个以上常数仍然没有名额。
 - 只用了原来 14 条线里的 6 条。
 - **更大的问题**：模型里平台检查没有价值，不查更好。这与 2026-12-24 的发现一致（邻点的价值在走到更好的点，不在确认平台），但取决于尖峰延续的程度（校准中位 0.94）。要不要保留平台，是另一个实验。
+
+## 6. 第三次的预登记（运行前提交，之后不改）
+
+**前两次的对照错了。**变更审查发现、随后在代码里确认：产品的关线历史测试对每个参与者只看它自己的开发期门槛、否决年和留出期（`report/history.py`、`report/closing_rule.py`、`ledger/lines.py` 的 `history_participants`），**从不要求平台**。平台只写在技能里，管的是 Agent 说不说"过了门槛"、提不提示可以关线。前两次的 `cur` 让没有平台的候选不能被推荐，真实的关线不会这样。第二次的 PASS 只说明"补查邻点"好过"字面上一律不收"，不能用来改规则。第 1 节"永远不能关线"也说重了。
+
+- **`end` 对 `real`**：`real` 的线照旧跑，关线照产品判，不问平台；`end` 同第二次（补跑邻点，只推荐有平台的）。问的是：把候选规则（平台可由任何登记组成，并要求有平台）真的执行，好不好过今天的关线。一个设定，s = 1，第三次尝试 j = 3，水平 1.25%，要 400 个向量，现有 470 个。
+- **只报告 `near`**：运行同 `end`，判法同 `real`，看多出来的邻点运行本身值多少。
+- 总体、格子、条数、判决规则同第二次；新种子 202612273。这是同一问题在现有向量上的最后一次：j = 4 要 800 个。
+- **预测**：ΔU 约 −0.005（反驳者的子样本：不查邻点 +0.035，`end` +0.030），不会 PASS。
+- PASS：第 4 节的改动交所有者。FAIL 或 INCONCLUSIVE：不改平台一段，关掉草稿 PR；字面走不通的后果（Agent 说不了"过门槛"）照实写给所有者。
+
+plat3_sim.py sha256 `ebe62ac87fefd54365c3008a438b8d9b1d821424bb38fbbc7f242507a737fcfa`，由 `mk3.py` 从第二次的脚本生成。
+
+<details><summary>mk3.py</summary>
+
+```python
+t=open('plat2_sim.py').read()
+def r(a,b,n=1):
+    global t
+    assert t.count(a)==n,(a,t.count(a)); t=t.replace(a,b)
+r('SEED=202612272; MODES=("cur","end","endr")','SEED=202612273; MODES=("real","end","near")')
+r('''usage: plat_sim.py run W''','''Third attempt (plat3_sim.py): the closing test as the product has it.
+  real   the line runs as in cur; every run is judged on its own development gate, veto years and holdout, no plateau asked
+  end    as in the second attempt: the line's end adds the neighbours, and only a run with a plateau can be recommended
+  near   the runs of end, judged as in real; reported only
+usage: plat_sim.py run W''')
+r('mode!="cur")','mode!="real")')
+r('''L=walk(st,p,R,key,m); k=''','''L=walk(st,p,R,key,"end" if m=="near" else m); L["nb"]=L["nb"] if m=="end" else L["dev"]; k=''')
+r('s,j=1,2;','s,j=1,3;'); r('second attempt; a cell','third attempt; a cell')
+r('((1,0,"end vs cur"),(2,0,"endr vs cur, reported only"))','((1,0,"end vs real"),(2,0,"near vs real, reported only"))')
+open('plat3_sim.py','w').write(t)
+```
+
+</details>
