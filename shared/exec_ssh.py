@@ -48,13 +48,18 @@ class RemoteRefusal(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+def _registered(root: Path | None) -> dict[str, Path]:
+    """The directory of each machine registered under `root`, whole or not, by name."""
+    try:
+        return {} if root is None else {path.name: path for path in sorted(root.iterdir())
+                                        if NAME.fullmatch(path.name) and path.is_dir()}
+    except OSError:
+        return {}
+
+
 def names(root: Path | None) -> list[str]:
     """The machines registered under `root`, whole or not, by name."""
-    try:
-        return [] if root is None else sorted(path.name for path in root.iterdir()
-                                              if NAME.fullmatch(path.name) and path.is_dir())
-    except OSError:
-        return []
+    return list(_registered(root))
 
 
 def fingerprint(known_hosts: str) -> str:
@@ -83,9 +88,9 @@ class Remote:
     @classmethod
     def load(cls, root: Path | None, name: str) -> Remote:
         """The machine registered as `name` under `root`; None where the service was given no root."""
-        if root is None or not NAME.fullmatch(name) or not (root / name).is_dir():
+        if (directory := _registered(root).get(name)) is None:
             raise RemoteRefusal(503, "EXEC_REMOTE_UNCONFIGURED", f"No remote machine is registered as {name[:32]!r}.")
-        return cls.at(root / name)
+        return cls.at(directory)
 
     @classmethod
     def at(cls, directory: Path) -> Remote:

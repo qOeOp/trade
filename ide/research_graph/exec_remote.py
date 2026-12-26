@@ -34,7 +34,6 @@ from .machines import Fleet
 LOCAL = "/api/exec"
 PREFIX = LOCAL + "/remote/"
 MACHINES = LOCAL + "/machines"
-TARGET = re.compile(r"([a-z0-9-]{1,32})(/(?:live|paper)(?:/.*)?)\Z")
 STARTING = threading.Lock()  # one start on the real account at a time: the next one's account_free sees what it took
 ACCOUNT_TIMES = {"seconds": 45, "connect": 8}  # reading the other machines' accounts, which a start waits for
 CANDIDATES = "/live/candidates/"
@@ -211,9 +210,10 @@ def forward(handler: Any, fleet: Fleet, token: str, token_header: str, admission
         if route.startswith(LOCAL + CANDIDATES):  # this computer's research, a replay at a wallet included
             status, value = _local(admission, handler.command, handler.path[len(LOCAL):], data)
         elif route.startswith(PREFIX):
-            if (target := TARGET.fullmatch(handler.path[len(PREFIX):])) is None:
+            name, _, path = handler.path[len(PREFIX):].partition("/")
+            if path.partition("/")[0] not in ("live", "paper"):
                 raise RemoteRefusal(404, "NOT_FOUND", "A machine's request is /api/exec/remote/<machine>/live or /paper.")
-            status, value = _answer(handler.command, target[1], target[2], data, fleet.root, admission)
+            status, value = _answer(handler.command, name, "/" + path, data, fleet.root, admission)
         elif handler.command != "GET":
             raise RemoteRefusal(405, "EXEC_METHOD", "Machines are registered and removed through /api/paper/machines.")
         else:
