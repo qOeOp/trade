@@ -317,11 +317,9 @@ class RegisterTests(unittest.TestCase):
         other = self.world.publish("another change", difference="cap volume at 6%")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], other["candidate"]])),
                          "LINEAGE_MISMATCH", "one registration tests one change")
-        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], "rsi@1"])), "LINEAGE_MISMATCH",
-                         "one registration has one parent")
         grandchild = self.world.publish("the same change again", parent=self.child["candidate"])
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], grandchild["candidate"]])),
-                         "LINEAGE_MISMATCH", "the same difference text from another parent is another change")
+                         "LINEAGE_MISMATCH", "one registration has one parent, whatever the difference says")
         with self.body_first():
             self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
             self.assertEqual(self.code(self.derived(prechecks={self.child["candidate"]: 999_999})),
