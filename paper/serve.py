@@ -8,7 +8,7 @@ compose network reaches (docs/plans/paper-compose-deployment.zh.md); the IDE ser
 ``/api/paper/`` to it and adds the page's
 token (ide/research_graph/serve.py). Reads happen here: the runs with their readings so far, a
 run's journal as it grows, a version's last research replay. Every write (start, stop, seal, delete) is the
-command line ``python -m cli.main paper …`` run with an allowlisted environment, so the Paper database is
+command line ``python -m cli.main paper …`` in this process's environment, so the Paper database is
 written only through it. Explicit ends are sealed. An interrupted runner resumes the same unsealed
 run only from a verified native checkpoint; an unavailable recovery point remains stopped, with its
 account and originals retained. A recovery never silently starts another account.
@@ -41,17 +41,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
-from ledger import db, paper as records, server
+from ledger import db, paper as records
 from crosscheck import run_journal
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
-from paper import memory, parity, runs
+from paper import parity, runs
 from paper.comparisons import Failure, Keeper, Requested
 from paper.journal import START, Cursor, Journal, NotThePage, bars_between, batch, readings, sealed_chunks, sent_chunks
-from runtime import container
 
 
 PREFIX = "/api/paper"
@@ -68,8 +67,6 @@ DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form wait
 # Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
 # metrics behind the bars): how much later a month file can come than the market day that holds it
 MONTHS_SECONDS = 60
-# What a command line child gets of this process's environment: the docker client's and the product's own.
-CHILD_ENV = (*container.DOCKER_ENV, memory.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
 CONTAINER_MARK = Path("/.dockerenv")
@@ -164,10 +161,9 @@ class Daemon:
             run: Callable[..., subprocess.CompletedProcess] | None = None) -> dict:
         """What a `paper` command answers. `run`: in place of subprocess.run (paper.comparisons.watched)."""
         command = [sys.executable, "-m", "cli.main", "paper", *argv, *(["--ledger", self.ledger] if self.ledger and paper else [])]
-        env = {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
         try:
             done = (run or subprocess.run)(command, cwd=self.product, capture_output=True, text=True, timeout=timeout,
-                                           check=False, env=env)
+                                           check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Failure(500, "PAPER_FAILED", f"paper {argv[0]} failed: {type(exc).__name__}") from exc
         if done.returncode:

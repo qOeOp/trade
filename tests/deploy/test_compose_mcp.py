@@ -2,11 +2,14 @@
 research writer's service file. If this fails, the unauthenticated MCP service either starts on every deployment, is
 reachable from ide, paper or market-import, or another container holds the research writer."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 ENV = "TRADE_SERVICE_IMAGE=s\nTRADE_IDE_IMAGE=i\nTRADE_RUNTIME_IMAGE=r\nTRADE_UID=1\nTRADE_GID=1\nTRADE_DATA=/data\n"
@@ -106,6 +109,41 @@ class McpServiceTests(unittest.TestCase):
             locks = Path(services[name]["environment"]["TRADE_LOCKS"])
             self.assertEqual([volume["type"] for volume in services[name]["volumes"]
                               if locks.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], name)
+
+    def test_what_a_service_is_given_reaches_the_commands_it_runs(self) -> None:
+        """#6427: `paper serve` handed its commands the variables of a list that lacked TRADE_LOCKS, so every comparison
+        it started was refused LOCK_UNSAFE. Each service that answers by a command line child, with the variables compose
+        sets for it, started here as the service starts it; the child prints what it got."""
+        from live import daily, serve as live
+        from mcp_service import tools
+        from paper import comparisons, serve as paper
+        run, popen, told = subprocess.run, subprocess.Popen, []
+        says = [sys.executable, "-c", "import json, os; print(json.dumps(dict(os.environ)))"]
+
+        def ran(_, **options):
+            told.append(run(says, **options))
+            return told[-1]
+
+        def watched(command, **options):
+            with mock.patch.object(subprocess, "Popen", lambda _, **given: popen(says, **given)):
+                told.append(comparisons.watched(command, **options))
+            return told[-1]
+        controller = paper.Daemon.__new__(paper.Daemon)
+        controller.ledger, controller.product = None, DEPLOY.parent
+        starts = {"paper": (lambda: controller.cli("start", run=ran),
+                            lambda: controller.cli("compare", run=watched, timeout=60)),
+                  "live": (lambda: live.command(Path("x"), "overview", None, {}), lambda: daily.local_child(["live"])),
+                  "mcp": (lambda: told.append(tools._run(says, None, None)),)}
+        services = self.config("mcp")["services"]
+        for name, calls in starts.items():
+            given = services[name]["environment"]
+            for call in calls:
+                told.clear()
+                with self.subTest(name), mock.patch.dict(os.environ, given), \
+                        mock.patch.object(live.subprocess, "run", ran):
+                    call()
+                    got = json.loads(told[0].stdout)
+                    self.assertEqual({key: got.get(key) for key in given}, given)
 
     def test_its_replays_reach_docker_through_its_own_narrow_instance(self) -> None:
         services = self.config("mcp")["services"]
