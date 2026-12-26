@@ -98,7 +98,9 @@ function comparedOf(run: LiveRunDto): LiveRun["compared"] {
  *  (live/control.py check_key_locked; the run goes on). */
 function continuityOf(run: LiveRunDto, entries: LiveRun["entries"], compared: LiveRun["compared"]): LiveFact[] {
   const warmups = (run.restarts ?? []).filter((row) => row.event === "warmup"), key = run.key_checks?.at(-1);
-  return [fact("Trading for", warmups[0]?.observed_ns ?? null, "since"), fact("Latest warm-up", warmups.at(-1)?.observed_ns ?? null, "nanoseconds"),
+  const since = warmups[0]?.observed_ns ?? null;
+  // an ended run trades no longer: the time since its start would go on growing
+  return [ENDED.has(run.host.state ?? "") ? fact("Trading from", since, "nanoseconds") : fact("Trading for", since, "since"), fact("Latest warm-up", warmups.at(-1)?.observed_ns ?? null, "nanoseconds"),
     { ...fact("Entries", entries?.text ?? null), attention: entries?.open === false }, fact("Last reconnect", reconnectOf(run), "nanoseconds"),
     { ...fact("Replay", compared ? `${compared.day} · ${compared.text}` : null), attention: compared?.attention ?? false },
     ...key?.event === "key_check_failed" ? [{ ...fact("API key", refusalText(key.code ?? undefined)), attention: true }] : []];
