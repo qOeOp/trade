@@ -234,10 +234,11 @@ export const deletePaper = async (run: PaperRun): Promise<void> => deleting.get(
     `Paper run not deleted · ${run.candidate ?? run.paper_id}`);
 
 /** What a page start of a version takes: its last research replay's contracts the current month's universe holds
- *  (null when it has no replay), the replay's others (`outside`, which a start is refused), and the account every
+ *  and Binance trades (null when it has no replay), the replay's others (`outside` that month, `stopped` at Binance; a
+ *  start is refused either), and the account every
  *  page start runs with, as the controller states it. */
-export type StartDefaults = { symbols: string[] | null; outside: string[]; account: { starting_balance_usdt: string; leverage: string } };
+export type StartDefaults = { symbols: string[] | null; outside: string[]; stopped: string[]; account: { starting_balance_usdt: string; leverage: string } };
 export async function startDefaults(candidate: string): Promise<StartDefaults> {
-  const found = await paperApi<{ last: { symbols: string[]; outside: string[] } | null; account: StartDefaults["account"] }>(`/defaults?candidate=${encodeURIComponent(candidate)}`);
-  return { symbols: found.last?.symbols ?? null, outside: found.last?.outside ?? [], account: found.account };
+  const found = await paperApi<{ last: { symbols: string[]; outside: string[]; not_trading: Record<string, string> | null } | null; account: StartDefaults["account"] }>(`/defaults?candidate=${encodeURIComponent(candidate)}`);
+  return { symbols: found.last?.symbols ?? null, outside: found.last?.outside ?? [], stopped: Object.keys(found.last?.not_trading ?? {}), account: found.account };
 }

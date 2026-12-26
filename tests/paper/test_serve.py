@@ -140,13 +140,20 @@ class GateTests(unittest.TestCase):
                              (status, {"paper_id": 4, "state": state}))
 
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
-        members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
+        members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "MOVRUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
+        last = {"trial_id": 3, "symbols": ["BTCUSDT", "MOVRUSDT", "GONEUSDT"]}
         with mock.patch.object(runs.db, "read_as_of"), mock.patch.object(preparation.strategies, "read_candidate"), \
                 mock.patch.object(runs.records, "last_research_symbols",
-                                  side_effect=[{"trial_id": 3, "symbols": ["BTCUSDT", "GONEUSDT"]}, None]), \
-                mock.patch.object(preparation, "selection", return_value=("d", {"membership": members}, [])):
+                                  side_effect=[last, last, None]), \
+                mock.patch.object(preparation, "selection", return_value=("d", {"membership": members}, [])), \
+                mock.patch.object(preparation, "_stopped", side_effect=[{"MOVRUSDT": "SETTLING"}, None]) as stopped:
             self.assertEqual(preparation.defaults(None, None, "a@1"),
-                             {"last": {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"]}})
+                             {"last": {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"],
+                                       "not_trading": {"MOVRUSDT": "SETTLING"}}})
+            stopped.assert_called_with(["BTCUSDT", "MOVRUSDT"])
+            self.assertEqual(preparation.defaults(None, None, "a@1")["last"],
+                             last | {"symbols": ["BTCUSDT", "MOVRUSDT"], "outside": ["GONEUSDT"], "not_trading": None},
+                             "Binance did not answer: nothing is said to have stopped")
             self.assertEqual(preparation.defaults(None, None, "a@1"), {"last": None})
         # The controller reads them in a `paper defaults` child: the market's readers stay out of it (#4901).
         daemon = new_daemon(cli=mock.Mock(return_value={"last": None}), market="m", research="r")
