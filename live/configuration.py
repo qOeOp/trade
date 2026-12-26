@@ -12,6 +12,7 @@ from engine.config import ACCOUNT_CONTRACT, SYMBOL, is_leverage
 from engine.live_stop import BRAKE_MAX
 from deploy import live_configuration as installed
 from live import state
+from runtime import container
 
 
 # A candidate reference, strategy_id@revision (ledger.strategies.parse_ref).
@@ -25,7 +26,7 @@ ENVIRONMENTS = ("live", "demo")
 CONFIG_KEYS = frozenset({"environment", "duration_seconds", "leverage", "drawdown_brake"})
 BRAKE_DEFAULT = str(BRAKE_MAX)
 DEFAULTS = {"environment": "live", "duration_seconds": None, "leverage": ACCOUNT_CONTRACT["default_leverage"], "drawdown_brake": BRAKE_DEFAULT}
-RUNNER_MEMORY = "2g"  # each Live runner's container memory
+RUNNER_MIN_MIB = 2048  # the least a Live runner's container gets, whatever its contracts
 
 
 def fail():
@@ -120,3 +121,9 @@ def parse(value: dict) -> Configuration:
                          market_root=absolute(value["market_root"]),
                          execution_only=value["format"] == installed.EXECUTION,
                          admission_only=value["format"] == installed.ADMISSION)
+
+
+def runner_memory(contracts: int) -> str:
+    """The memory limit of a Live runner of `contracts` contracts: Paper's for as many (runtime.container.runner_mib),
+    at least RUNNER_MIN_MIB."""
+    return f"{max(RUNNER_MIN_MIB, container.runner_mib(contracts))}m"

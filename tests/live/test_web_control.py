@@ -399,7 +399,7 @@ class LiveWebControlTests(unittest.TestCase):
                           "universe_sha256": hashlib.sha256(data).hexdigest()})
         self.assertEqual({name: manifest["config"][name] for name in configuration.CONFIG_KEYS | {"memory"}},
                          {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None, "leverage": "5",
-                          "memory": configuration.RUNNER_MEMORY})
+                          "memory": "2048m"})
         self.assertFalse((self.root / "universes").exists())
         view = control.run_view(self.config, "choices", review=False)
         self.assertEqual((view["candidate"], view["symbols"]), ({"strategy_id": "example", "revision": "2"},

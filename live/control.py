@@ -37,6 +37,7 @@ MESSAGES = {
     "LIVE_CREDENTIAL_BUSY": "An active or unresolved execution still requires its credential version.",
     "LIVE_CREDENTIAL_UNAVAILABLE": "The required local credential version is unavailable.",
     "LIVE_CREDENTIAL_UNMANAGED": "This run has no managed credential version and cannot launch.",
+    "LIVE_MEMORY": "This host has too little free memory for this run's contracts. Nothing was started. Stop a Paper run there or choose fewer contracts.",
     "LIVE_ACCOUNT_OWNED": "Another Live execution is active or cannot yet be verified as resolved.",
     "LIVE_KEY_WITHDRAWAL": "This API key permits withdrawals and cannot start this Live run.",
     "LIVE_KEY_IP_UNRESTRICTED": "A Live run needs an API key restricted to this host's IP at Binance.",
@@ -284,7 +285,7 @@ def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
 
 def _settings(body: dict) -> dict:
     """The run settings of a preparation's body (runs._settings)."""
-    return {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
+    return {**configuration.run_config(body["config"]), "memory": configuration.runner_memory(len(body["symbols"]))}
 
 
 def _published(root: Path, body: dict, request_id: str) -> bool:

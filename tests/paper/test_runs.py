@@ -211,10 +211,10 @@ class AdmissionTests(unittest.TestCase):
         return caught.message
 
     def test_a_runner_reserves_by_its_contracts_in_steps(self):
-        one, many = memory.mib(memory.runner_memory(1)), memory.mib(memory.runner_memory(21))
-        self.assertEqual((one % memory.RUNNER_STEP_MIB, many % memory.RUNNER_STEP_MIB), (0, 0))
+        one, many = container.runner_mib(1), container.runner_mib(21)
+        self.assertEqual((one % container.RUNNER_STEP_MIB, many % container.RUNNER_STEP_MIB), (0, 0))
         self.assertGreater(many, one)
-        self.assertGreaterEqual(one, memory.RUNNER_BASE_MIB + memory.RUNNER_PER_CONTRACT_MIB)
+        self.assertGreaterEqual(one, container.RUNNER_BASE_MIB + container.RUNNER_PER_CONTRACT_MIB)
 
     def test_free_memory_is_available_less_the_handoff_the_live_comparison_and_what_running_runs_may_grow(self):
         headroom = release_host.RELEASE_MEMORY_MIB
@@ -258,12 +258,12 @@ class AdmissionTests(unittest.TestCase):
         created = str(now - day)
         young, old = (2048, str(now - 7 * day), created), (2048, str(now - 119 * day), created)  # 8 and 120 days
         self.assertEqual(memory.live_reserve([], now), (0, False))
-        contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
+        contracts = (2048 - container.RUNNER_BASE_MIB) // container.RUNNER_PER_CONTRACT_MIB
         stage = container.stage_peak(contracts, 0) / 2**20
         self.assertGreaterEqual(reserve([(1024, *young[1:]), old]),
                                 container.compare_child_mib(120) + memory.SAFETY * stage)
         self.assertGreater(reserve([old]), reserve([young]))
-        self.assertEqual(reserve([young]) % memory.RUNNER_STEP_MIB, 0)
+        self.assertEqual(reserve([young]) % container.RUNNER_STEP_MIB, 0)
         self.assertFalse(memory.live_reserve([runner(*young)], now)[1])
         # COMPARE_CARRY_DAYS after a runner was created only its own trading starts are replayed
         carried = str(now - container.COMPARE_CARRY_DAYS * day)
@@ -296,7 +296,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(self.refused(4096, 4000).endswith(
             "stopping runs cannot free that much: name fewer contracts or free host memory"))
         # the smallest run cannot be named smaller: only more host memory helps
-        smallest = memory.mib(memory.runner_memory(1)) + memory.mib(memory.EGRESS_MEMORY)
+        smallest = container.runner_mib(1) + memory.mib(memory.EGRESS_MEMORY)
         lacking = self.refused(smallest, headroom + smallest - 1, {}, [])
         self.assertTrue(lacking.endswith("stopping runs cannot free that much: free host memory"), lacking)
         self.assertNotIn("fewer contracts", lacking)

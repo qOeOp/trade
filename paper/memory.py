@@ -1,6 +1,6 @@
 """Paper's memory sizes and what the host has for them (docs/plans/paper-admission-by-memory.zh.md,
-docs/plans/derived-host-limits-20261208.zh.md): a run's reservation by its contracts, the manual cap, the host's
-memory, what a Live daily comparison takes, and why a run does not fit. paper.runs reads Docker and admits."""
+docs/plans/derived-host-limits-20261208.zh.md): the manual cap, the host's memory, what a
+Live daily comparison takes, and why a run does not fit. paper.runs reads Docker and admits."""
 
 from __future__ import annotations
 
@@ -11,15 +11,6 @@ from runtime import container
 from shared.refusals import refuse
 
 
-# A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP (user's choice,
-# 2026-12-03; docs/plans/paper-admission-by-memory.zh.md §6). Pools of 209 and 518 contracts level at 814 and
-# 1 645 MiB on macOS once the native cache holds its 10 000 one-second marks and funding updates a contract (2.8
-# hours), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run peaked at 596 MiB on the
-# release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress proxy holds about
-# 20 MiB.
-RUNNER_BASE_MIB = 512
-RUNNER_PER_CONTRACT_MIB = 8
-RUNNER_STEP_MIB = 64
 EGRESS_MEMORY = "64m"
 BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose Docker runs in a VM)
@@ -29,7 +20,7 @@ BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose 
 # which the runner's trade.live.since label carries until COMPARE_CARRY_DAYS after its trade.live.created (later only
 # the runner's own starts count; live/host.py); a runner without readable labels counts LIVE_UNKNOWN_DAYS
 # (docs/plans/derived-host-limits-20261208.zh.md). The stage as runtime.container.stage_peak measured, times SAFETY,
-# for as many contracts as the Live runner's limit holds by runner_memory's model.
+# for as many contracts as the Live runner's limit holds by runtime.container.runner_mib's model.
 LIVE_UNKNOWN_DAYS = 365
 SAFETY = 1.5
 DAY_NS = 86_400 * 10**9
@@ -40,12 +31,6 @@ def mib(size: str) -> int:
     if not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", size):
         raise refuse("USAGE_ERROR", f"{size!r} is not a size such as 512m or 3g")
     return int(size[:-1]) * (1024 if size[-1] == "g" else 1)
-
-
-def runner_memory(contracts: int) -> str:
-    """The runner's limit for a run of `contracts` contracts."""
-    need = RUNNER_BASE_MIB + RUNNER_PER_CONTRACT_MIB * contracts
-    return f"{-(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB}m"
 
 
 def budget() -> int | None:
@@ -69,14 +54,15 @@ def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int
     LIVE_UNKNOWN_DAYS)."""
     if not live_runners:
         return 0, False
-    contracts = max(0, max(limit for limit, _ in live_runners) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
+    largest = max(limit for limit, _ in live_runners)
+    contracts = max(0, largest - container.RUNNER_BASE_MIB) // container.RUNNER_PER_CONTRACT_MIB
     ages = [live_age(labels.get("trade.live.since"), labels.get("trade.live.created"), now_ns)
             for _, labels in live_runners]
     days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
     # A runner's labels do not say which kline periods its source declares: the stage is counted without them.
     stage = container.stage_peak(contracts, 0) // 2**20
     need = container.compare_child_mib(days) + int(SAFETY * stage)
-    return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
+    return -(-need // container.RUNNER_STEP_MIB) * container.RUNNER_STEP_MIB, None in ages
 
 
 def shortfall(need: int, state: dict) -> str | None:

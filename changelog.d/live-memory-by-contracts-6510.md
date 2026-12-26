@@ -1,0 +1,1 @@
+- Fixed — Live: a runner's memory limit follows its number of contracts, as Paper's does (at least 2 GiB). Before, every Live run had 2 GiB, which holds about 192 contracts, so one on the whole pool could be killed with a position open. An account check or a first start on a host without the room is refused before any order (`LIVE_MEMORY`) (#6510).

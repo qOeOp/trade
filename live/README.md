@@ -57,6 +57,11 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
   automatic margin addition and with Binance status `TRADING`. The USDT wallet cash and the available balance must each cover
   the cash floor, 85% of the USDT wallet at the run's first arming (a start again keeps it); other collateral is not an entry allowance. The venue's leverage is observed, never
   changed. CROSS does not isolate this budget from the rest of the account.
+- **The host's memory**: a runner's limit is Paper's for as many contracts (`runtime.container.runner_mib`: 512 MiB and 8 MiB a
+  contract, so 4672 MiB for 513), at least 2 GiB. An account check and a first start are refused `LIVE_MEMORY` before the account
+  slot, the key and any order when the host's available memory, less what other running Paper and Live containers may still
+  grow to their limits, does not hold that and the egress's 256 MiB (`live/host.py require_room`). A started run that was
+  interrupted is started again without this check: it may hold a position.
 - Credentials are mounted only into the Live runner, not placed in argv or Docker environment.
 
 **A request sent twice runs once.** Every page action carries a request ID, kept in the effect's own rows. When the page gets

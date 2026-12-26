@@ -12,8 +12,8 @@ import uuid
 from engine.config import Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, strategies
 from market.universe import outside, selection
-from paper.memory import EGRESS_MEMORY, mib, runner_memory
-from runtime import image
+from paper.memory import EGRESS_MEMORY, mib
+from runtime import container, image
 from shared.refusals import refuse
 
 # The runner takes its input start T itself, the first whole minute at least 30 s after it boots
@@ -36,7 +36,7 @@ def scope_of(symbols: list[str] | None, pool: bool) -> str:
 
 def reservation(contracts: int) -> int:
     """What a run of this many contracts reserves in MiB: its runner's and its egress proxy's limits."""
-    return mib(runner_memory(contracts)) + mib(EGRESS_MEMORY)
+    return container.runner_mib(contracts) + mib(EGRESS_MEMORY)
 
 
 def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:

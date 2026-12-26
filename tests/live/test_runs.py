@@ -961,6 +961,44 @@ class LiveCustodyTests(LiveFixture):
             self.assertIsNone(runs.active_run(self.root))
             (self.root / "account.jsonl").write_bytes(rows)
 
+    def test_a_first_start_needs_room_for_its_contracts_beside_what_other_runs_may_still_take(self):
+        """#6510: refused before the account slot, the key and any container; a started run, which may hold a
+        position, is started again whatever the host has."""
+        write_run(self.root, "probe-pool", config={**self.manifest["config"], "memory": "4672m"})
+        own = host_runtime.resource_names(self.root, "probe-pool")["egress"]
+        answers = {"ps": f"trade-paper-1-runner runner\n{own} egress\nelsewhere \n",
+                   "container": "/trade-paper-1-runner 734003200\n", "stats": "trade-paper-1-runner 100MiB / 700MiB\n"}
+        asked = []
+        def checked(*argv):
+            if argv[0] not in answers:
+                raise Reached
+            asked.append(argv)
+            return answers[argv[0]]
+        need = 4672 + 256 + 600  # the runner, its egress and what the Paper runner may still take
+        def start(available, mode="run"):
+            with patch.object(host_runtime, "checked", checked), patch.object(
+                    host_runtime.container, "host_memory", return_value={"MemTotal": 9000, "MemAvailable": available}):
+                launch(self.root, "probe-pool", self.credentials, mode, scope=self.scope)
+        for mode in ("preflight", "run"):
+            caught = refused(start, need - 1, mode, error=LiveRefusal)
+            self.assertEqual(caught.code, "LIVE_MEMORY")
+            self.assertIn(f"needs 4928 MiB; the host has {need - 1} MiB available", caught.message)
+        self.assertEqual({argv[-1] for argv in asked if argv[0] != "ps"}, {"trade-paper-1-runner"})
+        self.assertIsNone(runs.active_run(self.root))
+        self.key_limits.assert_not_called()
+        self.assertRaises(Reached, start, need)
+        asked.clear()
+        state.append(self.root / "runs" / "probe-pool" / "lifecycle.jsonl", "launch_requested", "probe-pool", mode="run",
+                     container="runner", credentials_path=str(self.credentials))
+        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False}}), \
+                patch.object(runs, "_interrupted", return_value=True):
+            self.assertRaises(Reached, start, 0)
+        self.assertEqual(asked, [])
+
+    def test_a_runners_limit_follows_its_contracts_and_is_never_under_2_gib(self):
+        self.assertEqual([configuration.runner_memory(count) for count in (1, 192, 193, 513)],
+                         ["2048m", "2048m", "2112m", "4672m"])
+
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()
         state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)

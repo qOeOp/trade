@@ -48,6 +48,39 @@ def checked(*argv: str) -> str:
 
 
 
+def _bytes(memory: str) -> int:
+    """A container limit such as 256m or 2g, in bytes."""
+    return container.size_bytes(memory.upper() + "iB")
+
+
+def require_room(root: Path, run_id: str, memory: str) -> None:
+    """Refuses this run's runner limited to `memory` and its egress where the host's available memory, less what the other running
+    Paper and Live containers may still grow to their limits, does not hold them: a pool's runner grows for days, and
+    a host that runs out of memory kills one with a position open (#6510). A release's handover is not counted: it
+    waits for its own room (deploy/release_host.py memory_available). A host whose memory cannot be read (a macOS
+    shell, whose Docker runs in a VM) is not judged."""
+    host = container.host_memory()
+    if host is None:
+        return
+    listed = checked("ps", "--filter", "status=running", "--format",
+                     '{{.Names}} {{.Label "trade.paper.role"}}{{.Label "trade.live.role"}}')
+    running = [name for name, _, role in (line.partition(" ") for line in listed.splitlines())
+               if role and not name.startswith(resource_names(root, run_id)["network"])]
+    growth = 0
+    if running:
+        limits = checked("container", "inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *running)
+        usage = checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *running)
+        used = {name: container.size_bytes(size.split("/")[0])
+                for name, _, size in (line.partition(" ") for line in usage.splitlines())}
+        growth = sum(max(int(limit) - used.get(name.lstrip("/"), 0), 0)
+                     for name, limit in (line.split() for line in limits.splitlines())) // 2**20
+    need, free = (_bytes(memory) + _bytes(EGRESS_MEMORY)) // 2**20, host["MemAvailable"] - growth
+    if need > free:
+        raise state.fail("LIVE_MEMORY", f"this run needs {need} MiB; the host has {host['MemAvailable']} MiB available, of "
+                                        f"which running Paper and Live containers may still take {growth} MiB; nothing "
+                                        "was started: stop a run there or choose fewer contracts")
+
+
 def resource_names(root: Path, run_id: str) -> dict[str, str]:
     base = f"trade-live-{state.root_key(root)}-{run_id}"  # a Live root is absolute (configuration.absolute)
     return {"network": base, "egress": base + "-egress"}
@@ -133,7 +166,7 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
     expected_env["PYTHONDONTWRITEBYTECODE"] = "1"
     actual_env = dict(item.partition("=")[::2] for item in config.get("Env", []))
     memory = EGRESS_MEMORY if role == "egress" else manifest["config"]["memory"]
-    memory_bytes = int(memory[:-1]) * (1024 ** (2 if memory[-1] == "m" else 3))
+    memory_bytes = _bytes(memory)
     if (found.get("Name") != "/" + name or not found.get("Id")
             or container_id is not None and found.get("Id") != container_id
             or pinned is None or not pinned.get("Id") or found.get("Image") != pinned["Id"]
