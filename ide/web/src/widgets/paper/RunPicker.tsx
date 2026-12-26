@@ -1,8 +1,8 @@
 import { useTimeZone } from "../../state/timeZone";
 // The paper runs as the toolbar's run picker lists them, and the shown run's state in words.
-import type { PaperRun } from "../../lib/paperApi";
+import { runKey, type PaperRun } from "../../lib/paperApi";
 import type { RuntimeFailure } from "../../lib/journal";
-import { duration, plural } from "../../lib/format";
+import { ago, duration, plural } from "../../lib/format";
 import { waitingText, waitingUntil } from "../../model/observation";
 import { ACTIVE, chainOf } from "../../model/chain";
 import { contracts } from "../../model/stage";
@@ -38,6 +38,7 @@ export function RunHealth({ run, now, failures }: { run: PaperRun; now: number; 
   const sealed = run.state === "sealed", n = failures?.length ? raised(failures) : sealed ? 0 : run.readings?.exceptions ?? 0;
   const raisedLink = n > 0 && <TextButton className="-mx-1 text-misses-fg! underline underline-offset-3" onClick={() => tradesTab.set("exceptions")}>{exceptionsText(n, sealed)}</TextButton>;
   if (sealed) return <Ended run={run} errors={raisedLink || undefined} />;
+  if (run.unread !== undefined) return <span className="text-misses-fg">{state.text}{run.unread > 0 && ` · last answered ${ago(run.unread, now)} ago`}</span>;
   const until = waitingUntil(run);
   if (until !== null) return <span className="text-misses-fg">{raisedLink && <>{raisedLink} · </>}{waitingText(until, now, zone)}</span>;
   if (run.state !== "running" || state.late) return <span className={state.tone === "fail" ? "text-fail-fg" : "text-misses-fg"}>{raisedLink && <>{raisedLink} · </>}{state.text}</span>;
@@ -68,12 +69,12 @@ export function RunList({ order, runs: all, front, now, pick, query }: { order: 
     return twin ? `${twin} · ${on}` : on;
   };
   const q = query.trim().toLowerCase();
-  const shown = order.filter((r) => `${r.candidate ?? ""} ${strategyRuns(r, all).map((s) => s.paper_id).join(" ")}`.toLowerCase().includes(q));
+  const shown = order.filter((r) => `${r.candidate ?? ""} ${strategyRuns(r, all).map(runKey).join(" ")}`.toLowerCase().includes(q));
   return (
     <div role="listbox" aria-label="Paper runs" className="flex flex-col gap-px">
       {shown.map((r) => {
-        const runs = strategyRuns(r, all), exact = runs.find((s) => String(s.paper_id) === q);
-        return <RunRow key={r.paper_id} run={r} chain={chainOf(r, all)} on={rowShows(r, front, all)} now={now} note={note(r)}
+        const runs = strategyRuns(r, all), exact = runs.find((s) => runKey(s) === q || String(s.paper_id) === q);
+        return <RunRow key={runKey(r)} run={r} chain={chainOf(r, all)} on={rowShows(r, front, all)} now={now} note={note(r)}
           onPick={() => pick(exact ?? r)} history={<PaperHistory runs={runs} all={all} now={now} pick={pick} />} />;
       })}
       {!shown.length && <p className="px-3 py-2 text-dense text-fg-faint">No paper run matches</p>}

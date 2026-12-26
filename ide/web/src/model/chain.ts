@@ -1,5 +1,5 @@
 // Paper runs joined into one: a run is running or stopped, and starting a candidate again on the same
-// contracts carries on where it stopped, however it stopped (by the user, its duration, a crash, a Docker or
+// contracts and machine carries on where it stopped, however it stopped (by the user, its duration, a crash, a Docker or
 // host restart, after which the paper daemon starts it again itself: paper/serve.py seal_found), unless it
 // is invalid (the listing's verdict, ending.ts): its evidence is untrusted, so nothing joins onto it. A run
 // that never started (its start failed, so it has no account and no start or stop time) joins no chain: it
@@ -18,10 +18,13 @@ export const ACTIVE = new Set(["running", "stopping", "ended", "unsealed"]);
 /** When the run was created (ns): the ledger writes UTC without a zone. */
 export const createdNs = (run: PaperRun): number => (utcInstant(run.created_at) ?? Number.NaN) * 1e6;
 
+/** The order runs were created in, over every machine. */
+export const byAge = (a: PaperRun, b: PaperRun) => createdNs(a) - createdNs(b) || a.paper_id - b.paper_id;
+
 const sameContracts = (a: PaperRun, b: PaperRun) => { const set = new Set(a.symbols); return set.size === new Set(b.symbols).size && b.symbols.every((x) => set.has(x)); };
 /** Whether a run had an account: every run but a sealed one with no start time. */
 export const began = (run: PaperRun) => run.state !== "sealed" || run.seal?.started_ns != null;
-const kin = (a: PaperRun, b: PaperRun) => began(a) && began(b) && a.candidate !== null && a.candidate === b.candidate && sameContracts(a, b);
+const kin = (a: PaperRun, b: PaperRun) => began(a) && began(b) && a.machine === b.machine && a.candidate !== null && a.candidate === b.candidate && sameContracts(a, b);
 
 /** The candidate's run on the same contracts just before `run` by paper id, if any. */
 function previous(run: PaperRun, runs: readonly PaperRun[]): PaperRun | null {

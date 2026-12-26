@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ansiRuns, type AnsiTone } from "../../lib/ansi";
-import { paperApi } from "../../lib/paperApi";
+import { runApi } from "../../lib/paperApi";
 import { polled } from "../../lib/polled";
 import { SkeletonLines } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
@@ -16,18 +16,18 @@ function LogText({ text }: { text: string }) {
 }
 
 /** Read a bounded tail; losing this browser never owns or stops the runner. */
-export function Logs({ paperId }: { paperId: number }) {
+export function Logs({ run }: { run: string }) {
   const [source, setSource] = useState("runner");
   const [log, setLog] = useState<Log | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setLog(null); setError(null);
-    const read = () => paperApi<Log>(`/runs/${paperId}/logs?source=${source}&tail=300`).then((log) => ({ log }),
+    const read = () => runApi<Log>(run, `/logs?source=${source}&tail=300`).then((log) => ({ log }),
       (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
     return polled(read, (got) => "log" in got && got.log.sealed ? null : 5000, (got) => {
       if ("log" in got) { setLog(got.log); setError(null); } else setError(got.error);
     }).stop;
-  }, [paperId, source]);
+  }, [run, source]);
   return (
     <div className="space-y-2 p-3 text-dense">
       <div className="flex items-center gap-3">

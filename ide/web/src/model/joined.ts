@@ -15,28 +15,29 @@ import { ending } from "./ending";
 /** What a stream holds of one run: the Runs page's Stream has these and more; an earlier run of a chain
  *  carries the listing's verdict on it (`status`) as well. */
 export type Piece = {
-  paperId: number; lines: JournalLine[]; bars: JournalLine[]; closes: Record<string, [number, number][]>;
+  /** The run it is of (lib/paperApi.ts runKey). */
+  key: string; lines: JournalLine[]; bars: JournalLine[]; closes: Record<string, [number, number][]>;
   readings: Readings | null; seal: Seal | null; failures: RuntimeFailure[]; status?: PaperRun["status"];
 };
 
 const IDS = ["position_id", "client_order_id", "venue_order_id", "trade_id", "opening_order_id", "closing_order_id", "parent_order_id", "order_list_id"] as const;
 
-/** `line` with its ids as `<paper_id>/<id>`; a line with none is itself. */
-export function namespaced(line: JournalLine, paperId: number): JournalLine {
+/** `line` with its ids as `<run>/<id>`; a line with none is itself. */
+export function namespaced(line: JournalLine, run: string): JournalLine {
   let out: JournalLine | null = null;
   for (const key of IDS) {
     const id = line[key];
     if (id == null || id === "") continue;
     out ??= { ...line };
-    out[key] = `${paperId}/${String(id)}`;
+    out[key] = `${run}/${String(id)}`;
   }
-  if (Array.isArray(line.linked_order_ids)) (out ??= { ...line }).linked_order_ids = line.linked_order_ids.map((id) => `${paperId}/${String(id)}`);
+  if (Array.isArray(line.linked_order_ids)) (out ??= { ...line }).linked_order_ids = line.linked_order_ids.map((id) => `${run}/${String(id)}`);
   return out ?? line;
 }
 const renamed = new WeakMap<JournalLine[], JournalLine[]>();  // an earlier run's lines are final: renamed once
 const namespacedLines = (p: Piece) => {
   let found = renamed.get(p.lines);
-  if (!found) renamed.set(p.lines, (found = p.lines.map((l) => namespaced(l, p.paperId))));
+  if (!found) renamed.set(p.lines, (found = p.lines.map((l) => namespaced(l, p.key))));
   return found;
 };
 
@@ -68,7 +69,7 @@ function restart(stopped: Piece, started: Piece): JournalLine {
   const from = stopped.seal?.stopped_ns ?? stopped.lines.at(-1)?.wall_ns ?? 0, to = startedNs(started) ?? from;
   const { gap, lead, resumed, again } = ending({ status: stopped.status ?? null, seal: stopped.seal });
   const symbols = started.lines.find((l) => l.kind === "started")?.symbols ?? null;
-  return { kind: "restart", wall_ns: to, from_ns: from, to_ns: to, stopped: stopped.paperId, started: started.paperId,
+  return { kind: "restart", wall_ns: to, from_ns: from, to_ns: to, stopped: stopped.key, started: started.key,
            stop_reason: stopped.seal?.stop_reason ?? null, gap, lead, resumed, again: again(brief(clockSpan(from / 1e6, to / 1e6))), symbols };
 }
 /** A run's lines without its `started` line, which the restart line before it stands for. */

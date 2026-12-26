@@ -1,4 +1,5 @@
 /** Live's Runs data owner. Views receive observations/actions; mounting only reads the chosen run. */
+import { runKey } from "../lib/paperApi";
 import { useEffect, useState } from "react";
 import type { LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveSource, LiveTradingActions, LiveTradingView } from "../model/liveTrading";
 import { liveEvidencePresentation, liveSourcePresentation } from "../model/liveTradingMap";
@@ -31,7 +32,7 @@ export function useLiveCanvas(): LiveCanvasView {
   const first = !run || draft?.version === version;
   const paper = usePaperRuns()?.runs ?? [], choice = choiceOf(useAtom(choices), version);
   useEffect(() => { if (run && actions.inspect) void actions.inspect(run.id); }, [run?.id, actions.inspect]);
-  const paperAvailable = paper.some((item) => version ? item.candidate === version : item.paper_id === choice.run);
+  const paperAvailable = paper.some((item) => version ? item.candidate === version : runKey(item) === choice.run);
   return { run, version, view, actions, first, backtestAvailable: trial !== null, paperAvailable };
 }
 

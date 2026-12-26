@@ -5,6 +5,7 @@ import { useView, useWidget } from "../model/view";
 import { bind } from "../lib/keys";
 import { useOverviewService } from "../state/market";
 import { usePaperPanel } from "../state/paper";
+import { MachinesDialog } from "../widgets/machines/MachinesDialog";
 import { PaperDialogs } from "../widgets/paper/PaperDialogs";
 import { setSideSize, SIDES, useShell, type Side } from "../state/shell";
 import { useTheme } from "../state/theme";
@@ -77,6 +78,7 @@ export function Shell() {
       <StatusBar />
       <CommandPalette lineage={lineage} actions={actions} />
       {paper && <PaperDialogs />}
+      {paper && <MachinesDialog />}
     </div>
   );
 }

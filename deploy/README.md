@@ -254,17 +254,24 @@ SSH](remote/README.md#execution-over-ssh)). The page registers them, each under 
 `$TRADE_DATA/remote/<name>/` (the host key, a login key made for this machine alone, and its address), which the IDE mounts
 read-only:
 
-1. `POST /api/paper/machines` with a name, an address and a port reads the machine's ed25519 host key, makes the login key and
-   answers one line. Nothing is registered yet.
+1. On the page, open Settings → Remote machines (or Register a machine… in the Paper start) and give a name, the address and
+   the SSH port. The page reads the machine's ed25519 host key, has a login key made for it and shows one line to run. Nothing is
+   registered yet (`POST /api/paper/machines`).
 2. Run that line on the machine from your own administration account. It adds the login key to
    `/etc/trade-exec/authorized_keys` and prints the machine's own fingerprint.
-3. `POST /api/paper/machines/<name>/confirm` with what it printed registers the machine if that is the key read in step 1, and
-   refuses with `EXEC_REMOTE_HOST_KEY`, naming both, otherwise.
+3. Paste what it printed into the page. The machine is registered if that is the key read in step 1, and refused with
+   `EXEC_REMOTE_HOST_KEY` otherwise (`POST /api/paper/machines/<name>/confirm`). The page never shows the fingerprint it
+   read, so it cannot be copied back instead of checked.
+
+Registering, starting and removing each need the token of the page's own server; there is no command for a script to register
+with. After that a Paper start asks where to run: this computer or one of the machines, each with its version and free memory. A
+machine that does not answer, runs another version or has no room says so there and cannot be chosen. Run lists, the toolbar and
+the details name the machine of each run.
 
 The IDE sends `/api/exec/remote/<name>/live/*` and `/api/exec/remote/<name>/paper/*` there, and `/api/exec/machines` lists every
 machine with what it last said, so one that cannot be reached neither slows nor hides the others. A machine whose host key
 changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent: check it on the machine, then remove and register it again.
-Nothing is changed in place. `POST /api/paper/machines/<name>/remove` forgets a machine and answers the line that takes its login
+Nothing is changed in place. Remove… (`POST /api/paper/machines/<name>/remove`) forgets a machine and shows the line that takes its login
 key off it; one that still has an unsealed Paper run or a Live run holding its account is kept (`EXEC_MACHINE_BUSY`), and one
 that cannot be read goes only when you say so.
 

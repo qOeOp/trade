@@ -20,12 +20,12 @@ async function refusedStop(steps) {
     missing: [], write_status: "not_written", next_actions: steps }), { status: 409, headers: { "content-type": "application/json" } });
   const { namespace } = loader({ stubs: {
     // A server render reads each atom as it stands.
-    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() },
+    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; }, subscribe() {} }; }, useAtom: (a) => a.get() },
     "state/phone": { phoneNow: () => false, openRun() {} }, "state/stage": { chooseRun() {}, pickWanted() {} },
     "state/shell": { showRunsPage() {} }, "state/session": { sessionRequired: { set() {} } }, "icons/Icon": { Icon: () => null },
   } });
-  const paper = await namespace("state/paper.ts");
-  await paper.stopPaper({ paper_id: 7, candidate: "rsi@3" });
+  const paper = await namespace("state/paper.ts"), actions = await namespace("state/paperRunActions.ts");
+  await actions.stopPaper({ paper_id: 7, candidate: "rsi@3" });
   return { paper, view: await namespace("widgets/paper/PaperRefusal.tsx") };
 }
 
@@ -44,16 +44,16 @@ async function refusedComparison(steps) {
   globalThis.fetch = async () => new Response(JSON.stringify({ code: "COMPARE_UNCOVERED", message: "the market ends before the run",
     next_actions: steps }), { status: 409, headers: { "content-type": "application/json" } });
   const { namespace } = loader({ stubs: {
-    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() },
+    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; }, subscribe() {} }; }, useAtom: (a) => a.get() },
     "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { pickTrade() {}, usePickedTrade: () => null },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
   } });
   const state = await namespace("state/compare.ts");
-  await state.compare(7);
+  await state.compare("7");
   const r = state.useComparison();
   assert.deepEqual(r.error, { code: "COMPARE_UNCOVERED", message: "the market ends before the run", next_actions: steps });
   const { Compare } = await namespace("widgets/paper/Compare.tsx");
-  return renderToStaticMarkup(createElement(Compare, { r, paperId: 7, only: null, digits: new Map() }));
+  return renderToStaticMarkup(createElement(Compare, { r, run: "7", only: null, digits: new Map() }));
 }
 
 test("a refused comparison keeps its steps and its failed view shows them", async () => {

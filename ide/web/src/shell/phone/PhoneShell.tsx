@@ -9,6 +9,7 @@ import { usePaperRuns, usePaperService } from "../../state/paper";
 import { follow } from "../../state/paperStream";
 import { followReadings } from "../../state/researchReadings";
 import { choosePhoneTab, phoneTab, usePhoneRoot, usePhoneRun, type PhoneTab } from "../../state/phone";
+import { MachinesDialog } from "../../widgets/machines/MachinesDialog";
 import { PaperDialogs } from "../../widgets/paper/PaperDialogs";
 import { MarketTab } from "./MarketTab";
 import { ResearchTab } from "./ResearchTab";
@@ -50,6 +51,7 @@ export function PhoneShell() {
       </main>
       <PhoneTabs items={items} value={shown} onChange={choosePhoneTab} />
       {paper === "present" && <PaperDialogs />}
+      {(paper === "present" || paper === "offline") && <MachinesDialog />}
     </div>
   );
 }

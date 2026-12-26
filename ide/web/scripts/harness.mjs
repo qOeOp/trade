@@ -64,3 +64,9 @@ export const text = (node) => node == null || typeof node === "boolean" ? "" : t
 export const storage = (kept = new Map()) => ({
   getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); }, removeItem: (key) => { kept.delete(key); },
 });
+
+/** state/machines.ts on a page with no remote machine registered. */
+export const NO_MACHINES = { useMachines: () => [], machines: { get: () => [], subscribe() {} }, machineOf: () => undefined, machineRuns: () => [],
+  readMachine: async () => {}, machinesDialog: { get: () => null, set() {} } };
+/** What this computer's daemon says of each run, as state/paper.ts tells runs of a remote machine apart. */
+export const runServices = (service) => ({ runService: (run, own) => own, useRunService: () => service() });

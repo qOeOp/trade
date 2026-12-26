@@ -1,7 +1,7 @@
 // A strategy's paper record beside its row in the run picker (RunRow.tsx in widgets/runs): every run it had, how
 // long each stop lasted and why, and the starts that failed, newest first (model/paperHistory.ts).
 import type { ReactNode } from "react";
-import type { PaperRun } from "../../lib/paperApi";
+import { runKey, type PaperRun } from "../../lib/paperApi";
 import { brief, duration, plural } from "../../lib/format";
 import { clockTime, dateTime, displayDay } from "../../lib/time";
 import { contracts } from "../../model/stage";
@@ -51,13 +51,13 @@ export function PaperHistory({ runs, all, now, pick }: { runs: readonly PaperRun
         {step.gap === "idle" ? "New account" : step.gap === "paused" ? "Paused" : "Offline"}{step.ms !== null && ` ${step.gap === "idle" ? "after " : ""}${brief(step.ms)}`}
         <span className="text-fg-faint"> · {step.lead}</span>
       </span>
-      {step.failed.map((r) => <span key={r.paper_id}>{failed(r)}</span>)}
+      {step.failed.map((r) => <span key={runKey(r)}>{failed(r)}</span>)}
     </>;
   };
   return (
     <div className="min-w-0 text-dense">
       <p className="flex min-w-0 font-mono font-semibold"><span className="truncate">{name || "No version declared"}</span>{revision && <span className="shrink-0 font-normal text-fg-faint">@{revision}</span>}</p>
-      <p className="mt-0.5 text-small text-fg-faint">{contracts(head.symbols)}{` · since ${dateTime(since, zone, "minute")}`}</p>
+      <p className="mt-0.5 text-small text-fg-faint">{contracts(head.symbols)}{head.machine && ` · on ${head.machine}`}{` · since ${dateTime(since, zone, "minute")}`}</p>
       <p className="mt-2 text-small text-fg-muted">{facts.join(" · ")}</p>
       <ol className="mt-3 flex flex-col">
         {h.steps.map((step, k) => (

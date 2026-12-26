@@ -1,3 +1,4 @@
+import { runKey } from "../../lib/paperApi";
 import { amount, fixed, signedPct } from "../../lib/format";
 import { chainEquity, chainReturn } from "../../model/chain";
 import { useShown } from "../../state/shown";
@@ -12,7 +13,7 @@ export type Equity = { whole: string; cents: string; ret: number | null };
 export function useEquity(): Equity | null {
   const { stage, run, chain } = useShown(), stream = useStream();
   if (stage !== "paper" || !run) return null;
-  const own = stream?.paperId === run.paper_id ? stream : null;
+  const own = stream?.key === runKey(run) ? stream : null;
   const [whole = "", cents = ""] = (fixed(chainEquity(chain, amount(own?.seal?.final_equity_usdt ?? own?.readings?.final_equity_usdt
     ?? run.seal?.final_equity_usdt ?? run.readings?.final_equity_usdt)), 2) ?? "").split(".");
   return { whole, cents, ret: chainReturn(chain) };

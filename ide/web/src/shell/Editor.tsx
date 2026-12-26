@@ -1,3 +1,4 @@
+import { runKey } from "../lib/paperApi";
 import type { LineageWidget, SourcesWidget } from "../model/types";
 import { useView, useWidget } from "../model/view";
 import { useAtom } from "../state/atom";
@@ -51,5 +52,5 @@ function MarketRegion() {
 
 function RunsRegion() {
   const view = useView(), { version, stage, run, trial } = useShown();
-  return <Crashed name="Runs" reset={[view, version, stage, run?.paper_id, trial?.trial_id]}><RunsPage /></Crashed>;
+  return <Crashed name="Runs" reset={[view, version, stage, run && runKey(run), trial?.trial_id]}><RunsPage /></Crashed>;
 }

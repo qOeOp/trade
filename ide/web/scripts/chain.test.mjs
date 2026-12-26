@@ -27,7 +27,7 @@ const history = await namespace("model/paperHistory.ts");
 test("Runs selection keeps private Live identity out of the Paper stream and retains both choices", () => {
   const paper = { paper_id: 7, candidate: "a@1", state: "running", created_at: "2026-01-01T00:00:00Z", symbols: [] };
   const live = { id: "7", candidate: "a@1", evidence: [] };
-  const choice = { stage: "live", run: 7, liveRun: "7" };
+  const choice = { stage: "live", run: "7", liveRun: "7" };
   const inputs = { version: "a@1", runs: [paper], trials: [], live: [live], choice };
   const before = JSON.stringify(inputs);
   const selected = resolveRunSelection(inputs);
@@ -315,8 +315,8 @@ test("a chain's age runs from its first run's start", () => {
 const line = (kind, wall, fields = {}) => ({ kind, wall_ns: wall, ...fields });
 const fill = (wall, side, qty, ids) => line("order", wall, { type: "OrderFilled", instrument_id: "BTCUSDT-PERP.BINANCE", order_side: `OrderSide.${side}`,
   order_type: "OrderType.MARKET", last_qty: String(qty), last_px: "80000.0", commission: "1.0 USDT", ts_event: wall, ...ids });
-const piece = (paperId, lines, equity, final, extra = {}) => ({
-  paperId, lines, bars: [], closes: { BTCUSDT: equity.map(([t, v]) => [t, v]) }, failures: [], seal: null,
+const piece = (id, lines, equity, final, extra = {}) => ({
+  key: String(id), lines, bars: [], closes: { BTCUSDT: equity.map(([t, v]) => [t, v]) }, failures: [], seal: null,
   readings: { total_return: final / 100_000 - 1, max_drawdown: 0, final_equity_usdt: String(final), funding_usdt: "1.5", fills: 2, orders_submitted: 2,
               positions_closed: 1, missing_bars: 0, late_bars: 1, protection_gaps: 0, started_ns: equity[0][0], bars: equity.length, last_bar_ns: equity.at(-1)[0],
               starting_balance_usdt: "100000", equity, exceptions: 0 },
@@ -334,10 +334,10 @@ test("a joined account picks up where the run before it ended, its return compou
   assert.equal(s.readings.funding_usdt, "3");
   assert.equal(s.readings.started_ns, T0);
   assert.equal(s.readings.starting_balance_usdt, "100000");
-  assert.equal(s.paperId, 2, "the page follows the latest run");
+  assert.equal(s.key, "2", "the page follows the latest run");
   assert.equal(s.link, "open");
   const restart = s.lines.find((l) => l.kind === "restart");
-  assert.deepEqual(restart, { kind: "restart", wall_ns: T0 + 50 * MIN, from_ns: T0 + 2 * MIN, to_ns: T0 + 50 * MIN, stopped: 1, started: 2, stop_reason: "KILLED",
+  assert.deepEqual(restart, { kind: "restart", wall_ns: T0 + 50 * MIN, from_ns: T0 + 2 * MIN, to_ns: T0 + 50 * MIN, stopped: "1", started: "2", stop_reason: "KILLED",
                              gap: "offline", lead: "Docker or host restart", resumed: "restarted", again: "Docker or host restart, started again after 48m offline", symbols: ["BTCUSDT"] });
   assert.equal(s.lines.indexOf(restart), 1);
   assert.deepEqual(s.lines.slice(2), b.lines.slice(1), "the latest run's lines but its started line, which the restart line stands for");
@@ -361,11 +361,11 @@ test("a joined account picks up where the run before it ended, its return compou
 
 test("an earlier run's order and position ids are its own", () => {
   const l = fill(T0, "BUY", 0.01, { client_order_id: "O-1", venue_order_id: "V-1", trade_id: "T-1", position_id: "P-000", linked_order_ids: ["O-2"], order_list_id: "OL-1" });
-  const n = namespaced(l, 4);
+  const n = namespaced(l, "4");
   assert.deepEqual([n.client_order_id, n.venue_order_id, n.trade_id, n.position_id, n.order_list_id, n.linked_order_ids], ["4/O-1", "4/V-1", "4/T-1", "4/P-000", "4/OL-1", ["4/O-2"]]);
   assert.equal(l.client_order_id, "O-1", "the earlier run's own line is left as it is");
   const plain = line("snapshot", T0);
-  assert.equal(namespaced(plain, 4), plain);
+  assert.equal(namespaced(plain, "4"), plain);
 });
 
 test("nothing is held across a restart: fills, spans and trade boxes start flat again", () => {
@@ -442,10 +442,10 @@ test("Events name who stopped a run and count contracts in words", () => {
 test("the Runs page shows the picked run while it is the version's, else the running chain, else the run that started last", () => {
   const runs = [sealed(1), running(2), sealed(3, { candidate: "other@1", created: T0 + 5000 * MIN, stopped: T0 + 6000 * MIN }), sealed(4, { candidate: null })];
   assert.equal(stage.shownRun(runs, "ema@3", null).paper_id, 2, "the running chain");
-  assert.equal(stage.shownRun(runs, "ema@3", 1).paper_id, 2, "a run picked stands as its chain's latest");
-  assert.equal(stage.shownRun(runs, "ema@3", 3).paper_id, 2, "another version's run is not this version's pick");
+  assert.equal(stage.shownRun(runs, "ema@3", "1").paper_id, 2, "a run picked stands as its chain's latest");
+  assert.equal(stage.shownRun(runs, "ema@3", "3").paper_id, 2, "another version's run is not this version's pick");
   assert.equal(stage.shownRun(runs, "other@1", null).paper_id, 3);
-  assert.equal(stage.shownRun(runs, null, 4).paper_id, 4, "with no version, only the run picked");
+  assert.equal(stage.shownRun(runs, null, "4").paper_id, 4, "with no version, only the run picked");
   assert.equal(stage.shownRun(runs, null, null), null);
   assert.equal(stage.shownRun(runs, "none@1", null), null);
   const ended = [sealed(1, { stop: "STOP_FILE" }), sealed(2, { symbols: ["ETHUSDT"], created: T0 + 9000 * MIN, stopped: T0 + 9100 * MIN })];
@@ -515,7 +515,7 @@ test("a version's paper runs are one stretch: the time between two chains is a g
   const S = T0 / 1e9, a = piece(1, [line("started", T0)], [[T0, 100_000], [T0 + MIN, 110_000]], 110_000, { seal: sealed(1, { stop: "STOP_FILE", stopped: T0 + MIN }).seal });
   const b = piece(2, [line("started", T0 + 100 * MIN)], [[T0 + 100 * MIN, 100_000], [T0 + 101 * MIN, 90_000]], 90_000);
   const one = sealed(1, { stop: "STOP_FILE", stopped: T0 + MIN }), two = sealed(2, { symbols: ["ETHUSDT"], created: T0 + 100 * MIN });
-  const pieces = new Map([[1, a], [2, b]]);
+  const pieces = new Map([["1", a], ["2", b]]);
   const [s, ...rest] = stretchesOf([[one], [two]], pieces, null, two, true);
   assert.equal(rest.length, 0);
   assert.deepEqual([s.chain.map((r) => r.paper_id), s.selected, s.run.paper_id], [[1, 2], true, 2]);
@@ -530,7 +530,7 @@ test("a version's paper runs are one stretch: the time between two chains is a g
   const bad = stretchesOf([[sealed(1, { status: "invalid" })], [two]], pieces, null, two, true);
   assert.deepEqual(bad.map((x) => [x.chain.map((r) => r.paper_id), x.selected]), [[[1], false], [[2], true]], "nothing joins onto an invalid chain");
   const early = piece(3, [line("started", T0 + MIN / 2)], [[T0 + MIN / 2, 100_000]], 100_000);
-  assert.equal(stretchesOf([[one], [sealed(3, { symbols: ["SOLUSDT"] })]], new Map([[1, a], [3, early]]), null, two, true).length, 2, "a chain starting before the last ended starts its own");
+  assert.equal(stretchesOf([[one], [sealed(3, { symbols: ["SOLUSDT"] })]], new Map([["1", a], ["3", early]]), null, two, true).length, 2, "a chain starting before the last ended starts its own");
 });
 
 const DAY = 86_400, D0 = Date.UTC(2026, 8, 1) / 1000, near = (n) => Math.round(n * 1e9) / 1e9;

@@ -1,3 +1,4 @@
+import { placeOf } from "../../lib/place";
 import { useAtom } from "../../state/atom";
 import { starting } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
@@ -21,13 +22,13 @@ export function PaperStartStatus() {
   return pending[0] ? <Pending first={pending[0]} count={pending.length} /> : null;
 }
 
-function Pending({ first: [candidate, since], count }: { first: [string, number]; count: number }) {
-  const now = useNow(1000);
+function Pending({ first: [key, since], count }: { first: [string, number]; count: number }) {
+  const now = useNow(1000), { machine, id } = placeOf(key);
   return (
     <Tip content={WHY} side="top">
       <span role="status" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-fg-muted">
         <Spinner />
-        {count > 1 ? `Starting ${count} paper runs` : <>Starting paper <span className="max-w-48 truncate">· {candidate}</span></>}
+        {count > 1 ? `Starting ${count} paper runs` : <>Starting paper <span className="max-w-48 truncate">· {id}</span>{machine && ` on ${machine}`}</>}
         <span className="tabular-nums">· {waited(now - since)}</span>
       </span>
     </Tip>

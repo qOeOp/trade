@@ -56,7 +56,7 @@ export function TradesTools() {
         {tab === "trades" && <TradeCount s={s} only={only} />}
         {tab === "orders" && <OrderCount s={s} only={only} />}
         {tab === "exceptions" && <span className="whitespace-nowrap tabular-nums">Paper · {only ?? "All contracts"} · {exceptionsText(raised(scoped(failures, only)), sealed)}</span>}
-        {tab === "compare" && <CompareTools r={r} paperId={s.paperId} />}
+        {tab === "compare" && <CompareTools r={r} run={s.key} />}
         {only && <TextButton onClick={() => paperTab.set("equity")}>Show all</TextButton>}
       </span>
     </>
@@ -98,9 +98,9 @@ export function TradesWindow() {
   return (
     <div className="@container/page">
       {tab === "trades" ? <Trades s={s} only={only} /> : tab === "orders" ? <Orders s={s} only={only} /> : tab === "events" ? <Events s={s} only={only} />
-        : tab === "logs" ? <Logs key={s.paperId} paperId={s.paperId} />
+        : tab === "logs" ? <Logs key={s.key} run={s.key} />
         : tab === "exceptions" ? <Exceptions failures={failures} sealed={sealed} only={only} candidate={candidate} />
-        : <Compare r={r} paperId={s.paperId} only={only} digits={digits} />}
+        : <Compare r={r} run={s.key} only={only} digits={digits} />}
     </div>
   );
 }
