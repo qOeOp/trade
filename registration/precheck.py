@@ -134,16 +134,19 @@ _DIGESTS: dict[str, str] = {}  # source_sha256: the digest of its syntax tree (a
 
 
 def code_digests(conn: db.LedgerConnection, shas: Iterable[str]) -> dict[str, str]:
-    """The digest of the syntax tree (ast.dump, docstrings included) of each published source named, by source hash:
-    two sources have the same code when their digests are equal. Each source is read and parsed once per process, the
-    missing ones in one read."""
+    """The digest of the syntax tree (ast.dump, docstrings included) of each stored source named, by source hash: two
+    sources have the same code when their digests are equal; bytes that do not parse are only equal to themselves. An
+    exploration's unpublished source is read from its start bundle's content. Each source is read and parsed once per
+    process, the missing ones in one read."""
     named = set(shas)
     missing = sorted(named - _DIGESTS.keys())
     if missing:
-        for row in conn.rows_in("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN ()", missing,
-                                dicts=True):
-            tree = ast.dump(ast.parse(bytes(row["source"])))
-            _DIGESTS[row["source_sha256"]] = hashlib.sha256(tree.encode()).hexdigest()
+        for sha, data in conn.rows_in("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN () UNION ALL "
+                                      "SELECT sha256, content FROM evidence_content WHERE sha256 IN ()", missing):
+            try:
+                _DIGESTS[sha] = hashlib.sha256(ast.dump(ast.parse(bytes(data))).encode()).hexdigest()
+            except (SyntaxError, ValueError):
+                _DIGESTS[sha] = sha
     return {sha: _DIGESTS[sha] for sha in named if sha in _DIGESTS}
 
 
@@ -152,13 +155,19 @@ def failed_sources(conn: db.LedgerConnection) -> set[str]:
     return {sha for sha, in conn.rows("SELECT DISTINCT source_sha256 FROM source_review WHERE verdict = 'failed'")}
 
 
-def same_code(conn: db.LedgerConnection, source_sha256: str) -> list[str]:
-    """The other published sources with a failed review whose syntax tree equals this source's (code_digests), its
-    docstrings included, in hash order: a comment or layout rewrite repairs none of api, causal or readiness."""
-    failed = failed_sources(conn) - {source_sha256}
-    codes = code_digests(conn, failed | {source_sha256})
+def tried_sources(conn: db.LedgerConnection) -> set[str]:
+    """The source hashes with a trial."""
+    return {sha for sha, in conn.rows("SELECT DISTINCT source_sha256 FROM trial")}
+
+
+def same_code(conn: db.LedgerConnection, source_sha256: str, among: set[str] | None = None) -> list[str]:
+    """The other sources `among` these (by default those with a failed review) whose syntax tree equals this source's
+    (code_digests), its docstrings included, in hash order: a comment or layout rewrite repairs none of api, causal or
+    readiness, and is no source that has not run."""
+    others = (failed_sources(conn) if among is None else among) - {source_sha256}
+    codes = code_digests(conn, others | {source_sha256})
     own = codes.get(source_sha256)
-    return [] if own is None else sorted(sha for sha in failed if codes.get(sha) == own)
+    return [] if own is None else sorted(sha for sha in others if codes.get(sha) == own)
 
 
 def review_records(conn: db.LedgerConnection, source_sha256: str | None = None) -> list[dict]:

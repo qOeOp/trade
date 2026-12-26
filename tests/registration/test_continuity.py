@@ -6,7 +6,7 @@ import copy
 import unittest
 from unittest.mock import MagicMock, patch
 
-from ledger import trials
+from ledger import strategies, trials
 from registration import precheck, register, reproduction, seams
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
@@ -283,6 +283,41 @@ class ContinuityTests(unittest.TestCase):
                         trial_id, "failed" if items else "passed", **items), "reviewer-b")["review_id"]
             body = self.world.body([ref], {ref: review})
             with self.subTest(label=label), self.on_new_runtime():
+                if code is None:
+                    self.assertFalse(self.world.register(body)["replayed"])
+                else:
+                    self.assertEqual(refused(self.world.register, body).code, code)
+
+    def test_a_copy_registered_before_the_code_rule_still_runs_and_is_retried(self):
+        """#6448: its original's trials do not count against a source once it is registered; the original's run does
+        against a new copy, and a copy shares the original's one more precheck."""
+        data = self.data + b"# the same code\n"
+        ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
+        body = self.world.body([ref], {ref: self.review_on(data, RUNTIME)}, comparison=None)
+        self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
+        with patch.object(precheck, "tried_sources", lambda conn: set()):
+            stored = self.register(body)
+        self.assertTrue(self.world.register(body)["replayed"])
+        self.world.seal_run(self.world.research_trial(stored, data), "invalid")
+        self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": stored}])
+        again = self.register({**body, "retry_of": stored})
+        self.world.research_trial(again, data)
+
+    def test_a_copy_shares_the_one_more_precheck_of_its_original(self):
+        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
+        for earlier, code in ((1, None), (2, "SOURCE_ALREADY_EXPOSED")):
+            published = self.world.publish(f"{earlier} failed", parent=None)
+            for days in range(3, 3 + earlier):
+                trial_id = self.world.open_precheck(published["source"], days=days)
+                capture(self.world.conn, trial_id, published["source"], fingerprint={"fills": {"rows": 3}})
+                precheck.record_review(self.world.profile, self.world.review_body(trial_id, "failed", **never), "reviewer-b")
+            data = published["source"] + b"# the same code\n"
+            ref = strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", "a copy")["candidate"]
+            trial_id = self.world.open_precheck(data)
+            capture(self.world.conn, trial_id, data, fingerprint={"fills": {"rows": 3}})
+            review = precheck.record_review(self.world.profile, self.world.review_body(trial_id), "reviewer-b")["review_id"]
+            body = self.world.body([ref], {ref: review})
+            with self.subTest(earlier=earlier):
                 if code is None:
                     self.assertFalse(self.world.register(body)["replayed"])
                 else:

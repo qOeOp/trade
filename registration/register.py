@@ -406,8 +406,10 @@ def _repeats_elsewhere(conn: db.LedgerConnection, trial_id: int, anchors: list[i
 def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[dict], chain: list[dict],
                     exclude: int | None, transitions: list[dict]) -> None:
     """A grid source has already run, and cannot be registered as new, when a trial sealed an economic
-    result of it the researcher could read on a contract this registration trades (a trial with no recorded
-    contract counts on every one). Not counted: (1) the earlier trials of the registration being
+    result of it, or of a source with the same code (precheck.same_code: a changed comment is no new source), the
+    researcher could read on a contract this registration trades (a trial with no recorded contract counts on every
+    one). A source that is registered already, when its run is bound or retried, is judged by its own trials alone, as
+    a copy's could stand when it was registered. Not counted: (1) the earlier trials of the registration being
     bound and of its retry chain; (2) a precheck that sealed no result (precheck.sealed_no_result); (3) the
     cited short precheck matching the registration's identity, and the one a linked runtime rebuild cited,
     matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches) of a trial not
@@ -418,8 +420,11 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
     trial of the source with a failed review: require_precheck passed the cited one, so that review failed on activity
     alone, and the source was prechecked once more (#6448)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
+    registered = {item["source_sha256"] for prior in chain for item in prior["grid"]}
+    tried = precheck.tried_sources(conn) if exclude is None else set()
     for point in points:
         source = point["source_sha256"]
+        sources = (source, *(precheck.same_code(conn, source, tried) if source not in registered else ()))
         cited: dict[int, list[Mapping]] = {point["precheck_trial"]: [execution]}
         for prior in transitions:
             review = {item["source_sha256"]: item["source_review_id"] for item in prior["grid"]}.get(source)
@@ -433,7 +438,8 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
                         + db.marks(symbols) + ")))") if symbols else ""
         for trial_id, registration, purpose, trade_start, trade_end in conn.rows(
                 "SELECT t.trial_id, t.research_registration_id, t.purpose, t.trade_start, t.trade_end FROM trial t "
-                "WHERE t.source_sha256 = %s" + on_contracts + " ORDER BY t.trial_id", (source, *symbols)):
+                "WHERE t.source_sha256 IN (" + db.marks(sources) + ")" + on_contracts + " ORDER BY t.trial_id",
+                (*sources, *symbols)):
             ran[trial_id] = {**precheck.trial_identity(conn, trial_id), "registration": registration}
             if registration in retried or any(precheck.exposure_exempt(conn, trial_id, source, identity)
                                               for identity in cited.get(trial_id, ())):
@@ -441,7 +447,7 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
                 if registration is None or conn.one("SELECT 1 FROM run WHERE trial_id = %s AND status = 'passed'",
                                                     (trial_id,)):
                     anchors.append(trial_id)  # an attempt that sealed no valid result excuses none: a repeat shows more
-            elif purpose == "precheck" and precheck.sealed_no_result(conn, trial_id, source):
+            elif purpose == "precheck" and precheck.sealed_no_result(conn, trial_id, ran[trial_id]["source_sha256"]):
                 uncounted.append(trial_id)
                 del ran[trial_id]  # it showed nothing, so it neither excuses nor repeats a run
             else:
@@ -455,7 +461,8 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
             if registration is None and trial_id == min(ran) and {trial_id} == ran.keys() & {
                     record["trial_id"] for record in precheck.review_records(conn, source)
                     if record["verdict"] == "failed"} and precheck.exposure_exempt(
-                    conn, trial_id, source, {**execution, "image_ref": ran[trial_id]["image_ref"]}):
+                    conn, trial_id, ran[trial_id]["source_sha256"],
+                    {**execution, "image_ref": ran[trial_id]["image_ref"]}):
                 uncounted.append(trial_id)
                 continue
             detail = (f"consumed by registration {registration}" if registration is not None else
@@ -464,6 +471,8 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
                 days = (trade_end - trade_start).total_seconds() / 86_400
                 detail += (f"; {days:g} trading days and a sealed result; only the cited precheck of at most "
                            f"{precheck.PRECHECK_MAX_DAYS} days with matching execution identity is not counted")
+            if ran[trial_id]["source_sha256"] != source:
+                detail += "; its source differs from this one only in comments or layout"
             raise refuse("SOURCE_ALREADY_EXPOSED", f"grid source of {point['candidate']} already ran in trial "
                                                    f"{trial_id} ({detail})", missing=(point["candidate"],))
 
@@ -539,7 +548,8 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         duties.check_slices(plan["body"])
     _check_lineage(conn, plan, parent, None if before_export else execution, binding)
     _check_window(execution, line)
-    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
+    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points}
+                          | (set() if binding else precheck.tried_sources(conn)))  # one read
     for point in points:
         point["review_id"] = review = _cited_review(plan, point)
         point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution,
