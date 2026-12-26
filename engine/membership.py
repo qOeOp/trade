@@ -1,8 +1,8 @@
 """A running contract's universe membership, month by month, as Paper and Live read it (coverage U9).
 
 The run's universe file gives the months up to its first; each later month comes from a file the host writes beside
-it, `membership/<YYYY-MM>.json` ({"market_day", "members"}: the run's contracts in that month's universe), once the
-market holds that month (market.universe.month_files). The runner reads a month's file when the source or the entry check first
+it, `membership/<YYYY-MM>.json` ({"market_day", "members"}: the run's contracts in that month's universe), computed
+from Binance's public daily klines from the last hours before the month on (market.universe.month_file). The runner reads a month's file when the source or the entry check first
 looks after the month began; until it is there the contract is no member, so entries are not sent and the contract
 only reduces (docs/plans/paper-monthly-membership-20261111.zh.md).
 """
@@ -17,6 +17,36 @@ from pathlib import Path
 from engine.config import Refusal
 
 MONTHS = "membership"  # beside the universe file
+# How long before a month its file is first tried: a contract that has traded on that day already meets the rule's last
+# day. An uncalibrated example value, hours enough to outlast a restart or a stalled network.
+AHEAD_NS = 12 * 3600 * 10**9
+RETRY_SECONDS = 600  # between tries of one month: Binance did not answer, or a contract has yet to trade that day
+
+
+class Tries:
+    """A host's tries at each run's next month, in memory: one a RETRY_SECONDS, and one at once when the month begins, when
+    whatever was yet to trade has or has not."""
+
+    def __init__(self) -> None:
+        self._last: dict[object, tuple[str, bool, float]] = {}
+
+    def may(self, run: object, month: str, now_ns: int, at: float) -> bool:
+        """Whether to try `run`'s `month` now, monotonic time `at`; True counts as the try."""
+        begun = month <= f"{datetime.fromtimestamp(now_ns // 10**9, UTC):%Y-%m}"
+        last = self._last.get(run)
+        if last is not None and last[:2] == (month, begun) and at - last[2] < RETRY_SECONDS:
+            return False
+        self._last[run] = (month, begun, at)
+        return True
+
+
+def month_due(inputs: Path, first: str, now_ns: int) -> str | None:
+    """The month (YYYY-MM) whose file the host is to write next in `inputs`/MONTHS: the one after the latest it holds, or
+    after `first`, which the universe file covers; None until AHEAD_NS before it begins. One at a time, so no month is
+    passed over."""
+    last = max([first, *(path.stem for path in (inputs / MONTHS).glob("*.json"))])
+    begins = month_end_ns(int(datetime.fromisoformat(f"{last}-01T00:00:00+00:00").timestamp()) * 10**9)
+    return f"{datetime.fromtimestamp(begins // 10**9, UTC):%Y-%m}" if now_ns >= begins - AHEAD_NS else None
 
 
 def month_end_ns(at_ns: int) -> int:
@@ -28,7 +58,7 @@ def month_end_ns(at_ns: int) -> int:
 
 def opening(intervals, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
     """A contract's membership in the universe file from `start_ns` to `end_ns`, the end of the months it holds."""
-    from engine.load import episode_membership  # Nautilus: paper serve reads MONTHS without it (paper.runs.months_due)
+    from engine.load import episode_membership  # Nautilus: paper serve reads MONTHS without it (month_due)
     return [(max(low, start_ns), min(high, end_ns)) for low, high in episode_membership(tuple(intervals), None)
             if high > start_ns and low < end_ns]
 

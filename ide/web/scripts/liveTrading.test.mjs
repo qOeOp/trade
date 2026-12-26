@@ -20,8 +20,9 @@ const components = new SourceTextModule(`
 `, { identifier: resolve(src, "live-component-test.ts") });
 await components.link(loader({ stubs: {
   "state/shown": { useShown: () => ({ liveRun: canvasRun, version: null, trial: null }) },
-  "state/liveTrading": { useLiveTrading: () => ({ view: canvasView ?? blank, actions: canvasActions ?? {} }) },
-  "state/liveWorkspace": { openLiveCredentials: () => {}, openLiveLaunch: () => {}, showLiveRun: () => {},
+  "state/liveTrading": { useLiveTrading: () => { const own = { machine: null, view: canvasView ?? blank, actions: canvasActions ?? {}, read: true }; return { ...own, places: [own] }; } },
+  "widgets/live/LiveRunOn": { LiveRunOn: () => null },
+  "state/liveWorkspace": { useLivePlace: () => ({ machine: null, view: canvasView ?? blank, actions: canvasActions ?? {}, read: true }), openLiveCredentials: () => {}, openLiveLaunch: () => {}, showLiveRun: () => {},
     FRESH_DRAFT: { version: null, edits: {}, preparedId: null },
     liveDraft: { get: () => draft, set: (next) => { draft = next; } }, useLiveDraft: () => draft,
     useLiveEnvironment: () => environment, liveEnvironment: { set: (next) => { environment = next; } } },
@@ -50,7 +51,7 @@ await components.evaluate();
 // Inside the tooltip provider App mounts, as IconButton's tooltip needs one.
 const render = (name, props) => renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(components.namespace[name], props)));
 const noOp = () => {};
-const liveModel = await namespace("model/liveTrading.ts", { sources: [], packages: [] });
+const liveModel = await namespace("model/liveTrading.ts", { sources: ["lib/place"], packages: [] });
 const blank = {
   availability: "unavailable", notice: "The Live service is not connected. No request will be sent.",
   credentials: { live: [], demo: [] }, planFields: [], runs: [], requests: [],

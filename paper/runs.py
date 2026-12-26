@@ -24,7 +24,7 @@ this ledger's reservations.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 import hashlib
 import json
 import os
@@ -268,65 +268,20 @@ def paused_runs(profile: db.LedgerProfile, present: list[dict]) -> set[int]:
                 if records.seal_of(conn, paper_id) is None and resumable(profile, paper_id)}
 
 
-def write_months(market: dict, directory: Path, symbols: list[str], after: str) -> list[str]:
-    """inputs/membership/<YYYY-MM>.json for each month after `after` (YYYY-MM) that the market's latest market day holds
-    (market.universe.write_months). The running runner reads a month's file once the month has begun
-    (engine.membership.Membership; coverage U9); a written file is never rewritten. Returns the months written."""
-    from engine.membership import MONTHS
+def months(profile: db.LedgerProfile, paper_id: int) -> dict:
+    """paper months: a running run's next month file (market.universe.month_file) once it is due; a written file is never
+    rewritten."""
+    from engine.membership import MONTHS, month_due
     from market import universe
-    folder = directory / "inputs" / MONTHS
-    folder.mkdir(exist_ok=True)
-    return universe.write_months(market, folder, symbols, after)
-
-
-def put_months(directory: Path, months: dict[str, bytes]) -> list[str]:
-    """write_months with the files another computer read of its market (paper.remote_start)."""
-    from engine.membership import MONTHS
-    folder = directory / "inputs" / MONTHS
-    folder.mkdir(exist_ok=True)
-    written = sorted(month for month in months if not (folder / f"{month}.json").exists())
-    for month in written:
-        atomic_write(folder / f"{month}.json", months[month])
-    return written
-
-
-def months(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
-    """paper months: a running run's new month files (write_months), for its declared contracts after its start month."""
     with db.connect(profile, "reader") as conn:
         row = records.read_paper_run(conn, paper_id)
-    return {"paper_id": paper_id, "written": write_months(market, run_dir(profile, paper_id), list(row["symbols"]),
-                                                          f"{row['created_at']:%Y-%m}")}
-
-
-def later_months(market: dict, symbols: list[str]) -> dict[str, bytes]:
-    """The month files after the current month the market holds already, for a run of `symbols` about to start."""
-    from market import universe
-    return universe.month_files(market, symbols, time.strftime("%Y-%m", time.gmtime()))
-
-
-def prepared_months(directory: Path) -> list[str] | None:
-    """The months a run another computer prepared has the files of, None for any other run: that computer sends it the
-    next ones (paper.remote_start.months)."""
-    from engine.membership import MONTHS
-    return None if bound_terms(directory) is None else sorted(path.stem for path in (directory / "inputs" / MONTHS).glob("*.json"))
-
-
-def held_months(market: dict) -> set[str]:
-    """The months the market directory has a universe file of."""
-    root = Path(market.get("root") or "")
-    if not market.get("root") or not root.is_dir():
-        raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
-    return {path.stem for path in (root / "universe_month").glob("*.parquet")}
-
-
-def months_due(market: dict, directory: Path, after: str) -> list[str]:
-    """The months after `after` (YYYY-MM) that the market directory has a universe file of (market.files: one
-    universe_month/<YYYY-MM>.parquet a month) and the run's folder has no month file of: what `paper months` may
-    write, once the latest market day holds them. Read from file names, without loading the market's readers."""
-    from engine.membership import MONTHS
-    held = held_months(market)
-    written = {path.stem for path in (directory / "inputs" / MONTHS).glob("*.json")}
-    return sorted(month for month in held - written if month > after)
+    inputs, now_ns = run_dir(profile, paper_id) / "inputs", time.time_ns()
+    month = month_due(inputs, f"{row['created_at']:%Y-%m}", now_ns)
+    if month is None or (data := universe.month_file(list(row["symbols"]), month, now_ns)) is None:
+        return {"paper_id": paper_id, "written": []}
+    (inputs / MONTHS).mkdir(exist_ok=True)
+    atomic_write(inputs / MONTHS / f"{month}.json", data)
+    return {"paper_id": paper_id, "written": [month]}
 
 
 def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_class: str, directory: Path,
@@ -425,8 +380,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     room = Room(profile, candidate)
     identity, given = preparation.prepare(market, at, candidate, symbols, runtime, room, research=research,
                               research_at=research_at, leverage=leverage, pool=pool)
-    return _launch(profile, identity, given, op_id, duration_seconds, lambda directory: write_months(
-        market, directory, given["symbols"], time.strftime("%Y-%m", time.gmtime())))
+    return _launch(profile, identity, given, op_id, duration_seconds)
 
 
 def _declared(profile: db.LedgerProfile, op_id: str | None, asked: dict, symbols: list[str] | None) -> dict | None:
@@ -463,8 +417,7 @@ class Room:
 
 
 @serialized
-def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runtime: str | None, op_id: str,
-                   months: dict[str, bytes]) -> dict:
+def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runtime: str | None, op_id: str) -> dict:
     """Start here what another computer prepared on `image_ref` (prepare; paper.remote_start.read checked its form),
     which must be this host's own `runtime`: the recovery check ran on it. This host reads
     no research ledger and no market for it, and checks what is its own to know, whether the source runs here, its
@@ -481,12 +434,12 @@ def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runti
     room = Room(profile, given["candidate"])
     room.source(given["source_sha256"])
     room.memory(preparation.reservation(len(given["symbols"])))
-    return _launch(profile, identity, given, op_id, None, lambda directory: put_months(directory, months), prepared=True)
+    return _launch(profile, identity, given, op_id, None, prepared=True)
 
 
 def _launch(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str | None, duration_seconds: int | None,
-            months: Callable[[Path], object], prepared: bool = False) -> dict:
-    """Copy the prepared source, declare its run and start its containers; `months` writes the later months' files.
+            prepared: bool = False) -> dict:
+    """Copy the prepared source, declare its run and start its containers.
     `prepared`: by another computer, so a resume here has no market to compare its terms with (bind)."""
     from market.instrument import ASSUMED
     require_held(profile)
@@ -508,7 +461,6 @@ def _launch(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str |
         (directory / "inputs" / "strategy.py").write_bytes(given["source"])
         (directory / "inputs" / "universe.json").write_text(json.dumps(given["membership"], sort_keys=True), encoding="utf-8")
         (directory / "inputs" / "terms.json").write_text(json.dumps(given["terms"], sort_keys=True), encoding="utf-8")
-        months(directory)
         bind(row, directory, prepared)
         launched(directory, "start")
         named = _run_containers(identity, profile, row, given["entry_class"], directory, memory, duration_seconds,
@@ -745,7 +697,6 @@ def listing(profile: db.LedgerProfile) -> dict:
         runs.append({"paper_id": row["paper_id"], "op_id": row["op_id"], "candidate": row["config"].get("candidate"),
                      "source_sha256": row["source_sha256"], "symbols": row["symbols"], "state": state,
                      # Its containers still on the host: a sealed run's are left over (paper serve collects them).
-                     "months": None if row["seal"] else prepared_months(run_dir(profile, row["paper_id"])),
                      "containers": sorted(role for paper_id, role in live if paper_id == row["paper_id"]),
                      "created_at": row["created_at"], "image_ref": row["image_ref"],
                      "market_day": row["market_day"], "config": row["config"],

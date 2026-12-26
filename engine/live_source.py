@@ -405,7 +405,7 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     if hashlib.sha256(read_regular_file(universe)).hexdigest() != session.manifest["universe_sha256"]:
         raise Refusal("LIVE_IDENTITY_CHANGED", "the captured universe does not match the manifest")
     # The universe file holds the months to the market day's; each later month comes from the control's month files
-    # beside it, as Paper's (engine.membership; live.runs.write_months_locked).
+    # beside it, as Paper's (engine.membership; live.runs.write_month_locked).
     known = month_end_ns(int(datetime.fromisoformat(session.manifest["market"]["market_day"]).replace(
         tzinfo=UTC).timestamp()) * 10**9)
     intervals = read_universe(universe, symbols)

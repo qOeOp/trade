@@ -3,6 +3,7 @@ import { useNow } from "../../ui/hooks/useNow";
 import { PopoverWidget } from "../../ui/Dropdown";
 import { ActionButton } from "../../ui/ActionGroup";
 import { RunMenuList } from "../../widgets/runs/RunMenuList";
+import { placeOf } from "../../lib/place";
 import { openLiveCredentials } from "../../state/liveWorkspace";
 import { useLiveTrading } from "../../state/liveTrading";
 import { DeleteButton, health, RunButton, RunMenu, StartButton } from "../../widgets/runs/RunTile";
@@ -32,7 +33,7 @@ export function RunsWidget() {
     <div className="flex min-w-0 shrink items-center">
       <PopoverWidget label={`Runs: ${order.length} paper · ${live.view.runs.length} live${trouble ? ` · Paper · ${alarm.candidate ?? ""} · ${trouble.text}` : ""}`} trigger={
         <span className="flex min-w-0 items-center gap-2">
-          {stage === "live" ? <span className="truncate text-dense"><span className="font-semibold">Live</span><span className="ml-2 text-fg-muted">{liveRun?.candidate ?? "No run selected"}</span></span> : stage === "backtest" ? <span className="truncate text-dense"><span className="font-semibold">Backtest</span><span className="ml-2 text-fg-muted">{version ?? "No version selected"}{trial && ` · trial ${trial.trial_id}`}</span></span> : run ? <span className="flex min-w-0 font-mono"><span className="truncate font-semibold">{name}</span><span className="mr-2 shrink-0 text-fg-faint">@{revision}</span><MachineBadge name={run.machine} /></span>
+          {stage === "live" ? <><span className="truncate text-dense"><span className="font-semibold">Live</span><span className="ml-2 text-fg-muted">{liveRun?.candidate ?? "No run selected"}</span></span><MachineBadge name={liveRun && placeOf(liveRun.id).machine} silent={liveRun?.silent} /></> : stage === "backtest" ? <span className="truncate text-dense"><span className="font-semibold">Backtest</span><span className="ml-2 text-fg-muted">{version ?? "No version selected"}{trial && ` · trial ${trial.trial_id}`}</span></span> : run ? <span className="flex min-w-0 font-mono"><span className="truncate font-semibold">{name}</span><span className="mr-2 shrink-0 text-fg-faint">@{revision}</span><MachineBadge name={run.machine} /></span>
             : <span className="truncate text-dense text-fg-faint">Select a run</span>}
           {trouble && <Tip content={`Paper · ${alarm.candidate ?? ""} · ${trouble.text}`} side="bottom">
             <span className="flex shrink-0 items-center gap-1 text-small text-fg-faint"><i aria-hidden="true" className={`size-2 shrink-0 rounded-full border-[1.5px] ${trouble.tone === "fail" ? "border-fail" : "border-misses"}`} />{stage !== "paper" && <span>Paper alert</span>}</span>

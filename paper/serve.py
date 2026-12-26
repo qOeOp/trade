@@ -1,6 +1,6 @@
 """The paper daemon (`paper serve`): one Paper database's runs over HTTP, for the trade IDE's Paper panel.
 Candidates and their last research replay are read on the research ledger (default: the active one). The market is
-read only by command line children (`paper defaults`, `paper months`), so this long-lived process holds no market
+read only by command line children (`paper defaults`), so this long-lived process holds no market
 reader (pyarrow, numpy, pandas) and no Nautilus (#4901).
 
 It listens on loopback only, or inside a container on the container's own address, which only the
@@ -40,12 +40,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
+from engine.membership import Tries, month_due
 from ledger import db, paper as records
-from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, names as machine_names, send as send_over_ssh
+from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, read_failures
-from shared import profiles
 from shared.refusals import refuse
 from shared.version import product_version
 from paper import machines, parity, remote_start, runs
@@ -62,15 +62,12 @@ ORPHAN_SECONDS = 600  # a declared run with no containers this long after its st
 CLI_SECONDS = 900
 REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
-# Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
-# metrics behind the bars): how much later a month file can come than the market day that holds it
-MONTHS_SECONDS = 60
-REMOTE_MONTHS_SECONDS = 1800  # between looks at the remote machines' runs for a month they lack
+MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
-STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|part|stop|resume|logs|compare|delete|months)\Z")
+STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|part|stop|resume|logs|compare|delete)\Z")
 # The comparison here of a sealed run of a registered remote machine (Requested.compare, machine).
 REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/([a-z0-9-]+)/runs/(\d+)/compare\Z")
 # A start on a registered remote machine, and its answer looked up by operation ID (paper.remote_start).
@@ -138,7 +135,7 @@ class Daemon:
         self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay on run days 1, 2, 4, 8, … (paper.parity.due)
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
-        self.month_tries: dict[int, tuple[list[str], float]] = {}  # a run's months due at its last `paper months`, and when
+        self.month_tries = Tries()
         self.release_route, self.release_name = release_route, release_name
 
     def active(self) -> bool:
@@ -253,12 +250,6 @@ class Daemon:
             file.flush()
             yield file.name
 
-    def take_months(self, paper_id: int, body: dict) -> dict:
-        """The month files another computer sends a run it prepared (paper.remote_start.take_months)."""
-        self.require_execution()
-        with self.given(body.get("months")) as path:
-            return self.cli("months", "--paper-id", str(paper_id), "--prepared", path)
-
     def remote_start_result(self, machine: str, operation: str) -> dict:
         """A start on `machine` by its operation ID: its run, or whether it is still under way here or there."""
         if not START_ID.fullmatch(operation):
@@ -370,7 +361,6 @@ class Daemon:
                 self.recover(run["paper_id"], "seal")  # sealing a sealed run removes what it left: a failed removal, a directory
                 continue
             if run["state"] == "running":
-                self.write_months(run)
                 self.parity.check(run)
             if run["state"] == "running" and (output / "STOP").exists() and run["paper_id"] not in self.stopping:
                 try:
@@ -395,50 +385,32 @@ class Daemon:
                 print(f"paper {action} {paper_id}: {exc.body}", file=sys.stderr, flush=True)
             self.recovery_failures[paper_id] = exc.body
 
+    def keep_months(self) -> None:
+        """Its own thread: reading Binance takes a minute for a whole pool, and no interrupted run waits for it."""
+        while True:
+            time.sleep(MONTHS_SECONDS)
+            try:
+                for run in self.runs()["runs"] if self.active() else []:
+                    if run["state"] == "running":
+                        self.write_months(run)
+            except Exception as exc:  # the next pass tries again
+                print(f"paper months: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
     def write_months(self, run: dict) -> None:
-        """Give a running run each new month's membership file once the market holds that month: `paper months` in a
-        child once the market directory has a month the run lacks (runs.months_due), again after MONTHS_SECONDS while
-        the latest market day does not hold it yet. The controller never loads the market's readers (#4901)."""
+        """Give a running run its next month's membership file once it is due (engine.membership): `paper months` in a
+        child, for the controller never loads the market's readers (#4901)."""
         paper_id = run["paper_id"]
         try:
-            due = runs.months_due(profiles.market(self.market), runs.run_dir(self.profile, paper_id),
-                                  f"{run['created_at']:%Y-%m}")
-            tried = self.month_tries.get(paper_id)
-            if due and (tried is None or tried[0] != due or time.monotonic() - tried[1] >= MONTHS_SECONDS):
-                self.month_tries[paper_id] = (due, time.monotonic())
-                self.cli("months", "--paper-id", str(paper_id), *self.market_args())
-            self.month_failures.pop(paper_id, None)
+            now_ns = time.time_ns()
+            due = month_due(runs.run_dir(self.profile, paper_id) / "inputs", f"{run['created_at']:%Y-%m}", now_ns)
+            if due and self.month_tries.may(paper_id, due, now_ns, time.monotonic()):
+                self.cli("months", "--paper-id", str(paper_id))
+                self.month_failures.pop(paper_id, None)
         except (Failure, Refusal, OSError) as exc:
             message = f"paper months {paper_id}: {exc.body if isinstance(exc, Failure) else exc}"
             if self.month_failures.get(run["paper_id"]) != message:
                 print(message, file=sys.stderr, flush=True)
             self.month_failures[run["paper_id"]] = message
-
-    def send_months(self) -> None:
-        said: dict[str, str] = {}
-        while True:
-            time.sleep(REMOTE_MONTHS_SECONDS)
-            self.send_months_once(said)
-
-    def send_months_once(self, said: dict[str, str]) -> None:
-        """Give the runs prepared here on every remote machine their next months' files, as write_months does here: a
-        child for a machine once the market directory has a month a run there lacks. In a thread of its own: a machine
-        may take long to answer, or not at all. `said`: each machine's last failure, printed once."""
-        for name in machine_names(self.remote) if self.active() else []:
-            try:
-                machine = Remote.load(self.remote, name)
-                status, found = send_over_ssh(machine, "GET", f"{PREFIX}/runs", None, seconds=60)
-                held = runs.held_months(profiles.market(self.market))
-                if status == 200 and any(run.get("state") == "running" and isinstance(run.get("months"), list)
-                                         and any(month > max([str(run["created_at"])[:7], *run["months"]]) for month in held)
-                                         for run in found["runs"]):
-                    self.cli("months", "--remote", str(machine.key.parent), *self.market_args(), paper=False)
-                said.pop(name, None)
-            except Exception as exc:  # a machine's answer may be anything: the other machines' months go on
-                message = f"paper months on {name}: {exc.body if isinstance(exc, Failure) else repr(exc)}"
-                if said.get(name) != message:
-                    print(message, file=sys.stderr, flush=True)
-                said[name] = message
 
     # Reads
 
@@ -595,8 +567,6 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     if isinstance(body, dict) and "prepared" in body:
                         raise Failure(400, "USAGE_ERROR", "a start on a remote machine is prepared here")
                     self.json(200, daemon.start(body if isinstance(body, dict) else {}, other[1]))
-                elif found and found[2] == "months":
-                    self.json(200, daemon.take_months(int(found[1]), body if isinstance(body, dict) else {}))
                 elif found and found[2] == "stop":
                     self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":
@@ -664,7 +634,6 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
-    if remote is not None:
-        threading.Thread(target=daemon.send_months, daemon=True).start()
+    threading.Thread(target=daemon.keep_months, daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()

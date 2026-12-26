@@ -1,123 +1,91 @@
+// Live as the page shows it: the control of this page's own server, or on a workstation those of the registered remote
+// machines (state/machines.ts reads them, one apart from the other), their runs in one list. An action goes to the control
+// of the run it names; the launch page and the Live settings work with one place at a time (state/liveWorkspace.ts).
 import { atom, useAtom } from "./atom";
-import { sessionRequired } from "./session";
+import { LOST, machines, machinesLost, readMachine, readMachines, type Machine } from "./machines";
+import { liveAt, type LiveState } from "../model/livePlaces";
 import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from "../model/liveTrading";
-import { liveHomePresentation } from "../model/liveTradingMap";
-import { brakeFraction, durationSeconds } from "../model/liveSettings";
-import { liveApi, LiveApiError } from "../lib/liveTradingApi";
-import { createLiveCommands, newLiveRunId, type LiveRequest } from "../lib/liveTradingCommands";
-import { askPassphrase } from "../lib/livePassphrase";
+import type { LiveHomeDto } from "../lib/liveTradingDto";
+import { placeOf, type Place } from "../lib/place";
+import { remoteLive } from "../lib/plane";
 import { polled, type Poll } from "../lib/polled";
-import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
+import { liveFailure, livePlace, READING, type LiveRead } from "./livePlace";
 
-/** `read` is false, and the view's reason `LIVE_READING`, until the first read of Live has answered or failed, so that
- *  state is not taken for a failed read. */
-export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions; read: boolean }>({ view: { ...LIVE_UNAVAILABLE, reason: "LIVE_READING", notice: "Reading Live." }, actions: {}, read: false });
+export const liveTrading = atom<LiveState>({ view: READING, actions: {}, read: false, places: [] });
 export const useLiveTrading = () => useAtom(liveTrading);
-let home: LiveHomeDto | null = null, readError: string | null = null, readCode: string | null = null, commandNotice: string | null = null;
-let reading: Promise<void> | null = null, poll: Poll | null = null, read = false;
-const reviews = new Map<string, LiveRunDto>(), requests = new Map<string, LiveRequest>(), inspecting = new Map<string, Promise<void>>();
-const safeError = (error: unknown) => error instanceof LiveApiError ? error : new LiveApiError("LIVE_UNAVAILABLE", "Live observations are unavailable. Previously received facts may be stale.");
-const recordError = (error: LiveApiError) => {
-  if (error.code === "AUTH_REQUIRED") sessionRequired.set(true);
-  commandNotice = `${error.code} · ${error.message}`; publish();
-};
-const client = createLiveCommands({
-  onRequest: (request) => {
-    requests.set(request.request_id, request);
-    if (request.outcome === "effect_recorded" || request.outcome === "refused") commandNotice = null;
-    const answered = [...requests.values()].filter((r) => r.outcome === "effect_recorded" || r.outcome === "refused");
-    for (const old of answered.slice(0, -5)) requests.delete(old.request_id);
-    publish();
-  }, onDrop: (id) => { requests.delete(id); publish(); }, onError: recordError, refresh: () => readLiveHome(),
-});
 
-const perRun = (action: "preflight" | "start" | "stop" | "reconcile", id: string, extra = {}) =>
-  client.invoke(action, `/runs/${encodeURIComponent(id)}/${action}`, { run_id: id }, () => extra);
-const writes: LiveTradingActions = {
-  saveCredentials: (input) => client.invoke("credential_save", "/credentials", {}, () => input),
-  removeCredential: (ref, environment) => client.invoke("credential_remove", `/credentials/${encodeURIComponent(ref)}/remove`, { credential_ref: ref }, () => ({ environment })),
-  prepare: (input) => {
-    const id = newLiveRunId(), credential = home?.credentials[input.environment].find((item) => item.selected && !item.removed);
-    const seconds = durationSeconds(input.values.duration_seconds ?? null);  // anything else is sent as typed: Live refuses it
-    return client.invoke("prepare", "/runs", { run_id: id }, () => ({
-      run_id: id, candidate: input.candidate, symbols: [...input.symbols], credential_ref: credential?.credential_ref ?? "",
-      config: { environment: input.environment, drawdown_brake: String(brakeFraction(input.values.drawdown_brake ?? "")),
-        duration_seconds: seconds === undefined ? Number(input.values.duration_seconds) : seconds,
-        leverage: input.values.leverage },
-    }));
-  },
-  preflight: (id) => perRun("preflight", id),
-  start: async (id, source) => {
-    // A restart needs none, but the page cannot tell one from a first start: the host does not read it then.
-    const passphrase = home?.execution_only ? await askPassphrase("Start this run with real orders?") : undefined;
-    if (passphrase === null) return;
-    return perRun("start", id, { confirm_real_orders: source, ...(passphrase === undefined ? {} : { passphrase }) });
-  },
-  stop: async (id) => { await perRun("stop", id); }, reconcile: async (id) => { await perRun("reconcile", id); },
-  resend: (id) => client.resend(id),
-};
-// Notification settings are not account operations: no request ID, so a plain call and a fresh read.
-const notifyCall = (path: string, body: Record<string, unknown>) => async (): Promise<string | null> => {
-  try {
-    // The remote host's execution-only control takes a notification change (not a test message) with its passphrase.
-    const passphrase = home?.execution_only && path !== "/notify/test" ? await askPassphrase("Change this host's notifications?") : undefined;
-    if (passphrase === null) return "Cancelled: nothing was sent.";
-    await liveApi(path, { body: passphrase === undefined ? body : { ...body, passphrase } }); return null;
-  }
-  catch (error) { const failed = safeError(error); if (failed.code === "AUTH_REQUIRED") sessionRequired.set(true); return `${failed.code} · ${failed.message}`; }
-  finally { await readLiveHome(); }
-};
-const notifyWrites: LiveTradingActions = {
-  saveNotify: (token) => notifyCall("/notify/telegram", { bot_token: token })(),
-  testNotify: notifyCall("/notify/test", {}), removeNotify: notifyCall("/notify/remove", {}),
-};
+const controls = new Map<Place, ReturnType<typeof livePlace>>();
+let poll: Poll | null = null;
+
+/** The action of the run's own control. */
+const byRun = (state: () => LiveState, name: "preflight" | "start" | "stop" | "reconcile" | "inspect") =>
+  async (id: string, ...rest: unknown[]) => {
+    const act = liveAt(state(), placeOf(id).machine).actions[name] as ((...given: unknown[]) => Promise<never>) | undefined;
+    return act?.(id, ...rest);
+  };
+const offered = ["preflight", "start", "stop", "reconcile", "inspect"] as const;
 
 function publish(): void {
-  const view = home ? liveHomePresentation(home, reviews) : { ...LIVE_UNAVAILABLE };
-  if (readError) { view.availability = "unavailable"; view.reason = readCode; }
-  view.notice = readError ?? commandNotice ?? view.notice;
-  view.requests = [...requests.values()];
-  // STOP remains available during a release or failed observation; the server rechecks it under the custody lock.
-  const retained = home ? { stop: writes.stop, resend: writes.resend } : {};
-  liveTrading.set({ view, actions: { ...(home?.write_enabled && !readError ? writes : {}), ...retained, ...(home && !readError ? notifyWrites : {}),
-    refresh: refreshLiveTrading, inspect: inspectLiveRun }, read });
+  const places = [...controls.values()].map((control) => control.shown());
+  if (!remoteLive()) { const [own] = places; if (own) liveTrading.set({ view: own.view, actions: own.actions, read: own.read, places }); return; }
+  const lost = machines.get() === null && machinesLost.get(), read = lost || machines.get() !== null && places.every((place) => place.read), ready = places.filter((place) => place.view.availability === "ready");
+  const view: LiveTradingView = !places.length ? { ...LIVE_UNAVAILABLE, reason: lost ? LOST.code : read ? "EXEC_REMOTE_UNCONFIGURED" : READING.reason, notice: lost ? LOST.message : read ? null : READING.notice } : {
+    // A place that does not answer says so on its own runs and where a run is started, not over the others' runs.
+    ...(ready[0] ?? places[0]!).view, availability: ready.length ? "ready" : "unavailable",
+    credentials: { live: places.flatMap((place) => place.view.credentials.live), demo: places.flatMap((place) => place.view.credentials.demo) },
+    runs: places.flatMap((place) => place.view.runs), requests: places.flatMap((place) => place.view.requests),
+    notify: (places.find((place) => place.view.notify?.lastError) ?? ready[0])?.view.notify ?? null,
+  };
+  const any = offered.filter((name) => places.some((place) => place.actions[name]));
+  const actions: LiveTradingActions = { ...Object.fromEntries(any.map((name) => [name, byRun(() => liveTrading.get(), name)])), refresh: refreshLiveTrading,
+    resend: async (id) => await liveTrading.get().places.find((place) => place.view.requests.some((r) => r.request_id === id))?.actions.resend?.(id) ?? null };
+  liveTrading.set({ view, actions, read, places });
 }
 
-async function readLiveHome(): Promise<void> {
+/** What a machine's last read says of its Live; null before the first. */
+const readOf = ({ live }: Machine): LiveRead | null => live.error ?? (live.value ? { home: live.value as LiveHomeDto } : null);
+/** Takes the machines as they were last read: one registered since joins, one removed goes. */
+function takeMachines(all: readonly Machine[]): void {
+  // A name registered again is another machine: what the one before it said is not its.
+  for (const [name, key] of keys) if (!all.some((machine) => machine.name === name && machine.fingerprint === key)) { controls.delete(name); taken.delete(name); keys.delete(name); }
+  for (const machine of all) {
+    keys.set(machine.name, machine.fingerprint);
+    if (!controls.has(machine.name)) controls.set(machine.name, livePlace(machine.name, () => readMachine(machine.name).then(() => {}, () => {}), publish));
+    const found = readOf(machine), had = taken.get(machine.name);
+    if (!found || (had && had.live === machine.live)) continue;
+    taken.set(machine.name, machine);
+    // An unreachable machine still lists what it last said, which this page may not have read.
+    if (!("home" in found) && machine.live.value && machine.live.value !== had?.live.value) controls.get(machine.name)!.take({ home: machine.live.value as LiveHomeDto });
+    controls.get(machine.name)!.take(found);
+  }
+  publish();
+}
+const taken = new Map<string, Machine>(), keys = new Map<string, string | null>();
+
+let reading: Promise<void> | null = null, without = false, listed = false;
+async function readOwn(): Promise<void> {
   if (reading) return reading;
-  reading = (async () => {
-    try { home = await liveApi<LiveHomeDto>(""); readError = null; readCode = null; }
-    catch (error) {
-      const failed = safeError(error);
-      readCode = failed.code;
-      if (failed.code === "AUTH_REQUIRED") sessionRequired.set(true);
-      readError = `${failed.code} · ${failed.message}${home ? " Showing previously received facts." : ""}`;
-    }
-    read = true;
-    publish();
-  })();
+  if (!controls.has(null)) controls.set(null, livePlace(null, readOwn, publish));
+  const own = controls.get(null)!;
+  reading = own.api<LiveHomeDto>("").then((home) => { listed = true; without = false; own.take({ home }); }, (error: unknown) => {
+    const failed = liveFailure(error);
+    without = !listed && failed.code === "LIVE_NOT_CONFIGURED";
+    own.take(failed);
+  });
   try { await reading; } finally { reading = null; }
 }
 
-async function inspectLiveRun(id: string): Promise<void> {
-  const current = inspecting.get(id);
-  if (current) return current;
-  const work = (async () => {
-    try { reviews.set(id, await liveApi<LiveRunDto>(`/runs/${encodeURIComponent(id)}`)); }
-    catch (error) { recordError(safeError(error)); }
-    publish();
-  })();
-  inspecting.set(id, work);
-  try { await work; } finally { inspecting.delete(id); }
-}
-
 /** Startup, visibility changes and manual refresh read only; none sends a command again. */
-export async function refreshLiveTrading(): Promise<void> { await (poll ? poll.read() : readLiveHome()); }
-/** What an IDE without Live answers: none here, or no remote host registered. It does not change by itself. */
-const NO_LIVE = ["LIVE_NOT_CONFIGURED", "EXEC_REMOTE_UNCONFIGURED"];
-/** Reads Live every 15 s, except on an IDE that has shown none (NO_LIVE): the page asks again when refreshed or reloaded. */
+export async function refreshLiveTrading(): Promise<void> {
+  if (!remoteLive()) { await (poll ? poll.read() : readOwn()); return; }
+  await readMachines();
+  await Promise.all((machines.get() ?? []).map((machine) => readMachine(machine.name).catch(() => {})));
+}
+/** Reads Live every 15 s, except on an IDE that has shown none: it does not change by itself, so the page asks again when
+ *  refreshed or reloaded. The machines are read with their Paper (state/machines.ts). */
 export async function detectLiveTrading(): Promise<void> {
   if (poll) return;
-  poll = polled(readLiveHome, () => !home && NO_LIVE.includes(readCode ?? "") ? null : 15_000);
+  if (remoteLive()) { machines.subscribe(() => takeMachines(machines.get() ?? [])); machinesLost.subscribe(publish); await readMachines(); return; }
+  poll = polled(readOwn, () => without ? null : 15_000);
   await poll.read();
 }

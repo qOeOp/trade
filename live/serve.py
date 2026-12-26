@@ -23,10 +23,12 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
+from engine.membership import Tries
 from shared.exec_ssh import MATERIAL_BODY
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
 from live import wallet_replay
+from market import universe
 
 
 MAX_BODY = 64 * 1024  # but an execution-only control's preparation, which carries the run's material (MATERIAL_BODY)
@@ -312,7 +314,7 @@ _failing: dict[str, tuple[str, str]] = {}
 def _failed(step: str, exc: Exception) -> None:
     said = f"{type(exc).__name__}: {exc}"
     if _failing.get(step, ("", ""))[0] != said:  # once per step and failure, not every pass
-        print(f"live run {step} failed ({said}); the next pass retries", file=sys.stderr)
+        print(f"live run {step} failed ({said}); a later pass retries", file=sys.stderr)
     _failing[step] = said, exc.code if isinstance(exc, LiveRefusal) else type(exc).__name__
 
 
@@ -326,6 +328,31 @@ def _passed(step: str) -> None:
         print(f"live run {step} passes again", file=sys.stderr)
 
 
+_MONTHS = Tries()
+
+
+def write_months(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
+    """Write each run's next month of membership once it is due, while it may still enter; the runner denies entries on
+    its contracts in a month it has no file of (engine.membership). Reading Binance takes a minute for a whole pool and
+    many on a stalled network: it has its own thread, and holds no account lock, which STOP waits for."""
+    for run_id in state.listed(config.root):
+        try:
+            scope = authority.retained(config, binding)
+            with scope.mutation(maintenance=True) as root:
+                observed, now_ns = runs.observe_locked(root, run_id), time.time_ns()
+                enters = observed["state"] in ("running", "interrupted") and observed.get("mode") == "run"
+                due = runs.month_due_locked(root, run_id, now_ns) if enters else None
+            if due is None or not _MONTHS.may(run_id, due[0], now_ns, time.monotonic()):
+                continue
+            if data := universe.month_file(due[1], due[0], now_ns):
+                with scope.mutation(maintenance=True) as root:
+                    runs.write_month_locked(root, run_id, due[0], data)
+        except Exception as exc:
+            _failed(f"{run_id}: membership write", exc)
+        else:
+            _passed(f"{run_id}: membership write")
+
+
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
@@ -335,16 +362,6 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
             due = False
             with scope.mutation(maintenance=True) as root:
                 observed = runs.observe_locked(root, run_id)
-                if (observed["state"] in ("running", "interrupted") and observed.get("mode") == "run"
-                        and not config.execution_only):  # no market here: the workstation sends them (design §8.5)
-                    # the next month's membership, before a start reads it (engine.membership); until it is written
-                    # the runner denies entries on the contract, and the next pass retries
-                    try:
-                        runs.write_months_locked(root, run_id, config.market_root, time.time_ns())
-                    except Exception as exc:
-                        _failed(f"{run_id}: membership write", exc)
-                    else:
-                        _passed(f"{run_id}: membership write")
                 if observed["state"] == "interrupted":
                     control.restart_interrupted_locked(root, run_id, time.time_ns())
                 elif observed["state"] == "running" and observed["mode"] == "run":
@@ -392,6 +409,11 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             maintain_existing(config, binding=binding)
             done.wait(10)
 
+    def lister():
+        while not done.is_set():
+            write_months(config, binding=binding)
+            done.wait(60)
+
     def notifier():
         # Its own thread: a slow or failing Telegram call never delays run maintenance.
         while not done.is_set():
@@ -420,7 +442,8 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             worker = threading.Thread(target=maintain)
             sender = threading.Thread(target=notifier)
             pricing = threading.Thread(target=pricer, daemon=True)
-            # A daemon: a release that stops this control does not wait for a comparison, which holds its own lock.
+            # Daemons: a release that stops this control waits for no read of Binance and no comparison.
+            listing = threading.Thread(target=lister, daemon=True)
             comparing = threading.Thread(target=comparer, daemon=True)
             stopping = threading.Event()
             shutdown_thread: threading.Thread | None = None
@@ -441,6 +464,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
                 worker.start()
                 sender.start()
                 pricing.start()
+                listing.start()
                 if not config.execution_only:  # the workstation compares for an execution-only one
                     comparing.start()
             try:

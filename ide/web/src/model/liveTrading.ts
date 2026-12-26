@@ -1,3 +1,4 @@
+import { placeOf } from "../lib/place";
 import type { HeldAlert } from "./liveHeld";
 import type { LiveRequest } from "../lib/liveTradingCommands";
 import type { LiveEnvironment, LiveEventRow, LiveEvidenceReadDto, LiveReviewDto, LiveRunDto } from "../lib/liveTradingDto";
@@ -67,8 +68,11 @@ type LivePlanField = { id: string; label: string; value: string };
 /** `code`: why a failed check refused, once Live has kept its output; null otherwise. */
 export type LiveAccountCheck = { state: "running" | "passed" | "failed" | "unknown"; readAt: string | null; code: string | null };
 export type LiveRun = {
+  /** Its machine does not answer now: these are the last facts it gave. */
+  silent?: boolean;
   /** The Binance environment it trades (null: its manifest does not say); a demo run is never the real account. */
   environment: LiveEnvironment | null;
+  /** With its machine (lib/place.ts placed). */
   id: string; candidate: string; sourceHash: string | null; entryClass: string | null;
   runtimeDigest: string | null; symbols: readonly string[] | null; config: readonly LiveFact[];
   host: readonly LiveFact[]; execution: readonly LiveFact[]; account: readonly LiveFact[];
@@ -120,6 +124,8 @@ export type LiveTradingView = {
   credentials: Readonly<Record<LiveEnvironment, readonly LiveCredential[]>>; planFields: readonly LivePlanField[];
   runs: readonly LiveRun[]; requests: readonly LiveRequest[];
   notify?: LiveNotify | null;
+  /** Its keys are typed on the host itself, not here: a remote machine's (live/control.py execution_only). */
+  keysOnHost?: boolean;
 };
 /** Only explicit user interactions call these functions. No callbacks run on mount or refresh. */
 export type LiveTradingActions = {
@@ -131,7 +137,8 @@ export type LiveTradingActions = {
   prepare?: (input: { candidate: string; symbols: readonly string[]; environment: LiveEnvironment; values: Readonly<Record<string, string>> }) => Promise<LiveRequest>;
   /** Each resolves to the request as answered (or not), so a refusal can be said where it was asked. */
   preflight?: (runId: string) => void | Promise<LiveRequest | void>;
-  start?: (runId: string, confirmRealOrders: string) => void | Promise<LiveRequest | void>;
+  /** `unread`: the other machines that do not answer and that the user says trade no run on this account. */
+  start?: (runId: string, confirmRealOrders: string, unread?: readonly string[]) => void | Promise<LiveRequest | void>;
   stop?: (runId: string) => void | Promise<void>;
   reconcile?: (runId: string) => void | Promise<void>;
   /** Send again: a request that had no reply, with its same ID; null when this tab no longer holds it. */
@@ -150,6 +157,10 @@ export const LIVE_UNAVAILABLE: LiveTradingView = {
   notice: "The Live service is not connected to this IDE. No request will be sent.",
   credentials: { live: [], demo: [] }, planFields: [], runs: [], requests: [],
 };
+
+/** The run an address names: by its machine and ID, or as its own host writes it (a Telegram message's link), by its ID. */
+export const liveRunOf = (runs: readonly LiveRun[], id: string): LiveRun | null =>
+  runs.find((run) => run.id === id) ?? runs.find((run) => placeOf(run.id).id === id) ?? null;
 
 /** Why Live would refuse to reconcile `run` now (live/runs.py launch): its process still runs, or it ended; or null. */
 export const reconcileRefusal = (run: Pick<LiveRun, "running" | "ended">) =>

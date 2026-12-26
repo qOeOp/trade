@@ -27,13 +27,17 @@ export const machineOf = (name: string) => machines.get()?.find((m) => m.name ==
 export const machinesDialog = atom<{ page: "list" | "register"; back?: string } | null>(null);
 
 // What each machine says while this page's own server does not answer: nothing newer than it last said.
-const LOST = { code: "EXEC_PAGE_UNAVAILABLE", message: "This page's own server does not answer, so no machine can be read." };
+export const LOST = { code: "EXEC_PAGE_UNAVAILABLE", message: "This page's own server does not answer, so no machine can be read." };
 // One unanswered list may be a blip.
 const MISSES = 2;
 let missed = 0;
+/** Whether the page's own server stopped answering for them, before the first read too. */
+export const machinesLost = atom(false);
 const lose = () => {
   const all = machines.get();
-  if (all && ++missed >= MISSES) take(all.map((m) => ({ ...m, reading: false, paper: { ...m.paper, error: LOST }, live: { ...m.live, error: LOST } })));
+  if (++missed < MISSES) return;
+  machinesLost.set(true);
+  if (all) take(all.map((m) => ({ ...m, reading: false, paper: { ...m.paper, error: LOST }, live: { ...m.live, error: LOST } })));
 };
 /** What a machine says while this page's server, started again, has not read it yet. */
 const AGAIN = { code: "EXEC_MACHINE_READING", message: "It is being read again." };
@@ -61,7 +65,7 @@ export async function readMachines(): Promise<void> {
   poll = polled(readList, (found) => {
     const now = found ?? machines.get();
     return now?.some((m) => m.reading) ? READING_MS : now?.length ? POLL_MS : NONE_MS;
-  }, (found) => { if (found) { missed = 0; take(found); } else lose(); });
+  }, (found) => { if (found) { missed = 0; machinesLost.set(false); take(found); } else lose(); });
   await poll.read();
 }
 

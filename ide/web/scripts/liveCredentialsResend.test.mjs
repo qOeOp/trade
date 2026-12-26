@@ -28,6 +28,7 @@ test("a key save refused after Send again shows Live's refusal", async () => {
   await mod.link(loader({ stubs: {
     react: { ...React, default: React, useState, useRef }, "ui/Field": { FormButton, TextField: () => null },
     "state/liveWorkspace": { useLiveEnvironment: () => "live", liveEnvironment: { set() {} } },
+    "widgets/live/LiveRunOn": { LiveRunOn: () => null },
     "state/timeZone": { useTimeZone: () => "UTC" }, "icons/Icon": { Icon: () => null },
     "widgets/live/LiveDialogFrame": { LiveDialogFrame: ({ notice, children, footer }) => React.createElement("div", null, notice, children, footer) },
   } }).link);

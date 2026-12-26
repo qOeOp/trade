@@ -28,7 +28,7 @@
 
 ## 4. 远程 Live 的准入拆分
 
-Live 控制的配置快照增加模式（`execution_only`）。只执行模式下没有 `research_ledger`、不读 `market_root`，不跑按钱包余额的回放。准备、预检、启动、停止、对账、日志的语义不变，拒绝码不变（9.3「检查项和拒绝码不变，变的只是在哪里执行」）。本地 Live 和 Demo 专用控制仍是现在的完整模式，读本地账本。
+Live 控制的配置快照增加模式（`execution_only`）。只执行模式下没有 `research_ledger`、不读 `market_root`，不跑按钱包余额的回放。准备、预检、启动、停止、对账、日志的语义不变，拒绝码不变（9.3「检查项和拒绝码不变，变的只是在哪里执行」）。Demo 专用控制仍是现在的完整模式，读本地账本；真实账户的 Live 不在本地跑（所有者 2026-12-27：「实盘只走远程」）。
 
 ### 4.2 准备：本地做研究类检查，远程收材料
 
@@ -55,7 +55,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 - Live 与回放的每日比较（`live/daily.py`、`live/compare.py`）同理，从远程读回 Live 执行目录的事件和成交。
 - 远程 Paper 的源码也由本地发：`paper start` 请求体带源码、成分、条款，远程不读账本。Paper 启动前的"最近两天回放复现"检查（`recovery_diverges`）在本地跑。
 
-**市场数据（9.3 的待核实）。** Paper 运行器在远程要读月度成分文件和预热 K 线。成分文件由本地在启动时随请求发送，每个月的新文件由本地在月初补发（与 Live 的 `write_months_locked` 同样只写一次）。预热 K 线：先实测池子策略的预热跨度；若本地能在请求的 4 MiB 上限内发送就本地发，否则远程保留按运行需要的最小导入（只导这次运行的合约、只导预热跨度），不跑全量导入。**实测（2026-12-26）：不用发。** 运行器自己从 Binance 读预热数据，主机不为启动保留市场目录；要发的成分和条款，518 个合约共 188 KB（[数字](remote-machines-20261226.zh.md)）。
+**市场数据（9.3 的待核实）。** Paper 运行器在远程要读月度成分文件和预热 K 线。成分文件由本地在启动时随请求发送，每个月的新文件由主机自己算（[2026-12-27 改](remote-machines-20261226.zh.md)）。预热 K 线：先实测池子策略的预热跨度；若本地能在请求的 4 MiB 上限内发送就本地发，否则远程保留按运行需要的最小导入（只导这次运行的合约、只导预热跨度），不跑全量导入。**实测（2026-12-26）：不用发。** 运行器自己从 Binance 读预热数据，主机不为启动保留市场目录；要发的成分和条款，518 个合约共 188 KB（[数字](remote-machines-20261226.zh.md)）。
 
 ## 6. 启动口令
 
@@ -100,7 +100,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 - **限速在账户锁下读写**，并发连接不能各猜一次。限速可能被本地脚本用来持续锁住用户：接受这个代价（锁住只挡启动，不挡停止），页面写明"连续输错已暂停 15 分钟"。
 - **口令文件**以只读挂进 Live 控制容器，只有失败记录可写。
 - **请求大小。** 源码最长 8 MiB：只执行模式的准备请求上限放宽到 16 MiB（执行接口按路由设），远程记录读回按页（每页不超过 4 MiB）。
-- **只执行模式仍要的东西。** `paper_ledger` 改为配置里自己的字段（今天由 `research_ledger` 的路径推出）；运行中 Live 的月度成分文件由本地每月初经 SSH 补发（只写一次，与今天同）；预检前的 `runs.review` 在只执行模式下只核对 manifest 自身（材料里的源码哈希与 `strategy.py` 一致）。远程 `stage` 仍做 `image.resolve(execution=True)`、`inspect_runtime`、`require_main_build` 和密钥绑定，manifest 的 `runtime` 由它得出。
+- **只执行模式仍要的东西。** `paper_ledger` 改为配置里自己的字段（今天由 `research_ledger` 的路径推出）；运行中 Live 的月度成分文件由主机自己算（[2026-12-27 改](remote-machines-20261226.zh.md)）；预检前的 `runs.review` 在只执行模式下只核对 manifest 自身（材料里的源码哈希与 `strategy.py` 一致）。远程 `stage` 仍做 `image.resolve(execution=True)`、`inspect_runtime`、`require_main_build` 和密钥绑定，manifest 的 `runtime` 由它得出。
 - **`paper` 字段要核的不止源码。** 还要合约集合与 manifest 相同、Paper 运行的回放代码与执行镜像相同（今天 `reconcile.py` 核这两项）；只在首次启动核（今天 `runs.launch_locked` 也只在首次启动问对账），中断后的重启不要。
 - **市场新鲜度。** 远程拒绝 `market_day` 比当前 UTC 日期早两天以上的材料（`LIVE_MARKET_TERMS`），本地市场目录过旧时不会拿旧成分开仓。
 - **本地谁跑子容器。** 按钱包余额的回放和 Paper 比较在本地由服务镜像的 Live 准入代码经本地 docker-api 跑，和本地 Paper 一样的权限；D 写明挂载与 docker-api 的放行。
@@ -112,7 +112,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 - **本地谁读研究。** 本地 compose 新增 `live` 服务：Live 控制的第四种模式"只做研究"（快照格式 `live-admission-v1`）。它回答候选、历史检验、证据与按钱包余额的回放、Paper 对账，以及一次运行的材料（`GET /api/live/candidates/<id>/<rev>/material/<杠杆>/<合约>`）；一切账户操作答 `LIVE_ADMISSION_ONLY`。没有密钥文件或变量，研究和 Paper 账本用只读账户，市场目录只读挂载。
 - **它怎么用 Docker。** 它自己的 docker-api 实例（`docker-api-live`，Paper 的规则：容器名 `trade-paper-`、运行时镜像），挂载只放行它自己的目录。docker-api 不放行服务镜像的子容器，所以按钱包余额的回放和 Paper 比较是它容器里的子进程（`live wallet-replay`、`live paper-compare`，内存不够时内核先杀它们），回放的各阶段仍是运行时容器，名为 `trade-paper-live-wallet-<root>`。
 - **IDE 怎么连它。** 套接字 0660，归 `TRADE_GID`；IDE 以 `group_add` 加入这个组，套接字所在的卷只读挂进 IDE。没有用 `--live-router`：那条路要求对端是发布主机的登录路由，本地没有。
-- **留到后面。** 运行中远程 Live 的月度成分补发；远程上跑的 Paper 运行的对账（本地控制只对账本地 Paper 记录里的运行）；`docker-api-live` 只放行它自己的容器名前缀（今天它与 Paper 共用 `trade-paper-` 的名字空间，要改 docker-api）。
+- **留到后面。** 远程上跑的 Paper 运行的对账（本地控制只对账本地 Paper 记录里的运行）；`docker-api-live` 只放行它自己的容器名前缀（今天它与 Paper 共用 `trade-paper-` 的名字空间，要改 docker-api）。
 
 ## 9. 情况矩阵
 
@@ -132,7 +132,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | A6 | 启动不带 `paper` 或其源码哈希不符 | `LIVE_PAPER_UNRECONCILED` |
 | A7 | 本地完整模式与远程只执行模式对同一候选得出的材料 | 字节一致（同一个 `admission.dossier`） |
 | A8 | 只执行模式收到不带材料的准备 | `LIVE_CONFIG` |
-| A9 | 完整模式（本地 Live、Demo）收到带材料的准备 | `LIVE_CONFIG`：本地永远自己读账本 |
+| A9 | 完整模式（Demo 专用控制等）收到带材料的准备 | `LIVE_CONFIG`：本地永远自己读账本 |
 | P1 | 口令文件不存在 | `LIVE_PASSPHRASE_UNSET` |
 | P2 | 口令错 | `LIVE_PASSPHRASE_WRONG`，记一次失败 |
 | P3 | 15 分钟内第 6 次（含正确口令） | `LIVE_PASSPHRASE_LOCKED` |
@@ -140,7 +140,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | P5 | 自动恢复、停止、预检、对账 | 不要口令；保存密钥只在主机上（`live-key`），经 SSH 回 `LIVE_KEY_ON_HOST` |
 | P6 | 同一启动请求断线再发 | 已有 `launch_requested` 时不再核口令也不再启动（`sent_locked` 先于口令） |
 | P7 | 口令出现在日志、生命周期记录、错误信息、浏览器存储 | 都不出现（测试搜全部输出） |
-| P8 | 本地 Live（完整模式）启动 | 不要口令，行为不变 |
+| P8 | 本地的 Demo 专用控制（完整模式）启动 | 不要口令，行为不变。本地不启动真实账户的 Live（2026-12-27：「实盘只走远程」） |
 | R1 | 远程离线 | 页面显示最后一次读取时间与错误（9.4），不显示陈旧状态为当前 |
 | B1 | PR B 之后、D 之前经 SSH 发 Live 的 POST | `EXEC_LIVE_READ_ONLY`，不到 Live 控制 |
 | A10 | 页面请求体自带 `dossier` 或 `paper` | 本地 IDE 拒绝，不转发 |
@@ -148,7 +148,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | A12 | 材料的 `market_day` 过旧 | `LIVE_MARKET_TERMS` |
 | A13 | 只执行模式下的历史检验、候选、依据读路由 | 明确拒绝（不是 500） |
 | A14 | 中断后的自动重启与手动重启 | 不要口令、不再核 `paper` |
-| A15 | 运行中跨月 | 本地补发成分文件；没收到时运行器照旧拒绝新开仓 |
+| A15 | 运行中跨月 | 主机自己算成分文件；没算出来时运行器照旧拒绝新开仓 |
 | A16 | Paper 恢复（resume） | 不读市场目录也能恢复，或明确拒绝 |
 | P9 | 只执行模式下改通知（测试发送除外） | 要口令 |
 | P10 | 并发的错误口令请求 | 账户锁下逐个记数，不能并发猜 |

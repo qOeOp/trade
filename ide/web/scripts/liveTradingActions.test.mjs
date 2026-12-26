@@ -65,6 +65,8 @@ test("a run whose stop Live has recorded says Stopping… and cannot be asked ag
   exports.reset();
   const tree = exports.StopButtons({ stop: exports.useStopRequest({ id: "run-review", candidate: "fixture", stopRequested: true }, { stop: () => {} }) });
   assert.equal(control(tree, "Stopping…").props.disabled, true);
+  const ended = exports.StopButtons({ stop: exports.useStopRequest({ id: "run-review", candidate: "fixture", stopRequested: true, ended: true }, { stop: () => {} }) });
+  assert.equal(control(ended, "Request stop…").props.disabled, true, "it has stopped");
 });
 
 test("copy sends the complete selected identity to the clipboard helper", async () => {

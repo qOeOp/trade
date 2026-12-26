@@ -41,7 +41,7 @@ STARTING = threading.Lock()  # one start on the real account at a time: the next
 ACCOUNT_TIMES = {"seconds": 45, "connect": 8}  # reading the other machines' accounts, which a start waits for
 CANDIDATES = "/live/candidates/"
 RUN_STREAM = re.compile(r"/paper/runs/([0-9]{1,18})/stream\Z")
-PREPARED = re.compile(r"/paper/runs(?:/[0-9]+/months)?\Z")  # what only this computer's paper service sends a machine
+PREPARED = "/paper/runs"  # what only this computer's paper service sends a machine
 PART_SECONDS = 3  # between two parts of a run the page shows
 PART_MAX = 64 * 1024 * 1024  # a part unpacked: paper/serve.py sends about 12 MiB at most
 PART_TIMES = {"seconds": 120, "connect": 8}
@@ -108,6 +108,10 @@ def prepared(admission: Path | None, body: dict) -> dict:
     return {**body, "dossier": _read(admission, f"{CANDIDATES}{strategy_id}/{revision}/material/{leverage}/{symbols}")}
 
 
+# A run's host states before its first start: no slot and no order (live/runs.py REPEATABLE, and prepared).
+UNTRADED = frozenset({"prepared", "preflight_complete", "preflight_failed"})
+
+
 def _holding(remote: Remote) -> str | None:
     """The run that holds the real account on another machine, None when none does; RemoteRefusal when it cannot say."""
     status, value = send(remote, "GET", "/api/live", None, **ACCOUNT_TIMES)
@@ -116,8 +120,12 @@ def _holding(remote: Remote) -> str | None:
     listed = _data((status, value), "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.").get("runs")
     if not isinstance(listed, list) or not all(isinstance(run, dict) for run in listed):
         raise RemoteRefusal(502, "LIVE_RESPONSE_UNKNOWN", f"{remote.name} did not list its Live runs.")
-    # What is not known of a run counts against the start: its hold on the account, and which account it is.
-    return next((str(run.get("run_id")) for run in listed if (run.get("host") or {}).get("account_owned") is not False
+    # What is not known of a run counts against the start: its hold on the account, and which account it is. A run that
+    # never traded holds none; its host knows no hold until the first start there makes the slot's journal.
+    def may_hold(host: dict) -> bool:
+        owned = host.get("account_owned")
+        return owned is not False and (owned is not None or host.get("state") not in UNTRADED)
+    return next((str(run.get("run_id")) for run in listed if may_hold(run.get("host") or {})
                  and (run.get("config") or {}).get("environment") != "demo"), None)
 
 
@@ -188,9 +196,9 @@ def _answer(command: str, name: str, path: str, data: bytes | None, root: Path |
             raise RemoteRefusal(400, "EXEC_REQUEST", "An action's body is one JSON object.")
         if route.startswith("/live/") and any(name in body for name in ADDED):
             raise RemoteRefusal(400, "EXEC_REQUEST", "The research checks are this computer's to add, not the page's.")
-        if PREPARED.match(route):
+        if route == PREPARED:
             raise RemoteRefusal(400, "EXEC_REQUEST", "This computer prepares a start on a machine (/api/paper/remote/"
-                                                     "<machine>/runs) and sends its runs their month files.")
+                                                     "<machine>/runs).")
     remote = Remote.load(root, name)
     if body is not None and route == "/live/runs":
         body = prepared(admission, body)

@@ -10,14 +10,12 @@ non-coin underlyings (equities, commodities and other TRADIFI) and stablecoin ba
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 import json
-from pathlib import Path
 
 from shared import clock
 from shared.errors import Refusal
-from shared.files import atomic_write
 from shared.refusals import refuse
 
 
@@ -241,29 +239,32 @@ def months_of(market, market_day: str | None) -> list[tuple[date, str]]:
             for month, symbol in zip(*(batch.column(name).to_pylist() for name in ("month", "symbol")), strict=True)]
 
 
-def month_files(market: dict, symbols: list[str], after: str) -> dict[str, bytes]:
-    """The host's month files for a running Paper or Live run (engine.membership): {YYYY-MM: file bytes} for each
-    month after `after` (YYYY-MM) that the market's latest market day holds, {"market_day", "members"} with the run's
-    contracts in that month's universe. The caller writes each once and never rewrites it."""
-    from market import files
-    opened = files.open_market(market, "reader")
-    market_day = files.resolve_day(opened, None)
-    held: dict[str, set[str]] = {}
-    for day, symbol in months_of(opened, market_day):
-        held.setdefault(f"{day:%Y-%m}", set()).add(symbol)
-    return {month: json.dumps({"market_day": market_day, "members": sorted(set(symbols) & held[month])},
-                              sort_keys=True).encode()
-            for month in sorted(month for month in held if month > after)}
+def month_file(symbols: list[str], month: str, now_ns: int) -> bytes | None:
+    """The file of `month` (YYYY-MM) for a running Paper or Live run of `symbols` (engine.membership): {"market_day", its
+    eve; "members"}, the run's contracts in that month's universe by the rule (monthly_universe), from Binance's public
+    daily klines. The host needs no market directory for it, and has it before the month begins. A run's contracts were
+    eligible at its start and are not classified again. None while the eve is not over and one of them has yet to trade
+    on it: the caller asks again."""
+    from market import sources
+    begins = date.fromisoformat(f"{month}-01")
+    low, high = clock.day_ms(begins - timedelta(days=LISTED_DAYS)), clock.day_ms(begins)
+    days: dict[str, set[date]] = {}
+    for symbol in symbols:
+        try:  # `now_ms` past the eve: its kline counts while it is open
+            rows = sources.rest_klines("LAST", symbol, "1d", low, high, now_ms=high + 1, patient=False)
+        except Refusal as exc:
+            if exc.code != "SOURCE_UNKNOWN_SYMBOL":
+                raise
+            rows = []  # delisted
+        days[symbol] = {datetime.fromtimestamp(row[0] / 1000, UTC).date() for row in rows if Decimal(row[5]) > 0}
+    eve = begins - timedelta(days=1)
 
-
-def write_months(market: dict, folder: Path, symbols: list[str], after: str,
-                 write: Callable[[Path, bytes], None] = atomic_write) -> list[str]:
-    """`folder`/<YYYY-MM>.json for each of month_files' months not yet there, each whole (`write`, by default
-    shared.files.atomic_write); a written file is never rewritten. Returns the months written."""
-    written = []
-    for month, data in month_files(market, symbols, after).items():
-        path = folder / f"{month}.json"
-        if not path.exists():
-            write(path, data)
-            written.append(month)
-    return written
+    def members() -> list[str]:
+        return monthly_universe([{"symbol": symbol, "eligible": True} for symbol in symbols], days, begins)
+    found = members()
+    if now_ns < clock.day_ns(begins):
+        for traded in days.values():
+            traded.add(eve)
+        if members() != found:
+            return None
+    return json.dumps({"market_day": eve.isoformat(), "members": found}, sort_keys=True).encode()

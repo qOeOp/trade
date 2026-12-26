@@ -573,6 +573,12 @@ class RemoteLiveTests(Sockets):
                     (live, listing({**held, "config": live}), {}, "EXEC_ACCOUNT_BUSY"),
                     (live, listing({**held, "config": live}), {"unread": ["alpha"]}, "EXEC_ACCOUNT_BUSY"),
                     (live, listing({"run_id": "x"}), {}, "EXEC_ACCOUNT_BUSY"),  # what it is not told counts against it
+                    (live, listing({"run_id": "x", "host": {"account_owned": None, "state": None}}), {}, "EXEC_ACCOUNT_BUSY"),
+                    # on a machine that never started a run: its slot has no journal yet, and it never traded
+                    *((live, listing({"run_id": "x", "host": {"account_owned": None, "state": state}}), {}, None)
+                      for state in ("prepared", "preflight_complete", "preflight_failed")),
+                    (live, listing({"run_id": "x", "host": {"account_owned": None, "state": "interrupted"}}), {}, "EXEC_ACCOUNT_BUSY"),
+                    (live, listing({"run_id": "x", "host": {"account_owned": True, "state": "prepared"}}), {}, "EXEC_ACCOUNT_BUSY"),
                     (live, (200, {"ok": True, "data": {}}), {}, "EXEC_ACCOUNT_UNREAD"),
                     (live, down, {}, "EXEC_ACCOUNT_UNREAD"),
                     (live, down, {"unread": ["other"]}, "EXEC_ACCOUNT_UNREAD"),
@@ -710,14 +716,12 @@ class PartStreamTests(Sockets):
             self.read([([["lines", "c1", [1]]], True), ([["lines", "c2", [1]]], True), ([], True), ([], True), lost])
         self.assertEqual(slept.call_count, 2)
 
-    def test_the_page_never_sends_a_machine_a_prepared_start_or_month_files(self):
+    def test_the_page_never_sends_a_machine_a_prepared_start(self):
         server = page_server(self, remote=registered(self.directory))
         with patch.object(exec_remote, "send") as sent:
-            for path in ("runs", "runs/3/months"):
-                with self.subTest(path=path):
-                    answer = ask(self, server, "POST", f"/api/exec/remote/box/paper/{path}", b"{}",
-                                 **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
-                    self.assertEqual((answer.status, sent.called), (400, False))
+            answer = ask(self, server, "POST", "/api/exec/remote/box/paper/runs", b"{}",
+                         **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
+            self.assertEqual((answer.status, sent.called), (400, False))
 
     def test_a_machine_that_stops_answering_ends_it(self):
         lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")

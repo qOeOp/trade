@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fixed } from "../../lib/format";
+import { placeOf } from "../../lib/place";
 import type { LiveRun, LiveTradingActions } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
 import { FormButton } from "../../ui/Field";
@@ -41,7 +42,7 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
     return () => window.clearTimeout(timer);
   }, [on]);
   // A stop Live has recorded is not asked again: the run is stopping until the account is flat.
-  const stopping = run?.stopRequested === true, disabled = !run || !actions.stop || run.ended || action.busy || stopping;
+  const stopping = run?.stopRequested === true && !run.ended, disabled = !run || !actions.stop || run.ended || action.busy || stopping;
   return {
     run, armed: on && !disabled, busy: action.busy, stopping, failed: action.failed, disabled,
     arm: () => setArmed(run ? { id: run.id, at: Date.now() } : null), cancel: () => setArmed(null),
@@ -65,8 +66,9 @@ export function StopButtons({ stop }: { stop: StopRequest }) {
 /** While armed, what stopping the run does now, from its native events as they last stand. */
 export function StopPanel({ stop }: { stop: StopRequest }) {
   if (!stop.armed || !stop.run) return null;
+  const { machine } = placeOf(stop.run.id);
   // named: the launch page of another version can be drawn under it
-  const title = `Stop ${stop.run.candidate}?`;
+  const title = `Stop ${stop.run.candidate}${machine ? ` on ${machine}` : ""}?`;
   return <section role="alert" aria-label={title} className="space-y-2 border-l-2 border-fail pl-2">
     <h3 className="text-dense font-semibold text-fail-fg">{title}</h3>
     <StopEffects snap={liveSnapshot(stop.run)} />

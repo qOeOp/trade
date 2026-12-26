@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { placeOf } from "../../lib/place";
+import { MachineBadge } from "../../widgets/machines/MachineBadge";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
 import { PhonePage } from "../../ui/PhoneBar";
 import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Unknown } from "../../ui/PhoneParts";
@@ -7,9 +9,11 @@ import { FormButton } from "../../ui/Field";
 import { useNow } from "../../ui/hooks/useNow";
 import { fixed, signed, ago, MISSING } from "../../lib/format";
 import { nsMilliseconds } from "../../lib/time";
+import { liveRunOf } from "../../model/liveTrading";
 import { heldGap } from "../../model/liveHeld";
 import { unavailableReason } from "../../model/liveLaunchText";
 import { liveSnapshot } from "../../model/runSnapshot";
+import { liveAt } from "../../model/livePlaces";
 import { useLiveTrading } from "../../state/liveTrading";
 import { closeRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
@@ -24,8 +28,7 @@ import { StopSheet } from "./StopSheet";
  *  holds and its working orders as their native events last say, a few facts, and Request stop… at the foot, which
  *  asks first (StopSheet). Nothing else here sends anything to Live. */
 export function LivePage({ id }: { id: string }) {
-  const { view, actions } = useLiveTrading(), zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
-  const run = view.runs.find((r) => r.id === id) ?? null;
+  const state = useLiveTrading(), run = liveRunOf(state.view.runs, id), { view, actions } = run ? liveAt(state, placeOf(run.id).machine) : state, zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
   useEffect(() => { if (run && actions.inspect) void actions.inspect(run.id); }, [run?.id, actions.inspect]);
   const snap = run ? liveSnapshot(run) : null, money = snap?.money ?? null;
   const points = useMemo(() => (run?.equity?.minutes ?? []).flatMap(([t, v]) => (v === null ? [] : [[t, v] as const])), [run?.equity]);
@@ -40,7 +43,7 @@ export function LivePage({ id }: { id: string }) {
       <PhonePage>
         {status.word === "Unresolved" && <div className="px-3 pt-3"><UnresolvedNotice run={run} /></div>}
         <div className="space-y-1 px-3 pt-3">
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
           {run.heldAlert?.note && <p className={`text-small ${textClass(run.heldAlert.tone)}`}>{run.heldAlert.note}</p>}
           <p className="text-small text-fg-faint">{run.symbols?.join(", ") ?? MISSING}{first !== undefined && ` · since ${since(first * 1000, zone, now)}`}{seen !== null && ` · ${keep(`observed ${ago(seen, now)} ago`)}`}</p>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"><Amount value={money?.equity ?? null} /><Change amount={money?.result} ratio={money && money.result !== null ? money.result / money.start : null} /></p>

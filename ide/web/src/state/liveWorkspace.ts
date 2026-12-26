@@ -1,7 +1,9 @@
 /** Live's Settings dialog and the launch page's choices. This state contains no credentials or command payloads. */
 import { atom, useAtom } from "./atom";
 import type { LiveEnvironment } from "../model/liveTrading";
-import { liveTrading } from "./liveTrading";
+import { liveAt, type LivePlace } from "../model/livePlaces";
+import { liveTrading, useLiveTrading } from "./liveTrading";
+import type { Place } from "../lib/place";
 import { phoneTab } from "./phone";
 import { showRunsPage } from "./shell";
 import { selection } from "./selection";
@@ -16,6 +18,14 @@ export const closeLiveCredentials = () => credentialsOpen.set(false);
  *  removes, and where a run the launch page prepares trades. Each environment keeps its own keys. Not stored. */
 export const liveEnvironment = atom<LiveEnvironment>("live");
 export const useLiveEnvironment = () => useAtom(liveEnvironment);
+
+/** The remote machine the launch page and the Live settings work with, once chosen. Not stored. */
+export const liveMachine = atom<Place>(null);
+/** The place those work with: this page's own server, the only machine, or the one chosen among several. */
+export function useLivePlace(): LivePlace {
+  const state = useLiveTrading(), chosen = useAtom(liveMachine);
+  return liveAt(state, state.places.length === 1 ? state.places[0]!.machine : chosen);
+}
 
 /** The Live launch page's own choices (widgets/live/LiveLaunch.tsx): the version it was begun on, the contracts and
  *  settings changed, and the run it prepared to check the account, kept across stage and page changes until a run

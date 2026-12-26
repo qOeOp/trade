@@ -1,6 +1,9 @@
 import { useId, useState } from "react";
 import type { LiveTradingActions, LiveTradingView, LiveCredential, LiveRequest, LiveRun } from "../../model/liveTrading";
-import { holding } from "../../model/liveLaunch";
+import { holding } from "../../model/liveLaunchRows";
+import { KEYS_ON_HOST } from "../../model/liveLaunchText";
+import { placedText } from "../../lib/place";
+import { LiveRunOn } from "./LiveRunOn";
 import { FormButton, TextField } from "../../ui/Field";
 import { LiveActionFailure, useLiveAction } from "./LiveActionState";
 import { LiveDialogFrame } from "./LiveDialogFrame";
@@ -19,7 +22,7 @@ const refusalOf = (request: LiveRequest) => request.outcome === "refused" ? `${r
 /** Why a key cannot be saved or removed now: the runs that hold `environment`'s keys, as Live refuses with
  *  LIVE_CREDENTIAL_BUSY while one is running or unresolved (a run whose environment is unknown may hold them too). */
 const busyText = (runs: readonly LiveRun[]) => runs.length
-  ? `Wait until ${runs.length === 1 ? "this run ends" : "these runs end"}: ${runs.map((run) => run.id).join(", ")} ${runs.length === 1 ? "is" : "are"} still running or unresolved and ${runs.length === 1 ? "needs" : "need"} its key.`
+  ? `Wait until ${runs.length === 1 ? "this run ends" : "these runs end"}: ${runs.map((run) => placedText(run.id)).join(", ")} ${runs.length === 1 ? "is" : "are"} still running or unresolved and ${runs.length === 1 ? "needs" : "need"} its key.`
   : null;
 
 /** This component unmounts when closed; secrets live only in this form and its explicit save call, which keeps them in
@@ -49,10 +52,11 @@ export function LiveCredentialsDialog({ view, actions, close }: {
     });
   };
   return <LiveDialogFrame notice={view.notice} open close={close} narrow title="Live settings" description="Exchange API keys for your Live runs, and where Live sends its notifications."
-    footer={editing ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
+    footer={editing && !view.keysOnHost ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
       <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !typed(key) || !typed(secret)}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
+      <LiveRunOn disabled={action.busy} />
       <LiveNoReplies view={view} actions={actions} which={(request) => request.action === "credential_save" || request.action === "credential_remove"}
         answered={(request) => setResent(refusalOf(request) && `${request.action === "credential_save" ? "Not saved" : "Not removed"}: ${refusalOf(request)}`)} />
       {resent && <p role="alert" className="text-dense text-fail-fg">{resent}</p>}
@@ -63,7 +67,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
           : "Keys of your real Binance Futures account. Turn withdrawals off and restrict the key to this server's IP."}</p>
       </div>
       <LiveCredentialVersions demo={demo} credentials={versions} inUse={inUse} remove={actions.removeCredential && ((ref) => actions.removeCredential!(ref, environment))} />
-      {editing ? <form id={form} className="space-y-4 border-t border-line pt-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
+      {view.keysOnHost ? <p className="border-t border-line pt-4 text-dense text-fg-muted">{KEYS_ON_HOST}</p> : editing ? <form id={form} className="space-y-4 border-t border-line pt-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
         <TextField label="API key" type="password" autoComplete="off" spellCheck={false} value={key} onValue={setKey} disabled={!actions.saveCredentials || action.busy} />
         <TextField label="API secret" type="password" autoComplete="new-password" spellCheck={false} value={secret} onValue={setSecret} disabled={!actions.saveCredentials || action.busy} />
         <p className="text-small text-fg-muted">Saving creates a local private version. It does not connect to the exchange or check the account. Saved secrets are never shown here.</p>

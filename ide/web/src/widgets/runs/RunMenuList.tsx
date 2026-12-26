@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { placeOf } from "../../lib/place";
+import { MachineBadge } from "../machines/MachineBadge";
 import { DemoBadge } from "../live/DemoBadge";
 import { useNow } from "../../ui/hooks/useNow";
 import { Segmented } from "../../ui/Segmented";
@@ -7,6 +9,7 @@ import { stepping } from "../../ui/roving";
 import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
+import { allListed } from "../../model/livePlaces";
 import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { openLiveLaunch, showLiveRun } from "../../state/liveWorkspace";
@@ -34,7 +37,7 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
  *  picker is as wide as the wider of them and switching lists, phases or searching never changes its width. */
 export function RunMenuList({ close }: { close: () => void }) {
   const paper = usePaperRuns()?.runs ?? [], service = usePaperService(), { run, liveRun, stage } = useShown();
-  const { view } = useLiveTrading(), machines = useMachines(), now = useNow();
+  const state = useLiveTrading(), { view } = state, machines = useMachines(), now = useNow();
   const [kind, setKind] = useState<Kind>(stage === "live" || view.runs.some((r) => livePhase(r) === "unresolved") ? "live" : "paper"), [phase, setPhase] = useState<Phase>("all"), [query, setQuery] = useState("");
   const order = runOrder(paper, now);
   const paperPhase = (state: string): Phase => (ACTIVE.has(state) ? "active" : "ended");
@@ -50,11 +53,11 @@ export function RunMenuList({ close }: { close: () => void }) {
         <p className="truncate px-2 pb-1 pt-2 font-mono text-small text-fg-faint">{candidate} · {items.length}</p>
         {items.map((item) => <TextButton key={item.id} role="option" aria-selected={stage === "live" && item.id === liveRun?.id}
           onClick={() => { showLiveRun(item.id); close(); }} className="w-full flex-col items-stretch rounded-control px-3 py-2 text-left text-fg! outline-none hover:bg-hover focus:bg-selection aria-selected:bg-selection">
-          <span className="flex items-center justify-between gap-3"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-mono text-small">{item.id}</span><DemoBadge environment={item.environment} /></span><span className={`shrink-0 text-small ${item.heldAlert ? textClass(item.heldAlert.tone) : "text-fg-muted"}`}>{item.heldAlert?.word ?? item.hostState?.replaceAll("_", " ") ?? "Unknown"}</span></span>
+          <span className="flex items-center justify-between gap-3"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-mono text-small">{placeOf(item.id).id}</span><MachineBadge name={placeOf(item.id).machine} silent={item.silent} /><DemoBadge environment={item.environment} /></span><span className={`shrink-0 text-small ${item.heldAlert ? textClass(item.heldAlert.tone) : "text-fg-muted"}`}>{item.heldAlert?.word ?? item.hostState?.replaceAll("_", " ") ?? "Unknown"}</span></span>
           <span className="mt-0.5 block truncate text-small text-fg-faint">{item.symbols?.join(", ")}</span>
         </TextButton>)}
       </div>)}
-      {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : "No live runs available"}</p>}
+      {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : allListed(state) ? "No live runs available" : "No live run listed yet. Not every machine answers."}</p>}
       {!view.runs.length && <TextButton size="form" onClick={() => { openLiveLaunch(); close(); }} className="mx-3 mb-2">New live run</TextButton>}
     </div>;
   };

@@ -145,8 +145,8 @@ memory and that the source has no run there, declares the run and starts it. The
   The page looks the start up by itself and says so; until the machine answers, the version starts nowhere else.
 - Only a machine takes what another computer prepared. A computer that registers machines refuses it, and the IDE sends a machine
   no such request of the page's.
-- Each half hour the workstation gives these runs the month files they lack (`paper months --remote`). Until a new month's file
-  arrives the runner opens nothing, as for a run here.
+- The machine computes these runs' next month of membership itself, from Binance's public daily klines, as for a run here: it
+  needs no market directory and no workstation once the run has started.
 - A resume there compares the terms with the hash bound at the start (`inputs/recovery.json`).
 - `/api/exec/remote/<machine>/paper/runs/<id>/stream` is the run's stream, which the IDE reads over SSH in parts
   (`/api/paper/runs/<id>/part`).
