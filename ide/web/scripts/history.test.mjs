@@ -10,8 +10,9 @@ const hr = await namespace("model/historyReading.ts", { sources: ["lib/format", 
 const hl = await namespace("model/historyLine.ts", { sources: ["model/history", "model/heat", "model/historyReading", "lib/format", "lib/time"], packages: [] });
 const cell = (kind, label, annual = 0.1, dd = 0.1, extra = {}) => ({ trial_id: 1, kind, label, trade_start: "", trade_end: "", status: "passed",
   whole_year: kind === "veto", short: false, measures: { annual_return: annual, mark_max_drawdown: dd, sharpe_365: 1, cycles: 3, plan_win_rate: 0.5, worst_day_return: -0.02 }, ...extra });
-// A summary as report/history.py's _summary gives it: a decided verdict on the veto years and the holdout.
+// A summary as report/history.py's _summary gives it: a decided verdict, its development gate passed.
 const decided = (veto = {}, holdout = {}, extra = {}) => ({
+  development: { deflated_sharpe: 0.8, passes: true },
   veto: { whole_years: 3, profitable_years: 2, losing_years: 1, median_annual_return: 0.1, worst_annual_return: -0.1, worst_mark_max_drawdown: 0.15,
           worst_day_return: -0.05, passes: false, ...veto },
   holdout: { annual_return: 0.1, mark_max_drawdown: 0.1, worst_day_return: -0.03, passes: false, deflated_sharpe: 0.4, deflated_sharpe_with_prior_trials: 0.3, ...holdout },
@@ -157,8 +158,8 @@ test("the holdout's earlier searches: a count when the API gave one, zero is a c
 const summary = (extra = {}) => ({ veto: { whole_years: 2 }, holdout: {}, passes: null, judged_on: null, missing: [], ...extra });
 
 test("an undecided verdict says what it lacks, in the API's order; the veto tip names the years without a reading (20261114-12)", () => {
-  assert.deepEqual(h.missingWords(["veto 2022", "veto 2023", "control", "holdout", "holdout deflated Sharpe"]),
-    ["the 2022 veto year", "the 2023 veto year", "the control run", "a countable holdout", "the holdout's deflated Sharpe"]);
+  assert.deepEqual(h.missingWords(["development deflated Sharpe", "veto 2022", "veto 2023", "control", "holdout", "holdout deflated Sharpe"]),
+    ["the development run's deflated Sharpe", "the 2022 veto year", "the 2023 veto year", "the control run", "a countable holdout", "the holdout's deflated Sharpe"]);
   assert.deepEqual(h.missingWords(["something new"]), ["something new"], "a name the page does not know shows as it came");
   assert.deepEqual(h.missingYears(["veto 2022", "control"]), ["the 2022 veto year"]);
   assert.equal(h.listed(["a"]), "a");
@@ -182,8 +183,10 @@ test("the veto tip names the years read in no verdict; a cell names its segment'
 });
 
 test("a decided verdict keeps its tips; a failing part decides whatever is missing", () => {
-  assert.equal(h.combinedTip(summary({ passes: true, judged_on: "holdout", missing: [] })), "On the holdout alone: no whole veto year counts");
-  assert.equal(h.combinedTip(summary({ passes: true, judged_on: "veto and holdout", missing: [] })), "On the veto years and the holdout");
+  assert.equal(h.combinedTip(summary({ veto: { whole_years: 0 }, passes: true, judged_on: "development and holdout" })),
+    "On the development gate and the holdout: no whole veto year counts");
+  assert.equal(h.combinedTip(summary({ passes: true, judged_on: "development and veto and holdout" })), "On the development gate, the veto years and the holdout");
+  assert.equal(h.combinedTip(summary({ passes: false, judged_on: "development" })), "Fails the closing rule on the development gate");
   assert.equal(h.combinedTip(summary()), "Nothing countable to judge");
   // #3895: a failing part decides, whatever is missing.
   assert.equal(h.combinedTip(summary({ passes: false, judged_on: "holdout", missing: ["veto 2021-01"] })),
@@ -226,6 +229,8 @@ test("an invalid cell names its cause; a failing part says what it fails on; row
   assert.deepEqual(words(both), ["Veto 2 losing years, worst \u22128.40%", "Holdout DSR 0.12 < 0.50"]);
   assert.deepEqual(words({ ...holdoutOnly, summary: { ...holdoutOnly.summary, passes: null } }), ["Holdout DSR 0.31 < 0.50"], "a failing part shows while the verdict waits");
   assert.deepEqual(hr.failures(row(5, [], { passes: true }, { passes: null, deflated_sharpe_with_prior_trials: null })), [], "an undecided part names nothing");
+  const dev = row(7, [], { passes: true }, { passes: true }, { development: { deflated_sharpe: 0.07, passes: false }, judged_on: "development" });
+  assert.deepEqual([words(dev), hl.verdictNote(dev)], [["Development DSR 0.07 < 0.50"], "dev"], "#6378: the development gate alone fails a row");
   const low = row(3, [], {}, { deflated_sharpe_with_prior_trials: -0.2 }), none = { ...row(4, []), summary: null };
   const unknown = row(6, [], {}, { deflated_sharpe_with_prior_trials: null });
   assert.deepEqual(h.ordered([low, none, unknown, both, holdoutOnly], "verdict").map((r) => r.run), [1, 2, 3, 6, 4], "highest deflated Sharpe first, none read last");
@@ -260,13 +265,13 @@ test("the verdict order groups by verdict first, so a row with an invalid holdou
 });
 
 test("rows order by verdict (passes, fails, undecided), keeping their order within each", () => {
-  const miss = row(1, []), meets = row(2, [], {}, {}, { passes: true });
+  const miss = row(1, []), meets = row(2, [], {}, {}, { passes: true, judged_on: "development and veto and holdout" });
   const waits = row(3, [], {}, {}, { passes: null, missing: ["control", "holdout"] }), waits2 = row(4, [], {}, {}, { passes: null, missing: ["control"] });
   const waits3 = row(5, [], {}, {}, { passes: null, missing: ["veto 2019-10", "control", "holdout deflated Sharpe"] }), voided = { ...row(6, []), summary: null };
   const gs = hl.groups([waits, miss, meets, waits2, waits3, voided]);
   assert.deepEqual(gs.map((g) => [g.verdict, g.rows.map((r) => r.run)]), [[true, [2]], [false, [1]], [null, [3, 4, 5, 6]]]);
   assert.deepEqual(hl.groups([miss]).map((g) => g.verdict), [false], "a group without rows is left out");
-  assert.deepEqual([miss, meets, waits3, voided].map(hl.verdictNote), ["veto, holdout", "veto + holdout", "veto, control, holdout DSR", "control replay differs"]);
+  assert.deepEqual([miss, meets, waits3, voided].map(hl.verdictNote), ["veto, holdout", "dev + veto + holdout", "veto, control, holdout DSR", "control replay differs"]);
 });
 
 test("a column's invalid runs and their causes, and why a part of a row is not judged", () => {

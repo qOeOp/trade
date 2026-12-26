@@ -30,14 +30,17 @@ export type Part = "veto" | "holdout";
  *  with prior trials at least this. A veto year passes at an annual return of at least 0. */
 export const HOLDOUT_GATE = 0.5;
 /** A failing part and what it fails on, in words. */
-export type Failure = { part: Part; words: string };
+export type Failure = { part: Part | "development"; words: string };
+/** The closing rule's development gate (DEVELOPMENT_DEFLATED_SHARPE): the research run's deflated Sharpe at least this. */
+const DEVELOPMENT_GATE = 0.5;
 
-/** Where each part already judged failing fails, also while the combined verdict waits on another reading: the veto
- *  years by their losing whole years and the worst of them, the holdout by its deflated Sharpe with prior trials. */
+/** Where each part already judged failing fails, also while the combined verdict waits on another reading: the
+ *  development by its deflated Sharpe, the veto years by their losing whole years and the worst of them, the holdout by its deflated Sharpe with prior trials. */
 export function failures(row: HistoryRow): Failure[] {
   const s = row.summary;
   if (!s) return [];
-  const found: Failure[] = [];
+  const found: Failure[] = [], dev = s.development;
+  if (dev.passes === false && dev.deflated_sharpe != null) found.push({ part: "development", words: `Development DSR ${dev.deflated_sharpe.toFixed(2)} < ${DEVELOPMENT_GATE.toFixed(2)}` });
   if (s.veto.passes === false) found.push({ part: "veto", words: `Veto ${s.veto.losing_years} losing ${s.veto.losing_years === 1 ? "year" : "years"}, worst ${pct(s.veto.worst_annual_return)}` });
   const dsr = s.holdout.deflated_sharpe_with_prior_trials;
   if (s.holdout.passes === false && dsr != null) found.push({ part: "holdout", words: `Holdout DSR ${dsr.toFixed(2)} < ${HOLDOUT_GATE.toFixed(2)}` });

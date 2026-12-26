@@ -8,6 +8,7 @@
 
 已出结论的实验，20 行以上的脚本不留在正文里：正文写判定、读数、脚本的 SHA-256，脚本用固定提交的行号链接指过去。
 
+- [存下的回放为什么重现不了：0.7.0 换代重下了行情（2026-12-25，已查明，补法待定）](stored-replay-reproduction-20261225.zh.md)
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
@@ -102,6 +103,7 @@
 - [评测用哪个评委更准：haiku 与 sonnet（#5352，2026-12-25）](judge-accuracy-20261225.zh.md)
 - [用例 review-from-served-checker 带技能也不通过的原因（#5352，2026-12-25）](served-checker-case-diagnosis-20261225.zh.md)
 - [策略源码缺陷的三个检测器：预注册与结果（#5352，2026-12-25）](source-defect-detectors-20261225.zh.md)
+- [策略源码缺陷检测器第三轮：历史真实缺陷（#5352，2026-12-25）](source-defect-detectors-round3-20261225.zh.md)
 - [复核检查器那句规则：新旧写法对比（#5352，2026-12-25）](served-checker-wording-test-20261225.zh.md)
 - [复核检查器那句规则：新写法有没有弄坏另外三个用例（#5352，2026-12-25）](served-checker-wording-three-cases-20261225.zh.md)
 - [复核检查器那句规则：最后一轮，新写法在 flagged-span-not-quoted 上变差，不改（#5352，2026-12-25）](served-checker-wording-last-round-20261225.zh.md)

@@ -429,12 +429,15 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
         # #6322: of a contract that stopped trading, one the cut had passed, or still ahead at the resume (T - 1 min),
         # is no longer followed; one between may have fallen in the interruption.
-        for iid, next_ns, expected in ((IID, T - 21 * MINUTE_NS, False), ("ETH", T - 21 * MINUTE_NS, True),
-                                       (IID, T - 2 * MINUTE_NS, True), (IID, T, False), ("ETH", T, True)):
+        # #6390: one named at or after the delisting itself never fell; one before it may have.
+        for iid, stopped, next_ns, expected in (
+                (IID, None, T - 21 * MINUTE_NS, False), ("ETH", None, T - 21 * MINUTE_NS, True),
+                (IID, None, T - 2 * MINUTE_NS, True), (IID, None, T, False), ("ETH", None, T, True),
+                (IID, T - 2 * MINUTE_NS, T - 2 * MINUTE_NS, False), (IID, T - 2 * MINUTE_NS, T - 3 * MINUTE_NS, True)):
             stale = {"cut_ns": T - 20 * MINUTE_NS, "recorder": {"funding": {IID: next_ns}},
                      "sources": {IID: {"cadence": {IID: {"mark_minute": None, "next_funding_ns": next_ns}}}}}
-            drop_settlements(stale, frozenset({iid}), T - MINUTE_NS)
-            with self.subTest(iid=iid, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
+            drop_settlements(stale, {iid: stopped}, T - MINUTE_NS)
+            with self.subTest(iid=iid, stopped=stopped, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
                 self.assertEqual(self.session(saved=stale).held, expected)
         # One due after the process started, once the node runs the source, still refuses: latched for the runner's
         # stop timer to journal with its reason (#4160), no source started.

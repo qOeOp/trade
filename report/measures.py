@@ -164,6 +164,11 @@ def facts_of(loaded: Mapping) -> dict:
 
 # Pure helpers
 
+def window_returns(facts: Mapping) -> list[float]:
+    """The daily returns of a run's trading window (facts_of)."""
+    return [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
+
+
 def annual_return(growth: float | None, days: float) -> float | None:
     """(final / initial) ** (365 / days) - 1 over the actual trading-window length in days."""
     if growth is None or growth <= 0 or days <= 0:

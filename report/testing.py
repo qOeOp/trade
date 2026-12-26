@@ -261,8 +261,17 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
 
 
-def deflated_range(facts: Mapping, testing: Mapping | None) -> dict | None:
-    """One run's deflated Sharpe (measures.deflated_sharpe) over its trading-window daily returns, at each
+def line_reading(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping], checker: Mapping,
+                 records: list) -> dict | None:
+    """multiple_testing of a line over the runs that carry economic evidence now (report.candidates.assess_runs)."""
+    def available(trial_ids: list[int]) -> set[int]:
+        return {trial_id for trial_id, reading in report_candidates.assess_runs(conn, trial_ids, checker, records).items()
+                if reading["economic_evidence_available"]}
+    return multiple_testing(conn, line, counted, available)
+
+
+def deflated_range(returns: Sequence[float], testing: Mapping | None) -> dict | None:
+    """One run's deflated Sharpe (measures.deflated_sharpe) over its `returns` (measures.window_returns), at each
     end of the line's multiple-testing reading: `effective_trials` and `trials_with_sweeps`, both with its
     `daily_sharpe_variance`; an end is None when it cannot be computed. `development_passes` is the closing rule's
     development gate on the `effective_trials` end (closing_rule.development; None, undecided, when that end is
@@ -270,7 +279,6 @@ def deflated_range(facts: Mapping, testing: Mapping | None) -> dict | None:
     upper end only."""
     if testing is None:
         return None
-    returns = [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
     found = {name: measures.deflated_sharpe(returns, testing[name], testing["daily_sharpe_variance"])
              for name in ("effective_trials", "trials_with_sweeps")}
     return {**found, "development_passes": closing_rule.development(found["effective_trials"])}
@@ -285,12 +293,8 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
     with db.read_as_of(db.profile(ledger), at) as conn:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
-
-        def available(trial_ids: list[int]) -> set[int]:
-            return {trial_id for trial_id, reading in report_candidates.assess_runs(conn, trial_ids, checker, records).items()
-                    if reading["economic_evidence_available"]}
-        testing = multiple_testing(conn, line, counted_trials(conn)["counted"], available)
+        testing = line_reading(conn, record["line_id"], counted_trials(conn)["counted"], checker, records)
         passed, _ = report_candidates.passed_research_runs(conn, checker, records, line_ids=[record["line_id"]])
-        ranges = {str(trial_id): deflated_range(facts, testing)
+        ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
         return {"ledger_commit": db.head_commit(conn), "multiple_testing": testing, "deflated_sharpe": ranges}

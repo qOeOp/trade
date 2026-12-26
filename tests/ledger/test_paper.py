@@ -131,6 +131,31 @@ class ReadingTests(unittest.TestCase):
                                                             positions_at_stop=[]), 0, b"")
         self.assertEqual(found["missing_bars"], 1, "a contract's off-grid bars never offset another's missing one")
 
+    def test_a_delisted_contract_owes_no_bar_after_it_and_the_seal_names_its_settlement(self):
+        """#6390: inferred, at another price than the one checked, or not made and why."""
+        btc, at = "BTCUSDT-PERP.BINANCE", START + 4 * MINUTE
+        lines = [line("started", START, source_sha256=SOURCE, symbols=["BTCUSDT"], input_start_ns=START)]
+        lines += [line("bar", START + m * MINUTE, instrument_id=btc, ts_event=START + m * MINUTE - 10**6) for m in (1, 2, 4)]
+        ended = line("delisted", at + 10**9, instrument_id=btc, termination_ns=at)
+        settled = {"instrument_id": btc, "termination_ns": at, "price": "75321.13", "inferred": True}
+
+        def sealed(*more):
+            found = run_journal.readings(ROW, [*lines, *more], 0, summary(stopped_ns=START + 10 * MINUTE + 3 * 10**9,
+                                                                         positions_at_stop=[]), 0, b"")
+            return found["missing_bars"], [text for text in found["limitations"] if "delisted" in text]
+        self.assertEqual(sealed(), (7, []))
+        self.assertEqual(sealed(ended), (1, []), "nothing held")
+        held = line("position", START, instrument_id=btc, position_id="P-1", type="PositionOpened", signed_qty="0.002")
+        self.assertIn("not settled: the run ended before it had a price", sealed(held, ended)[1][0])
+        missing, (said,) = sealed(ended, line("settlement", at + MINUTE, **settled))
+        self.assertEqual(missing, 1)
+        for text in ("BTCUSDT", "75321.13", "inferred"):
+            self.assertIn(text, said)
+        self.assertNotIn("instead", said)
+        self.assertIn("filled it at 75300.00 instead", sealed(ended, line("settlement", at, **settled, filled_at=["75300.00"]))[1][0])
+        self.assertIn("not settled: no trade", sealed(held, ended, line("settlement", at, **settled | {
+            "price": None, "reason": "no trade"}))[1][0])
+
     def test_a_late_bar_is_judged_by_its_receipt_and_its_send_time_alone(self):
         """A bar line may come before its close's kline_events or after it, hours apart, more than once, and with either
         time before the close: the host's clock or Binance's may be off. Each repeat of a bar counts."""

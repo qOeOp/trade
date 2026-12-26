@@ -88,15 +88,17 @@ class Archive(Mapping[str, list]):
     """Each contract's archived one-minute bars in [start, end) at `market_day`, read when asked for: a comparison holds
     one contract's at a time (#4783)."""
 
-    def __init__(self, market: dict, market_day: str, symbols: list[str], start: int, end: int):
+    def __init__(self, market: dict, market_day: str, symbols: list[str], start: int, end: int,
+                 ends: Mapping[str, int] | None = None):
         self.market, self.market_day, self.symbols, self.start, self.end = market, market_day, symbols, start, end
+        self.ends = ends or {}  # of the contracts delisted before the end
 
     def __getitem__(self, symbol: str) -> list:
         if symbol not in self.symbols:
             raise KeyError(symbol)
         from market import read
         return read.stored_bars(self.market, self.market_day, symbol, "LAST", "1m", utc_text(self.start),
-                                utc_text(self.end), None, funding=False)["bars"]["rows"]
+                                utc_text(self.ends.get(symbol, self.end)), None, funding=False)["bars"]["rows"]
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.symbols)
@@ -105,12 +107,16 @@ class Archive(Mapping[str, list]):
         return len(self.symbols)
 
 
-def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int) -> tuple[str, Archive]:
+def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int,
+            delisted: Mapping[str, list] | None = None) -> tuple[str, Archive]:
     """(market day, each contract's archived one-minute bars in [start, end) as an Archive); COMPARE_UNCOVERED when the market does
-    not hold them all yet. A contract's last minute shows it holds them: the Archive reads the rest when asked (#4966)."""
+    not hold them all yet. A contract of `delisted` ({symbol: [when, price]}) ends there. A contract's last minute shows
+    it holds them: the Archive reads the rest when asked (#4966)."""
     from market import read
-    market_day = None
+    market_day, window_end = None, end
+    ends = {symbol: min(window_end, max(start + MINUTE_NS, when - when % MINUTE_NS)) for symbol, (when, _) in (delisted or {}).items()}
     for symbol in symbols:
+        end = ends.get(symbol, window_end)
         stored = read.stored_bars(market, market_day or at, symbol, "LAST", "1m", utc_text(max(start, end - MINUTE_NS)),
                                   utc_text(end), None, funding=False)
         market_day = stored["market_day"]
@@ -123,7 +129,7 @@ def archive(market: dict, at: str | None, symbols: list[str], start: int, end: i
                          f"market day {market_day} holds {symbol}'s minutes only to "
                          f"{utc_text(rows[-1][1] * MILLISECOND_NS) if rows else 'nothing'} of "
                          f"the run's [{utc_text(start)}, {utc_text(end)})", missing=(f"market import --month {month}",))
-    return market_day, Archive(market, market_day, symbols, start, end)  # type: ignore[arg-type,return-value]
+    return market_day, Archive(market, market_day, symbols, start, window_end, ends)  # type: ignore[arg-type,return-value]
 
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
@@ -204,21 +210,23 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
            start: int, end: int, leverage: str, starting_balance: str, output: Path, name: str,
            timeout: float | None, received: Mapping[str, Mapping[str, Mapping]],
            memory: int | None = None, terms_day: str | None = None,
-           held: Path | None = None) -> tuple[dict, list[dict] | None, Path | None]:
+           held: Path | None = None, settlements: Mapping[str, tuple[int, str]] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
     metrics, klines' taker buys and index klines when the source reads them (UNSERVED). Its membership runs to the end of the month of the window's last
     minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
     runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's). With
-    `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held)."""
+    `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held). `settlements`: the
+    contracts a Paper run settled at a delisting, at this time and price (engine.settlement), which the replay closes them at."""
     from engine.membership import month_end_ns
     from replay import entry, held as holding
 
     def replayed(argv: list[str], path: Path, kept: Path | None) -> dict:
         given = entry.Unrecorded(market=market, at=market_day, source=source, entry_class=entry_class,
                                  runtime=image_ref, argv=argv, name=name, timeout=timeout,
-                                 membership_end=month_end_ns(end - 1), memory=memory, terms_day=terms_day)
+                                 membership_end=month_end_ns(end - 1), memory=memory, terms_day=terms_day,
+                                 settlements=settlements)
         return entry.replay_unrecorded(given, path) if kept is None else holding.replay(given, path, kept)
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
@@ -265,7 +273,9 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                           periods)
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
-                                       terms_day, held=held)
+                                       terms_day, held=held, settlements={
+                                           symbol: (at, price) for symbol, (at, price) in (run.get("ended") or {}).items()
+                                           if price is not None} or None)
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_rows=archived_rows, archived_marks=marks,

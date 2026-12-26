@@ -658,15 +658,17 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
     ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
     terms}), fees ({symbol: {maker, taker}}), delisted ({client order ID of a settlement
-    order: its contract's delisting time in ns})}.
+    order: its contract's delisting time in ns}), ended (Paper's delisted contracts: {symbol: [when (ns), price it
+    settled at or None]})}.
     `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
     run_bars = Contracts.of(run.get("bars") or [], BAR_KEYS)
     run_events = Contracts.of(run.get("kline_events") or [], EVENT_KEYS)
     sockets, starts = run.get("kline_sockets") or [], run.get("side_starts") or []
     found: dict[str, dict] = {}
+    ended = {symbol: when for symbol, (when, _) in (run.get("ended") or {}).items()}  # a delisted contract's bars end there
     for symbol in archive:  # a contract at a time: its bars, kline events and archived minutes (#4783)
-        found |= bars(run_bars.of_contract(symbol), {symbol: archive[symbol]}, start, end,
+        found |= bars(run_bars.of_contract(symbol), {symbol: archive[symbol]}, start, min(end, ended.get(symbol, end)),
                       run_events.of_contract(symbol), sockets, starts, run.get("clock"))
     aggregates = late_aggregates(run.get("late_aggregates") or [], start, end)
     for symbol, item in found.items():

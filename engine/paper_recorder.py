@@ -12,7 +12,7 @@ from typing import Any, cast
 from nautilus_trader.common import DataActor
 from nautilus_trader.model import BarType, Currency, InstrumentId, Money, Price, Venue
 
-from engine import boundary, delisting, paper_terms, strategy as strategy_runtime
+from engine import boundary, delisting, paper_terms, settlement, strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import OrderRules, unclosed
 from engine.paper_redis import CacheUnavailable
@@ -80,6 +80,7 @@ class Recorder(DataActor):
         self.handle = None
         self.checked_account = False
         self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
+        self.settlements: settlement.Settlements | None = None  # of the contracts Binance delists (build_node)
 
     def on_start(self):
         self.clock.set_timer("paper-stop", timedelta(seconds=1), callback=self.on_stop_timer)
@@ -95,6 +96,8 @@ class Recorder(DataActor):
             self.subscribe_mark_prices(iid)
             self.subscribe_funding_rates(iid)
             self.subscribe_instrument_status(iid)
+            for subscribe in (self.subscribe_instrument, self.subscribe_trades):  # none comes but a settlement's
+                subscribe(iid, client_id=settlement.CLIENT)
         self.subscribe_socket_state()
 
     @paper_journal.mutation
@@ -202,6 +205,8 @@ class Recorder(DataActor):
         than the allowance is journalled once per gap."""
         uncovered, filled = {}, {}
         for position in self.cache.positions_open():
+            if str(position.instrument_id) in paper_journal.SESSION.ended:
+                continue  # delisted: no order protects it any more
             held, orders = signed(position), protection.of_position(self.cache, position)
             stops = protection.stop_quantity(held, orders)
             if stops < abs(held):
@@ -211,6 +216,25 @@ class Recorder(DataActor):
             position, held, stops = uncovered[key]
             paper_journal.journal("protection_gap", position_id=key, instrument_id=str(position.instrument_id),
                                   position=str(held), stop_quantity=str(stops), since_ns=self.gaps.since[key])
+
+    def _settling(self) -> bool:
+        return self.settlements is not None and self.settlements.busy
+
+    def on_trade(self, trade):
+        cast(settlement.Settlements, self.settlements).heard(str(trade.instrument_id), trade.ts_event, self.cache)
+
+    def _delisted(self, found: dict[str, int]) -> None:
+        """Binance delisted these contracts at these times: their open orders end, their sources send no more
+        (engine.paper_source) and no kline or funding settlement of them is waited for."""
+        session = paper_journal.SESSION
+        session.ended |= found.keys()
+        for iid, stopped_ns in found.items():
+            self._cancel(iid)
+            paper_journal.journal("delisted", instrument_id=iid, termination_ns=stopped_ns)
+            for cadences in (self.cadence, *(getattr(source, "_paper_cadence", {}) for source in
+                                             strategy_runtime.STRATEGIES.values())):
+                if iid in cadences:
+                    cadences[iid].end(stopped_ns)
 
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
@@ -243,14 +267,20 @@ class Recorder(DataActor):
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,
                                     stopping=paper_journal.STOP.is_set() or bool(session.refused))
-        if self.delisting and session.ready and not paper_journal.STOP.is_set():
-            self.delisting.tick(lambda source, status: source._status_handed(status))
+        if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
+            rows = self.delisting.tick(lambda source, status: source._status_handed(status), self.settlements.every())
+            if rows is not None:
+                self._delisted(self.settlements.observe(rows))
+            self.settlements.tick(self, self._cancel)
+        elif self._settling():
+            cast(settlement.Settlements, self.settlements).tick(self, self._cancel)
         if session.held and session.ready and not paper_journal.STOP.is_set() and not self.cache.positions_open():
             # The held run's positions are closed: it ends (engine.paper_session, held).
             paper_journal.request_stop("HELD_FLAT")
             return  # the next tick runs the stop sequence, which cancels what is left
         if not paper_journal.STOP.is_set():
-            session.try_cut(self.cache)
+            if not self._settling():
+                session.try_cut(self.cache)
             return
         open_orders = self.cache.orders_open()
         if self.stopping_since is None:
@@ -276,9 +306,9 @@ class Recorder(DataActor):
         # the final cut cannot be published before they reached the source (engine.paper_session.Session.due).
         pending = (any(strategy._paper_held or boundary.pending(strategy)
                        for strategy in strategy_runtime.STRATEGIES.values())
-                   or bool(paper_terms.QUEUE) or any(in_flight(order) for order in unclosed(self.cache, {}))
+                   or bool(paper_terms.QUEUE) or self._settling() or any(in_flight(order) for order in unclosed(self.cache, {}))
                    or bool(session.ready and session.due(self.cache, time.time_ns()))
-                   ) if paper_journal.pausing() else open_orders
+                   ) if paper_journal.pausing() else open_orders or self._settling()
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:
             return
         if paper_journal.pausing():
@@ -288,14 +318,18 @@ class Recorder(DataActor):
         self.handle.stop()
         self.handle = None
 
+    def _cancel_all(self) -> None:
+        for iid in strategy_runtime.STRATEGIES:
+            self._cancel(iid)
+
     @staticmethod
-    def _cancel_all() -> None:
+    def _cancel(iid: str) -> None:
         """The runner's own cancel, past the gate on the source's commands (Session.command): a STOP cancels even
         after a refused back-fill whose refusal has not been journalled yet. A held run's holder is the runner's own
         strategy, without that gate."""
-        for iid, strategy in strategy_runtime.STRATEGIES.items():
-            if isinstance(strategy, Holder):
-                strategy.cancel_all_orders(InstrumentId.from_str(iid))
-            else:
-                OrderRules.cancel_all_orders(cast(Any, strategy), InstrumentId.from_str(iid))
+        strategy = strategy_runtime.STRATEGIES[iid]
+        if isinstance(strategy, Holder):
+            strategy.cancel_all_orders(InstrumentId.from_str(iid))
+        else:
+            OrderRules.cancel_all_orders(cast(Any, strategy), InstrumentId.from_str(iid))
 

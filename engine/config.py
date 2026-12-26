@@ -87,6 +87,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/config.py",
     "engine/run.py",
     "engine/recovery.py",
+    "engine/settle_at.py",
     "engine/held.py",
     "engine/load.py",
     "engine/source_check.py",

@@ -1,1 +1,0 @@
-- Fixed — Paper and Live: a start or resume on several hundred contracts no longer ends `WARMUP_NOT_ADJACENT` because its own earlier reads had spent the minute's Binance request budget. The start time is now chosen once every contract's one-minute read fits the budget, up to a minute later than before.

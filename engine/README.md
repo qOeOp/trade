@@ -332,7 +332,20 @@ the breach's code; Live refuses at once and takes the STOP path.
   stamped 1 ms before the minute ends (`market.writers.write_marks`); Paper's and Live's is the first live update
   of the new minute. A source following a contract's status gets PRE_CLOSE in Paper and Live once Binance has scheduled
   the contract's delisting, which rc7's adapter never sends (`engine.delisting`): at the first exchangeInfo read that
-  shows it, not at the notice's publication a replay stamps it with.
+  shows it, not at the notice's publication a replay stamps it with. In Paper it then gets CLOSE the same way, at the read
+  that shows the contract delisted; the adapter's own status poll is off there, as its CLOSE would shut the Sandbox before
+  the settlement below, so no other status (a halt) reaches a Paper source.
+- A contract Binance delists while a Paper run trades it is settled by the run (`engine.settlement`, #6390), whether the run
+  was up or is resumed later: its orders are canceled, its sources send no more on it, and each position is closed by a
+  reduce-only limit order (IOC, ID `EXPIRATION-PAPER-<position>`) that Nautilus fills, with fee and PnL, at the price
+  Binance's own settlement trades end at. That price is inferred: Binance publishes none, so it is used only when the price
+  index of the 30 minutes before agrees. It reaches the Sandbox over Nautilus's external message bus, a stream of the run's
+  own Redis: the contract with that price's decimals as its tick, then one of those trades. The journal says `delisted`, then `settlement`: the
+  price and its evidence, `filled_at` when the fill is at another price, or the reason none was made (no price, one the index
+  disagrees with, no answer for an hour, none of those trades as large as the position); the position then stays open at its last mark and the run goes on. The sealed run repeats it under
+  `limitations`. `paper compare` gives its replay the same time and price (`run_settlements` in the input identity), at which
+  the engine settles; the two orders pair, and their difference in type and time has the cause `settlement`. No research
+  replay takes an inferred price.
 - Orders (`engine.order_rules`, code `ORDER_RULE`): positions are HEDGING, so each entry order opens its own position
   and a strategy may hold long and short positions and entries on one contract together (user, 2026-11-11; the
   simulated venue is HEDGING too, since on a NETTING venue a reduce-only exit of a virtual short is canceled while the

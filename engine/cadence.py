@@ -3,7 +3,7 @@ and Live alike."""
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, ClassVar
@@ -33,6 +33,15 @@ class Cadence:
         # The last rate estimated for the settlement at next_funding_ns; not a field, so a checkpoint (asdict) keeps
         # none and a restored cadence has the stream's rate where it would read it.
         self.estimate: Any = None
+        # When Binance delisted the contract; not a field either: a recovery drops what never comes (drop_settlements).
+        self.stopped_ns: int | None = None
+
+    def end(self, stopped_ns: int) -> None:
+        """Binance delisted the contract at `stopped_ns`: a settlement named at or after it never comes, by a later
+        estimate either."""
+        self.stopped_ns = stopped_ns
+        if self.next_funding_ns is not None and self.next_funding_ns >= stopped_ns:
+            self.next_funding_ns = None
 
     def mark(self, update) -> bool:
         """The first MARK of each minute passes."""
@@ -60,6 +69,8 @@ class Cadence:
         if update.next_funding_ns is None:
             return []
         settled, self.next_funding_ns = self.next_funding_ns, update.next_funding_ns
+        if self.stopped_ns is not None:
+            self.end(self.stopped_ns)
         before, self.estimate = self.estimate, update.rate
         if settled is None or update.next_funding_ns <= settled or update.ts_event < settled:
             return []
@@ -102,16 +113,17 @@ class Cadence:
         return callback
 
 
-def drop_settlements(saved: dict, ended: frozenset[str], now: int) -> None:
-    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`), all but one
-    between its cut and `now`, which may have fallen while the run was down: one the cut had passed was the contract's
-    last, and one still ahead never comes. rc7 delivers no estimate of such a contract that names a later one, so
+def drop_settlements(saved: dict, ended: Mapping[str, int | None], now: int) -> None:
+    """Drop from a checkpoint the settlements it follows of the contracts that stopped trading (`ended`, with when, None
+    if Binance does not say), all but one between its cut and `now` and before that, which may have fallen while the run
+    was down: one the cut had passed was the contract's last, and one still ahead or not before the delisting never comes. rc7 delivers no estimate of such a contract that names a later one, so
     either would stay due and hold a recovery (engine.paper_session.settlement_due)."""
     funding = (saved.get("recorder") or {}).get("funding", {})
     cadences = [source["cadence"] for source in saved.get("sources", {}).values()]
-    for iid in ended:
-        if iid in funding and not saved["cut_ns"] < (funding[iid] or 0) <= now:
+    for iid, stopped in ended.items():
+        last = now if stopped is None else min(now, stopped - 1)
+        if iid in funding and not saved["cut_ns"] < (funding[iid] or 0) <= last:
             funding[iid] = None
         for cadence in cadences:
-            if iid in cadence and not saved["cut_ns"] < (cadence[iid]["next_funding_ns"] or 0) <= now:
+            if iid in cadence and not saved["cut_ns"] < (cadence[iid]["next_funding_ns"] or 0) <= last:
                 cadence[iid]["next_funding_ns"] = None

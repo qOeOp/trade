@@ -24,7 +24,7 @@ import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records
-from crosscheck import comparison as shared, fed, rerun, run_journal
+from crosscheck import comparison as shared, delistings, fed, rerun, run_journal
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
@@ -109,8 +109,9 @@ def trails(native: bytes | None) -> dict[str, dict]:
 def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict], terms: Mapping | None = None,
           fees: Mapping | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
-    processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
-    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
+    processes' starts, the contracts Binance delisted (`ended`) and the orders that settled them (`delisted`: order ID ->
+    delisting time), order events and equity path with the funding `settled` (which its account did not book), when each
+    minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
     (every pause and resume, held or not: a run receives no mark while it is down, #5886).
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
@@ -131,6 +132,9 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
+            "ended": delistings.of(read),
+            "delisted": {order: line["termination_ns"] for line in read.settlements.values()
+                         for order in line.get("orders") or ()},
             "equity": run_journal.equity_path(read, settled)[0],
             "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
             "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
@@ -220,7 +224,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         start, end = window(read.started, seal)
         symbols = list(row["symbols"])
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
-            market_day, archived = rerun.archive(market, at, symbols, start, end)
+            market_day, archived = rerun.archive(market, at, symbols, start, end, delistings.of(read))
         opened = files.open_market(market, "reader")
         settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
         run = shared.run_record(lines, **parts(
@@ -244,7 +248,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            [name for name in fed.VALUES if run[name]], output / "market", intervals)
-            market_day, archived = rerun.archive(market, None, symbols, start, end)
+            market_day, archived = rerun.archive(market, None, symbols, start, end, run["ended"])
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,

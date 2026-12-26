@@ -7,9 +7,10 @@ evidence now, so one whose source review fails later loses its row; the others a
 year counted back from the development period's start, the period again (the control: a row whose control does not
 reproduce the research run has no summary), the two-year holdout after it, or the forward segment after the holdout.
 
-A candidate passes the closing rule (report.closing_rule; sharpe-closing-rule-20261220.zh.md) when every whole veto year
-(_veto) and the holdout (_holdout) do, each judged apart; a test without a whole veto year is judged on the holdout
-alone. Annual return, MARK drawdown and the worst day are readings only. A part year (_whole_year), another segment
+A candidate passes the closing rule (report.closing_rule; sharpe-closing-rule-20261220.zh.md) when its research run
+passes the development gate, as `research status` reads it (testing.deflated_range), and every whole veto year (_veto)
+and the holdout (_holdout) pass, each judged apart; a test without a whole veto year is judged on the others. Annual
+return, MARK drawdown and the worst day are readings only. A part year (_whole_year), another segment
 shorter than SHORT_DAYS, a year no contract held the declared WARMUP in (`untradable`), a holdout that ends before the
 planned one, or sooner before the market's end (`cut`), and a forward segment are shown and judged on nothing. A verdict
 needs every reading it is defined on: the summary's `missing` names those not there, a planned segment not replayed
@@ -103,10 +104,10 @@ def _latest(rows: list[dict], kind, image: str | None = None) -> list[dict]:
     return sorted(chosen, key=lambda row: row["trial_id"])
 
 
-def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set[int]
+def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], dated: set[int]
               ) -> tuple[dict[int, dict], dict[int, list[tuple[int, float]]], dict[int, str | None], dict[int, datetime]]:
     """({measures, null_reasons}: MEASURES and the worst day (measures.worst_day) of each passed run, why each null, the trade-window daily returns (day, return)
-    of each of the `holdouts` among them, each run's fingerprint hash, the start of its first instance, after the
+    of each of `dated` among them, each run's fingerprint hash, the start of its first instance, after the
     declared WARMUP), by trial. Every captured byte is
     read and hash checked; a run load_run refuses raises its refusal."""
     ids = sorted(set(trial_ids))
@@ -117,15 +118,15 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
                 raise loaded
             facts = measures.facts_of(loaded)
             derived = measures.derive_measures(facts, wanted=MEASURES)
-            window = [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
-            found = {**{key: derived[key]["value"] for key in MEASURES}, "worst_day_return": measures.worst_day(window)}
+            found = {**{key: derived[key]["value"] for key in MEASURES},
+                     "worst_day_return": measures.worst_day(measures.window_returns(facts))}
             read[trial_id] = {"measures": found, "null_reasons": {key: derived[key]["null_reason"] if key in derived else
                               "NO_TRADE_DAY: no daily return in the trade window" for key in found if found[key] is None}}
             prints[trial_id] = reproduction.fingerprint_hash(facts["capture"])
             summary = problems.json_object(problems.sealed(facts["capture"], problems.SUMMARY)) or {}
             if instances := summary.get("trade_start_by_strategy"):
                 starts[trial_id] = datetime(1970, 1, 1) + timedelta(microseconds=min(instances.values()) // 1000)
-            if trial_id in holdouts:
+            if trial_id in dated:
                 returns[trial_id] = [(ts, value) for ts, value, _ in facts["returns"]
                                      if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
     return read, returns, prints, starts
@@ -291,17 +292,19 @@ def _holdout(cells: list[dict], deflated: tuple[float | None, float | None]) -> 
             ["holdout"] if judged is None else ["holdout deflated Sharpe"] if passes is None else [])
 
 
-def _summary(cells: list[dict], deflated: tuple[float | None, float | None], control: bool, planned: Mapping[str, bool],
-             uncovered: Iterable[str] = (), skipped: Iterable[str] = ()) -> dict:
-    """The veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto;
+def _summary(cells: list[dict], development: float | None, deflated: tuple[float | None, float | None], control: bool,
+             planned: Mapping[str, bool], uncovered: Iterable[str] = (), skipped: Iterable[str] = ()) -> dict:
+    """The development, veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto;
+    `development`: the research run's deflated Sharpe at the line's effective trial count, testing.deflated_range;
     `deflated`: the holdout's two deflated Sharpe ratios, _discount).
-    `missing` names what the combined verdict lacks, in the order veto years, `control` (no control run, or on a corrected
+    `missing` names what the combined verdict lacks, in the order `development deflated Sharpe` (it cannot be computed),
+    veto years, `control` (no control run, or on a corrected
     image no passed one: `control` False), then the holdout's (_holdout). The combination is a three-valued `and` (#3895, owner
     2026-11-29): with a reading missing, a part decided failing still decides it (passes False,
-    judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; but not without a
+    judged_on the parts that fail), since no missing reading can change that; but not without a
     control run, which may yet void the row (line_history); otherwise it is undecided (passes and judged_on
-    None). With nothing missing `judged_on` names what it read: both, or the
-    holdout alone when the test has no whole veto year. The veto part names its `uncovered` years:
+    None). A passing verdict's `judged_on` names what it read: every part, or those but the veto when the test has no
+    whole veto year. The veto part names its `uncovered` years:
     whole years of the line its participant's data did not cover (history_plan) or left untradable, so read in no
     verdict of it. The segments `skipped` since the holdout failed (not_run, by label) are not missing, and that failure
     decides without them, the control included; the veto part is still undecided without its years."""
@@ -310,18 +313,18 @@ def _summary(cells: list[dict], deflated: tuple[float | None, float | None], con
     (veto, years), (holdout, held) = _veto(cells, planned), _holdout(cells, deflated)
     veto["uncovered"] = sorted({*uncovered, *(
         cell["label"] for cell in cells if cell["untradable"] and cell["whole_year"])})
-    missing = [*(year for year in years if year.removeprefix("veto ") not in skipped),
+    parts = {"development": {"deflated_sharpe": development, "passes": closing_rule.development(development)},
+             "veto": veto, "holdout": holdout}
+    missing = [*(["development deflated Sharpe"] if development is None else []),
+               *(year for year in years if year.removeprefix("veto ") not in skipped),
                *([] if control or unchecked else ["control"]), *held]
-    failing = [name for name, part in (("veto", veto), ("holdout", holdout)) if part["passes"] is False]
-    if failing and (skipped or missing and control):
+    failing = [name for name, part in parts.items() if part["passes"] is False]
+    passes, judged = None, None
+    if failing and (skipped or control):
         passes, judged = False, " and ".join(failing)
-    elif missing:
-        passes, judged = None, None
-    elif veto["whole_years"] == 0:
-        passes, judged = holdout["passes"], "holdout"
-    else:
-        passes, judged = veto["passes"] and holdout["passes"], "veto and holdout"
-    return {"veto": veto, "holdout": holdout, "passes": passes, "judged_on": judged, "missing": missing}
+    elif not missing:
+        passes, judged = True, " and ".join(name for name in parts if name != "veto" or veto["whole_years"])
+    return {**parts, "passes": passes, "judged_on": judged, "missing": missing}
 
 
 def _control_reproduces(prints: Mapping[int, str | None], control: dict | None, run_id: int) -> bool | None:
@@ -474,10 +477,11 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
     ordered by development-period Sharpe, and the participants without economic evidence; its research trial count and the
     earlier searches of its holdout among `counted` (testing.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
-    no holdout is decided). `days` (market_days) are the market days the test is planned on. With `source`, the test
+    no development gate or holdout is decided). `days` (market_days) are the market days the test is planned on. With `source`, the test
     of that participant alone: its row's cells and summary are the whole test's, since each participant's plan,
     segments, readings and control are its own, and of the others only their countable holdout runs are read, for the
-    holdout `discount` they share (what decision reads, without loading every other participant's runs: #4911)."""
+    holdout `discount` they share, and the returns the line's multiple-testing reading takes (what decision reads,
+    without loading every other participant's runs: #4911)."""
     record = lines.read_line(conn, line)
     held = datetime.combine(lines.holdout_end(date.fromisoformat(record["dev_end"])), time())
     holdout_until = min(held, datetime.combine(days[1], time()))
@@ -497,8 +501,10 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     mine = {item["source_sha256"] for item in kept}
     passed = [row for sha, own in segments.items() for row in own if row["status"] == "passed"
               and (sha in mine or kind(row) == "holdout")]
-    readings, returns, prints, starts = _readings(conn, [*researched, *(row["trial_id"] for row in passed)],
-                                                  {row["trial_id"] for row in passed if kind(row) == "holdout"})
+    readings, returns, prints, starts = _readings(
+        conn, [*researched, *(row["trial_id"] for row in passed)],
+        {*researched, *(row["trial_id"] for row in passed if kind(row) == "holdout")})
+    tests = None if counted is None else testing.line_reading(conn, record["line_id"], counted, checker, records)
     prints.update(_fingerprints(conn, [control["trial_id"] for control in controls.values()
                                        if control is not None and control["status"] is not None
                                        and control["trial_id"] not in prints]))
@@ -530,13 +536,15 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
             if cell["kind"] == "holdout" and row["trial_id"] in returns:
                 cell["years"] = _years(returns[row["trial_id"]], row["trade_start"])
         development = _cell(researched[participant["trial_id"]], "development", readings)
+        gate = testing.deflated_range([value for _, value in returns[participant["trial_id"]]], tests)
         reproduces = _control_reproduces(prints, control, participant["trial_id"])
         rows.append({"source_sha256": participant["source_sha256"], "candidate": participant["candidate"],
                      "run": participant["trial_id"],
                      "development": development, "cells": cells, "control_reproduces": reproduces,
                      "not_run": skipped.get(participant["source_sha256"], []),
                      "summary": None if reproduces is False else _summary(
-                         cells, deflated[participant["source_sha256"]], reproduces is True and any(
+                         cells, None if gate is None else gate["effective_trials"],
+                         deflated[participant["source_sha256"]], reproduces is True and any(
                              cell["kind"] == "control" and (image is None or cell["status"] == "passed") for cell in cells),
                          planned.get(participant["source_sha256"], {}),
                          uncovered.get(participant["source_sha256"], []),
@@ -590,7 +598,7 @@ def verdict(source_sha256: str, tested: list[dict]) -> dict:
     found = decision(source_sha256, tested)
     if found["state"] == "falsified":
         raise refuse("CANDIDATE_FALSIFIED", f"{found['candidate']} fails the closing rule of {found['line']} in its "
-                                            f"closing history test (judged on the {found['judged_on']})",
+                                            f"closing history test (failing: {found['judged_on']})",
                      missing=(found["line"],))
     if found["state"] == "undecided":
         missing = tuple(found["missing"])

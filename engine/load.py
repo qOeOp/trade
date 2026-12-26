@@ -11,7 +11,7 @@ import inspect
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -191,13 +191,29 @@ def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | N
     return tuple(found)
 
 
-def _derived_span(piece) -> bool:
+def run_end(coverage: Mapping, symbol: str, end: int) -> int:
+    """When the Paper run of a coverage receipt saw the contract delisted (its run_settlements, {symbol: [when (ns),
+    price or None]}), else `end`."""
+    return ((coverage.get("input_identity") or {}).get("run_settlements") or {}).get(symbol, [end])[0]
+
+
+def _settled_span(piece, episode, settled: Mapping) -> bool:
+    """Whether the episode ends at the settlement (time, price) the replay's Paper run made of the contract (`settled`,
+    the coverage receipt's run_settlements by symbol): the CLOSE status, then the InstrumentClose."""
+    given = settled.get(episode.get("symbol"))
+    kinds = [event.get("type") if isinstance(event, dict) else None for event in episode["events"]]
+    return (isinstance(given, list | tuple) and kinds == ["InstrumentStatus", "InstrumentClose"]
+            and [event.get("ts_event") for event in episode["events"]] == [given[0]] * 2
+            and Decimal(episode["events"][1]["close_price"]) == Decimal(given[1]))
+
+
+def _derived_span(piece, settled: Mapping) -> bool:
     """Whether a piece's episode is one the exporter derived from stored trades (no evidence bundle): no source, no
     exported bar before its start, and at most one event, a CLOSE status (no price) at the close of
-    its last exported bar, or with no bar in the window."""
+    its last exported bar, or with no bar in the window; or a Paper run's own settlement at or after it (_settled_span)."""
     episode = piece.get("episode") if isinstance(piece, dict) else None
     if (not isinstance(episode, dict) or episode.get("sources") != [] or type(episode.get("start_ns")) is not int
-            or not isinstance(episode.get("events"), list) or len(episode["events"]) > 1
+            or not isinstance(episode.get("events"), list) or len(episode["events"]) > (2 if settled else 1)
             or episode.get("instrument_id") != piece.get("instrument_id")):
         return False
     start, first, last = episode["start_ns"], piece.get("first_bar_ns"), piece.get("last_bar_ns")
@@ -206,16 +222,20 @@ def _derived_span(piece) -> bool:
     if not episode["events"]:
         return True
     event = episode["events"][0]
+    if len(episode["events"]) == 2:
+        return _settled_span(piece, episode, settled) and event.get("instrument_id") == piece.get("instrument_id") and (
+            last is None or event["ts_event"] > last)
     return (isinstance(event, dict) and event.get("type") == "InstrumentStatus" and event.get("action") == "CLOSE"
             and event.get("instrument_id") == piece.get("instrument_id")
             and type(event.get("ts_event")) is int and (last is None or event["ts_event"] == last + 1_000_000))
 
 
-def derived_instruments(pieces) -> set[str]:
+def derived_instruments(pieces, settled: Mapping | None = None) -> set[str]:
     """engine.derived_instruments: the instruments of a contract's exported pieces whose episodes the exporter derived
     from where its stored trades end and resume: the contract's one piece, which then stops or resumes in the window,
-    or numbered pieces in time order, each but the last stopped before the next starts. Empty otherwise."""
-    if not isinstance(pieces, list) or not pieces or not all(_derived_span(piece) for piece in pieces):
+    or numbered pieces in time order, each but the last stopped before the next starts. Empty otherwise.
+    `settled`: the settlements of the Paper run a comparison replays, the one source of a derived price."""
+    if not isinstance(pieces, list) or not pieces or not all(_derived_span(piece, settled or {}) for piece in pieces):
         return set()
     if len(pieces) == 1:
         episode = pieces[0]["episode"]
@@ -255,7 +275,7 @@ def entry_windows(coverage: dict, summary: dict) -> dict[str, tuple[tuple[int, i
         pieces = receipt["pieces"]
         if not isinstance(pieces, list) or not pieces:
             raise ValueError(f"{symbol}: no exported instances")
-        derived = derived_instruments(pieces)
+        derived = derived_instruments(pieces, coverage["input_identity"].get("run_settlements"))
         for piece in pieces:
             instrument, episode = piece["instrument_id"], piece.get("episode")
             if not isinstance(instrument, str) or not instrument or instrument in allowed:
@@ -403,7 +423,8 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
     receipts = coverage["export_receipts"] if isinstance(coverage, dict) and isinstance(
         coverage.get("export_receipts"), dict) else {}
     derived = {instrument for receipt in receipts.values() if isinstance(receipt, dict)
-               for instrument in derived_instruments(receipt.get("pieces"))}
+               for instrument in derived_instruments(receipt.get("pieces"), identity.get("run_settlements")
+                                                     if isinstance(identity, dict) else None)}
     if not bundle:
         nonzero = sorted(instrument for instrument, values in native.items()
                          if any(values.values()) and instrument not in derived)
@@ -595,3 +616,16 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
         max_notional=made.max_notional, min_notional=made.min_notional, max_price=made.max_price,
         min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]),
         tick_scheme=made.tick_scheme, info=made.info)
+
+
+def priced_at[Made](made: Made, price: Decimal) -> tuple[Made, str]:
+    """(the instrument to publish just before a settlement at `price`, the price at its precision): `made` itself when the
+    price lies on its increment, else `made` with the price's own decimals as its increment, on which alone Nautilus
+    closes a position at exactly that price; every other term stays."""
+    terms = made.to_dict()  # type: ignore[attr-defined]
+    increment, places = Decimal(terms["price_increment"]), int(terms["price_precision"])
+    needed = max(places, -int(price.normalize().as_tuple().exponent))
+    if needed == places and not price % increment:
+        return made, f"{price:.{places}f}"
+    finer = {"price_precision": needed, "price_increment": f"{Decimal(1).scaleb(-needed):f}"}
+    return type(made).from_dict(terms | finer), f"{price:.{needed}f}"  # type: ignore[attr-defined]
