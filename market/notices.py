@@ -15,10 +15,11 @@ to read.
   data end, the derived clock (#4677).
 - exchangeInfo keeps the deliveryDate of a delisted perpetual: its delisting time. Where it belongs to the contract's
   last halt (up to 10 minutes before the stop or a day after it) and a notice published before the stop states it, it is
-  the settlement clock, whatever other clocks the notices state (CLOSE is the data end when that comes first). Where
-  it does, no clock is found and no delisting notice read names the contract in the NOTICE_MS before it, a notice is
-  missing: the contract is `unnoticed`, and no bundle is written without it (registration.record_lifecycle). With such a notice
-  read the contract is only uncovered: no further notice may exist.
+  the settlement clock, whatever other clocks the notices state (CLOSE is the data end when that comes first).
+  Where it does and no clock is found, a delisting notice of it must have been read: one published from NOTICE_MS before
+  it to a day after it that names the contract by its full symbol or states that time (one of a margin or spot pair does
+  neither). Without one the contract is `unnoticed` and no bundle is written (registration.record_lifecycle); with one
+  it is only uncovered, since no further notice may exist.
 - PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
   notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
   under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
@@ -139,10 +140,11 @@ def read_notices(codes: list[str]) -> dict[str, Any]:
 
 
 # A service without internet (the MCP service) asks the market-import service, which reaches Binance, for the
-# answers it needs, and reads the responses market-import fetched, so the clocks still come only from Binance. The request file (REQUESTS) maps each code to an attempt; market-import answers each attempt once in the cache
+# answers it needs, and reads the responses market-import fetched, so the clocks still come only from Binance. The
+# request file (REQUESTS) maps each code to an attempt; market-import answers each attempt once in the cache
 # (CACHE, serve), read-only where it is read: binance-<code>-<attempt>.json, the response, or .refused.json, the
 # refusal. A refusal is reported once and the next read asks again; a response older than FRESH_S is fetched again,
-# as the CMS API is read afresh for each bundle without the cache. Both are the service's settings, never a caller's.
+# as Binance is read afresh for each bundle without the cache. Both are the service's settings, never a caller's.
 CACHE = "TRADE_NOTICE_CACHE"
 REQUESTS = "TRADE_NOTICE_REQUESTS"
 REQUEST_POLL = 5
@@ -372,6 +374,10 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                          and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)}
                 if exact:
                     close, why = _one(set(), "settlement clock before the data stop")
+                    exact |= {notice.code: clocks for notice in named if notice.code not in exact  # postponed since
+                              and start is not None and notice.published_ms >= start // 1_000_000
+                              and re.search(r"delist|settle", notice.title, re.I)
+                              and (clocks := _settles(notice, symbol, notice.published_ms, delisted))}
             firsts: list[tuple[int, str]] = []
             earlier: dict[str, set[int]] = {}
             # The stored data ends before the settlement: the last stop, with no clock before it but delisting notices
@@ -385,8 +391,9 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
             if late:
                 close, why, earlier = stop, None, late
             if close is None and delisted is not None and not any(
-                    delisted - NOTICE_MS <= notice.published_ms and DELISTING.search(notice.title + " " + notice.text)
-                    for notice in named):
+                    delisted - NOTICE_MS <= notice.published_ms <= delisted + LATE_MS
+                    and DELISTING.search(notice.title + " " + notice.text)
+                    and (delisted in stating[notice.code] or symbol in notice.title + " " + notice.text) for notice in named):
                 unnoticed[symbol] = _iso(delisted)
             if close is not None and start is None:
                 close, why = None, "no notice states the launch clock that starts the span this halt ends"
