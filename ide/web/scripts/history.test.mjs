@@ -183,9 +183,9 @@ test("the veto tip names the years read in no verdict; a cell names its segment'
 });
 
 test("a decided verdict keeps its tips; a failing part decides whatever is missing", () => {
-  assert.equal(h.combinedTip(summary({ veto: { whole_years: 0 }, passes: true, judged_on: "development and holdout" })),
-    "On the development gate and the holdout: no whole veto year counts");
-  assert.equal(h.combinedTip(summary({ passes: true, judged_on: "development and veto and holdout" })), "On the development gate, the veto years and the holdout");
+  assert.equal(h.combinedTip(summary({ veto: { whole_years: 1, worst_annual_return: null }, passes: true, judged_on: "development and holdout" })),
+    "On the development gate and the holdout: no whole veto year counts", "none, or none long enough to judge");
+  assert.equal(h.combinedTip(summary({ veto: { worst_annual_return: 0.1 }, passes: true, judged_on: "development and veto and holdout" })), "On the development gate, the veto years and the holdout");
   assert.equal(h.combinedTip(summary({ passes: false, judged_on: "development" })), "Fails the closing rule on the development gate");
   assert.equal(h.combinedTip(summary()), "Nothing countable to judge");
   // #3895: a failing part decides, whatever is missing.

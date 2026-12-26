@@ -492,7 +492,7 @@ def rule_four(paths: Iterable[Path]) -> list[str]:
 # Rule 5
 
 def product_code(path: str) -> bool:
-    return not path.startswith((".agents/", ".github/", "docs/", "tests/", "changelog.d/")) and not path.endswith(".md")
+    return not path.startswith((".agents/", ".github/", "docs/", "tests/", "changelog.d/")) and not path.endswith((".md", "ruff.toml"))
 
 
 def rule_five(base: str) -> tuple[list[str], bool]:

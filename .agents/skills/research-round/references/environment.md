@@ -12,7 +12,9 @@ notional N on equity E at maintenance rate m needs (E/N - m)/(1 + m), about +99%
 
 - When the window's prices can travel that distance while a position is held, margin decides
   survival: use `quotes` with `--initial-margin`/`--maintenance-margin` from Binance's bracket for
-  the largest position.
+  the largest position. The website's table answers without a key, for today's tiers only: `POST
+  https://www.binance.com/bapi/futures/v1/friendly/future/common/brackets` with `{"symbol": "BTCUSDT"}`.
+  `exchangeInfo`'s `maintMarginPercent` is not the bracket.
 - When the distance lies far beyond such moves and beyond the inferred quotes' measured error,
   `bars` suffices: report liquidation as unmodelled together with that smallest distance. At lower
   exposure `quotes` may still be chosen when the pinned market day holds them for every month of
