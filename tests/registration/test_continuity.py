@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from ledger import trials
 from registration import precheck, register, reproduction, seams
-from tests.ledger.dolt import BINARY, RUNTIME, SKIP, sha, source
+from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
 
@@ -69,8 +69,8 @@ class ContinuityTests(unittest.TestCase):
     def register(self, body) -> int:
         return self.world.register(body)["registration_id"]
 
-    def reproduction(self, fingerprint, *, effective=None):
-        trial_id = trials.open_trial(self.world.conn, "explore", sha(self.data), RUNTIME,
+    def reproduction(self, fingerprint, *, effective=None, runtime=RUNTIME):
+        trial_id = trials.open_trial(self.world.conn, "explore", sha(self.data), runtime,
                                      self.world.receipt(self.old, effective), LINE_WINDOW,
                                      self.world.start(self.data))["trial_id"]
         capture(self.world.conn, trial_id, self.data, purpose="explore", fingerprint=fingerprint)
@@ -97,6 +97,11 @@ class ContinuityTests(unittest.TestCase):
             self.assertEqual(refused(self.world.research_trial, new, self.data, runtime=OTHER_RUNTIME).code,
                              "GRID_ALREADY_ATTEMPTED")
             self.assertEqual(refused(self.world.register, {**body, "retry_of": new}).code, "RETRY_NOT_ALLOWED")
+            cited = precheck.read_review(self.world.conn, body["prechecks"]["rsi@1"])["trial_id"]
+            other = precheck.record_review(self.world.profile, self.world.review_body(cited), "reviewer-c")["review_id"]
+            exc = refused(self.world.register, {**body, "prechecks": {"rsi@1": other}})
+            self.assertEqual(exc.code, "SOURCE_ALREADY_EXPOSED")
+            self.assertIn(f"consumed by registration {new}", exc.message, "#6446: a registered run is no mere repeat")
         self.assertEqual(refused(self.world.register, {**self.body, "retry_of": new}).code, "RETRY_NOT_ALLOWED",
                          "a rollback to the old image is no rebuild of the new run")
         third = {**OTHER_RUNTIME, "image_digest": "sha256:" + "d" * 64,
@@ -202,6 +207,79 @@ class ContinuityTests(unittest.TestCase):
         body = self.migrated_body()
         with self.on_new_runtime():
             self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
+
+    def test_a_precheck_repeated_on_another_image_is_no_new_exposure_and_anything_else_is(self):
+        """#6446: the source was prechecked on the old image, then cites a precheck on the new one."""
+        lifecycle = "lifecycle-" + MARKET_DAY
+        product_bundle(self.world.conn, lifecycle, {"lifecycle.json": b"{}"}, kind="lifecycle")
+        same, quiet = {"fingerprint": {"fills": {"rows": 3}}}, {"fingerprint": {name: {"rows": 0, "sha256": "0" * 64}
+                                                                                for name in ("fills", "positions")}}
+        old, new, other = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}, config(
+            symbols=["AAAUSDT"], start="2026-01-05T00:00:00Z", trade_start="2026-01-06T00:00:00Z",
+            end="2026-01-08T00:00:00Z", account={**ACCOUNT, "starting_balance_usdt": "200000"})
+        cases = {"on another image": ([(old, {})], None),
+                 "after one that sealed no result": ([(old, quiet), (old, {})], None),
+                 "exported in other bytes": ([({**old, "identity_overrides": {"export_content_sha256": "d" * 64}}, {})], None),
+                 "with its verified reproduction": ([(old, same), ({**old, "purpose": "explore"}, same)], None),
+                 "twice on the old image": ([(old, {}), (old, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "again on the new image": ([(new, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "on both images, then again on the new one": ([(old, {}), (new, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "in another window": ([({**old, "days": 3}, {})], "SOURCE_ALREADY_EXPOSED"),
+                 "on another market day": ([({**old, "identity_overrides": {"market_day": "2026-03-02"}}, {})],
+                                           "SOURCE_ALREADY_EXPOSED"),
+                 "under another universe rule": ([({**old, "identity_overrides": {"universe_rule": "other-v1"}}, {})],
+                                                 "SOURCE_ALREADY_EXPOSED"),
+                 "with another lifecycle bundle": ([({**old, "identity_overrides": {"lifecycle_bundle": lifecycle}}, {})],
+                                                   "SOURCE_ALREADY_EXPOSED"),
+                 "on another contract": ([({**old, "identity_overrides": {"symbols": ["BBBUSDT"]}}, {})],
+                                         "SOURCE_ALREADY_EXPOSED"),
+                 "in another configuration": ([({**old, "effective_config": other}, {})], "SOURCE_ALREADY_EXPOSED")}
+        for label, (earlier, code) in cases.items():
+            published = self.world.publish(label, parent=None)
+            for options, sealed in earlier:
+                trial_id = self.world.open_precheck(published["source"], **options)
+                capture(self.world.conn, trial_id, published["source"], purpose=options.get("purpose", "precheck"), **sealed)
+            ref = published["candidate"]
+            body = self.world.body([ref], {ref: self.review_on(published["source"], OTHER_RUNTIME)})
+            with self.subTest(label=label), self.on_new_runtime():
+                if code is None:
+                    self.assertFalse(self.world.register(body)["replayed"])
+                else:
+                    self.assertEqual(refused(self.world.register, body).code, code)
+
+    def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
+        """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
+        self.reproduction({"fixture": "different"}, runtime=OTHER_RUNTIME)
+        body = self.migrated_body()
+        with self.on_new_runtime():
+            new = self.register(body)
+            self.world.seal_run(self.world.research_trial(new, self.data, runtime=OTHER_RUNTIME), "invalid")
+            self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": new}])
+            again = {**body, "retry_of": new}
+            self.assertFalse(self.world.register(again)["replayed"], "the retry of the rebuild passes the move too")
+            self.reproduction({"fixture": "third"}, runtime=OTHER_RUNTIME)
+            self.assertEqual(refused(self.world.register, {**again, "prechecks": {"rsi@1": self.review_on(
+                self.data, OTHER_RUNTIME)}}).code, "SOURCE_ALREADY_EXPOSED")
+
+    def test_an_attempt_that_sealed_no_valid_result_excuses_no_full_window_repeat(self):
+        """#6446: the repeat on the new image would show the researcher the result the attempt never gave."""
+        for status in (None, "invalid"):
+            published = self.world.publish(f"attempt {status}", parent=None)
+            data, ref = published["source"], published["candidate"]
+            body = self.world.body([ref], {ref: self.review_on(data, RUNTIME)})
+            old = self.register(body)
+            trial_id = self.world.research_trial(old, data)
+            capture(self.world.conn, trial_id, data, purpose="research", outcome="completed" if status else "interrupted")
+            if status:
+                self.world.seal_run(trial_id, status)
+                self.world.judge("interpretation", subjects=[{"role": "about", "trial_id": trial_id}])
+            body = {**body, "retry_of": old, "prechecks": {ref: self.review_on(data, OTHER_RUNTIME)}}
+            explored = trials.open_trial(self.world.conn, "explore", sha(data), OTHER_RUNTIME, self.world.receipt(old),
+                                         LINE_WINDOW, self.world.start(data))["trial_id"]
+            with self.subTest(status=status), self.on_new_runtime():
+                exc = refused(self.world.register, body)
+                self.assertEqual(exc.code, "SOURCE_ALREADY_EXPOSED")
+                self.assertIn(f"trial {explored} ", exc.message)
 
     def exposed(self):
         body = self.migrated_body()
