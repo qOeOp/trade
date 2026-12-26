@@ -240,7 +240,8 @@ def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None
         if not binding and not _parent_failed(conn, parent["source_sha256"]):
             raise _invalid(f"a derived registration without a control run needs the research runs of "
                            f"{strategies.name(parent)} to show its fault or zero activity (each run invalid or without "
-                           "fills); otherwise name a comparable control run, or register a restart (as on a new "
+                           "fills); otherwise name a comparable control run (`replay reproduce --trial-id TRIAL_ID "
+                           "--image IMAGE --output DIR` moves one to a new image), or register a restart (as on a new "
                            "runtime contract) as a root with no parent, control or change", "control_trial_id")
         if not plan["body"]["rationale"]["local"].strip():
             raise _invalid("without a control run, rationale.local cites the parent run's fault or zero activity",

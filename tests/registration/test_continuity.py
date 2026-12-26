@@ -247,6 +247,7 @@ class ContinuityTests(unittest.TestCase):
             retry = {**original, "retry_of": child_old, "prechecks": {child["candidate"]: child_review}}
             exc = refused(self.world.register, retry)
             self.assertEqual((exc.code, exc.missing), ("COMPARABILITY_MISMATCH", ("image_digest",)))
+            self.assertIn("`replay reproduce --trial-id", " ".join(exc.next_actions), "#6451: what moves the control")
             child_new = self.register({**retry, "control_trial_id": rebuilt_run})
             self.world.research_trial(child_new, child["source"], runtime=OTHER_RUNTIME)
         self.assertEqual(self.world.conn.one("SELECT status FROM run WHERE trial_id = %s", (failed,))["status"],

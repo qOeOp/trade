@@ -1,0 +1,1 @@
+- Fixed — registration: after an image change, `COMPARABILITY_MISMATCH` and the refusal of a derived registration without a control run name `replay reproduce --image`, which moves the control to the new image; they named only another replay or a new root (#6451). What is refused is unchanged.

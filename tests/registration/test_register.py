@@ -806,6 +806,7 @@ class LineRecordTests(unittest.TestCase):
         exc = refused(world.register, restart)
         self.assertEqual((exc.code, exc.missing), ("REGISTRATION_INVALID", ("control_trial_id",)),
                          "another reason, such as a contract that no longer runs, does not excuse the control")
+        self.assertIn("`replay reproduce --trial-id", exc.message, "#6451: what moves a control to a new image")
         root = world.publish("restart", parent=None)
         registered = world.register(world.body([root["candidate"]], {
             root["candidate"]: world.prechecked(root["source"])}, comparison=None, rationale=restart["rationale"]))
