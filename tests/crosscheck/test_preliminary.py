@@ -51,6 +51,9 @@ def digests(root: Path) -> dict[str, str]:
 
 class Overlay(unittest.TestCase):
     def setUp(self):
+        hourly = mock.patch.object(preliminary, "_hourly_reads_left", return_value=0)  # whatever the minute the test runs at
+        hourly.start()
+        self.addCleanup(hourly.stop)
         self.market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
         directory.seed(self.market, month="2026-11", through="2026-11-02",
                        terms=[("BTCUSDT", {"price_increment": "0.1", "size_increment": "0.001"})],
@@ -89,7 +92,6 @@ class Overlay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", rest_rows), \
                 mock.patch.object(sources, "rest_funding", return_value=[]), \
-                mock.patch.object(preliminary, "_hourly_reads_left", return_value=0), \
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
                                              ["metrics"], Path(temporary) / "market")
