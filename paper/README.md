@@ -1,11 +1,10 @@
 # Paper trading
 
-`python -m engine.paper` runs one complete strategy source, constructed as a replay constructs it, in a Nautilus
-`LiveNode` on live Binance USD-M public data (no key) with the Sandbox's simulated fills: the user's authorization
-covers exactly this, and nothing else live (`docs/plans/paper-trading-design.zh.md`). It refuses to start while any
-exchange credential variable is in its environment, so start it with an allowlisted one, and without the run's
-recovery binding (`recovery.json` beside the strategy file, which `paper start` writes: `paper.recovery.bind`) as
-`PAPER_RECOVERY_UNAVAILABLE`:
+`python -m engine.paper` runs one complete strategy source, constructed as a replay constructs it, in a Nautilus `LiveNode` on
+live Binance USD-M public data (no key) with the Sandbox's simulated fills: the user's authorization covers exactly this, and
+nothing else live ([design](../docs/plans/paper-trading-design.zh.md)). It refuses to start while any exchange credential
+variable is in its environment (`PAPER_CREDENTIALS_PRESENT`), so start it with an allowlisted one, and without the run's
+recovery binding (`recovery.json` beside the strategy file, which `paper start` writes) as `PAPER_RECOVERY_UNAVAILABLE`:
 
 ```bash
 env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" uv run --frozen python -m engine.paper \
@@ -14,210 +13,134 @@ env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" uv run --frozen python -m engi
   --terms inputs/terms.json --output out
 ```
 
-Design rationale, history and dated decisions once written here: [`docs/plans/paper-readme-rationale-20261214.zh.md`](../docs/plans/paper-readme-rationale-20261214.zh.md).
+Design rationale, history and dated decisions:
+[`docs/plans/paper-readme-rationale-20261214.zh.md`](../docs/plans/paper-readme-rationale-20261214.zh.md).
 
-The Sandbox takes the replay's account, book type and bar ordering, and the given maker and taker rates
-(the market's assumption, which a replay reads from its export receipts). In a minute that trades under four size steps
-or stays flat at the previous close a limit can fill in Paper on what an earlier minute left, which the replay's cannot
-(`engine/fill.py`, #5317). The strategy sees the replay's cadence: the
-first MARK update of each minute and one funding update per settlement. The Sandbox settles no funding; `events.jsonl`
-records each settlement with the positions it applies to. A source that sizes an entry from equity after a settlement
-it held a position over therefore sizes it from more (a cost) or less (income) than its replay, whose account books
-each settlement: `paper compare` attributes such a group, whose first difference is its entry's quantity in that
-direction, to `unbooked_funding`. `STOP` in the output directory or `--duration-seconds` cancels the working orders,
-waits for the cancels and stops the node; positions stay open and are valued at their latest MARK in `summary.json`.
-SIGTERM or SIGINT does the same, except for a source that declares `PAPER_RECOVERY = 1` (below), or any other source
-while it holds a position whose working orders a checkpoint can hold (held, below): that run pauses without cancelling
-anything (it first waits, up to the same ten seconds, for the orders in flight to be answered) and the daemon resumes
-it with its positions and working orders (a held one withdraws its entries then). A pause that cannot publish its
-checkpoint (a source timer, an entry waiting for its terms read, an order no checkpoint can restore, or a run that had
-not started its sources yet) journals why as a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`), and the daemon seals it.
+## Running
 
-After the UTC day boundary of each run day 1, 2, 4, 8, 16, … `paper serve` compares each running run with its replay (Gate B,
-`docs/plans/paper-parity-gates-20261207.zh.md`): `paper compare --preliminary --until D+10min` reads the run's journal
-written before that moment and replays its source from its start on the market with Binance's REST minutes. The verdict
-(`parity`: agrees, diverged, failed, waiting) is a working copy in the temporary directory that `paper list`, the IDE
-and the release's notices read; a run that diverged is not compared again.
+`python -m cli.main paper start|resume|stop|seal|list` runs it as the product does (`paper/runs.py`; `--help` has each
+contract). The candidate's source is copied from the research ledger into the separate Paper database (`ledger/paper.sql`) and
+the run declared there (`paper_run`). The runner container then starts on a Docker network of its own with no route out, beside
+an egress proxy (`python -m engine.egress`) that tunnels to `fapi.binance.com` and `fstream.binance.com` on 443 alone. Docker
+passes no host variable into either container. Runs are admitted by memory, not by count
+([admission](../docs/plans/paper-admission-by-memory.zh.md), [host limits](../docs/plans/derived-host-limits-20261208.zh.md)),
+one per source at a time.
 
-A sealed run of the remote execution host is compared on this workstation
-(`docs/plans/remote-execution-ssh-20261220.zh.md` §5): `POST /api/paper/remote/runs/<id>/compare` on this
-workstation's `paper serve` (registered with `--remote`, `deploy/exec_register.py`) runs `paper compare --remote <dir>
---paper-id <id>`, which reads the run's row, seal, source, journal and native order events back from the host's
-`paper serve` over SSH (`GET /api/paper/runs/<id>/records` and its parts, `paper/remote.py`), checks every size and
-SHA-256 (`PAPER_REMOTE_UNREAD` otherwise) and compares them with the replay on this workstation's market, as a local
-sealed run is compared. The records stay in memory for the comparison and its result is a working copy beside the
-local ones, under `remote/`; nothing reaches a ledger.
+Before any write `paper start` checks that the source can recover:
 
-`python -m cli.main paper start|resume|stop|seal|list` runs it as the product does (`paper/runs.py`): the candidate's
-source is copied from the research ledger into the separate Paper database (`ledger/paper.sql`) and the run declared
-there (`paper_run`), then the runner container starts on a Docker network of its own with no route out, beside an
-egress proxy (`python -m engine.egress`) that is the only container also on the outbound bridge and tunnels to
-`fapi.binance.com` and `fstream.binance.com` on 443 alone. Docker gets an allowlisted environment and passes no host
-variable into either container. `paper stop` writes the run's `STOP` file and seals; SIGTERM comes only after a
-timeout. `paper seal` captures a run that ended by itself. How a run ended is a reason in `seal.json`
-(`RUNNER_EXIT_NONZERO`, `SUMMARY_MISSING`, `OUT_OF_MEMORY` for a kill at the memory limit, `REFUSED:<code>` and
-`STOPPED:<code>` for a refusal the runner journaled such as `PAPER_CACHE_UNAVAILABLE`, below, and
-`PAPER_JOURNAL_WRITE_FAILED`) and leaves the status `complete`; only evidence that cannot be trusted
-(`SOURCE_MISMATCH`, `LEVERAGE_MISMATCH`, `EGRESS_DENIED`, or a runner that started and left no journal) seals
-`invalid` (`crosscheck.run_journal.verdict`). The daemon resumes a run that paused (SIGTERM or SIGINT) or was
-interrupted before its summary, other than by a kill at its memory limit, when it left a clean checkpoint (which only a
-`PAPER_RECOVERY` source or a held one cuts, and which `resume` needs), and seals every other end (a runner refused before its node ran
-journals the refusal and writes no summary; a declared run whose containers never ran is an orphan): a signal that
-ended a flat source without the recovery protocol is an ordinary end, and so is `HELD_FLAT`. The seal stores the run's
-files (`paper_file`): the journal by UTC day, the native order events, the egress and runner logs and `seal.json`, whose readings
-add the funding the Sandbox does not settle (`docs/plans/stored-fields.zh.md`). Runs are admitted by memory, not by
-count, against what the host has (`docs/plans/paper-admission-by-memory.zh.md`,
-`docs/plans/derived-host-limits-20261208.zh.md`), one per source at a time.
+| Check | Refusal |
+|---|---|
+| its text names `PAPER_RECOVERY`, `on_save` and `on_load` (`candidate publish` checks the same) | `PAPER_RECOVERY_UNDECLARED` |
+| replayed on its image over the market's last day, then again recovered at that day's close as Paper recovers it, its orders are the same (`engine.recovery`; a few minutes for the pool, under the lifecycle lock) | `PAPER_RECOVERY_DIVERGES` |
+| that replay ends with a verdict | `PAPER_RECOVERY_UNCHECKED` |
 
-A write the disk refuses (a full disk) stops the run the same way instead of leaving it trading unrecorded. The first
-failed write of the journal, `state.json`, the recovery marker or the failure receipts is latched and the run stops
-(`PAPER_JOURNAL_WRITE_FAILED`). The runner then ends with exit status 3, which the seal reads
-(`PAPER_JOURNAL_WRITE_FAILED`, `RUNNER_EXIT_NONZERO`, and `STOPPED:PAPER_JOURNAL_WRITE_FAILED` when the summary could
-still be written); the daemon seals it, summary or not: its checkpoint is dirty, so it cannot resume. The journal ends at the gap; what the run did after it is not
-recorded.
+## What differs from a replay
 
-Paper recovery keeps the same unsealed run, pinned image and inputs. Each runner owns a loopback-only native Redis
-cache, whichever the source declares, and watches it every second: a child that exited, or one whose PING has gone
-unanswered (2 s each) at least 5 times in a row over at least 30 seconds, ends the run with `PAPER_CACHE_UNAVAILABLE`
-(a `refusal` in the journal, then the stop of a refused run: working orders canceled, positions left open, summary
-written). A shorter miss goes to the runner's log and an answered PING clears it. Immutable RDB originals and their
-exact journal cuts are retained. The daemon invokes `paper resume`, never a replacement `paper start`, after an
-interruption. Missing/dirty checkpoints, changed inputs, unhandled journal tails, unsupported strategy state or a
-missing original container refuse recovery and retain the account records. Explicit STOP/duration still seals. The
-original per-source limit is three actual recovery launches per hour, including failures before the runtime can
-journal.
+The Sandbox takes the replay's account, book type and bar ordering, and the given maker and taker rates. The strategy sees the
+replay's cadence: the first MARK update of each minute and one funding update per settlement.
 
-The Sandbox does not generate position IDs (`use_position_ids=False`, as Live's execution client): the execution
-engine gives each entry's position its `P-…` ID, which the native cache keeps across a recovery. A replay's venue
-keeps the default; the paired comparison masks the IDs.
+| Difference | `paper compare` names it |
+|---|---|
+| The Sandbox settles no funding; `events.jsonl` records each settlement with the positions it applies to, and the seal's readings add them. A source that sizes an entry from equity after a settlement it held a position over sizes it from more (a cost) or less (income) than its replay | `unbooked_funding` |
+| Nautilus writes a live mark at its instrument's price precision, while a replay values a minute at the archive's MARK close. Only a difference that is exactly that rounding on the open positions counts | `mark_rounding` |
+| A minute the run was down in | `paused` |
+| What a held run no longer decided, the bars missing during the hold included | `held` |
 
-`PAPER_RECOVERY = 1` is an explicit source protocol: reviewed `on_save/on_load` hooks own all private state;
-`on_start` re-establishes the minute subscription and the klines of the periods `WARMUP` declares, and may subscribe
-to those klines of the run's other contracts, without custom routing or dynamic changes. User timers are outside this
-protocol. A checkpoint holds the positions and the working orders the Sandbox restores into its matching engines as
-they were and a recovery can check: accepted (a STOP_LIMIT also triggered), not in flight, emulated, contingent or
-linked, not partly filled, a LIMIT, STOP_MARKET, STOP_LIMIT, LIMIT_IF_TOUCHED or MARKET_IF_TOUCHED triggered by the
-last or the mark price (the Sandbox takes no mark price and matches bars with bid = ask = last, so a MARK trigger
-fires on the bars' last prices), or a trailing stop not yet activated that has an activation price. Any other
-unfinished order defers the checkpoint, so a source holding one cannot be resumed: an activated trailing stop among
-them (also one placed without an activation price, which activates at once). A recovery checks a restored trailing
-stop by its activation price: a sell is touched by a minute whose high reached it, a buy by one whose low did. A
-source must not rely on native account event-count/history representation or unsaved cache history. A recovery warms
-the source again at its own T as a start does, then calls `on_load` with the saved state and then `on_start`. A
-recovery that crossed a funding settlement the source would not see is held instead (below). A recovery that crossed a
-bucket boundary of a declared period back-fills that period's klines: its declared history ends just before the bucket
-the checkpoint was cut in, its warm-up reads Binance's klines of the buckets completed since, and after `on_start` and
-before any live data each of those klines goes to the source's `on_bar` in a replay's order (by close, then the run's
-order of contracts, the shorter period first), as a live bar goes (held, then released); a source subscribed to
-another contract's declared period (one of the run's contracts and periods) gets that contract's back-filled klines
-too. No OHLCV is computed outside Binance. An order the source submits on a back-filled bar must be proven untouched
-by the minutes of its own contract from that bar's bucket end up to T, by the same rules as a restored order, and must
-not be marketable at the close of its contract's minute ending that bucket (a buy limit at or above it, a sell limit
-at or below it, a stop, LIMIT_IF_TOUCHED or MARKET_IF_TOUCHED the close has reached, a trailing stop whose activation
-price the close has reached, an activated trailing stop or one without an activation price, any MARKET order, a
-position close among them, an order on another contract than the source's own); otherwise it is not sent and the
-recovery is refused as below. After that no order, cancel or close of the source is sent; those sent earlier, also
-earlier in the same callback, stand. While back-filled klines are handed over, the source's clock reads T, the native
-cache holds none of them (a replay's holds each kline it streamed), and an order sent on an earlier back-filled kline
-may still be in flight; bars ending at the same instant go by the run's order of contracts, each to its subscribers in
-that order, while the live node gives them no fixed order, so an uninterrupted run is not reproducible for a source
-whose decisions depend on it either. A source that relies on none of these makes the decisions the uninterrupted run
-made, which then differ only in their submit and accept times. A cut waits while a declared period's bucket has ended
-and its kline has not reached the source, and a pause waits for that kline (up to the same ten seconds); a pause's
-final cut is the instant the node stopped. No downtime trades or settlements are invented: on the warm-up's reader at
-T (T + 15 s, when the Binance kline closing at T is final), the recovery reads the one-minute klines of each contract
-holding a restored order from the journal's last bar up to the minute closing at T, and before any source starts it
-requires every restored order to be untouched by them (a stop's trigger, a limit's price, a LIMIT_IF_TOUCHED's trigger
-not reached by the minutes' high or low) and a trigger on the last price. A GTD that expired while the run was down
-needs only the minutes up to its expiry and the last one; the recovery's Sandbox matches it once more, on the first
-live bar's open, before it expires it there. Its `OrderExpired` then comes at that bar, not at the expiry. Any other
-order type or state, or a minute missing, fails too. A failed check journals a `refusal`
-(`PAPER_RECOVERY_UNAVAILABLE`, naming the order and the minute) and stops the run as a pause stops, leaving the
-restored orders as they were, without a new checkpoint; the daemon seals it. So does a refused back-fill (orders it
-already sent stay as they are) and any other stop of a recovery before it is ready, but STOP and the duration, which
-cancel. The interruption shows in the journal as the `resumed` line and the first live bar's `data_gap`. An external
-bar stamped no later than the last of its type the source had (a closed kline pushed again) is journalled as
-`bar_repeated` and never reaches the source, as in Live. Native Redis readback checks orders, positions and account
-events (the last carrying balances and margins) before the atomic cut is published; margins Nautilus sets only in
-memory are recomputed from the positions on restore and are not compared.
+The other causes are in `crosscheck/comparison.py`; a difference none explains is `unexplained`, and no amount is tolerated.
 
-A resumed run's `reports/` (`engine.paper.write_native_reports`, written at each end from the whole run's cache) are
-written as an uninterrupted run's. `account.csv` keeps each state once and leaves out that restatement (the first
-state after a `resumed` line, when it restates the one before it so; any other state stays), and `orders.csv` writes
-every order without a fill as NO_LIQUIDITY_SIDE. Fills, positions and order events are unchanged.
+In a minute that trades under four size steps or stays flat at the previous close, a limit can fill in Paper on what an earlier
+minute left, which the replay's cannot (`engine/fill.py`, #5317). The Sandbox takes no mark price, so an order triggered by the
+MARK fires on the bars' last prices. It does not generate position IDs (`use_position_ids=False`, as Live's client): the execution engine gives each entry's position its `P-…` ID, which survives a
+recovery, and the comparison masks the IDs.
 
-A source without the protocol is held after an interruption, as Live holds
-(`docs/plans/paper-recovery-open-orders-20261117.zh.md`): its source is never restored, only the positions and their
-stops and targets. While a position is open, the runner checkpoints the native cache and its recorder alone (`sources`
-empty, which is a held checkpoint exactly when the source is not recovery-capable), under the same order, callback and
-readback conditions; flat, it publishes none, so an interruption ends the run as before. Its recovery starts no
-source: a holder per contract takes the source's strategy ID and native configuration (the restored orders' events
-route to it), reads the interruption's minutes at T + 15 s and checks the restored orders as above (a failed check
-stops as a pause, no cancels), then withdraws the working orders it inherited that are not reduce-only (the entries)
-and leaves the rest to the Sandbox on live bars. No funding settlement is refused there; the seal settles every one
-for the journal's positions. Once no position is open the run cancels what is left and stops with `HELD_FLAT`, an
-ordinary end the daemon seals (the page says "Held until flat"). STOP and the duration end a held run as any run;
-another SIGTERM pauses it again and it resumes held. Held, the run is still running, so its source starts no other run
-until it is flat (`paper/runs.py`). `paper compare` attributes a difference reaching past the first `resumed` of such
-a run to `held` when nothing earlier in its cause order explains it, rather than `unexplained`. Every resume misses at
-least one bar (the one closing at the warm-up's T is never received live), so for such a difference the bars missing
-from each held interruption's pause (the first `stop_requested` since the run last started or resumed, else its last
-line before `resumed`) up to the held recovery's first live bar on the contract are the hold's, not `missing_bar`
-evidence; a live gap before the pause or after that bar still is (`paper/compare.py` interruptions). Its equity
-differences (`equity.differences`) name `paused` for a minute the run was down in, held or not, one that ends after a
-pause and starts by its `resumed`, when no order difference or fill timing explains it. Later minutes
-keep their causes.
+## How a run ends
 
-Nautilus writes a live mark at its instrument's price precision, half to even, while a replay values a minute at the
-archive's MARK close of up to eight decimals: a few 1e-5 USDT on BTC, up to USDT on a coarse tick. A minute whose
-difference is exactly that rounding on the open positions (`crosscheck.equity` mark_rounding: each position's quantity and
-entry price from the fills both sides made, the archive's MARK close of the minute, the precision of the run's own
-bars) names `mark_rounding`. Nothing is tolerated: another amount, a minute with no archived MARK or a mark the run no
-longer received in it stays `unexplained`.
+| End | What happens |
+|---|---|
+| `paper stop` (the `STOP` file) or `--duration-seconds` | cancels the working orders, waits up to ten seconds for the cancels and stops the node; positions stay open, valued at their latest MARK in `summary.json`. The daemon seals it |
+| SIGTERM or SIGINT, for a source that declares `PAPER_RECOVERY = 1`, or any other source while it holds a position | pauses without cancelling anything and publishes a checkpoint, from which the daemon resumes the same run ([Recovery](#recovery)). A flat source without the protocol ends as by `STOP` |
+| a pause that cannot publish its checkpoint (a source timer, an entry waiting for its terms read, an order no checkpoint can restore, sources not started yet) | journals why (`PAPER_RECOVERY_UNAVAILABLE`); sealed |
+| the disk refuses a write of the journal, `state.json`, the recovery marker or the failure receipts | the run stops instead of trading unrecorded (`PAPER_JOURNAL_WRITE_FAILED`, exit status 3); sealed, it cannot resume. The journal ends at the gap |
+| the runner's Redis cache exited, or 5 PINGs in a row went unanswered over at least 30 seconds | `PAPER_CACHE_UNAVAILABLE`: working orders canceled, positions left open; sealed |
+| a kill at the memory limit | `OUT_OF_MEMORY`; sealed, not resumed |
+| any other interruption before its summary (a killed runner, a host crash) | the daemon resumes it from a clean checkpoint, else seals it |
+| a held run is flat | `HELD_FLAT`, an ordinary end; sealed |
+
+`paper seal` captures a run that ended by itself. How a run ended is a reason in `seal.json` (`RUNNER_EXIT_NONZERO`,
+`SUMMARY_MISSING`, `REFUSED:<code>`, `STOPPED:<code>`, ...) and leaves the status `complete`; only evidence that cannot be
+trusted (`SOURCE_MISMATCH`, `LEVERAGE_MISMATCH`, `EGRESS_DENIED`, or a runner that started and left no journal) seals `invalid`
+(`crosscheck.run_journal.verdict`). The seal stores the exact journal bytes by UTC day and whole (`events/native.jsonl.gz`),
+the native order events, the egress and runner logs and `seal.json` ([stored fields](../docs/plans/stored-fields.zh.md)). The
+recovery originals, `summary.json` and the csv reports stay on the run's disk and are not sealed: a sealed run cannot resume
+(#5806).
+
+## Recovery
+
+A recovery keeps the same unsealed run, pinned image, inputs and native Redis cache; the daemon invokes `paper resume`, never a
+replacement `paper start`. Missing or dirty checkpoints, changed inputs, unhandled journal tails, unsupported strategy state or
+a missing original container refuse it and retain the account records. A source gets at most three recovery launches an hour.
+The exact rules are in the docstrings of `engine/paper_session.py` and `engine/paper.py`; the design and evidence in
+[`paper-native-recovery.zh.md`](../docs/plans/paper-native-recovery.zh.md).
+
+**What a source must do** (`PAPER_RECOVERY = 1`):
+
+- its `on_save` and `on_load` hooks own all private state; `on_start` re-establishes the minute subscription and the klines of
+  the periods `WARMUP` declares (those of the run's other contracts too), without custom routing or dynamic changes. A recovery
+  warms the source at its own T as a start does, then calls `on_load` with the saved state, then `on_start`;
+- it uses no user timers, and does not rely on the native account's event count or history or on unsaved cache history;
+- it holds only orders a checkpoint can restore: accepted (a STOP_LIMIT also triggered), not in flight, emulated, contingent,
+  linked or partly filled; a LIMIT, STOP_MARKET, STOP_LIMIT, LIMIT_IF_TOUCHED or MARKET_IF_TOUCHED triggered by the last or the
+  mark price, or a trailing stop with an activation price, not yet activated. While it holds any other unfinished order it
+  cannot be resumed;
+- its decisions do not depend on the order of bars of several contracts that end at the same instant, on the clock during
+  `on_bar`, or on the native cache holding the bar: during a back-fill the clock reads T, the cache holds none of those klines,
+  and an order sent on an earlier one may still be in flight.
+
+**What a recovery checks.** No downtime trades or settlements are invented.
+
+- **Restored orders.** It reads the interruption's one-minute klines and requires every restored order to be untouched by them
+  (its trigger, limit or activation price not reached by a minute's high or low). A minute missing fails too. A GTD that expired
+  while the run was down needs only the minutes up to its expiry and the last one, and its `OrderExpired` comes at the first
+  live bar.
+- **Back-fill.** A recovery that crossed a bucket boundary of a declared period hands the source Binance's klines it missed,
+  after `on_start` and before any live data, in a replay's order. An order the source submits on one must be proven untouched
+  from that bar's end up to T and must not have been marketable at its close, as every MARKET order, a position close included,
+  is; otherwise it is not sent, and the recovery is refused.
+- **Funding.** A recovery that crossed a settlement the source would not see is held instead (below); one that falls due after
+  the node already runs the source refuses.
+
+A failed check journals a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`, naming the order and the minute) and stops the run as a pause
+does, leaving the restored orders as they were, without a new checkpoint; the daemon seals it. The interruption shows in the
+journal as the `resumed` line and the first live bar's `data_gap`. A closed kline pushed again is journalled as `bar_repeated`
+and never reaches the source, as in Live. A resumed run's `reports/` are written as an uninterrupted run's.
+
+**Held runs.** A source without the protocol, or one whose interruption crossed such a settlement, is held after an
+interruption while a position is open, as Live holds
+([decision](../docs/plans/paper-recovery-open-orders-20261117.zh.md)): its source is never restored. A holder per contract
+checks the restored orders as above, withdraws the inherited orders that are not reduce-only (the entries) and leaves the stops
+and targets to the Sandbox. Once no position is open the run cancels what is left and stops with `HELD_FLAT`. STOP and the
+duration end it as any run; another SIGTERM pauses it and it resumes held. Until it is flat its source starts no other run.
+
+**A held position with no working stop stays held**: the holder places no order. The journal gets a `protection_gap` for it
+after `resumed`, the listing names it (`unprotected`), the page marks the run "Unprotected position", and the release tick sends
+one Telegram notice per position.
 
 Whether a source declares the protocol is the runner's own verdict on the class it loaded
-(`engine.paper_session.declares_recovery`: `PAPER_RECOVERY` as Python resolves it, and `on_save` and `on_load` in its
-MRO above `Strategy`). A new run journals it on its `started` line as `recovery_declared`; the page's mark, the
-listing's `held_since` and `unprotected`, and `paper compare`'s `held` cause read it from there and never read or run
-the source. A run whose `started` line has no such key has no verdict: it is never marked or taken as held. `paper
-start` cannot load the class, so before any write it refuses a source whose text never names one of `PAPER_RECOVERY`,
-`on_save` and `on_load`, as an identifier or a string (`PAPER_RECOVERY_UNDECLARED`). `candidate publish` refuses such
-a source with the same check (`ledger.strategies.unnamed_recovery`). One that names all three starts and gets the
-runner's verdict, after the recovery check (`engine.recovery`): before any write, `paper start` replays the source on
-its image over the run's contracts from the day before the market day to its first hour, then replays it again
-recovered as Paper recovers it at that day's close (every instance saved, rebuilt from the source executed again in a
-fresh module, warmed, loaded, then started together), and refuses it when the orders differ
-(`PAPER_RECOVERY_DIVERGES`) or the replay ends without that verdict (`PAPER_RECOVERY_UNCHECKED`). The start holds its
-lifecycle lock for that replay, a few minutes for the pool.
+(`engine.paper_session.declares_recovery`), journalled on the `started` line as `recovery_declared`; the page and `paper compare`
+read it from there. A run without that key is never marked or taken as held.
 
-A recovery of a `PAPER_RECOVERY` source whose interruption crossed a funding settlement its source or recorder was
-following, one due by the recovery's T included, is held the same way instead of refused: the source starts only at T
-and would never see that settlement as it happened. Its runner journals a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`, the
-reason naming the settlement and the hold) right after `resumed`, so the seal says the source's recovery was refused,
-and from then on the run is a held one: its checkpoints have the account and no source state, so every later recovery
-of the run is held too. `paper compare` takes the held start from that `resumed`, followed at once by the refusal and
-later by a bar (a refused recovery stops without one). A settlement that falls due after the runner started, once its
-node already runs the source, still refuses.
+## Comparing with the replay
 
-A held position with no working stop stays held. The held recovery forgets which gaps the checkpoint had already
-reported, so the recorder journals a `protection_gap` again after `resumed` for every position its stops still do not
-cover. The Paper listing derives `held_since` and `unprotected` from the journal: each position with such a line after
-the held start and no later close (`paper/journal.py`). The page marks the run "Unprotected position" in the fail tone,
-and the release tick sends one Telegram notice per position (`paper:{id}:unprotected:{position}`, `deploy/notices.py`
-Notices). The holder places no order, so coverage cannot come back while the run is held. A position whose quantity
-later falls within its remaining stops stays named until it closes.
-
-`paper compare --preliminary` (the page offers it when the market does not hold the run's minutes yet) compares a run
-before Binance archives its day: `crosscheck.preliminary` makes a market directory under the comparison's `--output` whose
-files link to the market's, and rewrites there only the months the window reaches past it, adding after each
-contract's last stored minute, settlement and (for a source that read them) metrics, premium index and index price row what Binance's public REST
-gives (klines, markPriceKlines, fundingRate, futures/data, premiumIndexKlines, indexPriceKlines), paced and stopping at the first rate limit (HTTP 403, 418,
-429 or 451) instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest` and
-what REST added (`preliminary`), and the page labels it preliminary; the comparison on the archive stays the one that
-counts, so replay again once the market covers the run.
-
-A seal stores the exact journal bytes as `events/native.jsonl.gz`, including any interrupted final line. The
-recovery originals, `summary.json` and the csv reports stay on the run's disk, where resume reads them, and are not
-sealed: a sealed run cannot resume (#5806). Verification hashes the decompressed byte prefix; parsed UI events are
-not recovery originals. Details, storage review and bounded native evidence are in
-`docs/plans/paper-native-recovery.zh.md`.
+- **While it runs (Gate B, [plan](../docs/plans/paper-parity-gates-20261207.zh.md)).** After the UTC day boundary of each run
+  day 1, 2, 4, 8, 16, … `paper serve` runs `paper compare --preliminary --until D+10min` on each running run. The verdict
+  (`parity`: agrees, diverged, failed, waiting) is a working copy that `paper list`, the IDE and the release's notices read; a
+  run that diverged is not compared again.
+- **Before the archive (`--preliminary`).** `crosscheck.preliminary` makes a market directory under the comparison's `--output`
+  from the market's files and adds what Binance's public REST gives for the missing minutes, stopping at the first rate limit
+  instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest`; the comparison on the
+  archive stays the one that counts, so replay again once the market covers the run.
+- **A sealed run of the remote execution host**
+  ([plan](../docs/plans/remote-execution-ssh-20261220.zh.md) §5) is compared on this workstation:
+  `POST /api/paper/remote/runs/<id>/compare` on its `paper serve` (registered with `--remote`, `deploy/exec_register.py`) runs
+  `paper compare --remote <dir> --paper-id <id>`, which reads the run's records back over SSH (`paper/remote.py`), checks every
+  size and SHA-256 (`PAPER_REMOTE_UNREAD` otherwise) and compares them on this workstation's market. Nothing reaches a ledger.
