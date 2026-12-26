@@ -97,6 +97,11 @@ class ContinuityTests(unittest.TestCase):
             self.assertEqual(refused(self.world.research_trial, new, self.data, runtime=OTHER_RUNTIME).code,
                              "GRID_ALREADY_ATTEMPTED")
             self.assertEqual(refused(self.world.register, {**body, "retry_of": new}).code, "RETRY_NOT_ALLOWED")
+            cited = precheck.read_review(self.world.conn, body["prechecks"]["rsi@1"])["trial_id"]
+            other = precheck.record_review(self.world.profile, self.world.review_body(cited), "reviewer-c")["review_id"]
+            exc = refused(self.world.register, {**body, "prechecks": {"rsi@1": other}})
+            self.assertEqual(exc.code, "SOURCE_ALREADY_EXPOSED")
+            self.assertIn(f"consumed by registration {new}", exc.message, "#6446: a registered run is no mere repeat")
         self.assertEqual(refused(self.world.register, {**self.body, "retry_of": new}).code, "RETRY_NOT_ALLOWED",
                          "a rollback to the old image is no rebuild of the new run")
         third = {**OTHER_RUNTIME, "image_digest": "sha256:" + "d" * 64,
@@ -243,19 +248,38 @@ class ContinuityTests(unittest.TestCase):
                     self.assertEqual(refused(self.world.register, body).code, code)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
-        """#6446: the trial the move wrote repeats the run it moved; a second one, or another registration's run, counts."""
+        """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
         self.reproduction({"fixture": "different"}, runtime=OTHER_RUNTIME)
         body = self.migrated_body()
         with self.on_new_runtime():
             new = self.register(body)
             self.world.seal_run(self.world.research_trial(new, self.data, runtime=OTHER_RUNTIME), "invalid")
-            self.assertEqual(refused(self.world.register, {**body, "conditions": "another question", "retry_of": self.old}
-                                     ).code, "INTERPRETATION_REQUIRED")
+            self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": new}])
             again = {**body, "retry_of": new}
             self.assertFalse(self.world.register(again)["replayed"], "the retry of the rebuild passes the move too")
             self.reproduction({"fixture": "third"}, runtime=OTHER_RUNTIME)
             self.assertEqual(refused(self.world.register, {**again, "prechecks": {"rsi@1": self.review_on(
                 self.data, OTHER_RUNTIME)}}).code, "SOURCE_ALREADY_EXPOSED")
+
+    def test_an_attempt_that_sealed_no_valid_result_excuses_no_full_window_repeat(self):
+        """#6446: the repeat on the new image would show the researcher the result the attempt never gave."""
+        for status in (None, "invalid"):
+            published = self.world.publish(f"attempt {status}", parent=None)
+            data, ref = published["source"], published["candidate"]
+            body = self.world.body([ref], {ref: self.review_on(data, RUNTIME)})
+            old = self.register(body)
+            trial_id = self.world.research_trial(old, data)
+            capture(self.world.conn, trial_id, data, purpose="research", outcome="completed" if status else "interrupted")
+            if status:
+                self.world.seal_run(trial_id, status)
+                self.world.judge("interpretation", subjects=[{"role": "about", "trial_id": trial_id}])
+            body = {**body, "retry_of": old, "prechecks": {ref: self.review_on(data, OTHER_RUNTIME)}}
+            explored = trials.open_trial(self.world.conn, "explore", sha(data), OTHER_RUNTIME, self.world.receipt(old),
+                                         LINE_WINDOW, self.world.start(data))["trial_id"]
+            with self.subTest(status=status), self.on_new_runtime():
+                exc = refused(self.world.register, body)
+                self.assertEqual(exc.code, "SOURCE_ALREADY_EXPOSED")
+                self.assertIn(f"trial {explored} ", exc.message)
 
     def exposed(self):
         body = self.migrated_body()

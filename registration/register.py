@@ -411,8 +411,8 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
     cited short precheck matching the registration's identity, and the one a linked runtime rebuild cited,
     matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches) of a trial not
     counted by (1) to (3), on any image: it rereads bytes already accounted for; (5) an unregistered trial that ran
-    on another image what a trial not counted by (1) or (3) ran (REPEATED: contracts, window, market day, configuration),
-    unless its own image ran that too in another trial: a second run on one image stays an exposure (#6446)."""
+    on another image what a passed run of (1) or a precheck of (3) ran (REPEATED: contracts, window, market day,
+    configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure (#6446)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
     for point in points:
         source = point["source_sha256"]
@@ -433,8 +433,10 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
             ran[trial_id] = {**precheck.trial_identity(conn, trial_id), "registration": registration}
             if registration in retried or any(precheck.exposure_exempt(conn, trial_id, source, identity)
                                               for identity in cited.get(trial_id, ())):
-                anchors.append(trial_id)
                 uncounted.append(trial_id)
+                if registration is None or conn.one("SELECT 1 FROM run WHERE trial_id = %s AND status = 'passed'",
+                                                    (trial_id,)):
+                    anchors.append(trial_id)  # an attempt that sealed no valid result excuses none: a repeat shows more
             elif purpose == "precheck" and precheck.sealed_no_result(conn, trial_id, source):
                 uncounted.append(trial_id)
                 del ran[trial_id]  # it showed nothing, so it neither excuses nor repeats a run

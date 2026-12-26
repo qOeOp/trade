@@ -150,8 +150,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "no position, precheck the same source where its order paths run and cite that "
                                "precheck's passed review.",
                                "When the review failed only because activity is unresolved and its precheck sealed a "
-                               "fill or a position, drop the source: no later precheck makes it registrable on those "
-                               "contracts."),
+                               "fill or a position, drop the source: no later precheck on that image makes it "
+                               "registrable on those contracts."),
     "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
                                "invalid is tried again by a new registration naming its own in `retry_of`.",),
     # Execution captures (ledger/execution.py)
