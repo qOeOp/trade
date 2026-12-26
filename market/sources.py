@@ -379,9 +379,9 @@ def funding_rows(path: Path) -> list[tuple[int, str]]:
 _THROTTLE = threading.Lock()
 _NEXT_REST: dict[str, float] = {}  # by Binance limit: time.monotonic() from which its next request may start
 # Seconds a request holds back the next one on the same Binance limit, whichever path asks, in one process (an import
-# divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, whose own reads
-# take up to half of the first two (engine.rest_pace):
-REST_INTERVAL = 0.1  # per request weight: 600 of the 2400 a minute, so two runs may warm up beside it
+# divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, each of which may
+# take half of the first two (engine.rest_pace): beside one at its full pace,
+REST_INTERVAL = 0.1  # per request weight: 600 of the 2400 a minute, which leaves other readers as much
 FUNDING_INTERVAL = 1.25  # 240 of fundingRate's 500 requests in 5 minutes
 METRICS_INTERVAL = 0.6  # 500 of futures/data's 1000 requests in 5 minutes
 # Rows a request asks for at most: 499 klines weigh 2, 1500 weigh 10 (engine.rest_pace.kline_weight).

@@ -89,7 +89,7 @@ class Overlay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", rest_rows), \
                 mock.patch.object(sources, "rest_funding", return_value=[]), \
-                mock.patch.object(preliminary, "_after_hourly_reads"), \
+                mock.patch.object(preliminary, "_hourly_reads_left", return_value=0), \
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
                                              ["metrics"], Path(temporary) / "market")
@@ -236,45 +236,50 @@ class Overlay(unittest.TestCase):
 
 class Limits(unittest.TestCase):
     def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
-        """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's
-        reads (engine.metrics) find the whole of theirs."""
-        now, asked = [DAY_MS / 1000 + 30 * 60], []  # 00:30 UTC
+        """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's reads
+        (engine.metrics) find the whole of theirs, and the comparison reads the rest meanwhile."""
+        begun = DAY_MS / 1000 + 15 * 60  # as Gate B's, soon after midnight
+        now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(500)], 8
 
         def get(url, path=None, patient=True):
             parts = urllib.parse.urlsplit(url)
             query = dict(urllib.parse.parse_qsl(parts.query))
-            limit = int(query.get("limit", 0))
-            weight = 0 if "klines" not in parts.path.lower() else \
-                1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10
-            asked.append((now[0], parts.path, weight))
+            limit, kline = int(query["limit"]), "klines" in parts.path.lower()
+            asked.append((now[0], parts.path, 0 if not kline else 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10))
             now[0] += 0.05  # an answer's time
-            return b"[]" if weight == 0 else json.dumps(
-                [[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
+            return b"[]" if not kline else json.dumps([[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(
+                int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
 
         def sleep(seconds):
             now[0] += seconds
-        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0] + 10 * 86_400, sleep=sleep,
-                                time_ns=lambda: int(now[0] * 1e9))
-        with mock.patch.object(sources, "_get", get), mock.patch.object(sources, "time", clock), \
-                mock.patch.object(preliminary, "time", clock), mock.patch.dict(sources._NEXT_REST, clear=True):
-            for _ in range(200):
-                for price_type in ("LAST", "MARK"):
-                    sources.rest_klines(price_type, "BTCUSDT", "1m", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
-                sources.rest_funding("BTCUSDT", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
-                preliminary._after_hourly_reads()
-                preliminary.stored_metrics.rest_metrics("BTCUSDT", DAY_MS, DAY_MS + 1440 * MINUTE, patient=False)
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0] + 86_400, sleep=sleep, time_ns=lambda: int(now[0] * 1e9))
+        market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "_get", get), \
+                mock.patch.object(sources, "time", clock), mock.patch.object(preliminary, "time", clock, create=True), \
+                mock.patch.object(sources, "_NEXT_REST", {}, create=True), mock.patch.object(preliminary, "_last", return_value=None), \
+                mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
+                mock.patch.object(files, "place"):
+            _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6, ["metrics"],
+                                          Path(temporary) / "market")
 
         def most(window, drawn):
-            return max(sum(drawn(path, weight) for at, path, weight in asked if start <= at < start + window)
-                       for start in {at for at, _, _ in asked})
-        self.assertLessEqual(most(60, lambda path, weight: weight), 602)
-        self.assertLessEqual(most(300, lambda path, weight: path.endswith("fundingRate")), 241)
+            held, used, top = [], 0, 0
+            for at, path, weight in asked:
+                held.append((at, drawn(path, weight)))
+                used += held[-1][1]
+                while held[0][0] <= at - window:
+                    used -= held.pop(0)[1]
+                top = max(top, used)
+            return top
+        self.assertLessEqual(most(60, lambda path, weight: weight), 600)
         self.assertLessEqual(most(300, lambda path, weight: path.startswith("/futures/data")), 501)
         rhythm = METRICS_RHYTHMS["1-HOUR"]
         first = rhythm.offset_ns + PUBLISHED_NS - 5 * MINUTE_NS  # what is asked from here still counts at the run's first read
         self.assertFalse([at for at, path, _ in asked if path.startswith("/futures/data")
                           and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
-        self.assertGreater(asked[-1][0] * 1e9 % (24 * rhythm.period_ns), rhythm.period_ns)  # past the first hour's
+        self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
+        self.assertTrue(all({"metrics", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
+        self.assertLess(now[0] - begun, 45 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
 
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)
