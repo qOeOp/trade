@@ -40,15 +40,19 @@ def reservation(contracts: int) -> int:
 
 
 def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
-    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds, and
-    the rest (`outside`); `last` None without a research replay."""
+    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds and Binance
+    trades, and the rest: `outside` the universe, and `not_trading` with Binance's status (null: Binance did not answer);
+    `last` None without a research replay."""
     with db.read_as_of(research) as conn:
         last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
     if last is None:
         return {"last": None}
     now = time.time_ns()
     absent = outside(selection(market, None, last["symbols"], now)[1]["membership"], last["symbols"], now)
-    return {"last": last | {"symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}}
+    held = [symbol for symbol in last["symbols"] if symbol not in absent]
+    stopped = _stopped(held)
+    return {"last": last | {"symbols": [symbol for symbol in held if symbol not in (stopped or {})], "outside": absent,
+                            "not_trading": stopped}}
 
 
 def terms_of(market: dict, market_day: str, symbols: list[str]) -> dict:

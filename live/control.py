@@ -16,8 +16,8 @@ from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE
 from ledger import db, paper as paper_records
 from shared.errors import Refusal
-from live import admission, authority, configuration, credentials, dossier, key, notify, passphrase, reconcile, release
-from live import runs, state, views, wallet_replay
+from live import admission, authority, configuration, credentials, dossier, key, notify, passphrase, prices, reconcile
+from live import release, runs, state, views, wallet_replay
 
 
 REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
@@ -157,8 +157,9 @@ def _head(config: configuration.Configuration, ref: str) -> dict:
 
 def candidate(config: configuration.Configuration, ref: str) -> dict:
     """The candidate `ref` at the research head (_head) and the contracts the page offers: those of its last research
-    replay (ledger.paper.last_research_symbols) the market's current month holds (`last_symbols`), and the rest
-    (`outside`), as Paper offers them (paper.preparation.defaults); both None without a research replay. Until the market holds
+    replay (ledger.paper.last_research_symbols) the market's current month holds and Binance trades (`last_symbols`), and
+    the rest (`outside` that month; `not_trading` with Binance's status, None when it did not answer), as Paper offers
+    them (paper.preparation.defaults); all None without a research replay. Until the market holds
     the current month's universe (a month's first hours), every contract is offered and `outside` is None: a preparation
     then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import outside, selection
@@ -166,14 +167,17 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
     with db.read_as_of(_profile(config), head["research_at"]) as reader:
         last = paper_records.last_research_symbols(reader, head["source_sha256"])
     if last is None:
-        return {**head, "last_symbols": None, "outside": None}
+        return {**head, "last_symbols": None, "outside": None, "not_trading": None}
     now = time.time_ns()
     try:
-        membership = selection({"root": str(config.market_root)}, None, last["symbols"], now)[1]["membership"]
+        absent = outside(selection({"root": str(config.market_root)}, None, last["symbols"], now)[1]["membership"],
+                         last["symbols"], now)
     except Refusal:
-        return {**head, "last_symbols": last["symbols"], "outside": None}
-    absent = outside(membership, last["symbols"], now)
-    return {**head, "last_symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}
+        absent = None
+    held = [symbol for symbol in last["symbols"] if symbol not in (absent or [])]
+    stopped = prices.not_trading(held)
+    return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "outside": absent,
+            "not_trading": stopped}
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
