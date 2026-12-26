@@ -12,6 +12,7 @@
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
+- [Do sums of aggTrades tell a cross-sectional strategy more than the klines? (2026-12-25, first stage: no gain found, two variants open)](aggtrades-summary-trial-20261225.md)
 - [盘口深度：供给实测，不接进产品（2026-12-25，所有者决定不做）](order-book-depth-20261225.zh.md)
 - [BTC、ETH 期权隐含波动率：供给实测与使用条款（2026-12-25，所有者决定不做）](option-implied-volatility-20261225.zh.md)
 - [溢价指数和指数价格：5 分钟一个值，三种模式同一时刻送达（2026-12-24，已批准）](premium-index-20261224.zh.md)
