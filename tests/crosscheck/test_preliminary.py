@@ -238,11 +238,11 @@ class Limits(unittest.TestCase):
     def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
         """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's reads
         (engine.metrics) find the whole of theirs, and the comparison reads the rest meanwhile."""
-        for minute in (15, 47):  # as Gate B's, soon after midnight; late in an hourly run's minutes
+        for minute, answer in (15, 0.05), (42, 0.5):  # as Gate B's, soon after midnight; late, from a slow exchange
             with self.subTest(minute):
-                self._leaves_room(DAY_MS / 1000 + minute * 60)
+                self._leaves_room(DAY_MS / 1000 + minute * 60, answer)
 
-    def _leaves_room(self, begun):
+    def _leaves_room(self, begun, answer):
         now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(700)], 8
 
         def get(url, path=None, patient=True):
@@ -250,7 +250,7 @@ class Limits(unittest.TestCase):
             query = dict(urllib.parse.parse_qsl(parts.query))
             limit, kline = int(query["limit"]), "klines" in parts.path.lower()
             asked.append((now[0], parts.path, 0 if not kline else 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10))
-            now[0] += 0.05  # an answer's time
+            now[0] += answer
             return b"[]" if not kline else json.dumps([[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(
                 int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
 
@@ -263,8 +263,8 @@ class Limits(unittest.TestCase):
                 mock.patch.object(sources, "_NEXT_REST", {}, create=True), mock.patch.object(preliminary, "_last", return_value=None), \
                 mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
                 mock.patch.object(files, "place"):
-            _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6, ["metrics"],
-                                          Path(temporary) / "market")
+            _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6,
+                                          ["metrics", "premium_index", "index_price"], Path(temporary) / "market")
 
         def most(window, drawn):
             held, used, top = [], 0, 0
@@ -282,8 +282,8 @@ class Limits(unittest.TestCase):
         self.assertFalse([at for at, path, _ in asked if path.startswith("/futures/data")
                           and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
         self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
-        self.assertTrue(all({"metrics", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
-        self.assertLess(now[0] - begun, 50 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
+        self.assertTrue(all({"metrics", "premium_index", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
+        self.assertLess(now[0] - begun, 55 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
 
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)

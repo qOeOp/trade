@@ -77,7 +77,7 @@ def _whole(market: files.Market, table: str, month: date, symbol: str | None, ne
     return files.write_file(market, table, month, symbol, _sorted(table, [*stored, *new]))
 
 
-def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     new: dict[date, list[pa.RecordBatch]] = {}
     for symbol in symbols:
         for price_type in series.PRICE_TYPES:
@@ -92,7 +92,7 @@ def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetche
     return [_whole(market, "bar", month, None, batches) for month, batches in sorted(new.items())]
 
 
-def _klines(market: files.Market, symbols: list[str], intervals: list[str], start: int, end: int,
+def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], start: int, end: int,
             fetched: dict) -> list[files.Written]:
     """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
     an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD).
@@ -158,18 +158,17 @@ def _hourly_reads_left() -> float:
     return (rhythm.offset_ns + rhythm.visible_ns - now) / 1e9 if now >= rhythm.offset_ns - 2 * MINUTE_NS else 0
 
 
-def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: int) -> list[files.Written]:
-    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, past them where at most
-    `wait` seconds of them are left."""
+def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: bool) -> list[files.Written]:
+    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`)."""
     written = []
     for symbol in symbols:
         if "metrics" in fetched.get(symbol, {}):
             continue
+        if not wait and _hourly_reads_left() > 0:
+            break
         last = _last(market, "metrics", symbol, "create_time", start - SEARCH_MS, end)
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
-        if low < end and (left := _hourly_reads_left()) > 0:
-            if left > wait:
-                break
+        if wait and low < end and (left := _hourly_reads_left()) > 0:
             time.sleep(left)
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
         fetched.setdefault(symbol, {})["metrics"] = len(rows)
@@ -180,7 +179,7 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
     return written
 
 
-def _index_klines(market: files.Market, table: str, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _index_klines(market: files.Market, table: str, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     """Each contract's closes of `table` after its last stored one that reach a source before `end`: by then each has settled."""
     written, step = [], STEP_NS // MS
     end -= (STEP_NS + VISIBLE_NS) // MS
@@ -213,16 +212,21 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
-        # The metrics first, and what an hourly run's minutes hold back after the rest, which is read in them; not in the
-        # last ten, or a pool's metrics would begin too late to end before the next hour's.
-        written = _metrics(copy, symbols, low, high, fetched, wait=600) if "metrics" in received else []
-        written += _funding(copy, symbols, low, high, fetched) + _klines(copy, symbols, list(intervals), low, high, fetched)
+        written = _funding(copy, symbols, low, high, fetched)
+
+        def in_turn() -> Iterable[str]:
+            """The contracts, before each the metrics that may be read by then: an hourly run's minutes go to the other reads."""
+            for symbol in symbols:
+                if "metrics" in received:
+                    written.extend(_metrics(copy, symbols, low, high, fetched, wait=False))
+                yield symbol
+        written += _klines(copy, in_turn(), list(intervals), low, high, fetched)
         for table in received:
             if table != "metrics":
-                written += _index_klines(copy, table, symbols, low, high, fetched)
-        bars = _bars(copy, symbols, low, high, fetched)
+                written += _index_klines(copy, table, in_turn(), low, high, fetched)
+        bars = _bars(copy, in_turn(), low, high, fetched)
         if "metrics" in received:
-            written += _metrics(copy, symbols, low, high, fetched, wait=3600)
+            written += _metrics(copy, symbols, low, high, fetched, wait=True)
         written += bars  # placed last: the newest day comes from them
         for item in written:
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):
