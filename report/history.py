@@ -29,7 +29,8 @@ Picking a candidate by these readings is a choice among the line's candidates, s
 Sharpe (_discount) with their number as the trials, and, for the gate, with the searches that already looked at the
 holdout added (_prior_trials). Lines opened in one quarter share a holdout, so another line's explore or closing replays
 count there; searches outside this ledger do not show. Both count every candidate, also when the test of one participant
-alone is read (`source`).
+alone is read (`source`), and every participant whose holdout ran before it lost its economic evidence: it keeps no row,
+but its look was taken (lost-evidence-look-20261226.zh.md).
 """
 
 from __future__ import annotations
@@ -416,8 +417,9 @@ def qualified(conn: db.LedgerConnection, line_id: int) -> list[dict]:
 
 
 def _trials_of(conn: db.LedgerConnection, record: Mapping, every: list[dict]) -> tuple:
-    """(the line's history trials, the image its test moved to or None, the kind of a trial's segment (_kind), each
-    candidate of `every`'s latest trial per segment (_latest))."""
+    """(the line's history trials, the image its test moved to or None, the kind of a trial's segment (_kind), the latest
+    trial per segment (_latest) of each candidate of `every` and of each source whose holdout has a run though it is no
+    candidate now, on whatever image that ran)."""
     dev_start, dev_end = lines.dev_window(record)
     held = datetime.combine(lines.holdout_end(dev_end.date()), time())
     found = lines.history_trials(conn, record["line_id"])
@@ -425,8 +427,11 @@ def _trials_of(conn: db.LedgerConnection, record: Mapping, every: list[dict]) ->
 
     def kind(row: dict) -> str:
         return _kind(row, dev_start, dev_end, held)
-    return found, image, kind, {item["source_sha256"]: _latest(
-        [row for row in found if row["source_sha256"] == item["source_sha256"]], kind, image) for item in every}
+    images: dict[str, str | None] = {row["source_sha256"]: None for row in found
+                                     if row["status"] is not None and row["trade_start"] >= dev_end}
+    images.update((item["source_sha256"], image) for item in every)
+    return found, image, kind, {sha: _latest([row for row in found if row["source_sha256"] == sha], kind, on)
+                                for sha, on in images.items()}
 
 
 def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: Mapping[int, dict],
@@ -460,12 +465,14 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
     reads them on `days` (market_days), from their holdout runs alone: the ones `line history` starts no other segment of and
     `line close` takes without the rest (not_run). `every`: the candidates when already read (qualified)."""
     record = lines.read_line(conn, line_id)
-    trials = _trials_of(conn, record, qualified(conn, line_id) if every is None else every)
+    every = qualified(conn, line_id) if every is None else every
+    trials = _trials_of(conn, record, every)
     _, _, kind, segments = trials
     passed = {row["trial_id"] for own in segments.values() for row in own
               if kind(row) == "holdout" and row["status"] == "passed"}
     readings, returns, _, _ = _readings(conn, passed, passed)
-    return _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
+    failed = _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
+    return failed & {item["source_sha256"] for item in every}
 
 
 def planned(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> tuple[list[dict], set[str]]:

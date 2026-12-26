@@ -120,7 +120,7 @@ export function HoldoutCells({ row, line }: { row: HistoryRow; line: HistoryLine
   const s = row.summary;
   if (!s) return <td colSpan={3} className={td(5, `text-fg-ghost ${CLOSES}`)}>{MISSING}</td>;
   const h = s.holdout, d = line.discount;
-  const lead = `The holdout's deflated Sharpe with ${d?.trials_with_prior ?? "the participants and the earlier searches"} trials${d?.trials_with_prior != null ? ` (${d.trials} participants and the earlier searches)` : ""}: the probability its Sharpe beats the best of that many by luck; ${h.deflated_sharpe == null ? "none" : h.deflated_sharpe.toFixed(2)} with the participants alone`;
+  const lead = `The holdout's deflated Sharpe with ${d?.trials_with_prior ?? "this line's and the earlier searches'"} trials${d?.trials_with_prior != null ? ` (${d.trials} of this line and the earlier searches)` : ""}: the probability its Sharpe beats the best of that many by luck; ${h.deflated_sharpe == null ? "none" : h.deflated_sharpe.toFixed(2)} with this line's alone`;
   const readings = `Readings only: return ${pctTo(h.annual_return, 1)} a year, drawdown ${pctTo(h.mark_max_drawdown, 1)}, worst day ${pctTo(h.worst_day_return, 1)}`;
   if (h.annual_return == null) return <td colSpan={3} className={td(5, CLOSES)}><Tip content={<PriorTip line={line} lead={readings} />}><span className="block"><NotJudged row={row} part="holdout" /></span></Tip></td>;
   const dsr = h.deflated_sharpe_with_prior_trials;

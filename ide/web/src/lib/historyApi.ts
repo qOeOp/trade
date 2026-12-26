@@ -39,7 +39,7 @@ export type HistorySummary = {
           uncovered?: string[] };
   holdout: { annual_return: number | null; mark_max_drawdown: number | null; worst_day_return: number | null; passes: boolean | null;
              deflated_sharpe: number | null;
-             /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants: the one the gate reads. */
+             /** The holdout's deflated Sharpe with the line's earlier holdout searches added to its trials: the one the gate reads. */
              deflated_sharpe_with_prior_trials: number | null };
   passes: boolean | null;
   /** The parts (development, veto, holdout, joined by " and ") a failing verdict fails on or a passing one read; null undecided. */

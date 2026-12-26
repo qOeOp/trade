@@ -117,6 +117,7 @@
 ## 研究流程实验与评测
 
 - [归因里的反后见之明条款：旧条款 FAIL，改写条款复核后 INCONCLUSIVE，不采用；附六次基线测量](anti-hindsight-attribution-experiment-20261223.zh.md)
+- [候选事后失去经济证据，它的保留期查看仍计数（#6443，2026-12-26，所有者直接决定）](lost-evidence-look-20261226.zh.md)
 - [升版本线时带上"看过留出期的次数"：设计（#6378，2026-12-25，所有者已批准四项）](carry-holdout-looks-20261225.zh.md)
 - [减轻关线压力的三次实验（#6235、#6236，2026-12-24；少数候选不定，到位标准不定，网格只在最后跑 FAIL，都不改）](closing-candidates-experiment-20261224.zh.md)
 - [关线时数旧账本次数的技能文字配对检验（#6378，2026-12-25；没有变差，新用例达标）](closing-count-paired-check-20261225.zh.md)

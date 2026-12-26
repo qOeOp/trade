@@ -66,7 +66,7 @@ export function LineTable({ line, cols, texts, groups, prefix, near, metric, sho
     participant: prefix ? `Names without the line's prefix ${prefix}` : null,
     verdict: "The closing rule, on the development gate, the veto years and the holdout",
     veto: "The worst whole veto year's annual return against the rule (every whole year at least 0), then the worst mark drawdown and whole years · profitable · losing and the worst day, readings only",
-    holdout: `The holdout's deflated Sharpe over ${d ? `${d.trials_with_prior ?? "–"} trials (${d.trials} participants with the earlier holdout searches)` : "the participants with the earlier holdout searches"} against the gate (at least 0.50), then its annual return and mark drawdown, readings only`,
+    holdout: `The holdout's deflated Sharpe over ${d ? `${d.trials_with_prior ?? "–"} trials (${d.trials} of this line with the earlier holdout searches)` : "this line's trials with the earlier holdout searches"} against the gate (at least 0.50), then its annual return and mark drawdown, readings only`,
   };
   return (
     <TableFrame count={cols.length} texts={texts} tips={tips} segments={cols.map((c) => {

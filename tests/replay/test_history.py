@@ -1632,8 +1632,13 @@ class HistoryRunTests(unittest.TestCase):
                     [(item["candidate"], item["run"], item["reasons"][0].split(":")[0])
                      for item in found["without_economic_evidence"]])
 
+        def varying():
+            return testing.line_testing(world.profile, line)["multiple_testing"]["runs_with_returns"]
+
         self.assertEqual(read(), ([kept, early, late], 3, 3, []))
+        self.assertEqual(varying(), 3)
         fail_review(early)
+        self.assertEqual(varying(), 2, "its holdout never ran, so no look is kept")
         apart = status.research_status(world.profile, line=line)["comparison"]["without_economic_evidence"]
         self.assertEqual([item["candidate"] for item in apart], [early], "the judgment `research status` reads")
         ran = history.run_history(world.profile, world.market, MARKET_DAY, line)
@@ -1642,9 +1647,10 @@ class HistoryRunTests(unittest.TestCase):
                          (2, 0, [early]))
         self.assertEqual(read(), ([kept, late], 2, 2, [(early, runs[early], "SOURCE_REVIEW_FAILED")]))
 
-        fail_review(late)  # after its history runs: judged on read, it loses its row and its readings
-        self.assertEqual(read(), ([kept], 1, 1, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
+        fail_review(late)  # after its history runs: judged on read, it loses its row and its readings, not its look
+        self.assertEqual(read(), ([kept], 1, 2, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
                                                  (late, runs[late], "SOURCE_REVIEW_FAILED")]))
+        self.assertEqual(varying(), 2, "the look at its holdout stays in the development gate too")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
         locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
@@ -1963,6 +1969,58 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual(report_history.decision(row["source_sha256"], [scoped]),
                              report_history.decision(row["source_sha256"], [whole]))
             self.assertIsNotNone(row["summary"]["passes"], "a decided verdict is compared")
+
+    def test_a_candidate_that_loses_its_evidence_after_its_holdout_ran_changes_no_other_verdict(self):
+        """#6443 (owner 2026-12-26: 「三项都批准」): both gates dropped its look, so a falsified candidate passed, and the
+        passing one of a closed line became undecided for good."""
+        def noise(sharpe, seed):
+            draw = random.Random(seed)
+            values = [draw.gauss(0, 1) for _ in range(180)]
+            mean, spread = statistics.fmean(values), statistics.stdev(values)
+            return [((value - mean) / spread + sharpe) * 0.01 for value in values]
+
+        self.enterContext(patch.object(lines, "holdout_end", lambda dev_end: date(2026, 8, 1)))
+        segment = history._segment
+        for name, holdouts, verdict in (("falsified", (0.15, 0.10, -0.5), "CANDIDATE_FALSIFIED"),
+                                        ("closed", (0.2, 0.1), "accepted")):
+            with self.subTest(name), contextlib.ExitStack() as stack:
+                world = self.world(f"history-lost-{name}", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}),
+                                   returns=([0.002, -0.001], [0.003, -0.001], [0.004, -0.001])[:len(holdouts)])
+                line = world.line["line"]
+                shas = [sha for (sha,) in world.conn.rows(
+                    "SELECT source_sha256 FROM trial WHERE purpose = 'research' ORDER BY trial_id")]
+
+                def steered(ledger, market, day, line_id, item, *rest):
+                    at = shas.index(item["source_sha256"])
+                    world.scenario = {"returns": noise(holdouts[at], at + 1) if item["kind"] == "holdout" else [0.002, -0.001]}
+                    return segment(ledger, market, day, line_id, item, *rest)
+                stack.enter_context(patch.object(history, "_segment", steered))
+
+                def reading():
+                    (found,) = report_history.tested_lines(world.conn, shas[0], world.market)
+                    try:
+                        said = report_history.require_unfalsified(world.conn, shas[0], world.market) and "accepted"
+                    except Refusal as caught:
+                        said = caught.code
+                    tests = testing.line_testing(world.profile, line)["multiple_testing"]
+                    self.assertEqual(status.research_status(world.profile, line=line)["multiple_testing"], tests)
+                    return said, found["rows"], found["discount"], tests
+
+                def fail_review(sha):
+                    (trial_id,), = world.conn.rows(
+                        "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (sha,))
+                    precheck.record_review(world.profile, world.review_body(
+                        trial_id, "failed", causal={"status": "failed", "note": "found later"}), "reviewer-z")
+
+                run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+                if name == "closed":
+                    research_commands.line_close(world.profile, line, b"summary", world.market)
+                before = reading()
+                self.assertEqual(before[0], verdict)
+                fail_review(shas[-1])
+                self.assertEqual(reading(), before)
+                self.assertEqual(refused(report_history.require_unfalsified, world.conn, shas[-1], world.market).code,
+                                 "HISTORY_UNDECIDED", "the one that failed is still refused")
 
     def test_participants_of_a_segment_share_one_export(self):
         """#4552: two participants of one selection replay each segment over the same inputs, exported once and
