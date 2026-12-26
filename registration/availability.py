@@ -181,8 +181,8 @@ def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | N
 
     `records` are precheck.review_records already read for this call; `scope` {review_ids} counts only the named
     reviews (the facts fixed when a run was sealed: the reviews its registration cited, which existed
-    before it). An activity failure is resolved (review_activity.resolved) only by this filtered set's reviews on
-    its own image."""
+    before it). An activity failure is resolved (review_activity.resolved) only by this filtered set's
+    reviews, on any image."""
     own = run["source_sha256"]
     if records is None:
         records = precheck.review_records(conn, own)  # its own and those of the sources with its code
@@ -205,8 +205,7 @@ def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | N
         if record["verdict"] != "failed" and (record["image_digest"] != run["image_digest"]
                                               or record["source_sha256"] != own):
             continue  # a passed review on another runtime or of another source
-        if review_activity.resolved(conn, record, [other for other in eligible
-                                                   if other["image_digest"] == record["image_digest"]]):
+        if review_activity.resolved(conn, record, eligible):
             ignored.append({"review_id": record["review_id"], "reason": "activity unresolved, or failed without "
                             "fills or positions, resolved by a later traded precheck with passed reviews and no "
                             "failed review"})

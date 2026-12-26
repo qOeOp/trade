@@ -97,8 +97,8 @@ class ReviewActivityTests(unittest.TestCase):
                 self.assertEqual(found["status"], "failed")
                 self.assertIn(old, [item["review_id"] for item in found["reviews"]])
 
-    def test_recovery_requires_a_later_traded_review_of_this_source_and_image(self):
-        for label in ("absent", "earlier", "another-source", "another-image"):
+    def test_recovery_requires_a_later_traded_review_of_this_source(self):
+        for label in ("absent", "earlier", "another-source"):
             with self.subTest(label=label):
                 data = self.world.publish(label)["source"]
                 if label == "earlier":
@@ -106,11 +106,9 @@ class ReviewActivityTests(unittest.TestCase):
                 self.reviewed(data, activity=QUIET)
                 if label == "another-source":
                     self.reviewed(self.world.publish("different")["source"], 2, 1, verdict="passed")
-                if label == "another-image":
-                    self.reviewed(data, 2, 1, verdict="passed", runtime=OTHER_RUNTIME)
                 self.assertEqual(self.check(data)["status"], "failed")
 
-    def test_a_failed_review_on_another_image_fails_the_source_and_recovers_only_there(self):
+    def test_a_failed_review_on_another_image_fails_the_source_and_recovers_on_any(self):
         data = self.world.publish("failed-elsewhere")["source"]
         self.reviewed(data, 2, 1, verdict="passed", runtime=OTHER_RUNTIME)
         self.assertEqual(self.check(data)["status"], "unreviewed", "a pass on another image reviews no run here")
@@ -119,10 +117,13 @@ class ReviewActivityTests(unittest.TestCase):
         self.assertEqual(self.check(data)["status"], "failed")
         quiet = self.world.publish("quiet-elsewhere")["source"]
         self.reviewed(quiet, runtime=OTHER_RUNTIME, activity=QUIET)
+        self.assertEqual(self.check(quiet)["status"], "failed")
         self.reviewed(quiet, 2, 1, verdict="passed")
-        self.assertEqual(self.check(quiet)["status"], "failed", "a pass on this image resolves no failure on another")
-        self.reviewed(quiet, 2, 1, verdict="passed", runtime=OTHER_RUNTIME)
-        self.assertEqual(self.check(quiet)["status"], "passed")
+        self.assertEqual(self.check(quiet)["status"], "passed", "#6446: a pass on this image resolves it")
+        back = self.world.publish("passed-elsewhere")["source"]
+        self.reviewed(back, activity=QUIET)
+        self.reviewed(back, 2, 1, verdict="passed", runtime=OTHER_RUNTIME)
+        self.assertEqual(self.check(back)["status"], "unreviewed", "resolved there, but no pass on this image")
 
     def test_recovery_obeys_the_review_scope(self):
         data = self.world.publish("scope")["source"]

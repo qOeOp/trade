@@ -186,7 +186,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
     a review of the precheck reviews the configuration it ran. Any failed review of the cited precheck, or of
     another precheck of the source on any image, fails it too (api, causal and readiness judge the source, not one
     run or runtime), and so do the reviews of a source with the same code (same_code), except an activity-only
-    failure a later traded precheck on its image resolved (review_activity.resolved). `columns`: the identity's
+    failure a later traded precheck on any image resolved (review_activity.resolved). `columns`: the identity's
     PRECHECK_COLUMNS compared (none before the export, when the identity holds only the image)."""
     record = read_review(conn, review_id)
     trial = trial_identity(conn, record["trial_id"])
@@ -207,8 +207,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
                      missing=(str(review_id),))
     reviewed = review_records(conn, source_sha256)
     failed = [str(item["review_id"]) for item in reviewed if item["verdict"] == "failed"
-              and (item["trial_id"] == trial["trial_id"] or not review_activity.resolved(
-                  conn, item, [other for other in reviewed if other["image_digest"] == item["image_digest"]]))]
+              and (item["trial_id"] == trial["trial_id"] or not review_activity.resolved(conn, item, reviewed))]
     if failed:
         raise refuse("SOURCE_PRECHECK_FAILED", "the source, or one with the same code, has failed reviews: "
                      + ", ".join(failed), missing=tuple(failed))

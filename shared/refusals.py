@@ -213,10 +213,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`).",),
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
                                "actually consumed this source; such a rebuild on another image cites a new precheck "
-                               "on that image. Without retry_of only the cited precheck is exempt, so a new precheck "
-                               "does not clear an earlier one. When one precheck alone sealed a result on these "
-                               "contracts and its review passed, register on its image citing it, then move the run "
-                               "with `replay reproduce`. Otherwise drop the source: no later precheck makes it "
+                               "on that image. Without retry_of only the cited precheck is exempt, with the same run on "
+                               "an earlier image, once per image. When one precheck alone sealed a result on these "
+                               "contracts and the image changed since, precheck again on the new image with the same "
+                               "contracts, window and inputs, and cite its passed review. Otherwise drop the source: no later precheck makes it "
                                "registrable on these contracts. Register a new source for a new research hypothesis, "
                                "never to get past this refusal.",),
     "DUTY_HEADER_MISMATCH": ("Change the header lines of the duties the one change touches, the same lines in every "
