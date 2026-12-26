@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy.live_configuration import EXECUTION
+from engine.membership import RETRY_SECONDS, Tries
 from live import control, dossier, passphrase, runs, serve, state
 from tests.live.authority_fixture import (ask, fake_host, fake_image, inject_cli, install, runner, serve_control,
                                           stage)
@@ -139,7 +140,7 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(manifest["evidence"], rows[:1])
 
     def test_the_host_computes_a_running_runs_next_month_itself(self):
-        """A15: with no market, off the account lock, and again MONTH_SECONDS later while it is not known."""
+        """A15: with no market, off the account lock, and again RETRY_SECONDS later while it is not known."""
         self.prepare()
         observed = {"state": "running", "mode": "run"}
         months = state.directory(self.root, "exec") / "inputs" / "membership"
@@ -153,11 +154,11 @@ class ExecutionOnlyTests(unittest.TestCase):
         with patch.object(serve.runs, "month_due_locked", side_effect=lambda root, run_id, _: None if months.exists() else ("2027-01", ["BTCUSDT"])), \
                 patch.object(serve.universe, "month_file", side_effect=computed) as asked, \
                 patch.object(serve.runs, "observe_locked", return_value=observed), \
-                patch.object(serve.control, "key_check_due", return_value=False), \
+                patch.object(serve, "_MONTHS", Tries()), \
                 patch.object(serve.time, "monotonic", side_effect=lambda: clock[0]):
-            for calls, after in ((1, 0), (1, serve.MONTH_SECONDS - 1), (2, 1), (2, serve.MONTH_SECONDS)):
+            for calls, after in ((1, 0), (1, RETRY_SECONDS - 1), (2, 1), (2, RETRY_SECONDS)):
                 clock[0] += after
-                serve.maintain_existing(self.config, binding=self.binding)
+                serve.write_months(self.config, binding=self.binding)
                 self.assertEqual(asked.call_count, calls)
         self.assertEqual((months / "2027-01.json").read_bytes(), b"{}")
 

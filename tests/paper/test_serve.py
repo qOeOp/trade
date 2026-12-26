@@ -34,6 +34,7 @@ from unittest import mock
 from ledger import db, paper as records, strategies
 from crosscheck import run_journal
 from shared.errors import Refusal
+from engine.membership import RETRY_SECONDS
 from paper import comparisons, journal as paper_journal, preparation, runs, serve, stream
 from crosscheck import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
@@ -178,13 +179,16 @@ class GateTests(unittest.TestCase):
                 wall[0] = datetime(2026, 11, 30, 12, tzinfo=UTC)
                 daemon.cli.side_effect = serve.Failure(500, "SOURCE_UNREACHABLE", "Binance")
                 daemon.write_months(run)
-                daemon.write_months(run)  # asked again only MONTHS_SECONDS later
-                clock[0] += serve.MONTHS_SECONDS
+                daemon.write_months(run)  # asked again only RETRY_SECONDS later
+                clock[0] += RETRY_SECONDS
+                daemon.write_months(run)
+                wall[0] = datetime(2026, 12, 1, tzinfo=UTC)  # and at once when the month begins
+                daemon.write_months(run)
                 daemon.write_months(run)
                 (folder / "2026-12.json").touch()
-                clock[0] += serve.MONTHS_SECONDS
+                clock[0] += RETRY_SECONDS
                 daemon.write_months(run)
-            self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--paper-id", "4")] * 2)
+            self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--paper-id", "4")] * 3)
             self.assertEqual(said.getvalue().count("SOURCE_UNREACHABLE"), 1)
 
     def test_a_length_that_is_not_plain_digits_is_refused_before_the_daemon(self):
@@ -536,7 +540,7 @@ class RestartTests(unittest.TestCase):
     def daemon(self, root):
         return new_daemon(profile=SimpleNamespace(database="paper"), stopping={5}, runs=mock.Mock(return_value={"runs": [
             {"paper_id": i, "state": "sealed" if i == 4 else "running" if i == 6 else "ended"}
-            for i in range(1, 7)]}), cli=mock.Mock(), start=mock.Mock(), write_months=mock.Mock())
+            for i in range(1, 7)]}), cli=mock.Mock(), start=mock.Mock())
 
     def test_only_a_clean_checkpoint_resumes_every_other_end_seals(self):
         """A pause is SIGTERM/SIGINT, or an interruption before the summary, that left a clean checkpoint, unless the
@@ -590,7 +594,6 @@ class RestartTests(unittest.TestCase):
                 (action, "--paper-id", str(i), *(("--market", "/market") if action == "resume" else ()))
                 for i, (_, _, action) in ends.items()])
             daemon.start.assert_not_called()
-            self.assertEqual([call.args[0]["paper_id"] for call in daemon.write_months.call_args_list], [12])
 
     def test_the_automatic_resume_names_the_market_the_daemon_was_configured_with(self):
         """`paper resume` reads the market's contract terms: without --market it fails LEDGER_UNKNOWN and the run

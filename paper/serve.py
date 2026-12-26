@@ -1,6 +1,6 @@
 """The paper daemon (`paper serve`): one Paper database's runs over HTTP, for the trade IDE's Paper panel.
 Candidates and their last research replay are read on the research ledger (default: the active one). The market is
-read only by command line children (`paper defaults`, `paper months`), so this long-lived process holds no market
+read only by command line children (`paper defaults`), so this long-lived process holds no market
 reader (pyarrow, numpy, pandas) and no Nautilus (#4901).
 
 It listens on loopback only, or inside a container on the container's own address, which only the
@@ -40,7 +40,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
-from engine.membership import month_due
+from engine.membership import Tries, month_due
 from ledger import db, paper as records
 from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
@@ -62,9 +62,7 @@ ORPHAN_SECONDS = 600  # a declared run with no containers this long after its st
 CLI_SECONDS = 900
 REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
-# Between `paper months` of a run whose next month file is due and not written: Binance did not answer, or a contract has
-# yet to trade on the day before the month
-MONTHS_SECONDS = 600
+MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
 CONTAINER_MARK = Path("/.dockerenv")
@@ -137,7 +135,7 @@ class Daemon:
         self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay on run days 1, 2, 4, 8, … (paper.parity.due)
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
-        self.month_tries: dict[int, tuple[str, float]] = {}  # a run's month due at its last `paper months`, and when
+        self.month_tries = Tries()
         self.release_route, self.release_name = release_route, release_name
 
     def active(self) -> bool:
@@ -363,7 +361,6 @@ class Daemon:
                 self.recover(run["paper_id"], "seal")  # sealing a sealed run removes what it left: a failed removal, a directory
                 continue
             if run["state"] == "running":
-                self.write_months(run)
                 self.parity.check(run)
             if run["state"] == "running" and (output / "STOP").exists() and run["paper_id"] not in self.stopping:
                 try:
@@ -388,15 +385,25 @@ class Daemon:
                 print(f"paper {action} {paper_id}: {exc.body}", file=sys.stderr, flush=True)
             self.recovery_failures[paper_id] = exc.body
 
+    def keep_months(self) -> None:
+        """Its own thread: reading Binance takes a minute for a whole pool, and no interrupted run waits for it."""
+        while True:
+            time.sleep(MONTHS_SECONDS)
+            try:
+                for run in self.runs()["runs"] if self.active() else []:
+                    if run["state"] == "running":
+                        self.write_months(run)
+            except Exception as exc:  # the next pass tries again
+                print(f"paper months: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
     def write_months(self, run: dict) -> None:
-        """Give a running run its next month's membership file once it is due (engine.membership.month_due): `paper months`
-        in a child, again after MONTHS_SECONDS until it is written. The controller never loads the market's readers (#4901)."""
+        """Give a running run its next month's membership file once it is due (engine.membership): `paper months` in a
+        child, for the controller never loads the market's readers (#4901)."""
         paper_id = run["paper_id"]
         try:
-            due = month_due(runs.run_dir(self.profile, paper_id) / "inputs", f"{run['created_at']:%Y-%m}", time.time_ns())
-            tried = self.month_tries.get(paper_id)
-            if due and (tried is None or tried[0] != due or time.monotonic() - tried[1] >= MONTHS_SECONDS):
-                self.month_tries[paper_id] = (due, time.monotonic())
+            now_ns = time.time_ns()
+            due = month_due(runs.run_dir(self.profile, paper_id) / "inputs", f"{run['created_at']:%Y-%m}", now_ns)
+            if due and self.month_tries.may(paper_id, due, now_ns, time.monotonic()):
                 self.cli("months", "--paper-id", str(paper_id))
                 self.month_failures.pop(paper_id, None)
         except (Failure, Refusal, OSError) as exc:
@@ -627,5 +634,6 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
+    threading.Thread(target=daemon.keep_months, daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()

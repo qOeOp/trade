@@ -579,8 +579,7 @@ class LiveCustodyTests(LiveFixture):
         with patch.object(control.credentials, "run_path_locked", return_value=self.credentials), \
                 patch.object(serve.state, "listed", return_value=[self.run_id]), \
                 patch.object(serve.authority, "retained", return_value=SimpleNamespace(mutation=mutation)), \
-                patch.object(serve.runs, "observe_locked", side_effect=observe), \
-                patch.object(serve, "_next_month"):
+                patch.object(serve.runs, "observe_locked", side_effect=observe):
             self.key_limits.side_effect, refusing = read, True
             for now in (0.0, 10.0, 3600.0):  # the second is within the hour: no read
                 check(now)

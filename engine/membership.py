@@ -20,6 +20,24 @@ MONTHS = "membership"  # beside the universe file
 # How long before a month its file is first tried: a contract that has traded on that day already meets the rule's last
 # day. An uncalibrated example value, hours enough to outlast a restart or a stalled network.
 AHEAD_NS = 12 * 3600 * 10**9
+RETRY_SECONDS = 600  # between tries of one month: Binance did not answer, or a contract has yet to trade that day
+
+
+class Tries:
+    """A host's tries at each run's next month, in memory: one a RETRY_SECONDS, and one at once when the month begins, when
+    whatever was yet to trade has or has not."""
+
+    def __init__(self) -> None:
+        self._last: dict[object, tuple[str, bool, float]] = {}
+
+    def may(self, run: object, month: str, now_ns: int, at: float) -> bool:
+        """Whether to try `run`'s `month` now, monotonic time `at`; True counts as the try."""
+        begun = month <= f"{datetime.fromtimestamp(now_ns // 10**9, UTC):%Y-%m}"
+        last = self._last.get(run)
+        if last is not None and last[:2] == (month, begun) and at - last[2] < RETRY_SECONDS:
+            return False
+        self._last[run] = (month, begun, at)
+        return True
 
 
 def month_due(inputs: Path, first: str, now_ns: int) -> str | None:
