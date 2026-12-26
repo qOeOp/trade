@@ -1,5 +1,5 @@
 import { fixed, ago, MISSING } from "../../lib/format";
-import { runKey, type PaperRun } from "../../lib/paperApi";
+import { runKey, runName, type PaperRun } from "../../lib/paperApi";
 import { clockTime, displayDay, zoneOffset, type TimeZone } from "../../lib/time";
 import { heldGap, heldGapLine, type HeldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
@@ -75,10 +75,10 @@ export function PaperCard({ run, now }: { run: PaperRun; now: number }) {
   const zone = useTimeZone(), h = health(run, now, zone), money = paperEquity(run), held = paperHeld(run), issues = paperIssues(run);
   const bar = run.readings?.last_bar_ns != null ? run.readings.last_bar_ns / 1e6 : null;
   return (
-    <PhoneCard label={`Paper run ${runKey(run)}`} onClick={() => openRun({ kind: "paper", id: runKey(run) })}>
+    <PhoneCard label={`Paper ${runName(run)}`} onClick={() => openRun({ kind: "paper", id: runKey(run) })}>
       <div className="space-y-1 px-3 pb-3 pt-2 pr-6">
         <p className="flex min-w-0 items-baseline gap-2 text-dense"><Version name={run.candidate} /><span className={`shrink-0 ${textClass(h.tone)}`}>{h.text}</span></p>
-        <p className="truncate text-small text-fg-faint">Paper {runKey(run)} · {run.symbols.join(", ")}{bar !== null && ` · last bar ${clock(bar, zone)}`}</p>
+        <p className="truncate text-small text-fg-faint">Paper {runName(run)} · {run.symbols.join(", ")}{bar !== null && ` · last bar ${clock(bar, zone)}`}</p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"><Amount value={money.equity} size="medium" /><Change ratio={money.ret} /></p>
       </div>
       {(held.length > 0 || issues.length > 0) && (

@@ -6,7 +6,7 @@ import type { IconName } from "../icons/registry";
 import { keyLabel } from "../lib/keys";
 
 /** A centred dialog's panel and the scrim behind any modal; one spelling for every dialog. */
-export const PANEL = "fixed left-1/2 top-[18%] z-50 w-[440px] max-w-[calc(100vw-32px)] -translate-x-1/2 space-y-3 rounded-popup border border-popup-border bg-popup p-4 text-dense shadow-popup outline-none";
+export const PANEL = "fixed left-1/2 top-[18%] z-50 max-h-[calc(82dvh-16px)] w-[440px] max-w-[calc(100vw-32px)] -translate-x-1/2 space-y-3 overflow-y-auto rounded-popup border border-popup-border bg-popup p-4 text-dense shadow-popup outline-none";
 export const SCRIM = "fixed inset-0 z-40 bg-scrim";
 
 /** A button whose look is all its content's (a tile, a card, a hover action): the caller styles it whole. */

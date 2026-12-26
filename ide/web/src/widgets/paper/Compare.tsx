@@ -3,6 +3,7 @@ import { useTimeZone } from "../../state/timeZone";
 import { Fragment, useState, type ReactNode } from "react";
 import { fixed, marketThrough, MISSING, plural } from "../../lib/format";
 import { symbolOf, type Precision } from "../../lib/journal";
+import { placeOf } from "../../lib/place";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { TextButton } from "../../ui/TextButton";
@@ -137,8 +138,9 @@ export function Compare({ r, run, only, digits }: {
   if (r.state === "none") return <Prompt action={() => void compare(run)} label="Replay and compare">Replay this run on the archived bars of the same interval, with the same source, image and warm-up, and compare every order. Nothing is recorded.</Prompt>;
   if (r.state === "failed" || !r.result) {
     const uncovered = r.error?.code === "COMPARE_UNCOVERED";
+    // a remote machine's run ("tokyo/2") is compared on the archive only
     return <Prompt action={() => void compare(run)} label="Try again"
-      extra={uncovered && <TextButton size="form" onClick={() => void compare(run, true)}>Compare now on Binance REST</TextButton>}>
+      extra={uncovered && !placeOf(run).machine && <TextButton size="form" onClick={() => void compare(run, true)}>Compare now on Binance REST</TextButton>}>
       <span className={uncovered ? "" : "text-fail-fg"}>{uncovered ? "The market does not hold this run's minutes yet. " : `${r.error?.code ?? "Failed"}: `}</span>{r.error?.message}
       <NextSteps steps={r.error?.next_actions} className="mt-2 text-left" />
     </Prompt>;
