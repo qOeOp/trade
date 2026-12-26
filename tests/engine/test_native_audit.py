@@ -367,6 +367,8 @@ class NativeAuditTests(unittest.TestCase):
             found = [item for item in self.check(values)["findings"] if item.startswith("FILL_BEYOND_MARKET")]
             with self.subTest(limit=limit):
                 self.assertEqual(bool(found), refused, found)
+                if refused:
+                    self.assertIn("LIMIT at 105) at 100 at", found[0])
 
     def test_a_stop_past_the_account_is_refused(self):
         """#5182: a long's stop accepted where its quantity would lose more than the balance protects nothing."""
