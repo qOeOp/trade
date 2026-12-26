@@ -785,9 +785,12 @@ class StreamTests(unittest.TestCase):
                 iterations = finished.result.iterations
                 fills = finished.fills().reset_index().to_dict("records")
                 statuses = sorted(str(order.status) for order in finished.engine.cache.orders())
+                write_fill_volumes(finished.cache.orders(), rows, root / "fill_volumes.csv", "quotes")
             finally:
                 finished.engine.dispose()
             seen = {row["coin"]: strategies[row["coin"]].seen for row in rows}
+            with (root / "fill_volumes.csv").open(newline="") as stream:
+                met = [(row["instrument_id"], row["price_high"]) for row in csv.DictReader(stream)]
         self.assertEqual(iterations, sum(sum(row["counts"].values())
                                          for row in rows))
         second = 10**9
@@ -805,6 +808,7 @@ class StreamTests(unittest.TestCase):
         first = next(event for event in seen["币安"] if event[1] >= window.trade_start_ns)
         self.assertEqual(statuses, ["ACCEPTED", "FILLED"])
         self.assertEqual([str(fill["last_px"]) for fill in fills], [first[7]])
+        self.assertEqual([(iid, Decimal(price)) for iid, price in met], [("币安USDT-PERP.BINANCE", Decimal(first[7]))])
 
     def test_a_trade_subscription_the_run_does_not_serve_refuses_after_its_first_chunk(self):
         """A source subscribing to the trades of a contract exported without them, or to native trades (never
