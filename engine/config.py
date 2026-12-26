@@ -64,8 +64,8 @@ KLINE_VOLUME_SHORT = 0.01  # a longer kline holding this share less volume than 
 
 
 def instrument_id(symbol: str) -> str:
-    """The native ID of a Binance USD-M contract in Paper and Live (a replay's Catalog spells its own,
-    market.export.native_symbol)."""
+    """The native ID of a Binance USD-M contract in replay, Paper and Live, a non-ASCII coin as Binance names it: a source
+    may sort, hash or compare its text. Only a lifecycle episode's differs (market.lifecycle.native_symbol)."""
     return f"{symbol}-PERP.BINANCE"
 
 

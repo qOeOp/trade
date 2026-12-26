@@ -494,10 +494,10 @@ class UniverseTests(unittest.TestCase):
 
 
 class NativeTests(unittest.TestCase):
-    def test_native_names_number_episodes_and_spell_non_ascii_coins(self):
+    def test_native_names_number_episodes_and_keep_non_ascii_coins(self):
         self.assertEqual(lifecycle.native_symbol("BTCUSDT"), "BTCUSDT-PERP.BINANCE")
         self.assertEqual(lifecycle.native_symbol("1000PEPEUSDT", 2), "1000PEPEUSDT-E2-PERP.BINANCE")
-        self.assertEqual(lifecycle.native_symbol("币安人生USDT"), "XE5B881E5AE89E4BABAE7949FUSDT-PERP.BINANCE")
+        self.assertEqual(lifecycle.native_symbol("币安人生USDT"), "币安人生USDT-PERP.BINANCE")
         for name in ("BTC-USDT", "BTC/USDT", "BTC_USDT"):
             assert_refused(self, "SYMBOL_SHAPE", lifecycle.native_symbol, name)
         assert_refused(self, "SYMBOL_SHAPE", lifecycle.native_symbol, "ETHBTC")

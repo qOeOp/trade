@@ -22,15 +22,16 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import order_rules, strategy as strategy_runtime
+from engine import live_records, order_rules, paper_source, strategy as strategy_runtime
 from engine import load, report, run, warmup
 from engine.audit_prices import fill_price_findings
 from engine.report import write_fill_volumes
-from engine.config import ACCOUNT_CONTRACT, METRICS_RHYTHMS, Refusal, execution_account, parse_window, read_universe, utc_text
+from engine.config import ACCOUNT_CONTRACT, METRICS_RHYTHMS, Refusal, execution_account, instrument_id, parse_window, read_universe, utc_text
 from engine.fill import fill_model
 from engine.load import load_strategy, read_market
 from market import instrument, lifecycle, writers
 from shared import errors
+from tests.engine.helpers import paper_start
 from tests.helpers import refused
 
 
@@ -209,6 +210,26 @@ class Hold(Strategy):
         return []
 '''
 
+
+
+PICKS = '''
+from nautilus_trader.trading import Strategy
+
+
+class Picks(Strategy):
+    """Trades a contract or not by a hash of its ID's text, and ranks contracts by that text."""
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.text = str(instrument_id)
+        self.picked = sum(self.text.encode()) % 3 == 0
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
 
 
 @dataclass
@@ -588,8 +609,8 @@ class StreamTests(unittest.TestCase):
         from engine.report import write_native_reports
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            contract(root / "market", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1)
-            rows = read_market(root / "market", ["AAAUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            contract(root / "market", "币安人生USDT", np.arange(DAYS * 1440), [], seed=1)
+            rows = read_market(root / "market", ["币安人生USDT"], "c" * 32, START * 10**6, END * 10**6)
             source = root / "early.py"
             # A source may change its own clock guard and self-report success; neither controls the audit.
             source.write_text(PROBE.replace('kw["trade_start_ns"]', '0')
@@ -598,13 +619,13 @@ class StreamTests(unittest.TestCase):
             window = parse_window(utc_text(START * 10**6), utc_text((START + 60 * MIN) * 10**6), utc_text(END * 10**6))
             output = root / "reports"
             output.mkdir()
-            finished, strategies, limitations = run.replay(rows, window, loaded, {"AAAUSDT": ((0, 10**20),)}, output)
+            finished, strategies, limitations = run.replay(rows, window, loaded, {"币安人生USDT": ((0, 10**20),)}, output)
             try:
                 summary, _ = write_native_reports(output, finished, strategies, rows,
                                                   {"market_day": "c" * 32}, window, ACCOUNT_CONTRACT,
                                                   limitations, report.mark_timestamps(rows))
-                self.assertEqual(summary["trade_start_by_strategy"], {"R1-AAA": window.trade_start_ns})
-                self.assertEqual(strategies["AAA"].trade_start, 0)
+                self.assertEqual(summary["trade_start_by_strategy"], {"R1-XE5B881E5AE89E4BABAE7949F": window.trade_start_ns})
+                self.assertEqual(strategies["币安人生"].trade_start, 0)
                 with (output / "fills.csv").open(newline="") as stream:
                     fills = list(csv.DictReader(stream))
                 with (output / "fill_volumes.csv").open(newline="") as stream:
@@ -622,8 +643,8 @@ class StreamTests(unittest.TestCase):
                 (root / "input-coverage.json").write_text(json.dumps({
                     "format": "execution-input-coverage-v1", "input_identity": {"market_day": "c" * 32},
                     "effective_config": {"start": window.start, "trade_start": window.trade_start, "end": window.end},
-                    "membership": {"market_day": "c" * 32, "membership": {"AAAUSDT": [[window.start_ns, window.end_ns]]}},
-                    "export_receipts": {"AAAUSDT": rows[0]["receipt"]}}))
+                    "membership": {"market_day": "c" * 32, "membership": {"币安人生USDT": [[window.start_ns, window.end_ns]]}},
+                    "export_receipts": {"币安人生USDT": rows[0]["receipt"]}}))
                 # The source's own start reaches nothing: the runner calls its on_start at the trusted start.
                 self.assertTrue(all(int(row["ts_event_ns"]) >= window.trade_start_ns for row in volumes))
                 result = audit(output)
@@ -765,9 +786,12 @@ class StreamTests(unittest.TestCase):
                 iterations = finished.result.iterations
                 fills = finished.fills().reset_index().to_dict("records")
                 statuses = sorted(str(order.status) for order in finished.engine.cache.orders())
+                write_fill_volumes(finished.cache.orders(), rows, root / "fill_volumes.csv", "quotes")
             finally:
                 finished.engine.dispose()
             seen = {row["coin"]: strategies[row["coin"]].seen for row in rows}
+            with (root / "fill_volumes.csv").open(newline="") as stream:
+                met = [(row["instrument_id"], row["price_high"]) for row in csv.DictReader(stream)]
         self.assertEqual(iterations, sum(sum(row["counts"].values())
                                          for row in rows))
         second = 10**9
@@ -785,6 +809,7 @@ class StreamTests(unittest.TestCase):
         first = next(event for event in seen["币安"] if event[1] >= window.trade_start_ns)
         self.assertEqual(statuses, ["ACCEPTED", "FILLED"])
         self.assertEqual([str(fill["last_px"]) for fill in fills], [first[7]])
+        self.assertEqual([(iid, Decimal(price)) for iid, price in met], [("币安USDT-PERP.BINANCE", Decimal(first[7]))])
 
     def test_a_trade_subscription_the_run_does_not_serve_refuses_after_its_first_chunk(self):
         """A source subscribing to the trades of a contract exported without them, or to native trades (never
@@ -973,7 +998,7 @@ class StreamTests(unittest.TestCase):
             symbols = market(root / "market")
             rows = read_market(root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
             self.assertEqual([(row["coin"], row["strategy_id"], str(row["instrument_id"])) for row in rows][1:],
-                             [("币安", "R1-XE5B881E5AE89", "XE5B881E5AE89USDT-PERP.BINANCE"),
+                             [("币安", "R1-XE5B881E5AE89", "币安USDT-PERP.BINANCE"),
                               ("CCC_E1", "R1-CCC_E1", "CCCUSDT-E1-PERP.BINANCE")])
             path = root / "market" / "CCCUSDT" / "export.json"
             receipt = json.loads(path.read_text())
@@ -981,6 +1006,33 @@ class StreamTests(unittest.TestCase):
             path.write_text(json.dumps(receipt))
             self.assertEqual(refused(read_market, root / "market", symbols, "c" * 32, START * 10**6, END * 10**6,
                                      error=Refusal).code, "EPISODE_MAPPING_MISMATCH")
+
+    def test_a_source_deciding_by_id_text_decides_the_same_in_replay_and_paper(self):
+        """#6409: a hash picked 币安人生USDT in a replay and not in Paper, whose ID then had another text."""
+        symbols = ["AAAUSDT", "币安人生USDT", "牛来USDT", "ZZZUSDT"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for symbol in symbols:
+                contract(root / "market", symbol, np.arange(DAYS * 1440), [], seed=1)
+            source = root / "picks.py"
+            source.write_text(PICKS)
+            loaded = load_strategy(source, "Picks", hashlib.sha256(PICKS.encode()).hexdigest())
+            rows = read_market(root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
+            window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
+            finished, strategies, _ = run.replay(rows, window, loaded, read_universe(None, symbols), root)
+            try:
+                replayed = {row["symbol"]: strategies[row["coin"]].picked for row in rows}
+                order = sorted(symbols, key=lambda symbol: strategies[load.coin(symbol)].text)
+            finally:
+                finished.engine.dispose()
+            paper_start(self)
+            paper = {symbol: run.configure_strategy(loaded, paper_source.PaperInputs(
+                instrument_id(symbol), START * 10**6, load.strategy_id(symbol),
+                paper_source.Membership(symbol, [(0, 10**19)], 10**19, None), START * 10**6, None, None,
+                lambda ids: [(None, [])] * len(ids)), paper_source.paper_class) for symbol in symbols}
+        self.assertEqual({symbol: strategy.picked for symbol, strategy in paper.items()}, replayed)
+        self.assertEqual(sorted(symbols, key=lambda symbol: paper[symbol].text), order)
+        self.assertEqual([str(live_records.contract(symbol)) for symbol in symbols], [paper[symbol].text for symbol in symbols])
 
     def test_trading_after_a_settlement_is_rejected_by_the_market_and_refused_by_the_audit(self):
         from engine.audit import audit

@@ -432,7 +432,7 @@ count as untraded) end one span of trading and start the next (`lifecycle.tradin
 spans exports them as numbered pieces (`SYMBOL-E<n>-PERP.BINANCE`), each but the last ending with a derived CLOSE, each
 starting its klines with its own span; a window that meets one keeps the contract's name. After such a halt
 entries wait for the next UTC month (`engine.load.episode_membership`). `market bars` and the replay a Paper or Live
-run is compared with (`split_halts=False`) keep stored bars unsplit, as the run traded them. A non-ASCII coin is spelled by its UTF-8 bytes in the native ID. MARK updates are
+run is compared with (`split_halts=False`) keep stored bars unsplit, as the run traded them. A non-ASCII coin keeps its name in the native ID, as in Paper and Live (`engine.config.instrument_id`). MARK updates are
 written at the precision their prices need (Binance mark prices carry 8 decimals). LAST bar and kline volumes are
 written at the instrument's size precision, rounded half up: Nautilus's matching engine skips every bar whose
 volume precision differs from its instrument's, so a contract whose history traded finer than today's size step (ICPUSDT's
