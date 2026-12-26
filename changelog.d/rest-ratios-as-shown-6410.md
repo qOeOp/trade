@@ -1,0 +1,1 @@
+- Fixed — Paper: a preliminary comparison no longer reports false long/short ratio differences of up to 0.0005. It rounded account ratios that Binance's REST had already rounded a second time, and the replay's strategy read the wrong value.
