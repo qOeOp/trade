@@ -144,7 +144,7 @@
 - [8 条研究流程预注册实验（#5352，2026-12-13，5 PASS、3 FAIL，附后来的处置）](research-process-experiments-20261213.zh.md)
 - [#5352 各行的可行性清点（2026-12-22，六行等待数据或预算）](research-process-rows-feasibility-20261222.zh.md)
 - [滚动 90 天稳定性作开发期读数（#5352，2026-12-22；FAIL，不改）](rolling-stability-dev-reading-20261222.zh.md)
-- [规则 A 的重写方案：整体模拟（#6454，2026-12-26）](rule-a-restatement-simulation-20261226.zh.md)
+- [规则 A 的重写方案：整体模拟（#6454，2026-12-26）：比现行好，建议带四处改动采用，未改规则](rule-a-restatement-simulation-20261226.zh.md)
 - [规则 A 的来历与修订：四次检验（#5352、#5573，2026-12-19 至 12-25）](rule-a-history-range-draft-20261225.zh.md)
 - [人造行情错题本：采用前的测量（2026-12-19，已采用）](scenario-library-preflight-measure-20261219.zh.md)
 - [紧缩夏普的序列相关因子 q：两次实验（#5521，2026-12-19；整体换不通过，只在 q ≤ 0 时回退通过）](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)
