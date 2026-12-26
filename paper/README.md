@@ -142,6 +142,7 @@ memory and that the source has no run there, declares the run and starts it. The
   `GET /api/paper/remote/<machine>/starts?op_id=<id>`: `run` is its run, `starting` says it is still under way. Nothing sends it again.
   A start that failed after it was given an operation answers with its `operation_id`, also when the request named none; one
   refused before that (the version is already starting there, no such machine) names none, and nothing was sent.
+  The page looks the start up by itself and says so; until the machine answers, the version starts nowhere else.
 - Only a machine takes what another computer prepared. A computer that registers machines refuses it, and the IDE sends a machine
   no such request of the page's.
 - Each half hour the workstation gives these runs the month files they lack (`paper months --remote`). Until a new month's file

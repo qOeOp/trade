@@ -1,0 +1,2 @@
+- Added — IDE: Settings → Remote machines registers, lists, checks and removes remote machines, and a Paper start chooses this computer or one of them, each shown with its version and free memory. A machine is registered only with the fingerprint its own terminal printed. Runs name their machine, one that does not answer hides no other, and a start whose answer is lost is looked up, never sent again (#6481).
+- Fixed — IDE: a dialog taller than the screen scrolls, so its buttons can be reached on a phone (#6481).
