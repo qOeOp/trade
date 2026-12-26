@@ -224,11 +224,8 @@ def _failed(held: datetime, holdouts: Mapping[str, dict | None],
             deflated: Mapping[str, tuple[float | None, float | None]]) -> set[str]:
     """The candidates (by source) whose own holdout fails its gate, so that no other segment can make them pass: a
     passed run over the whole planned holdout (to `held`) whose deflated Sharpe with prior trials (`deflated`, _discount)
-    is under the gate. `holdouts` is each candidate's holdout trial (_latest). None while a candidate's holdout has no
-    run, since the gate reads them all. A gate that cannot be computed, an invalid run and a holdout cut short fail
-    nobody."""
-    if any(row is None or row["status"] is None for row in holdouts.values()):
-        return set()
+    is under the gate. `holdouts` is each candidate's holdout trial (_latest). A gate that cannot be computed, an invalid
+    run and a holdout cut short fail nobody."""
     return {sha for sha, row in holdouts.items() if row is not None and row["trade_end"] >= held
             and closing_rule.holdout(deflated[sha][1]) is False}
 
@@ -277,26 +274,28 @@ def _countable(cell: dict) -> bool:
     return cell["kind"] == "holdout" and cell["status"] == "passed" and not cell["short"] and not cell["cut"]
 
 
-def _holdout(cells: list[dict], deflated: tuple[float | None, float | None]) -> tuple[dict, list[str]]:
+def _holdout(cells: list[dict], deflated: tuple[float | None, float | None] | None) -> tuple[dict, list[str]]:
     """The holdout's readings and verdict (closing_rule.holdout on `deflated`'s second, the deflated Sharpe with its
-    prior trials), and what the verdict lacks: `holdout` without a countable run (_countable), `holdout deflated Sharpe`
-    when it has one but that deflated Sharpe cannot be computed (fewer than two participants' holdouts with returns, or
-    the earlier searches not read)."""
+    prior trials), and what the verdict lacks: `holdout` without a countable run (_countable); with one, `other holdouts`
+    while another candidate's has no run (`deflated` None, _gate), else `holdout deflated Sharpe` when it is undefined
+    (under two participants' holdouts with returns, or the earlier searches not read)."""
     judged = next(filter(_countable, cells), None)
     read = {} if judged is None else judged["measures"]
-    passes = None if judged is None else closing_rule.holdout(deflated[1])
+    plain, prior = deflated or (None, None)
+    passes = None if judged is None else closing_rule.holdout(prior)
     if judged is not None:
         judged["passes"] = passes
     return ({**{name: read.get(name) for name in ("annual_return", "mark_max_drawdown", "worst_day_return")},
-             "deflated_sharpe": deflated[0], "deflated_sharpe_with_prior_trials": deflated[1], "passes": passes},
-            ["holdout"] if judged is None else ["holdout deflated Sharpe"] if passes is None else [])
+             "deflated_sharpe": plain, "deflated_sharpe_with_prior_trials": prior, "passes": passes},
+            ["holdout"] if judged is None else [] if passes is not None else
+            ["other holdouts" if deflated is None else "holdout deflated Sharpe"])
 
 
-def _summary(cells: list[dict], development: float | None, deflated: tuple[float | None, float | None], control: bool,
-             planned: Mapping[str, bool], uncovered: Iterable[str] = (), skipped: Iterable[str] = ()) -> dict:
+def _summary(cells: list[dict], development: float | None, deflated: tuple[float | None, float | None] | None,
+             control: bool, planned: Mapping[str, bool], uncovered: Iterable[str] = (), skipped: Iterable[str] = ()) -> dict:
     """The development, veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto;
     `development`: the research run's deflated Sharpe at the line's effective trial count, testing.deflated_range;
-    `deflated`: the holdout's two deflated Sharpe ratios, _discount).
+    `deflated`: the holdout's two deflated Sharpe ratios, _gate).
     `missing` names what the combined verdict lacks, in the order `development deflated Sharpe` (it cannot be computed),
     veto years, `control` (no control run, or on a corrected
     image no passed one: `control` False), then the holdout's (_holdout). The combination is a three-valued `and` (#3895, owner
@@ -427,7 +426,7 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
           returns: Mapping[int, list[tuple[int, float]]], after_last: date, counted: list[dict] | None) -> tuple:
     """The holdout gate over every candidate's countable holdout run (`trials`: _trials_of; their `readings` and
     `returns`: _readings): (each one's deflated Sharpes and the `discount`, _discount; the holdout's prior trials,
-    _prior_trials; the candidates that fail, _failed)."""
+    _prior_trials; the candidates that fail, _failed). It reads them all: while one has no run nobody is judged (None)."""
     found, _, kind, segments = trials
     dev_end = lines.dev_window(record)[1]
     held = datetime.combine(lines.holdout_end(dev_end.date()), time())
@@ -439,6 +438,8 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
     deflated, discount = _discount(
         {sha: row["trial_id"] if row is not None and _countable(_cell(row, "holdout", readings, until)) else None
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
+    if any(row is None or row["status"] is None for row in holdouts.values()):
+        return dict.fromkeys(holdouts), discount, prior, set()
     return deflated, discount, prior, _failed(held, holdouts, deflated)
 
 
@@ -458,8 +459,7 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
 
 def planned(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> tuple[list[dict], set[str]]:
     """(the segments of the candidates' plan with something to trade, those candidates whose failed holdout spares them
-    the segments without a run: not_run). The gate reads every holdout, so while one has no run nobody has failed; with
-    no segment missing it is not read."""
+    the segments without a run: not_run): nobody while a holdout has no run (_gate, not read with no segment missing)."""
     every = qualified(conn, line_id)
     plan = [item for item in lines.history_plan(conn, line_id, *days, every) if item["window"] is not None]
     missing = {item["kind"] for item in plan if item["done"] is None}

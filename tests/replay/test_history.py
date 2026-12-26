@@ -2470,9 +2470,14 @@ class HoldoutFirstTests(unittest.TestCase):
         self.assertEqual(([item["segment"] for item in done["ran"]], done["left"], done["not_run"]), (["holdout"], 9, 0))
         ran = done["ran"][0]["source_sha256"]
         (other,) = {self.bad, self.good} - {ran}
-        self.deflated[ran] = 0.1
-        self.left((other, "holdout"), *self.rest(self.bad, self.good))
-        self.assertEqual(self.rows()[1][ran]["not_run"], [])
+        for value in (0.1, 0.9):  # a gate read now would fail it, or pass it
+            self.deflated[ran] = value
+            self.left((other, "holdout"), *self.rest(self.bad, self.good))
+            row = self.rows()[1][ran]
+            self.assertEqual((row["not_run"], row["summary"]["holdout"]["passes"], row["summary"]["missing"][-1],
+                              row["summary"]["holdout"]["deflated_sharpe_with_prior_trials"]), ([], None, "other holdouts", None))
+        self.assertIn(f"{self.line}: other holdouts", refused(
+            report_history.require_unfalsified, self.w.conn, ran, self.w.market).missing, "nor is it admitted to Live")
 
     def test_a_segment_missing_for_any_other_reason_still_refuses_the_close(self):
         self.run_test(2)  # the holdouts alone
