@@ -95,6 +95,9 @@ def _present(names_: list[str], *argv: str) -> str:
             return _checked(*argv, *names_)
         except Refusal as exc:
             left = [name for name in names_ if f"No such container: {name}\n" not in f"{exc.message}\n"]
+            if exc.message == "docker stats failed: EOF":  # one removed while it was read, which Docker does not name (#6426)
+                running = {item["Names"] for item, _ in _ps()}
+                left = [name for name in names_ if name in running]
             if left == names_:
                 raise
             names_ = left

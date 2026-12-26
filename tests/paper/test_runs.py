@@ -340,11 +340,16 @@ class AdmissionTests(unittest.TestCase):
 
         def answer(*argv, timeout=None):  # as docker: containers removed since they were listed fail the whole command
             gone = [name for name in argv if name in removed]
+            if argv[0] == "stats" and unnamed.intersection(argv):  # removed while it was read, or Docker failed
+                removed.update(unnamed - {"trade-live-r-runner"})
+                return subprocess.CompletedProcess(argv, 1, b"", b"EOF\n")
             return subprocess.CompletedProcess(argv, int(bool(gone)), b"" if gone and argv[0] == "stats" else "".join(
-                line for line in answers[argv[0]].splitlines(True) if argv[0] == "ps" or
-                line.split()[0].lstrip("/") in {*argv} - removed).encode(),
+                line for line in answers[argv[0]].splitlines(True) if (
+                    json.loads(line)["Names"] not in removed if argv[0] == "ps"
+                    else line.split()[0].lstrip("/") in {*argv} - removed)).encode(),
                 "".join(f"Error response from daemon: No such container: {name}\n" for name in gone).encode())
         removed: set[str] = set()
+        unnamed: set[str] = set()
         with mock.patch.object(runs, "_docker", side_effect=answer) as checked:
             self.assertEqual(runs.host_runs(), [
                 {"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner",
@@ -359,7 +364,11 @@ class AdmissionTests(unittest.TestCase):
             runs._usage(names, True)
             self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 2, "a start does not")
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 2304, "trade-live-r-runner": 2048})
-            removed.add("trade-paper-x-1-runner")
+            unnamed.add("trade-paper-x-1-runner")
+            self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536}, "#6426: the others are read again")
+            unnamed.add("trade-live-r-runner")  # it still runs, so the failure is Docker's
+            self.assertEqual(refused(runs._usage, names, True).code, "RUNTIME_UNAVAILABLE")
+            unnamed.clear()
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 0, "trade-live-r-runner": 2048})
             self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536})
             removed.update(names)
