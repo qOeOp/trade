@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from ledger import trials
-from registration import precheck, register, seams
+from registration import precheck, register, reproduction, seams
 from tests.ledger.dolt import BINARY, RUNTIME, SKIP, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
@@ -216,6 +216,10 @@ class ContinuityTests(unittest.TestCase):
     def test_a_reproduction_without_a_completed_fingerprint_is_an_exposure(self):
         self.reproduction(None)
         self.exposed()
+        original, later = (self.world.open_precheck(self.data, purpose=purpose) for purpose in ("precheck", "explore"))
+        for trial_id, purpose in ((original, "precheck"), (later, "explore")):
+            capture(self.world.conn, trial_id, self.data, purpose=purpose)
+        self.assertFalse(reproduction.matches(self.world.conn, later, original), "two missing fingerprints are not equal")
 
     def test_a_reproduction_of_a_chain_run_does_not_count_on_the_same_image(self):
         """Condition (4), relaxation 2: a verified reproduction of a trial the retry chain consumed is
