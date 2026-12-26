@@ -427,6 +427,30 @@ class ComparisonTableTests(unittest.TestCase):
                                                     for item in counts["comparison"]["runs"]})
         self.assertEqual(refused(testing.line_testing, self.world.profile, "no-such-line").code, "LINE_UNKNOWN")
 
+    def test_y_a_recommendations_line_gives_the_status_readings(self):
+        """#6450: the message gave one end of the range in most cases; the line gives both, as research status does."""
+        judged = self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": self.refs[1]}])
+        said = testing.recommendation_line(self.world.profile, judged)
+        counts = status.research_status(self.world.profile)
+        ends = next(item for item in counts["comparison"]["runs"] if item["candidate"] == self.refs[1])["deflated_sharpe"]
+        few, many = counts["multiple_testing"]["effective_trials"], counts["multiple_testing"]["trials_with_sweeps"]
+        self.assertIn(f"{few:.1f} effective to {many} with sweeps", said)
+        self.assertIn(f"(trial {self.runs[self.refs[1]]['trial_id']}): {ends['effective_trials']:.3f} at {few:.1f} trials, "
+                      f"{ends['trials_with_sweeps']:.3f} at {many}; ", said)
+        self.assertIn(f"alone: {'passed' if ends['development_passes'] else 'not passed'}; ", said)
+        self.assertIn(f"overlap: none (ledger commit {counts['ledger_commit']})", said)
+        real = report_candidates.passed_research_runs
+        with mock.patch.object(report_candidates, "passed_research_runs", lambda *args: (
+                [*real(*args)[0], {"candidate": self.refs[1], "trial_id": 10**6}], [])):
+            self.assertEqual(testing.recommendation_line(self.world.profile, judged), said, "another line's later run")
+        with mock.patch.object(testing, "deflated_range", return_value=None):
+            self.assertIn("no run with economic evidence", testing.recommendation_line(self.world.profile, judged))
+        with mock.patch.object(testing, "deflated_range", return_value={
+                "effective_trials": None, "trials_with_sweeps": 0.25, "development_passes": None}):
+            said = testing.recommendation_line(self.world.profile, judged)
+        self.assertIn(f"not computable at {few:.1f} trials, 0.250 at {many}; ", said)
+        self.assertIn("alone: undecided; ", said)
+
     def test_the_table_lists_every_available_run_with_its_report_measures_and_dominance(self):
         table = status.research_status(self.world.profile)["comparison"]
         self.assertEqual((table["line"], table["dev_start"], table["dev_end"], table["universe_rule"]),
@@ -636,6 +660,17 @@ class SameKeyLineCandidatesTests(unittest.TestCase):
 
     def test_the_lines_start_is_named_though_another_line_ran_it(self):
         self.assertEqual(self.table(self.started)["candidates"], sorted([self.mine, self.follows]))
+
+    def test_a_recommendations_line_names_the_other_lines_open_or_closed(self):
+        """#6450; the recommended start ran on another line."""
+        judged = judgments.add_judgment(self.world.profile, "recommendation", self.started, db.head_commit(self.world.conn),
+                                        "the start", subjects=[{"candidate": self.mine}])["judgment_id"]
+        real = lines.lines
+        with mock.patch.object(lines, "lines", lambda conn: [
+                {**item, "closed": item["name"] == self.other} for item in real(conn)]):
+            said = testing.recommendation_line(self.world.profile, judged)
+        self.assertIn(f"overlap: {self.world.line['line']} (open), {self.other} (closed) (ledger", said)
+        self.assertIn(f"deflated Sharpe of {self.mine} (trial ", said)
 
     def test_research_runs_lists_a_lines_table_and_names_the_line_each_run_belongs_to(self):
         listed = status.research_runs(self.world.profile, line=self.other)

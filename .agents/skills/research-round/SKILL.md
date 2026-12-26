@@ -111,14 +111,16 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 
 ## Evidence and records
 
-- Fills, costs, PnL and plan outcomes come only from product reports or `tables()`. Do not infer
+- Fills, costs, PnL and plan outcomes come only from product reports or the drill-down
+  tables (`replay_report` with `tables: true`). Do not infer
   economic outcomes from signals or price touches, compute returns, PnL or drawdown of a rule that
   never ran (except on strategy-authoring.md's placebo markets), rescaled stored returns included (to
   choose what to register either: explore or register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
-- Your message with a recommendation or report gives the trials behind it from `research_status` (`multiple_testing`:
+- Your message with a recommendation carries the `tell_user` line `judgment_add` answers with, every value and
+  name in it, in the user's language. One with a report gives the same from `research_status`: the trials behind it (`multiple_testing`:
   `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline variants on the
-  contract over an overlapping window), and names the other lines (open or closed) whose windows overlap. It gives
-  the recommended run's deflated Sharpe range beside them, both ends, and its development gate, read on the
+  contract over an overlapping window), the other lines (open or closed) whose windows overlap, the
+  run's deflated Sharpe range, both ends, and its development gate, read on the
   effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
   [ratios](../nautilus-report-analysis/references/ratios.md)).
 - Cite objects by bundle, trial or registration and ledger commit. Judgment bodies reference facts
