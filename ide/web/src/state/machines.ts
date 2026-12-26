@@ -29,11 +29,19 @@ export const machinesDialog = atom<{ page: "list" | "register"; back?: string } 
 const take = (next: readonly Machine[]) => machines.set(shared(machines.get(), next));
 const url = (name = "") => `/api/exec/machines${name && `/${name}`}`;
 let poll: Poll | null = null;
+/** Counts what this page changed or read of one machine: a list asked for before the last of them is older, and read again. */
+let changes = 0;
+async function readList(): Promise<Machine[] | null> {
+  for (;;) {
+    const at = changes, found = await serviceApi<{ machines: Machine[] }>("EXEC", url()).then((r) => r.machines, () => null);
+    if (at === changes) return found;
+  }
+}
 /** Reads them now and goes on reading them; nothing on the release host's own page, which has none. */
 export async function readMachines(): Promise<void> {
   if (executionPlane()) return;
   if (poll) return poll.read();
-  poll = polled(() => serviceApi<{ machines: Machine[] }>("EXEC", url()).then((found) => found.machines, () => null), (found) => {
+  poll = polled(readList, (found) => {
     const now = found ?? machines.get();
     return now?.some((m) => m.reading) ? READING_MS : now?.length ? POLL_MS : NONE_MS;
   }, (found) => { if (found) take(found); });
@@ -43,13 +51,17 @@ export async function readMachines(): Promise<void> {
 /** Asks the machine `name` now, a start's last look and the dialog's Check, and takes what it said. */
 export async function readMachine(name: string): Promise<Machine> {
   const found = await serviceApi<Machine>("EXEC", url(name));
+  changes += 1;
   take((machines.get() ?? []).map((m) => (m.name === name ? found : m)));
   return found;
 }
 
+/** Why nothing is heard of a machine, after its name: a changed host key is said, since something else may be answering. */
+export const awayText = (error: { code: string }) => error.code === "EXEC_REMOTE_HOST_KEY" ? "shows another host key than the registered one" : "is not answering";
+
 /** Its runs as the page lists them: each knows its machine, and when that last answered while it does not. */
 export const machineRuns = (m: Machine): PaperRun[] =>
-  (m.paper.value?.runs ?? []).map((run) => ({ ...run, machine: m.name, ...(m.paper.error ? { unread: (m.paper.at ?? 0) * 1000 } : {}) }));
+  (m.paper.value?.runs ?? []).map((run) => ({ ...run, machine: m.name, ...(m.paper.error ? { unread: (m.paper.at ?? 0) * 1000, away: awayText(m.paper.error) } : {}) }));
 
 export type Proposed = { name: string; host: string; port: number; line: string };
 /** Makes a login key for a machine and reads its host key; `line` is what the user runs on the host. Nothing is sent to the
@@ -57,11 +69,13 @@ export type Proposed = { name: string; host: string; port: number; line: string 
 export const proposeMachine = (body: { name: string; host: string; port: number }) => paperApi<Proposed>("/machines", { method: "POST", body });
 export async function confirmMachine(name: string, printed: string): Promise<void> {
   await paperApi(`/machines/${name}/confirm`, { method: "POST", body: { printed } });
+  changes += 1;
   await readMachines();
 }
 /** Forgets a machine; `unread` says to also when it cannot say whether it has runs. The line withdraws its login there. */
 export async function removeMachine(name: string, unread: boolean): Promise<string | null> {
   const { line } = await paperApi<{ line: string | null }>(`/machines/${name}/remove`, { method: "POST", body: { unread } });
+  changes += 1;
   take((machines.get() ?? []).filter((m) => m.name !== name));
   return line;
 }

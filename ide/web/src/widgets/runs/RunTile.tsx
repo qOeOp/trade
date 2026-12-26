@@ -21,7 +21,7 @@ import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
  *  resume can still pass (model/recovery.ts): Cannot resume in the fail tone, Recovery paused in the warning
  *  tone. The refusal's code is in the sentence beside the charts (widgets/paper/Observation.tsx). */
 export function health(run: PaperRun, now: number, zone: TimeZone = "UTC"): { tone: DataRole; text: string; late: boolean } {
-  if (run.unread !== undefined && run.state !== "sealed") return { tone: "misses", text: `${run.machine} not answering`, late: true };
+  if (run.unread !== undefined && run.state !== "sealed") return { tone: "misses", text: `${run.machine} ${run.away}`, late: true };
   if (run.recovery) return unresumable(run) ? { tone: "fail", text: "Cannot resume", late: false } : { tone: "misses", text: "Recovery paused", late: false };
   const lastBar = run.readings?.last_bar_ns != null ? run.readings.last_bar_ns / 1e6 : null;
   if (run.state === "running") {
@@ -119,7 +119,7 @@ export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode 
       {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" disabled={held} run={() => void resumePaper(run)} />}
       <MenuItem icon="locate" label="Locate version in graph" run={() => locate(id)} />
       <MenuItem icon="file.python" label="Open source" run={() => openSource(id)} />
-      <MenuItem icon="copy" label="Copy run id" run={() => void copyText(String(run.paper_id))} />
+      <MenuItem icon="copy" label="Copy run id" run={() => void copyText(runKey(run))} />
       {run.state === "sealed" && <><MenuSeparator /><MenuItem icon="delete" label="Delete run…" disabled={held} run={() => deleteDialog.set(run)} /></>}
     </>}>{children}</Menu>
   );

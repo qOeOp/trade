@@ -31,8 +31,8 @@ export type PaperRun = {
   /** The remote machine it is on, as the page read it there; none on this computer. */
   machine?: string;
   /** Set on a remote machine's run while that machine does not answer: when it last did (ms), so what the run shows is
-   *  of then. */
-  unread?: number;
+   *  of then; `away` says why in words. */
+  unread?: number; away?: string;
   paper_id: number; op_id?: string; candidate: string | null; source_sha256: string; symbols: string[]; state: RunState;
   created_at: string; image_ref: string; market_day: string; config: Record<string, unknown>;
   status: "complete" | "invalid" | null; reasons: string[] | null; total_return: number | null; max_drawdown: number | null;

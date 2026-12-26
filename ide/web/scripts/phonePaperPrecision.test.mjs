@@ -30,7 +30,8 @@ async function page(positions, lines, listed = run(positions)) {
   const listing = { runs: [listed], running: 1, memory: null, starting: [] };
   const stream = { key: "41", symbol: "BTCUSDT", lines, bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "open", loaded: true };
   const { namespace } = loader({ stubs: {
-    "state/paper": { usePaperRuns: () => listing, usePaperService: () => "present", ...runServices(() => "present") },
+    "state/paper": { useListingAt: () => listing, usePaperService: () => "present", ...runServices(() => "present") },
+    "state/machines": { machines: null, awayText: () => "" }, "state/atom": { useAtom: () => null },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/paperStream": { follow() {}, useStream: () => stream },

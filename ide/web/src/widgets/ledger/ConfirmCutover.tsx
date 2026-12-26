@@ -3,7 +3,7 @@ import { ACTIVE } from "../../model/chain";
 import { confirmCutover, readLedger, withdrawCutover, type RunningLedger } from "../../lib/setupApi";
 import { plural } from "../../lib/format";
 import { showLedger } from "../../state/ledgerPages";
-import { usePaperRuns } from "../../state/paper";
+import { useListingAt } from "../../state/paper";
 import { FormButton } from "../../ui/Field";
 import { PanelDialog } from "../../ui/PanelDialog";
 import { Failure } from "../FirstRun";
@@ -37,8 +37,8 @@ export function Ends({ ledger, running }: { ledger: RunningLedger; running: stri
 export function ConfirmCutover({ version, close }: { version: string | null; close: () => void }) {
   const [ledger, setLedger] = useState<RunningLedger | null | "reading">("reading");
   const { refusal, asking, ask } = useAsk((answer) => { setLedger(answer); showLedger(answer); });
-  const runs = usePaperRuns()?.runs ?? null;
-  const running = runs && runs.filter((r) => !r.machine && ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
+  const runs = useListingAt(null)?.runs ?? null;
+  const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const line = version ? lineOf(version) : null;
 

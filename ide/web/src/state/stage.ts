@@ -4,6 +4,7 @@
 // picks one). The trades follow the chart: a contract's alone, or all on Equity.
 import { lineOf, runHref, trialHref } from "../lib/lines";
 import { runKey, type PaperRun } from "../lib/paperApi";
+import { placeOf, type Place } from "../lib/place";
 import type { Stage } from "../model/stage";
 import { tabStorage } from "../lib/storage";
 import { atom } from "./atom";
@@ -110,12 +111,14 @@ function forgetWanted(): void {
   history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
-/** Once the view is shown and the runs are listed (`runs`, null until they are): picks the run the address
+/** Once the view is shown and the runs are listed (`runs`, null until they are; `listed`: whether the computer at a place
+ *  has listed its own, before which a run missing there is only not read yet): picks the run the address
  *  names, if no newer user selection has superseded it, and drops it from the address; true when it picked one,
  *  for the desktop to show the Runs page over the one remembered (a phone opens the run itself, state/phone.ts). */
-export function pickWanted(runs: readonly PaperRun[] | null): boolean {
+export function pickWanted(runs: readonly PaperRun[] | null, listed: (place: Place) => boolean): boolean {
   if (wanted === null || runs === null || !hasView()) return false;
   const run = runs.find((r) => runKey(r) === wanted);
+  if (!run && !listed(placeOf(wanted).machine)) return false;
   forgetWanted();
   if (!run) return false;
   chooseRun(run);

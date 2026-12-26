@@ -8,7 +8,7 @@ import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
   "lib/setupApi": { readLedger: async () => null, confirmCutover: async (v) => { asked.push(v); return { code: "X", message: "" }; }, withdrawCutover: async () => null },
-  "state/ledgerPages": { showLedger() {} }, "state/paper": { usePaperRuns: () => null },
+  "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null },
   "ui/Field": { FormButton: function FormButton() { return null; } }, "ui/primitives": { PANEL: "", SCRIM: "" },
   "widgets/FirstRun": { Failure: () => null }, "radix-ui": { Dialog: {} } });
 const ledger = (over = {}) => ({ state: "done", local: true, repository: null, line: "v0.9", cutover: null, ...over });

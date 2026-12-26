@@ -41,13 +41,13 @@ for (const order of ["research-late", "paper-list-late"]) {
     test(`a newer explicit Live ${intent} survives the old Paper URL when ${order}`, async () => {
       const h = await navigation({ backtest: true });
       if (order === "paper-list-late") h.arriveResearch();
-      else h.stage.pickWanted([paper]);
+      else h.stage.pickWanted([paper], () => true);
       if (intent === "run-picker") h.stage.chooseLiveRun("web-explicit-live", "live@1");
       else if (intent === "stage-switch") h.stage.chooseStage("live");
       else h.shell.showLivePage();
       assert.equal(h.choice().stage, "live");
       if (order === "research-late") h.arriveResearch();
-      h.stage.pickWanted([paper]);
+      h.stage.pickWanted([paper], () => true);
       assert.equal(h.choice().stage, "live");
       if (intent === "run-picker") assert.equal(h.choice().liveRun, "web-explicit-live");
       assert.equal(h.url().searchParams.has("run"), false);
@@ -60,12 +60,12 @@ for (const order of ["research-late", "paper-list-late"]) {
     test(`an explicit ${backtest ? "backtest" : "Paper"} link survives when ${order}`, async () => {
       const h = await navigation({ backtest });
       assert.equal(h.url().searchParams.get("run"), "7");
-      if (order === "research-late") h.stage.pickWanted([paper]);
-      else { h.arriveResearch(); h.stage.pickWanted(null); }
+      if (order === "research-late") h.stage.pickWanted([paper], () => true);
+      else { h.arriveResearch(); h.stage.pickWanted(null, () => true); }
       assert.equal(h.url().searchParams.get("run"), "7", "automatic restoration must retain the waiting link");
       if (order === "research-late") h.arriveResearch();
-      assert.equal(h.stage.pickWanted([paper]), true, "picked: its caller shows the Runs page over the remembered one");
-      assert.equal(h.stage.pickWanted([paper]), false, "once");
+      assert.equal(h.stage.pickWanted([paper], () => true), true, "picked: its caller shows the Runs page over the remembered one");
+      assert.equal(h.stage.pickWanted([paper], () => true), false, "once");
       assert.equal(h.choice().stage, backtest ? "backtest" : "paper");
       assert.equal(h.choice().run, "7");
       assert.equal(h.url().searchParams.has("run"), false);

@@ -14,7 +14,7 @@ const DOWN = { code: "EXEC_REMOTE_UNAVAILABLE", message: "cannot be reached" };
 
 /** The page over `server`: a request's answer by "METHOD path", a function of its body; a string is refused with that code. */
 async function page(server, disk = new Map()) {
-  const asked = [], stages = [];
+  const asked = [], stages = [], links = [];
   globalThis.window = { setTimeout: () => 0, clearTimeout() {}, sessionStorage: storage(disk), localStorage: storage() };
   globalThis.document = { querySelector: () => null, addEventListener() {}, removeEventListener() {}, hidden: false };
   globalThis.fetch = async (url, init = {}) => {
@@ -23,17 +23,18 @@ async function page(server, disk = new Map()) {
     const answer = typeof found === "function" ? found(init.body ? JSON.parse(init.body) : new URL(url, "http://x").searchParams) : found;
     if (answer === undefined) throw new Error(`not served: ${key}`);
     const status = typeof answer === "string" ? 409 : 200;
-    return new Response(JSON.stringify(status === 200 ? answer : { code: answer, message: answer }), { status });
+    const refused = { code: answer, message: answer }, wrapped = url.startsWith("/api/exec/") ? { ok: false, error: refused } : refused;
+    return new Response(JSON.stringify(status === 200 ? answer : wrapped), { status });
   };
   const graph = loader({ stubs: {
     "state/phone": { phoneNow: () => false, openRun() {} }, "state/shell": { showRunsPage() {} },
-    "state/stage": { chooseRun: (r) => stages.push(r), pickWanted: () => false },
+    "state/stage": { chooseRun: (r) => stages.push(r), pickWanted: (runs, listed) => { links.push([null, "box", "gone"].map(listed)); return false; } },
   } });
   const paper = await graph.namespace("state/paper.ts"), fleet = await graph.namespace("state/machines.ts");
   const actions = await graph.namespace("state/paperRunActions.ts"), pending = await graph.namespace("lib/pendingStarts.ts");
   await fleet.readMachines();
   await paper.refresh(null);
-  return { paper, fleet, actions, pending, asked, stages };
+  return { paper, fleet, actions, pending, asked, stages, links };
 }
 const base = (machines, own = listing()) => ({ "GET /api/paper/runs": () => own, "GET /api/exec/machines": () => ({ machines }) });
 const posts = (asked) => asked.filter((key) => key.startsWith("POST"));
@@ -111,4 +112,64 @@ test("stop, resume and delete go to the machine that has the run", async () => {
   await actions.stopPaper(there);
   assert.deepEqual(posts(asked), ["POST /api/exec/remote/box/paper/runs/7/stop"]);
   assert.equal(paper.paperRuns.get().runs.find((r) => !r.machine).state, "running");
+});
+
+test("a machine's refusal keeps its code and words", async () => {
+  const { actions, paper } = await page({ ...base([machine("box", listing([run(7)]))]), "POST /api/exec/remote/box/paper/runs/7/stop": "EXEC_REMOTE_UNAVAILABLE" });
+  await actions.stopPaper(paper.paperRuns.get().runs[0]);
+  assert.deepEqual([paper.refusal.get().code, paper.refusal.get().message], ["EXEC_REMOTE_UNAVAILABLE", "EXEC_REMOTE_UNAVAILABLE"]);
+});
+
+test("a start whose first look-up failed was never sent, and leaves nothing behind", async () => {
+  const { paper, pending, asked } = await page({ ...base([machine("box", listing())]), "GET /api/paper/remote/box/starts": "EXEC_RESPONSE_UNKNOWN" });
+  assert.equal(await paper.startPaper("rsi@3", {}, "box"), false);
+  assert.equal(paper.refusal.get().title, "Paper run not started · rsi@3 on box");
+  assert.deepEqual([posts(asked), pending.unconfirmedStarts()], [[], []]);
+});
+
+test("a start on this computer whose answer was lost is looked up while the page stays open", async () => {
+  const { paper, pending } = await page({ ...base([machine("box", listing())]), "GET /api/paper/starts": { run: null }, "POST /api/paper/runs": "PAPER_FAILED" });
+  paper.paperService.set("present");
+  assert.equal(await paper.startPaper("rsi@3", {}), false);
+  assert.equal(await paper.startPaper("rsi@3", {}, "box"), false);
+  assert.match(paper.refusal.get().message, /started on this computer is not known yet/);
+  await paper.refresh(null);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(pending.unconfirmedStarts().length, 0);
+});
+
+test("a linked run is waited for until its own computer has listed its runs", async () => {
+  const { links } = await page(base([machine("box", listing([run(9)]))]));
+  assert.deepEqual(links[0], [false, true, true], "the machines are read first: this computer's runs are not known yet");
+  assert.deepEqual(links.at(-1), [true, true, true]);
+  const down = await page(base([machine("box", null, DOWN)]));
+  assert.deepEqual(down.links.at(-1), [true, false, true], "a machine not read yet may still have it");
+});
+
+test("a changed host key is not called silence", async () => {
+  const { paper } = await page(base([machine("box", listing([run(7)]), { code: "EXEC_REMOTE_HOST_KEY", message: "changed" })]));
+  assert.match(paper.unreachable("box"), /box shows another host key/);
+  assert.match(paper.paperRuns.get().runs[0].away, /another host key/);
+});
+
+test("a list asked for before a machine was read or registered does not replace what came after", async () => {
+  let release, held = false;
+  const old = machine("box", listing()), fresh = machine("box", listing([run(4)]));
+  const answers = [old, old, fresh];
+  const { fleet } = await page({ ...base([]), "GET /api/exec/machines": () => ({ machines: [answers.length > 1 ? answers.shift() : answers[0]] }), "GET /api/exec/machines/box": fresh });
+  const plain = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { const answer = await plain(url, init); if (url === "/api/exec/machines" && !held) { held = true; await new Promise((go) => { release = go; }); } return answer; };
+  const list = fleet.readMachines();
+  while (!release) await new Promise((done) => setImmediate(done));
+  await fleet.readMachine("box");
+  release();
+  await list;
+  assert.equal(fleet.machines.get()[0].paper.value.runs.length, 1);
+});
+
+test("removing the last machine while this computer's daemon is down leaves none of its runs", async () => {
+  const { fleet, paper } = await page({ ...base([machine("box", listing([run(7)]))]), "GET /api/paper/runs": "PAPER_UNAVAILABLE", "POST /api/paper/machines/box/remove": { line: null } });
+  assert.equal(paper.paperRuns.get().runs.length, 1);
+  await fleet.removeMachine("box", false);
+  assert.equal(paper.paperRuns.get(), null);
 });

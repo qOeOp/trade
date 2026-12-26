@@ -7,12 +7,15 @@ import { health } from "../../widgets/runs/RunTile";
 import { useNow } from "../../ui/hooks/useNow";
 import { lineOf } from "../../lib/lines";
 import { runKey, type PaperRun } from "../../lib/paperApi";
+import { placeOf } from "../../lib/place";
 import { fixed, signed } from "../../lib/format";
 import { precisions } from "../../lib/journal";
 import { orders, ordersText, priceText, quantityText } from "../../model/events";
 import { follow, useStream } from "../../state/paperStream";
 import { paperEquity, paperHeld, paperIssues, paperUnknown } from "../../model/runSnapshot";
-import { usePaperRuns, runService, usePaperService } from "../../state/paper";
+import { useAtom } from "../../state/atom";
+import { awayText, machines } from "../../state/machines";
+import { runService, useListingAt, usePaperService } from "../../state/paper";
 import { closeRun } from "../../state/phone";
 import { useResearchLines } from "../../state/researchLines";
 import { DAY_MS } from "../../lib/time";
@@ -44,7 +47,7 @@ function facts(run: PaperRun, now: number): Facts {
  *  orders it placed, filled or not, from its stream (with its first contract's bars, the lightest a stream sends),
  *  followed while the page is open. */
 export function PaperPage({ id }: { id: string }) {
-  const listing = usePaperRuns(), own = usePaperService(), lines = useResearchLines().lines, zone = useTimeZone(), now = useNow(30_000);
+  const place = placeOf(id).machine, listing = useListingAt(place), all = useAtom(machines), own = usePaperService(), lines = useResearchLines().lines, zone = useTimeZone(), now = useNow(30_000);
   const run = listing?.runs.find((r) => runKey(r) === id) ?? null, service = runService(run, own), first = run?.symbols[0] ?? null;
   useEffect(() => { follow(first ? id : null, first); return () => follow(null, null); }, [id, first]);
   const stream = useStream(), s = stream?.key === id ? stream : null;
@@ -53,8 +56,9 @@ export function PaperPage({ id }: { id: string }) {
   const levels = useMemo(() => (money ? [{ value: money.starting, title: "Start" }] : []), [money?.starting]);
   const back = { label: "Runs", onClick: closeRun };
   if (!run || !money) {
-    if (listing) return <><PhoneTop back={back} aside={`Paper ${id}`} /><p className="p-4 text-dense text-fg-faint">This paper run is not listed.</p></>;
-    if (service === "offline") return <><PhoneTop back={back} aside={`Paper ${id}`} /><p className="p-4 text-dense text-fg-faint">Paper is not answering. This run shows once it does.</p></>;
+    if (listing || (place && all && !all.some((m) => m.name === place))) return <><PhoneTop back={back} aside={`Paper ${id}`} /><p className="p-4 text-dense text-fg-faint">This paper run is not listed.</p></>;
+    const away = place ? all?.find((m) => m.name === place)?.paper.error : null;
+    if (away || (!place && service === "offline")) return <><PhoneTop back={back} aside={`Paper ${id}`} /><p className="p-4 text-dense text-fg-faint">{away ? `${place} ${awayText(away)}` : "Paper is not answering"}. This run shows once it does.</p></>;
     return (
       <>
         <PhoneTop back={back} aside={`Paper ${id}`} />

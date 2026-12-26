@@ -59,7 +59,7 @@ export function RunsPage() {
   const offline = service === "offline" && !listed?.machine, run = offline ? null : listed;
   const stages = version === null ? null : <RunStages backtest={trial !== null} paper={listed !== null} />;
   if (offline && stage !== "backtest") return <Empty stages={stages}><Offline /></Empty>;
-  if (away && stage !== "backtest") return <Empty stages={stages}>{`${listed.machine} is not answering. This run shows once it does.`}</Empty>;
+  if (away && stage !== "backtest") return <Empty stages={stages}>{`${listed.machine} ${listed.away}. This run shows once it does.`}</Empty>;
   // The chart to come, as state/runData.ts picks it: a backtest shows Equity until it is read, a paper run opens on a contract.
   const coming = stage === "backtest" || tab === "equity" ? "equity" : "candles";
   if (!run || !data || runKey(data.run) !== runKey(run)) {

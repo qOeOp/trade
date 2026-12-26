@@ -3,14 +3,14 @@
 // the last notice for the status bar and the last refused action. The run the Runs page shows is state/shown.ts's.
 import { ApiError, NoAnswer, errorText } from "../lib/transport";
 import { paperApi, runKey, viaHere, type Listing, type PaperRun } from "../lib/paperApi";
-import { placed, placeName, placeOf, type Place } from "../lib/place";
+import { placed, placeOf, type Place } from "../lib/place";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
 import { isStopping as stops, lifecycleBusy, startBlocked as blocked, type InFlight } from "../model/paperLifecycle";
 import { atom, useAtom } from "./atom";
-import { machineOf, machineRuns, machines, readMachine, useMachines, type Machine } from "./machines";
+import { awayText, machineOf, machineRuns, machines, readMachine, useMachines, type Machine } from "./machines";
 import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
@@ -67,14 +67,21 @@ export const useListingAt = (place: Place) => listingAt(place, useAtom(here), us
 function merge(): void {
   const own = here.get(), all = machines.get() ?? [], runs = [...own?.runs ?? [], ...all.flatMap(machineRuns)];
   for (const run of runs) if (run.op_id) confirmStart(run.op_id);
-  if (!own && !all.some((m) => m.paper.value)) return;
+  if (!own && !all.some((m) => m.paper.value)) return paperRuns.set(null);
   const answering = all.filter((m) => m.paper.value && !m.paper.error);
   paperRuns.set(shared(paperRuns.get(), {
     ...own ?? { memory: null, starting: [] }, runs,
     running: (own?.running ?? 0) + answering.reduce((n, m) => n + m.paper.value!.running, 0),
     starting: [...own?.starting ?? [], ...(own?.sending ?? []).map((s) => s.candidate), ...answering.flatMap((m) => m.paper.value!.starting)],
   }));
-  if (!phoneNow() && pickWanted(runs)) showRunsPage();
+  if (!phoneNow()) openLinked();
+}
+/** Opens the run the address names, once the computer it is on has listed its runs; whether it did. */
+export function openLinked(): boolean {
+  const opened = pickWanted(paperRuns.get()?.runs ?? null, (place) => place === null ? here.get() !== null
+    : machines.get() !== null && (machineOf(place)?.paper.value ?? null) !== null || machines.get()?.every((m) => m.name !== place) === true);
+  if (opened) showRunsPage();
+  return opened;
 }
 here.subscribe(merge);
 machines.subscribe(() => { merge(); void askAgain(); });
@@ -115,6 +122,7 @@ async function refreshRuns(): Promise<boolean> {
     const listing = await paperApi<Listing>("/runs");
     missed = 0;
     here.set(shared(here.get(), listing));  // merge() lists it, and settles a start whose response was lost
+    if (paperService.get() === "present") void askAgain();
     return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
@@ -177,10 +185,10 @@ async function checkStart(p: PendingStart): Promise<void> { // an unanswered sta
 
 const AGAIN_MS = 15_000;
 let asked = 0;
-/** Looks up the starts on machines that this tab has no answer to, each while its machine answers. */
+/** Looks up the starts this tab has no answer to, each while the computer it was sent to answers. */
 async function askAgain(): Promise<void> {
-  const now = Date.now(), open = unconfirmedStarts().filter((p) => p.machine && !starting.get().has(placed(p.machine, p.candidate))
-    && !machineOf(p.machine)?.paper.error);
+  const now = Date.now(), open = unconfirmedStarts().filter((p) => !starting.get().has(placed(p.machine, p.candidate))
+    && (p.machine ? !machineOf(p.machine)?.paper.error : paperService.get() === "present"));
   if (!open.length || now - asked < AGAIN_MS) return;
   asked = now;
   await Promise.all(open.map(checkStart));
@@ -194,7 +202,7 @@ export const activeRun = (listing: Listing | null, candidate: string) =>
 export function unreachable(place: Place, all: readonly Machine[] = machines.get() ?? []): string | null {
   if (place === null) return null;
   const machine = all.find((m) => m.name === place);
-  return !machine ? `${place} is not registered` : machine.paper.error ? `${place} is not answering` : machine.paper.value ? null : `${place} is being read`;
+  return !machine ? `${place} is not registered` : machine.paper.error ? `${place} ${awayText(machine.paper.error)}` : machine.paper.value ? null : `${place} is being read`;
 }
 
 /** model/paperLifecycle.ts startBlocked, with what the page knows now. */
@@ -232,12 +240,12 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
   // A start whose answer was lost may be running where it was sent: the version starts nowhere else until that is known.
   const lost = unconfirmedStarts(), elsewhere = lost.find((p) => p.candidate === candidate && (p.machine ?? null) !== place && !starting.get().has(placed(p.machine, candidate)));
   if (elsewhere) {
-    refuse(title, new ApiError("PAPER_RUN_ACTIVE", `Whether ${candidate} started on ${placeName(elsewhere.machine)} is not known yet: its answer was lost, and it is being looked up there.`));
+    refuse(title, new ApiError("PAPER_RUN_ACTIVE", `Whether ${candidate} started on ${elsewhere.machine ?? "this computer"} is not known yet: its answer was lost, and it is being looked up there.`));
     return false;
   }
   starting.set(new Map([...starting.get(), [at, Date.now()]]));
   const pending = pendingStart(candidate, scope, place), before = lost.some((p) => p.op_id === pending.op_id);
-  let answered = false;
+  let answered = false, sent = false;
   try {
     const prior = await lookUp(pending.op_id, place);
     if (prior.starting && !prior.run) throw new ApiError("PAPER_UNAVAILABLE", `This start is still under way${where}; its run is listed once it is accepted.`);
@@ -245,6 +253,7 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
     // A start this page asked for before may have been accepted already; a new one is not sent while it could only be refused.
     const listing = listingAt(place), limit = prior.run ? null : unreachable(place) ?? startBlocked(listing, candidate, held(), place);
     if (limit) throw new ApiError(listing?.memory?.full ? "PAPER_MEMORY_FULL" : "PAPER_LIFECYCLE_BUSY", `${limit}. Then start this again.`);
+    sent = !prior.run;
     const run = prior.run ?? await paperApi<Started>(`${viaHere(place)}/runs`, { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
     confirmStart(pending.op_id);
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
@@ -259,8 +268,9 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
     }
     return true;
   } catch (error) {
-    // A refusal settles this start, but one of the look-up itself says nothing of a start sent before.
-    if (error instanceof ApiError && (answered || !before) && !unsettled(error.code)) confirmStart(pending.op_id);
+    // Its refusal settles a start sent now. One not sent leaves nothing to look up, except of a start sent before that
+    // the look-up could not tell of.
+    if (error instanceof ApiError && (sent ? !unsettled(error.code) : answered || !before)) confirmStart(pending.op_id);
     if (error instanceof ApiError && error.code === "NO_LAST_REPLAY") startDialog.set(candidate);
     else if (place && error instanceof ApiError && unsettled(error.code) && unconfirmedStarts().some((p) => p.op_id === pending.op_id))
       refuse(`Not known yet whether it started · ${candidate}${where}`, new ApiError(error.code, `The start was sent, and ${place}'s answer was lost. It is looked up there as soon as ${place} answers, and never sent again by itself.`));
