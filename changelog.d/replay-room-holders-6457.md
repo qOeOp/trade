@@ -1,0 +1,1 @@
+- Fixed — Replay: a replay, analysis or line history that waits for memory now names what holds the room, and says that it starts by itself as those replays end and that no restart is needed (#6457).

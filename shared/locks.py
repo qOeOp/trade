@@ -22,6 +22,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from shared.refusals import refuse
 
@@ -49,8 +50,8 @@ def place(default: Path, label: str) -> Path:
 
 class Room:
     """Bytes the processes of one kernel share, given in arrival order. In `folder` (a lock directory) each holder has a
-    file `<held>*` with its bytes and each one that waits a ticket `<wait><time>-*`, flocked, so either goes with the
-    process that made it. One more lock, `<lock>`, makes a look and the file it makes one step: no look finds a file
+    file `<held><label>-*` with its bytes and each one that waits a ticket `<wait><time>-*`, flocked, so either goes with
+    the process that made it. One more lock, `<lock>`, makes a look and the file it makes one step: no look finds a file
     before its flock and its text are on it."""
 
     def __init__(self, folder: Path, lock: str, held: str, wait: str):
@@ -93,16 +94,25 @@ class Room:
         with self._step():
             return self._bytes()
 
-    def take(self, grant: Callable[[int], int | None], ticket=None) -> tuple:
+    def holders(self) -> dict[str, list[int]]:
+        """The bytes of each hold now, by the label it was taken with."""
+        found: dict[str, list[int]] = {}
+        with self._step():
+            for name, text in self._live(self.holds).items():
+                label = unquote(name.removeprefix(self.holds).rpartition("-")[0])
+                found.setdefault(label or "an unnamed use", []).append(int(text))
+        return found
+
+    def take(self, grant: Callable[[int], int | None], ticket=None, label: str = "") -> tuple:
         """(a hold of the bytes `grant` gives beside those held now, None), or (None, the ticket to ask again with)
-        while it gives None or an earlier ticket waits, in which case it is not asked. Give either back with
-        `release`; a ticket goes once its hold is made."""
+        while it gives None or an earlier ticket waits, in which case it is not asked. `label` says whose the hold is
+        (`holders`). Give either back with `release`; a ticket goes once its hold is made."""
         with self._step():
             queued = any(ticket is None or name < Path(ticket.name).name for name in self._live(self.waits))
             size = None if queued else grant(self._bytes())
             if size is None:
                 return None, ticket or self._new(f"{self.waits}{time.time_ns():020d}-")
-            handle = self._new(self.holds, str(size))
+            handle = self._new(f"{self.holds}{quote(label, safe=' ')}-", str(size))
             if ticket is not None:
                 self.release(ticket)
             return handle, None
@@ -118,14 +128,14 @@ class Room:
         """Holds the bytes `grant` gives (`take`) while the block runs. While there are none it waits, looking every
         `poll` seconds, and tells stderr (a task's progress) that `label` waits for `what`, with what `says` makes of
         the bytes held then, and in the end for how long it did."""
-        handle, ticket = self.take(grant)
+        handle, ticket = self.take(grant, label=label)
         try:
             if handle is None:
                 began = time.monotonic()
                 print(f"{label} waits for {what} {says(self.held())}", file=sys.stderr, flush=True)
                 while handle is None:
                     time.sleep(poll)
-                    handle, ticket = self.take(grant, ticket)
+                    handle, ticket = self.take(grant, ticket, label)
                 print(f"{label} starts after waiting {round(time.monotonic() - began)} s for {what}", file=sys.stderr,
                       flush=True)
             yield

@@ -181,3 +181,15 @@ class Reservations(locks.Room):
             held = max(held, here) + elsewhere
             return None if held and held + need > total - other - MARGIN else need
         return grant
+
+    def says(self, need: int) -> str:
+        """What keeps a replay of `need` bytes waiting, for its progress line."""
+        _, other, elsewhere, here = self.memory(self.label)
+        holders = {label + (f" x{len(sizes)}" if len(sizes) > 1 else ""): sum(sizes)
+                   for label, sizes in self.holders().items()}
+        holders["replays whose process ended"] = here - sum(holders.values())
+        holders |= {"replays started elsewhere on this Docker engine": elsewhere, "other containers": other}
+        held = ", ".join(f"{label} {size / 2**30:.1f} GiB" for label, size in holders.items() if size > 0)
+        return (f"in the host's replay reservations ({need / 2**30:g} GiB needed; held now: {held or 'nothing'}). It "
+                "starts by itself, in arrival order, as those replays end; a reservation ends with its process, so none "
+                "is stale and no restart is needed")

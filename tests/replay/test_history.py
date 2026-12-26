@@ -1748,7 +1748,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             "import fcntl, sys\n"
             "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
             "handle.write(sys.argv[2]); handle.flush(); print('held', flush=True); sys.stdin.read()"),
-            str(folder / "segment-other"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            str(folder / "segment-line history of busy-line-0"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True)
         self.enterContext(holder)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
@@ -1764,7 +1765,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             held.append(room.Reservations(world.profile, replay_seams.current.memory).held())
             return inner(*args)
         trials = world.conn.rows("SELECT COUNT(*) FROM trial")
-        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
+        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()) as said,
               replay_seams.use(run=run, memory=self.memory(1)), world.probed() as probed):
             test = threading.Thread(target=lambda: done.append(entry.run(
                 world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)))
@@ -1776,6 +1777,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             holder.wait()
             test.join(120)
         self.assertFalse(test.is_alive())
+        self.assertIn(f"held now: line history of busy-line {STAGE_MEMORY_BYTES / 2**30:.1f} GiB). It starts by itself, in "
+                      "arrival order, as those replays end", said.getvalue(), "#6457: the wait names what holds the room")
         self.assertEqual(done[0]["status"], "passed")
         self.assertEqual({command["held"].room for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
@@ -1877,6 +1880,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
         def run(*args):
             self.assertTrue(waits.wait(30), "the third segment waits for room, holding a ticket")
+            self.assertIn(f"line history of {world.line['line']}", reservations.holders(), "#6457: whose the room is")
             if not failed.is_set():
                 failed.set()
                 raise RuntimeError("the first segment fails")
