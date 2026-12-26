@@ -64,6 +64,7 @@
 - [Binance 持仓量与多空比：市场库导入与回放输入（2026-10-31）：已实施](binance-open-interest-input.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24）：已实施](kline-taker-flow-20261224.zh.md)
 - [持仓量与多空比：一条固定规则，坏数据不停机：已实施，5 分钟 Paper 长跑未做](metrics-one-rule-20261224.zh.md)
+- [Sums of aggTrades against the klines, whole pool (2026-12-26): inconclusive by one variant, no gain in the other 53; dropped by the owner, 「放弃」, 2026-12-26](aggtrades-summary-trial-20261225.md)
 - [全池持仓量与多空比：历史补全、每小时读取：代码已合并，历史补全与模拟策略开发未做](metrics-pool-20261224.zh.md)
 - [BTCUSDT 十二个月首日报价强平工程对照：历史记录，未全部验收通过](monthly-quote-liquidation-validation.zh.md)
 - [BTC、ETH 期权隐含波动率：不做：用户决定不做，2026-12-25](option-implied-volatility-20261225.zh.md)
