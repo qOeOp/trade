@@ -336,12 +336,13 @@ class ImportTests(unittest.TestCase):
         for total in (10_000, 10_001):
             for short in range(1, total):
                 long, down = (total - short) * unit, short * unit
-                archived = metrics.archived_ratio({"longAccount": str(long), "shortAccount": str(down)}, "X")
+                archived = metrics.archived_ratio({"longAccount": str(long), "shortAccount": str(down)})
                 shown = (long / down).quantize(unit, ROUND_HALF_UP)
                 if writers.shown_ratio(name, Decimal(metrics.ratio(archived, name))) != shown:
                     self.fail(f"{long} / {down}: REST shows {shown}, not the export of {archived}")
-        self.assertIsNone(metrics.archived_ratio({"longAccount": "1.0000", "shortAccount": "0.0000"}, "X"))
-        self.assertEqual(refused(metrics.archived_ratio, {"longShortRatio": "1.7118"}, "X").code, "SOURCE_SHAPE")
+        self.assertIsNone(metrics.archived_ratio({"longAccount": "1.0000", "shortAccount": "0.0000"}))
+        for shares in ({}, {"longAccount": None, "shortAccount": ""}):  # none to go by: the shown ratio, no refusal
+            self.assertEqual(metrics.archived_ratio({"longShortRatio": "1.5", **shares}), "1.5")
 
     def test_an_account_ratio_whose_short_share_rounds_to_zero_is_none(self):
         """Above 19999 the short share is 0.0000 at 4 decimals: no value, neither a refusal nor a DivisionByZero."""
