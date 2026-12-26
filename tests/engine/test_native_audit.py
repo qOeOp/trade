@@ -608,12 +608,7 @@ class LifecycleAuditTests(unittest.TestCase):
     """A contract terminated without a settlement price must be flat with no working order before it."""
 
     COMMIT = "m" * 32
-
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name) / "reports"
-        self.root.mkdir()
+    setUp = NativeAuditTests.setUp
 
     def status(self, action, at):
         return {"type": "InstrumentStatus", "instrument_id": SCOPE["instrument_id"], "action": action,

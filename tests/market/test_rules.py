@@ -36,15 +36,20 @@ def bars(rows):
     return {name: np.array([row[i] for row in rows], np.int64) for i, name in enumerate(series.COLUMNS)}
 
 
-class SourceTests(unittest.TestCase):
+class ExchangeCase(unittest.TestCase):
+    """A stand-in exchange holding BTCUSDT serves the sources; archives are cached in a temporary directory."""
+
     def setUp(self):
         self.cache = tempdir(self.addCleanup, prefix="market-cache-")
         self.exchange = Exchange(server_time=T0)
         self.exchange.contract("BTCUSDT")
+        self.enterContext(serving(self.exchange))
+
+
+class SourceTests(ExchangeCase):
+    def setUp(self):
+        super().setUp()
         self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03", minutes(T0, T0 + 3 * MINUTE))
-        serving_context = serving(self.exchange)
-        serving_context.__enter__()
-        self.addCleanup(serving_context.__exit__, None, None, None)
 
     def test_the_sources_paper_and_live_read_published_funding_through_load_no_arrow(self):
         # A clean interpreter: this suite imports pyarrow itself.
@@ -136,16 +141,12 @@ class SourceTests(unittest.TestCase):
         cases = (("SOURCE_UNKNOWN_SYMBOL", Answer(400, b'{"code":-1121,"msg":"Invalid symbol."}')),
                  ("SOURCE_UNKNOWN_SYMBOL", Answer(400, b'{"code":-4144,"msg":"Invalid pair."}')),
                  ("SOURCE_SHAPE", Answer(400, b'{"code":-1100,"msg":"Illegal characters found in parameter."}')),
+                 ("SOURCE_SHAPE", Answer(400, b"<html>Bad Request</html>")),
                  ("SOURCE_UNREACHABLE", Answer(503, b"busy")))
         for code, answer in cases:
             with self.subTest(code=code), mock.patch.object(sources, "_connection", lambda host, a=answer: Connection(a)), \
                     mock.patch.object(sources.time, "sleep", lambda seconds: None):
                 assert_refused(self, code, REAL_GET, f"{sources.REST}/fapi/v1/klines?symbol=X")
-
-    def test_a_400_without_a_json_body_quotes_its_text(self):
-        refused = sources._bad_request("https://x/fapi/v1/klines", b"<html>Bad Request</html>")
-        self.assertEqual(refused.code, "SOURCE_SHAPE")
-        self.assertTrue(refused.message.endswith("HTTP 400 None <html>Bad Request</html>"), refused.message)
 
     def test_rest_pages_return_closed_rows_and_refuse_unknown_contracts(self):
         rows = minutes(T0, T0 + 4000 * MINUTE)
@@ -189,16 +190,8 @@ class SourceTests(unittest.TestCase):
         assert_refused(self, "SOURCE_SHAPE", sources.rest_exchange_info)
 
 
-class StitchTests(unittest.TestCase):
+class StitchTests(ExchangeCase):
     """Monthly, then daily archives, then public REST, one series without a visible seam."""
-
-    def setUp(self):
-        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
-        self.exchange = Exchange(server_time=T0)
-        self.exchange.contract("BTCUSDT")
-        context = serving(self.exchange)
-        context.__enter__()
-        self.addCleanup(context.__exit__, None, None, None)
 
     def test_monthly_daily_and_rest_fill_each_other_and_report_what_none_holds(self):
         march = minutes(T0, T0 + 3 * DAY)
@@ -311,15 +304,8 @@ class StitchTests(unittest.TestCase):
                        False, True)
 
 
-class ShapeTests(unittest.TestCase):
+class ShapeTests(ExchangeCase):
     """An archive row outside its own period or off the minute grid refuses before any trimming."""
-
-    def setUp(self):
-        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
-        self.exchange = Exchange(server_time=T0)
-        context = serving(self.exchange)
-        context.__enter__()
-        self.addCleanup(context.__exit__, None, None, None)
 
     def test_microsecond_rows_refuse(self):
         rows = [(r[0] * 1000, *r[1:6], r[6] * 1000 + 999, r[7]) for r in minutes(T0, T0 + 10 * MINUTE)]
@@ -343,16 +329,11 @@ class ShapeTests(unittest.TestCase):
         assert_refused(self, "SOURCE_CONFLICT", series._merge, [first, other], 0, 1 << 62, "X")
 
 
-class FundingSlotTests(unittest.TestCase):
+class FundingSlotTests(ExchangeCase):
     """One settlement per hour slot across sources: equal rates are one row, different ones conflict."""
 
     def setUp(self):
-        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
-        self.exchange = Exchange(server_time=T0)
-        self.exchange.contract("BTCUSDT")
-        context = serving(self.exchange)
-        context.__enter__()
-        self.addCleanup(context.__exit__, None, None, None)
+        super().setUp()
         self.feb = day_ms(date(2025, 2, 1))  # February has no archive: REST covers February and March
 
     def settle(self, rate_rest: str):
@@ -446,7 +427,6 @@ class ScalingTests(unittest.TestCase):
 
 
 class UniverseTests(unittest.TestCase):
-
     def test_classification_reasons(self):
         def item(symbol, contract_type="PERPETUAL", underlying="COIN", base=None):
             return {"symbol": symbol, "contract_type": contract_type, "underlying_type": underlying,

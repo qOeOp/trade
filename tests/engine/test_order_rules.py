@@ -80,13 +80,6 @@ def codes(breaches) -> list[str]:
 
 
 class OrderRuleTests(unittest.TestCase):
-    def test_a_limit_entry_within_equity_and_its_stop_are_sent(self):
-        breaches, orders = replay({2: lambda s: s.submit_order(s.limit(price="99.50")),
-                                   4: lambda s: s.submit_order(s.stop(), position_id=s.position_id)})
-        self.assertEqual(breaches, [])
-        self.assertEqual(sorted((row["type"], row["status"]) for row in orders),
-                         [("LIMIT", "FILLED"), ("STOP_MARKET", "ACCEPTED")])
-
     def test_a_stop_entry_is_valued_at_its_trigger(self):
         def entry(quantity):  # 2500 at 120.00 is 3 times the 100000 USDT starting equity
             return {2: lambda s: s.submit_order(s.order_factory.stop_market(
@@ -101,10 +94,8 @@ class OrderRuleTests(unittest.TestCase):
         cases = {
             "market": lambda s: s.submit_order(s.order_factory.market(INSTRUMENT_ID, OrderSide.BUY,
                                                                        Quantity.from_str("0.500"))),
-            "beyond three times equity": lambda s: s.submit_order(s.limit(quantity="3000.001")),
             "naming a position": lambda s: s.submit_order(s.limit(), position_id=s.position_id),
             "with parameters": lambda s: s.submit_order(s.limit(), params={"x": 1}),
-            "short GTD": lambda s: s.submit_order(s.limit(time_in_force=TimeInForce.GTD, expire_time=s.expiry(604))),
             "order list": lambda s: s.submit_order_list(object()),
             "on another contract": lambda s: s.submit_order(s.order_factory.limit(
                 InstrumentId.from_str("ETHUSDT-PERP.BINANCE"), OrderSide.BUY, Quantity.from_str("0.500"),

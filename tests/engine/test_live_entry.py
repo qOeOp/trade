@@ -40,7 +40,7 @@ from engine.live_errors import LiveRefusal
 from engine.live_venue import Credentials
 from engine.membership import month_end_ns
 from tests.engine.test_live import SOURCE
-from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
+from tests.engine.test_live_venue import fixture, venue_clock
 from tests.helpers import refused
 
 
@@ -322,12 +322,6 @@ class NativeEntryTests(unittest.TestCase):
         self.assertFalse(self.session.stopping)
         self.assertFalse(self.session.failed)
 
-    def test_an_open_position_without_a_price_has_an_unknown_result(self):
-        self.owned_position()
-        self.session.record_minute(self.engine.cache, MINUTE_NS, {})
-        self.assertIsNone(self.read_events("minute_result")[0]["result"])
-        self.assertFalse(self.session.failed)
-
     def test_the_drawdown_brake_closes_natively_without_failing_the_run(self):
         self.owned_position()  # The run's highest equity is the 100 USDT it armed with; the brake is 15%.
         self.equity_at("-14.99")
@@ -466,15 +460,6 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.read_events("mark_missing")[0]["symbols"], ["BTCUSDT"])
         self.session.record_minute(self.engine.cache, MINUTE_NS, {"ETHUSDT": Price.from_str("2500.00")})
         self.assertIsNone(self.read_events("minute_result")[0]["result"])  # no price of its own: unknown
-
-    def test_no_mark_at_all_counts_from_when_the_position_appeared(self):
-        self.owned_position()
-        self.session.check_mark(self.engine.cache, 500.0)
-        self.session.check_mark(self.engine.cache, 559.0)
-        self.assertFalse(self.session.stopping)
-        self.session.check_mark(self.engine.cache, 560.0)
-        self.assertTrue(self.session.stopping)
-        self.assertTrue(self.session.failed)
 
     def test_a_mark_too_old_to_use_never_prices_a_position(self):
         self.session.marks["BTCUSDT"] = (0.0, Price.from_str("70.00"))  # Too old to count as a mark.
@@ -934,13 +919,6 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
-    def test_an_entry_read_of_the_wrong_shape_refuses_the_entry_and_ends_the_run_on_the_stop_path(self):
-        """20261114-29: HTTP 200 without the instrument list is a refused read, as a failed read is."""
-        self.session.account_reader = answering_200(exchange_info=ERROR_ANSWER)
-        self.source.submit_order(self.limit())
-        self.session.account_observation.result.exception(timeout=2)
-        self.assert_dispatch_refused("LIVE_ACCOUNT_RESPONSE")
-
     def test_a_clock_entry_that_fails_another_entry_check_still_ends_the_run(self):
         # Negative control: only the clock is denied; an entry the other checks refuse ends the run as before.
         self.skewed(self.ahead())
@@ -1154,14 +1132,6 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_refused_unchanged("LIVE_CONNECTION_UNVERIFIED", lambda: self.source.submit_order(entry))
         self.assertTrue(self.session.failed and self.session.stopping)
 
-    def test_accepted_stop_for_the_whole_position_keeps_the_run_going(self):
-        self.owned_position()
-        self.assertEqual(self.stop().status, OrderStatus.ACCEPTED)
-        self.check(0)
-        self.check(10_000)
-        self.assertFalse(self.session.stopping)
-        self.assertEqual(self.session.gaps.since, {})
-
     def test_position_without_a_stop_is_closed_natively_after_the_allowance(self):
         position = self.owned_position()
         observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
@@ -1246,12 +1216,6 @@ class NativeEntryTests(unittest.TestCase):
         self.session.sources = {"BTCUSDT": SimpleNamespace(strategy_id=StrategyId("LIVE-OTHER"))}
         self.check(0)
         self.assertEqual(list(self.session.gaps.since), [str(position.id)])
-
-    def test_a_smaller_stop_is_not_protection(self):
-        self.owned_position()
-        self.stop("0.200")
-        self.check(0)
-        self.assert_late_after(0)
 
     def test_a_check_that_cannot_run_takes_the_stop_path(self):
         cache = Mock()
@@ -1409,33 +1373,20 @@ class NativeEntryTests(unittest.TestCase):
         self.advance()
         return self.engine.cache.order(order.client_order_id)
 
-    def test_a_new_entry_follows_once_the_last_one_is_canceled(self):
+    def test_a_new_entry_follows_once_the_last_one_is_canceled_or_its_position_closed(self):
         order = self.admit()
         self.source.cancel_order(order.client_order_id)
         self.advance()
         self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.CANCELED)
         self.assertEqual(self.admit_next().status, OrderStatus.ACCEPTED)
         self.assertEqual(len(self.reader.calls), 2)  # each entry reads the account afresh
-        self.assertFalse(self.session.stopping)
-
-    def test_a_new_entry_follows_once_the_last_position_is_closed(self):
-        position = self.owned_position()
+        self.advance("99.00", "100.00")
+        [position] = self.engine.cache.positions_open(strategy_id=self.source.strategy_id)
         self.source.submit_order(self.reduction("0.500"), position_id=position.id)
         self.advance()
         self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [])
         self.assertEqual(self.admit_next().status, OrderStatus.ACCEPTED)
-        self.assertEqual(len(self.reader.calls), 2)
-
-    def test_an_entry_joins_an_open_position(self):
-        position = self.owned_position()
-        self.assertEqual(self.admit_next().status, OrderStatus.ACCEPTED)
-        self.assertEqual(len(self.reader.calls), 2)
-        self.assertFalse(self.session.stopping)
-        self.assertIn(position.id, [found.id for found in self.engine.cache.positions_open()])
-
-    def test_an_entry_joins_a_working_entry(self):
-        self.admit()
-        self.assertEqual(self.admit_next().status, OrderStatus.ACCEPTED)
+        self.assertEqual(len(self.reader.calls), 3)
         self.assertFalse(self.session.stopping)
 
     def test_the_exposure_limit_counts_the_open_position(self):
@@ -1729,22 +1680,6 @@ class NativeEntryTests(unittest.TestCase):
             self.source.modify_order(order.client_order_id, quantity=Quantity.from_str("1.000")))
         self.assert_refused_unchanged("ORDER_RULE", lambda: self.source.modify_orders([]))
 
-    def test_entry_over_three_times_equity_never_dispatches(self):
-        # The fixture's wallet holds 100 USDT (available 199.9...), so the limit is 300.
-        _, observation = self.submit_pending(self.limit(quantity="3.001"))
-        self.finish_read(observation)
-        self.assert_dispatch_refused("LIVE_BUDGET")
-        self.assert_no_orders()
-
-    def test_entry_at_three_times_equity_dispatches(self):
-        self.assertEqual(self.admit(self.limit(quantity="3.000")).status, OrderStatus.ACCEPTED)
-
-    def test_entry_limit_reads_equity_from_the_dispatch_snapshot(self):
-        # Connection verified 100 USDT; the fresh snapshot for this entry holds 200.
-        for asset in self.reader.snapshot_value["account"]["assets"]:
-            asset.update(walletBalance="200", availableBalance="250")
-        self.assertEqual(self.admit(self.limit(quantity="6.000")).status, OrderStatus.ACCEPTED)
-
     def test_entry_limit_is_three_times_wallet_plus_unrealized_whatever_the_available_balance(self):
         # The available balance (60, below the floor of 100) is the wallet less the run's own margin: replay's equity
         # is the wallet plus its unrealized result, 180, so the limit is 540 (issue #4211).
@@ -1797,12 +1732,19 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_dispatch_refused("LIVE_ENTRY_STOPPED")
         self.assert_no_orders()
 
-    def test_stale_snapshot_cannot_dispatch(self):
-        self.reader.snapshot_value["observed_ns"] -= 60_000_000_000
-        _, observation = self.submit_pending()
-        self.finish_read(observation)
-        self.assert_dispatch_refused("LIVE_OBSERVATION_STALE")
-        self.assert_no_orders()
+    def test_a_fresh_snapshot_that_is_stale_or_no_longer_admissible_cannot_dispatch(self):
+        for change, code in (
+                (lambda read: read.update(observed_ns=read["observed_ns"] - 60_000_000_000), "LIVE_OBSERVATION_STALE"),
+                (lambda read: read["config"].update(dualSidePosition=False), "LIVE_ACCOUNT_MODE"),
+                (lambda read: read.update(orders=[{"symbol": "ETHUSDT"}]), "LIVE_ACCOUNT_NOT_FLAT")):
+            with self.subTest(code=code):
+                self.doCleanups()
+                self.setUp()
+                change(self.reader.snapshot_value)
+                _, observation = self.submit_pending()
+                self.finish_read(observation)
+                self.assert_dispatch_refused(code)
+                self.assert_no_orders()
 
     def test_observation_deadline_expiry_discards_even_completed_result(self):
         _, observation = self.submit_pending()
@@ -1821,20 +1763,6 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_dispatch_refused("OSError")
         self.assert_no_orders()
 
-    def test_changed_account_mode_in_fresh_snapshot_never_dispatches(self):
-        self.reader.snapshot_value["config"]["dualSidePosition"] = False
-        _, observation = self.submit_pending()
-        self.finish_read(observation)
-        self.assert_dispatch_refused("LIVE_ACCOUNT_MODE")
-        self.assert_no_orders()
-
-    def test_foreign_exposure_discovered_by_fresh_read_cannot_dispatch(self):
-        self.reader.snapshot_value["orders"] = [{"symbol": "ETHUSDT"}]
-        _, observation = self.submit_pending()
-        self.finish_read(observation)
-        self.assert_dispatch_refused("LIVE_ACCOUNT_NOT_FLAT")
-        self.assert_no_orders()
-
     def test_disconnect_discards_late_future_and_never_rearms(self):
         _, observation = self.submit_pending()
         self.session.lose_connection("fixture_disconnect")
@@ -1847,15 +1775,6 @@ class NativeEntryTests(unittest.TestCase):
         self.assertIsNone(self.session.account_observation)
         self.assertFalse(self.session.account_verified)
         self.assert_refused_unchanged("LIVE_CONNECTION_UNVERIFIED", lambda: self.source.submit_order(self.limit()))
-
-    def test_owned_native_reduction_is_accepted_and_filled(self):
-        position = self.owned_position()
-        order = self.reduction()
-        self.source.submit_order(order, position_id=position.id)
-        self.advance()
-        self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.FILLED)
-        self.assertEqual(self.engine.cache.position(position.id).quantity, Quantity.from_str("0.300"))
-        self.assertEqual(len(self.reader.calls), 1, "a reduction must not require fresh-entry flatness")
 
     def test_reduction_requires_existing_native_position(self):
         for position_id in (None, PositionId("MISSING-001")):

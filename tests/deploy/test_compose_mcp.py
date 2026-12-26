@@ -53,12 +53,7 @@ class McpServiceTests(unittest.TestCase):
                              expected, named)
             for name in ("ledger", "mcp", "market-import"):
                 self.assertEqual(services[name]["memswap_limit"], services[name]["mem_limit"], name)
-
-    def test_its_memory_and_processes_are_capped(self) -> None:
-        service = self.config("mcp")["services"]["mcp"]
-        self.assertTrue(service.get("mem_limit"))
-        self.assertEqual(service.get("memswap_limit"), service.get("mem_limit"))
-        self.assertTrue(service.get("pids_limit"))
+            self.assertTrue(services["mcp"].get("pids_limit"))
 
     def test_only_it_mounts_the_research_writers_service_file(self) -> None:
         config = self.config("mcp")

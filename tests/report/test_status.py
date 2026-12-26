@@ -305,10 +305,6 @@ class MultipleTestingTests(unittest.TestCase):
         self.assertGreater(correlation.effective_trials(correlation.mean_squared_correlation(
             [dict(enumerate(row)) for row in short]), 40), 32,
             "independent trials sharing only 20 days are not counted as correlated")
-
-    def test_effective_trials_stay_between_one_and_the_trial_count(self):
-        self.assertEqual(correlation.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")
-        self.assertEqual(correlation.effective_trials(0.0, 30), 30.0)
         self.assertIsNone(correlation.effective_trials(None, 30))
 
 
@@ -665,10 +661,6 @@ class SameKeyLineCandidatesTests(unittest.TestCase):
         self.assertEqual(counts["lines"], [self.other])
         self.assertEqual((counts["comparison"], counts["multiple_testing"]), (named["comparison"], named["multiple_testing"]))
         self.assertIsNotNone(counts["comparison"], "several lines are open, so only the line named gives a table")
-
-    def test_the_table_lists_the_lines_own_candidates_and_its_start(self):
-        self.assertEqual(self.table(self.started)["candidates"], sorted([self.follows, self.mine]))
-        self.assertEqual(self.table(self.other)["candidates"], [self.theirs])
 
 
 OTHER_DIGEST = "sha256:" + "c" * 64

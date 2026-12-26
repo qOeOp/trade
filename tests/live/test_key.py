@@ -37,8 +37,7 @@ class KeyLimitsTests(unittest.TestCase):
             return key.require_limits(self.credentials, "live")
 
     def refused(self, answer):
-        caught = refused(self.limits, answer, error=LiveRefusal)
-        return caught
+        return refused(self.limits, answer, error=LiveRefusal)
 
     def test_a_demo_key_is_not_read(self):
         """Binance Demo Trading serves no apiRestrictions (404, probed 2026-11-21) and its keys reach no real funds."""
@@ -56,13 +55,11 @@ class KeyLimitsTests(unittest.TestCase):
         self.assertEqual(read.get_header("X-mbx-apikey"), "example-key")
         self.assertNotIn("example-secret", read.full_url)
 
-    def test_every_run_needs_an_ip_restriction(self):
-        # The user, 2026-11-13: a timed run too, not only one with no duration.
-        self.assertEqual(self.refused({**ALLOWED, "ipRestrict": False}).code, "LIVE_KEY_IP_UNRESTRICTED")
-        self.assertIsNone(self.limits(ALLOWED))
-
-    def test_a_key_that_can_withdraw_is_refused(self):
-        self.assertEqual(self.refused({**ALLOWED, "enableWithdrawals": True}).code, "LIVE_KEY_WITHDRAWAL")
+    def test_a_key_that_can_withdraw_or_has_no_ip_restriction_is_refused(self):
+        for field, value, code in (("enableWithdrawals", True, "LIVE_KEY_WITHDRAWAL"),
+                                   ("ipRestrict", False, "LIVE_KEY_IP_UNRESTRICTED")):
+            with self.subTest(field):
+                self.assertEqual(self.refused({**ALLOWED, field: value}).code, code)
 
     def test_anything_short_of_a_clear_answer_is_refused(self):
         answers = [{"ipRestrict": True}, {"enableWithdrawals": False}, [], {**ALLOWED, "enableWithdrawals": "false"},

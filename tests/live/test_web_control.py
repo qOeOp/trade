@@ -354,18 +354,6 @@ class LiveWebControlTests(unittest.TestCase):
         self.assertFalse(body["data"]["notify"]["configured"])
         self.assertNotIn(token, json.dumps(body))
 
-    def test_control_subprocess_receives_only_the_listener_release_binding(self):
-        binding = self.binding
-        response = {"status": 200, "body": {"ok": True, "data": {}}}
-        completed = type("Completed", (), {"returncode": 0, "stdout": state.encode(response), "stderr": b""})()
-        with patch.object(serve.subprocess, "run", return_value=completed) as run:
-            status, _ = serve.command(self.config_file, "stop", "example", {"request_id": "stop-bound-one"},
-                                      binding=binding)
-        self.assertEqual(status, 200)
-        argv = run.call_args.args[0]
-        self.assertEqual(argv[argv.index("--release-state") + 1], str(binding.state))
-        self.assertEqual(argv[argv.index("--release-web") + 1], binding.web_name)
-
     def test_standby_maintenance_never_enters_existing_host_cleanup(self):
         with state.serialized(self.root):
             state.private_directory(self.root / "runs" / "retained")

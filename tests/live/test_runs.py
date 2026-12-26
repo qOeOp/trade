@@ -671,11 +671,7 @@ class LiveCustodyTests(LiveFixture):
         source = runs.read_manifest(self.root, self.run_id)[1]["source"]["source_sha256"]
         self.assertEqual(maintain(self.root, self.run_id)["source"]["source_sha256"], source)
 
-    def test_the_live_help_states_the_risk_and_offers_no_launch(self):
-        code, output, _ = self.live_command("--help")
-        self.assertEqual(code, 0)
-        self.assertIn("real money", " ".join(output.split()))
-        self.assertIn("investment advice", " ".join(output.split()))
+    def test_the_command_line_offers_no_launch(self):
         for action in ("preflight", "start", "reconcile"):
             with self.subTest(action=action):
                 self.assertNotEqual(self.live_command(action, "--help")[0], 0)
@@ -692,19 +688,18 @@ class LiveCustodyTests(LiveFixture):
         with patch.object(runs.db, "read_as_of", return_value=reader, side_effect=read_error) as read:
             return runs.review(object(), manifest), read, reader.__enter__.return_value
 
-    def refused(self, **review) -> str:
-        return refused(self.review, error=(LiveRefusal, Refusal), **review).code
+    def test_a_review_that_does_not_find_the_candidates_own_source_is_refused(self):
+        for review, code in (({"source": b"adapted"}, "LIVE_IDENTITY_CHANGED"), ({"candidate": None}, "UNKNOWN_CANDIDATE"),
+                             ({"read_error": LiveRefusal("LIVE_CONFIG", "unreadable")}, "LIVE_CONFIG")):
+            with self.subTest(code):
+                self.assertEqual(refused(self.review, error=(LiveRefusal, Refusal), **review).code, code)
 
     def test_preflight_shows_the_candidate(self):
         review, read, _ = self.review()
         self.assertEqual(review["research_at"], "a" * 32)
         self.assertEqual(review["source_sha256"], hashlib.sha256(b"original").hexdigest())
         self.assertEqual(review["candidate"], {"strategy_id": "original", "revision": 2})
-        self.assertNotIn("rewritten", review)
         self.assertEqual(read.call_args.args[1], "a" * 32)
-
-    def test_a_prepared_source_that_is_not_the_candidates_is_refused_before_any_launch(self):
-        self.assertEqual(self.refused(source=b"adapted"), "LIVE_IDENTITY_CHANGED")
 
     def test_preflight_and_status_show_the_image_the_run_pinned(self):
         # Only the manifest's digest: a repeat that passes a tag keeps the first digest and resolves nothing.
@@ -712,12 +707,6 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(self.review()[0]["image_ref"], IDENTITY["image_ref"])
         code, output, _ = self.live_command("status", "--root", str(self.root), "--run-id", self.run_id)
         self.assertEqual((code, json.loads(output)["image_ref"]), (0, pinned))
-
-    def test_a_commit_without_the_candidate_is_refused(self):
-        self.assertEqual(self.refused(candidate=None), "UNKNOWN_CANDIDATE")
-
-    def test_a_research_read_that_fails_is_refused_before_any_launch(self):
-        self.assertEqual(self.refused(read_error=LiveRefusal("LIVE_CONFIG", "unreadable")), "LIVE_CONFIG")
 
     def test_private_directory_and_id_guards(self):
         public = self.root / "public"

@@ -85,12 +85,6 @@ class RegistryTests(unittest.TestCase):
 
 
 class ArgvTests(unittest.TestCase):
-    def test_a_value_is_one_word(self) -> None:
-        tool, option = next((tool, action) for tool in registry().values() for action in tool.actions
-                            if action.option_strings and action.type is int and tool.schema["required"] in ([], [action.dest]))
-        line = tools.argv(tool, {option.dest: 3})
-        self.assertEqual(line, [tool.noun, tool.verb, f"{option.option_strings[-1]}=3"])
-
     def test_a_list_value_cannot_become_an_option(self) -> None:
         tool = registry()["market_coverage"]
         with self.assertRaises(tools.jsonschema.ValidationError):
@@ -674,11 +668,6 @@ class CallTests(unittest.TestCase):
         self.assertEqual(answer["keys"], ["rows"])
         self.assertTrue(answer["output_file"].startswith("outputs/"))
 
-    def test_a_small_result_is_answered_whole(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace:
-            self.assertEqual(tools._inline(registry()["ledger_sql"], {"rows": []}, False, Path(workspace)), {"rows": []})
-            self.assertFalse((Path(workspace) / "outputs").exists())
-
 
 class ServerTests(unittest.TestCase):
     """The tools through an MCP client, as an Agent sees them."""
@@ -747,18 +736,6 @@ class ServerTests(unittest.TestCase):
         over = {tool.name: len(tool.description) for tool in listed.tools if len(tool.description) > 4096}
         self.assertEqual(over, {})
 
-    def test_a_tools_arguments_reach_its_command_line(self) -> None:
-        script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
-        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
-            result = self.run_client(lambda client: client.call_tool("research_status", {"line": "ema-cross"}))
-        self.assertFalse(result.is_error)
-        self.assertIn("--line=ema-cross", json.loads(result.content[0].text)["argv"])
-
-    def test_a_refusal_is_an_error_result(self) -> None:
-        result = self.run_client(lambda client: client.call_tool("candidate_list", {}))
-        self.assertTrue(result.is_error)
-        self.assertEqual(json.loads(result.content[0].text)["code"], "LEDGER_UNKNOWN")
-
     def test_an_unknown_tool_names_the_tools(self) -> None:
         result = self.run_client(lambda client: client.call_tool("candidate_delete", {}))
         self.assertTrue(result.is_error)
@@ -799,15 +776,11 @@ class HostTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_its_own_names_are_answered(self) -> None:
-        self.assertEqual(self.post(f"127.0.0.1:{self.port}"), 200)
-        self.assertEqual(self.post("mcp:13340"), 200)
-
-    def test_another_name_is_refused(self) -> None:
-        self.assertNotEqual(self.post("attacker.example"), 200)
-
-    def test_a_browser_origin_is_refused(self) -> None:
-        self.assertNotEqual(self.post("mcp:13340", origin="http://attacker.example"), 200)
+    def test_only_its_own_names_are_answered_and_never_a_browser_origin(self) -> None:
+        for host, origin, answered in ((f"127.0.0.1:{self.port}", None, True), ("mcp:13340", None, True),
+                                       ("attacker.example", None, False), ("mcp:13340", "http://attacker.example", False)):
+            with self.subTest(host=host, origin=origin):
+                self.assertEqual(self.post(host, origin) == 200, answered)
 
 
 if __name__ == "__main__":

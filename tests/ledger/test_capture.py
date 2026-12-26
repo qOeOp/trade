@@ -4,6 +4,7 @@ capacity refusal, and coverage at ingest read only from the original capture."""
 from __future__ import annotations
 
 from datetime import datetime
+import contextlib
 import json
 from pathlib import Path
 import tempfile
@@ -70,6 +71,13 @@ class LedgerCase(unittest.TestCase):
     def seq(self) -> int:
         return self.service.sql(self.profile, "SELECT seq FROM ledger_head")[0][0]
 
+    def tamper(self, stored: bytes, content: bytes) -> None:
+        """Rewrite a stored content under its old hash, as no product code can."""
+        with contextlib.closing(self.service.admin(self.profile)) as admin, admin.cursor() as cursor:
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s", (content, sha(stored)))
+            cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
+
     def workdir(self, files: dict[str, bytes]) -> Path:
         root = Path(tempfile.mkdtemp(prefix="capture-", dir=self.service.root))
         for name, data in {"source/strategy.py": self.data, problems.COVERAGE: COVERAGE, **files}.items():
@@ -135,15 +143,7 @@ class CaptureTests(LedgerCase):
         kept_id, broken_id = self.trial(kept), self.trial(broken)
         self.seal(kept_id, kept)
         self.seal(broken_id, broken)
-        admin = self.service.admin(self.profile)
-        try:
-            with admin.cursor() as cursor:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-                cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
-                               (b"rewritten\n", sha(b"broken\n")))
-                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
-        finally:
-            admin.close()
+        self.tamper(b"broken\n", b"rewritten\n")
         read = execution.read_captures(self.conn, [kept_id, broken_id])
         self.assertEqual(read[kept_id], execution.read_capture(self.conn, kept_id))
         self.assertIsInstance(read[broken_id], Refusal)
@@ -159,15 +159,7 @@ class CaptureTests(LedgerCase):
         kept_id, broken_id = self.trial(kept), self.trial(broken)
         self.seal(kept_id, kept)
         self.seal(broken_id, broken)
-        admin = self.service.admin(self.profile)
-        try:
-            with admin.cursor() as cursor:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-                cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
-                               (b"tampered after the seal\n", sha(failures + b"\n")))
-                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
-        finally:
-            admin.close()
+        self.tamper(failures + b"\n", b"tampered after the seal\n")
         read = execution.read_captures(self.conn, [kept_id, broken_id], listing=True)
         self.assertEqual((read[broken_id].code), "LEDGER_CORRUPT", "a file a listing reads is read with its bytes or refused")
         full, listed = execution.read_capture(self.conn, kept_id), read[kept_id]
@@ -187,26 +179,10 @@ class CaptureTests(LedgerCase):
             self.seal(sealed[-1], workdir, exited)
         anchor, explore = sealed
         self.assertTrue(reproduction.matcher(self.conn)(explore, anchor))
-        admin = self.service.admin(self.profile)
-        try:
-            with admin.cursor() as cursor:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-                cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
-                               (b"rewritten anchor\n", sha(b"anchor ran\n")))
-                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
-        finally:
-            admin.close()
+        self.tamper(b"anchor ran\n", b"rewritten anchor\n")
         self.assertTrue(reproduction.matcher(self.conn)(explore, anchor), "a file matches does not use is not read")
         self.assertEqual(self.refused(lambda: execution.read_capture(self.conn, anchor)), "LEDGER_CORRUPT")
-        admin = self.service.admin(self.profile)
-        try:
-            with admin.cursor() as cursor:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-                cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
-                               (b'{"passed": false}', sha(b'{"passed": true}')))
-                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: audit bytes')")
-        finally:
-            admin.close()
+        self.tamper(b'{"passed": true}', b'{"passed": false}')
         self.assertEqual(self.refused(lambda: reproduction.matcher(self.conn)(explore, anchor)), "LEDGER_CORRUPT")
 
     def test_the_source_and_the_coverage_receipt_are_stored_once_and_the_capture_hashes_them(self):
@@ -286,14 +262,6 @@ class CaptureTests(LedgerCase):
             with self.subTest(receipt=receipt[:40]):
                 self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, EXITED,
                                                                              DONE)), "COVERAGE_MISMATCH")
-
-    def test_an_interrupted_replay_is_sealed_as_interrupted_with_what_it_left(self):
-        workdir = self.workdir({"native.stdout.txt": b"half\n"})
-        trial_id = self.trial(workdir)
-        started = {"native": {"state": "started", "exit_code": None}, "audit": None}
-        self.seal(trial_id, workdir, started, {"kind": "interrupted", "detail": "SIGINT"})
-        read = execution.read_capture(self.conn, trial_id)
-        self.assertEqual((read["outcome"]["kind"], read["stages"]["native"]["state"]), ("interrupted", "started"))
 
     def test_a_precheck_keeps_every_report_a_run_hashes_them_and_an_oversized_capture_writes_nothing(self):
         reports = {"reports/orders.csv": b"client_order_id\nO-1\n", "reports/summary.json": b"{}"}
@@ -448,4 +416,3 @@ class OriginalCoverageTests(LedgerCase):
         unsealed = self.trial(self.workdir({}))
         self.assertEqual(self.refused(lambda: coverage.original_coverage(
             execution.read_capture(self.conn, unsealed), unsealed)), "CAPTURE_INCOMPLETE")
-

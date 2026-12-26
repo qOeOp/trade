@@ -67,47 +67,35 @@ class ReviewActivityTests(unittest.TestCase):
         self.assertEqual(db.head_commit(world.conn), sealed_commit)
 
     def test_only_the_original_three_conditions_release_the_failure(self):
-        cases = [("api", 0, 0, {"api": QUIET, "activity": QUIET}, 2, False),
+        """The later pass resolves an activity failure without a fill, or an unresolved activity whatever traded: an
+        order path the change adds may never run in a precheck that did trade."""
+        cases = [("activity-failed", 0, 0, {"activity": FAILED}, 2, False),
+                 ("unresolved-traded", 3, 1, {"activity": QUIET}, 2, False),
+                 ("missing-counts", None, 0, {"activity": FAILED}, 2, False),
+                 ("api", 0, 0, {"api": QUIET, "activity": QUIET}, 2, False),
                  ("causal", 0, 0, {"causal": QUIET, "activity": QUIET}, 2, False),
                  ("readiness", 0, 0, {"readiness": QUIET, "activity": QUIET}, 2, False),
                  ("fills", 1, 0, {"activity": FAILED}, 2, False),
                  ("positions", 0, 1, {"activity": FAILED}, 2, False),
                  ("later-quiet", 0, 0, {"activity": QUIET}, 0, False),
                  ("later-failed", 0, 0, {"activity": QUIET}, 2, True)]
+        released = ("activity-failed", "unresolved-traded")
         for label, fills, positions, items, later_fills, failed in cases:
             with self.subTest(label=label):
                 data = self.world.publish(label)["source"]
-                old = self.reviewed(data, fills, positions, **items)
+                old = self.reviewed(data, fills or 0, positions, fingerprinted=fills is not None, **items)
+                self.assertEqual(self.check(data)["status"], "failed")
                 later = self.reviewed(data, later_fills, later_fills, verdict="passed")
                 if failed:
                     trial_id = precheck.read_review(self.world.conn, later)["trial_id"]
                     precheck.record_review(self.world.profile, self.world.review_body(
                         trial_id, "failed", activity=QUIET), "reviewer-c")
                 found = self.check(data)
+                if label in released:
+                    self.assertEqual(found["status"], "passed")
+                    continue
                 self.assertEqual(found["status"], "failed")
                 self.assertIn(old, [item["review_id"] for item in found["reviews"]])
-
-    def test_missing_sealed_counts_cannot_be_assumed_zero(self):
-        data = self.world.publish("missing-counts")["source"]
-        self.reviewed(data, fingerprinted=False, activity=FAILED)
-        self.reviewed(data, 2, 1, verdict="passed")
-        self.assertEqual(self.check(data)["status"], "failed")
-
-    def test_activity_failed_can_be_resolved_as_well_as_unresolved(self):
-        data = self.world.publish("activity-failed")["source"]
-        self.reviewed(data, activity=FAILED)
-        self.reviewed(data, 2, 1, verdict="passed")
-        self.assertEqual(self.check(data)["status"], "passed")
-
-    def test_unresolved_activity_of_a_traded_precheck_is_resolved_by_a_later_passed_one(self):
-        """An order path the change adds never ran although the precheck traded: the review fails while it is
-        unresolved and stops withdrawing the source's evidence once a later precheck's review passes (0.5.0
-        release run, 2026-11-22)."""
-        data = self.world.publish("unresolved-traded")["source"]
-        self.reviewed(data, 3, 1, activity=QUIET)
-        self.assertEqual(self.check(data)["status"], "failed")
-        self.reviewed(data, 2, 1, verdict="passed")
-        self.assertEqual(self.check(data)["status"], "passed")
 
     def test_recovery_requires_a_later_traded_review_of_this_source_and_image(self):
         for label in ("absent", "earlier", "another-source", "another-image"):

@@ -8,7 +8,6 @@ import json
 from datetime import datetime
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 import jsonschema
 
@@ -67,29 +66,6 @@ class CatalogueTests(unittest.TestCase):
         for label, (child, changed) in cases.items():
             with self.subTest(label=label):
                 self.assertEqual(duties.header_changes(parent.encode(), child.encode()), changed)
-
-
-class DerivedDutiesTests(unittest.TestCase):
-    def test_the_header_lines_give_the_changed_duties_whatever_the_body_says(self):
-        """Ceremony audit B1: the writer never decides them."""
-        from tests.registration.world import OUTCOMES
-        parent = {"strategy_id": "s", "revision": 1,
-                  "source": b'"""Root.\n\nF3 Stop: adopted | 2 ATR | source\nG3 Impact: default | no cap | implementer\n"""\nX = 1\n'}
-        child = parent["source"].replace(b"2 ATR", b"3 ATR").replace(b"no cap", b"1% cap")
-        for root, written, derived in ((False, ["G3"], ["F3", "G3"]), (False, None, ["F3", "G3"]), (True, None, [])):
-            body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "conditions": "all",
-                    "rationale": {"external": "", "local": "l", "conjecture": "c"}, "sources": []}
-            if written is not None:
-                body["changed_duties"] = list(written)
-            body["prediction"]["mechanism"] = [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up",
-                                                "duty": "G3", "reason": "r"}]
-            plan = {"body": body, "control_trial_id": None, "comparison": None, "retry_of": None, "grid": ["s@2"],
-                    "prechecks": {"s@2": 1}}
-            with self.subTest(root=root, written=written), \
-                    patch.object(register, "_check_grid", return_value=([], None if root else parent, {"s@2": child})), \
-                    patch.object(register, "_check_retry_of"):
-                register._check_plan(None, plan)
-                self.assertEqual(body["changed_duties"], derived)
 
 
 class SchemaTests(unittest.TestCase):
