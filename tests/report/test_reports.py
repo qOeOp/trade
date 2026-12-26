@@ -432,8 +432,17 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(predictions[0]["reason"] is None and predictions[0]["observed"] == 0.0)
         months = found["attribution"]["slices"]["by_period"]["measures"]["months_won_share"]
         self.assertEqual((months["difference"], months["pairwise"]["value"]), (0.0, 1.0))
-        self.assertEqual((predictions[1]["observed"], predictions[1]["observed_as"]), (1.0, "pairwise"),
-                         "a measure the comparison defines is checked against the comparison's own value")
+        self.assertEqual((predictions[1]["observed"], predictions[1]["observed_as"]), (0.0, "difference"),
+                         "a share is never negative: its own sign is no direction (#6445)")
+        for slice_id, name, measured, marks in (
+                ("fee_stress", "breakeven_fee_multiple", {"difference": -1.75, "pairwise": {"value": 21.08}}, [False, True]),
+                ("by_period", "residual_after_top5_days", {"difference": -0.1, "pairwise": {"value": 0.2}}, [True, False]),
+                ("trade_pairs", "matched_share", {"difference": 0.9}, [None, None]),
+                ("trade_pairs", "matched_delta_net", {"difference": "-3"}, [False, True])):
+            body = {"prediction": {"mechanism": [{"slice": slice_id, "measure": name, "direction": direction}
+                                                 for direction in ("up", "down")]}}
+            checked = attribution.predictions(body, {slice_id: {"measures": {name: measured}}})
+            self.assertEqual([item["same_sign"] for item in checked], marks, name)
         self.assertEqual(predictions[0]["observed_as"], "difference")
         stored = {"prediction": {"mechanism": [{"slice": None, "measure": None, "direction": "up", "duty": "F3",
                                                 "reason": "no slice measures it"}]}}

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from ledger import trials
-from registration import precheck, register, seams
+from registration import precheck, register, reproduction, seams
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
 from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
@@ -294,6 +294,10 @@ class ContinuityTests(unittest.TestCase):
     def test_a_reproduction_without_a_completed_fingerprint_is_an_exposure(self):
         self.reproduction(None)
         self.exposed()
+        original, later = (self.world.open_precheck(self.data, purpose=purpose) for purpose in ("precheck", "explore"))
+        for trial_id, purpose in ((original, "precheck"), (later, "explore")):
+            capture(self.world.conn, trial_id, self.data, purpose=purpose)
+        self.assertFalse(reproduction.matches(self.world.conn, later, original), "two missing fingerprints are not equal")
 
     def test_a_reproduction_of_a_chain_run_does_not_count_on_the_same_image(self):
         """Condition (4), relaxation 2: a verified reproduction of a trial the retry chain consumed is
@@ -321,6 +325,7 @@ class ContinuityTests(unittest.TestCase):
             retry = {**original, "retry_of": child_old, "prechecks": {child["candidate"]: child_review}}
             exc = refused(self.world.register, retry)
             self.assertEqual((exc.code, exc.missing), ("COMPARABILITY_MISMATCH", ("image_digest",)))
+            self.assertIn("`replay reproduce --trial-id", " ".join(exc.next_actions), "#6451: what moves the control")
             child_new = self.register({**retry, "control_trial_id": rebuilt_run})
             self.world.research_trial(child_new, child["source"], runtime=OTHER_RUNTIME)
         self.assertEqual(self.world.conn.one("SELECT status FROM run WHERE trial_id = %s", (failed,))["status"],

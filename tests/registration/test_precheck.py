@@ -211,6 +211,13 @@ class PrecheckTests(unittest.TestCase):
         self.review(trial_id, "failed", causal={"status": "failed", "note": "reads the next bar's close"})
         self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(data), self.identity()).code,
                          "SOURCE_PRECHECK_FAILED")
+        quiet = self.world.publish("activity-failed-later")["source"]
+        cited = self.sealed(quiet)
+        passed = self.review(cited)
+        self.review(cited, "failed", activity={"status": "unresolved", "note": "the added order path never ran"})
+        self.review(self.sealed(quiet, fingerprint=untraded(3, 3)))
+        self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(quiet), self.identity()).code,
+                         "SOURCE_PRECHECK_FAILED", "a later traded precheck does not clear the one cited")
 
     def test_a_failed_source_review_of_an_earlier_precheck_fails_admission_on_any_image(self):
         def precheck_of(data: bytes, fills: int, verdict="passed", runtime=None, **items) -> tuple[int, int]:

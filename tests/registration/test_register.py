@@ -317,8 +317,9 @@ class RegisterTests(unittest.TestCase):
         other = self.world.publish("another change", difference="cap volume at 6%")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], other["candidate"]])),
                          "LINEAGE_MISMATCH", "one registration tests one change")
-        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], "rsi@1"])), "LINEAGE_MISMATCH",
-                         "one registration has one parent")
+        grandchild = self.world.publish("the same change again", parent=self.child["candidate"])
+        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], grandchild["candidate"]])),
+                         "LINEAGE_MISMATCH", "one registration has one parent, whatever the difference says")
         with self.body_first():
             self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
             self.assertEqual(self.code(self.derived(prechecks={self.child["candidate"]: 999_999})),
@@ -805,6 +806,7 @@ class LineRecordTests(unittest.TestCase):
         exc = refused(world.register, restart)
         self.assertEqual((exc.code, exc.missing), ("REGISTRATION_INVALID", ("control_trial_id",)),
                          "another reason, such as a contract that no longer runs, does not excuse the control")
+        self.assertIn("`replay reproduce --trial-id", exc.message, "#6451: what moves a control to a new image")
         root = world.publish("restart", parent=None)
         registered = world.register(world.body([root["candidate"]], {
             root["candidate"]: world.prechecked(root["source"])}, comparison=None, rationale=restart["rationale"]))
@@ -931,6 +933,10 @@ class RetryTests(unittest.TestCase):
         first, trial_id = self.attempt(None, "passed")
         with RegisterTests.body_first():
             self.assertEqual(self.code(first), "RETRY_NOT_ALLOWED")
+        tuned = self.world.publish("tuned root", parent=None)
+        self.assertEqual(refused(self.world.register, self.world.body([tuned["candidate"]], {
+            tuned["candidate"]: self.world.prechecked(tuned["source"])}, retry_of=first)).code, "RETRY_NOT_ALLOWED",
+                         "another source of the same strategy repairs nothing: that run passed")
         self.world.qualification.unavailable.add(trial_id)
         self.world.register({**self.body, "retry_of": first})
         self.world.qualification.unavailable.clear()
