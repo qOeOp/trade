@@ -10,8 +10,8 @@ reproduce the research run has no summary), the two-year holdout after it, or th
 A candidate passes the closing rule (report.closing_rule; sharpe-closing-rule-20261220.zh.md) when its research run
 passes the development gate, as `research status` reads it (testing.deflated_range), and every whole veto year (_veto)
 and the holdout (_holdout) pass, each judged apart; a test without a whole veto year is judged on the others. Annual
-return, MARK drawdown and the worst day are readings only. A part year (_whole_year), another segment
-shorter than SHORT_DAYS, a year no contract held the declared WARMUP in (`untradable`), a holdout that ends before the
+return, MARK drawdown and the worst day are readings only, short of equity at zero (_reached_zero). A part year
+(_whole_year), another segment shorter than SHORT_DAYS, a year no contract held the declared WARMUP in (`untradable`), a holdout that ends before the
 planned one, or sooner before the market's end (`cut`), and a forward segment are shown and judged on nothing. A verdict
 needs every reading it is defined on: the summary's `missing` names those not there, a planned segment not replayed
 among them (market_days), and leaves it undecided (_summary). Years of the line a participant's data does not cover are

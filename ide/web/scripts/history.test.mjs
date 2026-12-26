@@ -292,6 +292,8 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.deepEqual(hl.partReading(row(8, [], { passes: true }), "veto"), { fails: [], passes: true, why: null });
   const noDsr = row(9, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["holdout deflated Sharpe"] });
   assert.equal(hl.partReading(noDsr, "holdout").why, "no deflated Sharpe", "a countable holdout whose deflated Sharpe cannot be computed");
+  noDsr.summary.holdout.mark_max_drawdown = 1;
+  assert.equal(hl.partReading(noDsr, "holdout").why, "equity reached zero", "#6476");
   const early = row(10, [cell("holdout", "holdout")], {}, { passes: null, deflated_sharpe_with_prior_trials: null }, { passes: null, missing: ["other holdouts"] });
   assert.equal(hl.partReading(early, "holdout").why, "waits for other holdouts", "another candidate's holdout has no run");
 });

@@ -16,7 +16,7 @@ export type HistoryCell = {
   measures?: HistoryMeasures;
   /** Whether the segment passes its gate of the closing rule on its own, set by report/history.py on the cells a
    *  verdict reads: a whole veto year of its full length (its annual return at least 0), the countable holdout (its
-   *  deflated Sharpe with prior trials at least 0.5; null when that cannot be computed); absent on every other cell. */
+   *  deflated Sharpe with prior trials at least 0.5; null when that cannot be computed, or would pass though equity reached zero); absent on every other cell. */
   passes?: boolean | null;
   /** The segment's other history trials (one replayed again after an invalid run, or run before the test moved to `image`), kept in the
    *  ledger; absent on the development cell. */
@@ -30,7 +30,8 @@ export type HoldoutYear = { label: string; days: number; short?: boolean; annual
 /** The closing rule's verdicts (report/closing_rule.py): the development part passes when the research run's deflated
  *  Sharpe at the line's effective trial count reaches 0.5; the veto part fails on any whole veto year (of SHORT_DAYS or
  *  more) with an annual return below 0; the holdout passes when its deflated Sharpe with prior trials reaches 0.5,
- *  undecided when that cannot be computed. Annual returns, drawdowns and worst days are readings only. */
+ *  undecided when that cannot be computed, or would pass though equity reached zero (a veto year there is lost).
+ *  Annual returns, drawdowns and worst days are otherwise readings only. */
 export type HistorySummary = {
   development: { deflated_sharpe: number | null; passes: boolean | null };
   veto: { whole_years: number; profitable_years: number; losing_years: number; median_annual_return: number | null; worst_annual_return: number | null;
@@ -47,7 +48,7 @@ export type HistorySummary = {
   /** What the combined verdict lacks (it is then null unless a part read fails: #3895): `development
    *  deflated Sharpe` when it cannot be computed, `veto YEAR` for a whole veto
    *  year without its reading, `control` without a control run (on a corrected image, a passed one), `holdout` without
-   *  a countable holdout, `other holdouts` while another candidate's has no run, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed. */
+   *  a countable holdout, `other holdouts` while another candidate's has no run, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed or whose equity reached zero. */
   missing: string[];
 };
 export type HistoryRow = {

@@ -5,7 +5,8 @@ The product sets every threshold; the user gives no research target. Development
 the line's effective trial count (report.testing.deflated_range), each whole veto year on its compound annual return,
 the holdout on its deflated Sharpe with the earlier searches of its window counted (report.history). A deflated
 Sharpe that cannot be computed decides nothing: the gate is undecided (None), neither passed nor failed. Annual
-return, MARK drawdown and the worst day are readings only. Changing a threshold, the veto-year rule or the undefined
+return, MARK drawdown and the worst day are readings only, but where they show equity at zero the veto year is lost
+and the holdout does not pass (report.history._reached_zero). Changing a threshold, the veto-year rule or the undefined
 case is a selection-rule change (AGENTS.md: a preregistered experiment, and the owner's authority).
 """
 
