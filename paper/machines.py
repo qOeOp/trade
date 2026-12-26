@@ -122,9 +122,9 @@ class Machines:
             except exec_ssh.RemoteRefusal as exc:
                 raise refused(exc) from None
             if given != {found.fingerprint}:
-                raise Failure(409, "EXEC_REMOTE_HOST_KEY", f"{found.host}:{found.port} answered with the host key "
-                              f"{found.fingerprint}, and the host printed {given.pop()}: this address is not that "
-                              "machine, or something answers in its place. Nothing was registered.")
+                raise Failure(409, "EXEC_REMOTE_HOST_KEY", f"{found.host}:{found.port} answered with another host key "
+                              f"than {given.pop()}, which the host printed: this address is not that machine, or "
+                              "something answers in its place. Nothing was registered.")  # the key read is not named: it could be pasted back
             self._require_new(name, found.fingerprint)
             os.replace(waiting, root / name)
         return {"name": name, "host": found.host, "port": found.port, "fingerprint": found.fingerprint}
