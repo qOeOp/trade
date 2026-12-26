@@ -83,6 +83,7 @@ test("a lost answer is looked up, never sent again, and the version starts nowhe
   const server = { ...base([machine("box", listing())]), "GET /api/paper/remote/box/starts": () => found, "GET /api/exec/machines/box": machine("box", listing()) };
   const first = await page({ ...server, "GET /api/paper/remote/box/starts": { run: null }, "POST /api/paper/remote/box/runs": "EXEC_RESPONSE_UNKNOWN" }, disk);
   assert.equal(await first.paper.startPaper("rsi@3", { symbols: ["BTCUSDT"] }, "box"), false);
+  assert.equal(first.paper.refusal.get().title, "Not known yet whether it started · rsi@3 on box", "not said to have failed");
   assert.deepEqual(first.pending.unconfirmedStarts().map((p) => p.machine), ["box"], "kept: what became of it is not known");
   const { paper, pending, asked } = await page(server, disk);  // the page reloaded
   assert.equal(await paper.startPaper("rsi@3", { symbols: ["BTCUSDT"] }), false, "not here");

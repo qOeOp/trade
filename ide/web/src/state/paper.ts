@@ -2,12 +2,13 @@
 // (read every few seconds while it does and the page shows) with those of the remote machines (machines.ts), starts and stops in flight, the dialogs that ask before one,
 // the last notice for the status bar and the last refused action. The run the Runs page shows is state/shown.ts's.
 import { ApiError, NoAnswer, errorText } from "../lib/transport";
-import { paperApi, runKey, runName, viaHere, type Listing, type PaperRun } from "../lib/paperApi";
+import { paperApi, runKey, viaHere, type Listing, type PaperRun } from "../lib/paperApi";
 import { placed, placeName, placeOf, type Place } from "../lib/place";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
+import { isStopping as stops, lifecycleBusy, startBlocked as blocked, type InFlight } from "../model/paperLifecycle";
 import { atom, useAtom } from "./atom";
 import { machineOf, machineRuns, machines, readMachine, useMachines, type Machine } from "./machines";
 import { openRun, phoneNow } from "./phone";
@@ -160,7 +161,10 @@ async function checkStart(p: PendingStart): Promise<void> { // an unanswered sta
   if (prior === "gone") {
     confirmStart(p.op_id);
     say(`Paper start not confirmed · ${p.candidate}${where} · the machine is no longer registered: look for its run there`, true);
-  } else if (prior?.run) confirmStart(p.op_id);
+  } else if (prior?.run) {
+    confirmStart(p.op_id);
+    if (p.machine) say(`Paper start confirmed · ${p.candidate}${where} · its lost answer was looked up`);
+  }
   else if (prior && !prior.starting && listingAt(place)?.starting.includes(p.candidate) === false) {
     if (p.machine && !missing.has(p.op_id)) { missing.add(p.op_id); return; }
     // No record of it and the version is not starting: it never reached the daemon, or failed before it was recorded,
@@ -193,37 +197,10 @@ export function unreachable(place: Place, all: readonly Machine[] = machines.get
   return !machine ? `${place} is not registered` : machine.paper.error ? `${place} is not answering` : machine.paper.value ? null : `${place} is being read`;
 }
 
-/** Which other Paper lifecycle operation holds the one lock every start, stop, resume and delete takes on the computer
- *  `place` (paper/recovery.py), as its listing last said and this page's starts, stops and resumes in flight, and when
- *  `action` (Start, Resume or Delete) opens again; or null. An operation meanwhile waits and is refused
- *  PAPER_LIFECYCLE_BUSY. `own` is what the action is for and its own button already shows: a version's start, or a
- *  run (runKey). A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick), unless its recovery
- *  was refused: that is retried only briefly each tick and waits on the user. */
-export function lifecycleBusy(listing: Listing | null, action: string, own: { candidate?: string; run?: string },
-                              { starts, stops, resumes }: Held = held(), place: Place = null): string | null {
-  const mine = [...starts.keys()].map(placeOf).filter((s) => s.machine === place).map((s) => s.id);
-  const other = [...listing?.starting ?? [], ...mine].find((c) => c !== own.candidate);
-  if (other) return `${other} is being started; ${action} opens once it runs`;
-  const run = listing?.runs.find((r) => runKey(r) !== own.run && (isStopping(r, stops) || resumes.has(runKey(r)) || (r.state === "ended" && !r.recovery)));
-  if (!run) return null;
-  const name = `Paper ${runName(run)} · ${run.candidate ?? "no candidate"}`;
-  return isStopping(run, stops) ? `${name} is stopping and sealing; ${action} opens once it is sealed`
-    : resumes.has(runKey(run)) ? `${name} is resuming; ${action} opens once it runs`
-    : `${name} has ended and is being sealed or resumed; ${action} opens once it is`;
-}
-
-/** Why a start of `candidate` at `place` now could only be refused: that daemon does not take what this computer prepares,
- *  another run does not fit its paper memory, as its admission refuses it (paper/runs.py memory_state), or another lifecycle
- *  operation holds its lock; or null. */
-export function startBlocked(listing: Listing | null, candidate: string, now: Held = held(), place: Place = null, own: Listing | null = here.get()): string | null {
-  if (place !== null && listing && (!listing.start || !own?.start || listing.start.format !== own.start.format))
-    return `${place} runs ${listing.start ? `version ${listing.start.version}` : "an earlier version"}, which does not take a start from this computer: release the same version there`;
-  return listing?.memory?.full ? `No room for another paper run${place ? ` on ${place}` : ""}: ${listing.memory.full}` : lifecycleBusy(listing, "Start", { candidate }, now, place);
-}
-/** This page's starts, stops and resumes in flight: as they stand, or read in a render so that it follows them. */
-type Held = { starts: ReadonlyMap<string, number>; stops: ReadonlySet<string>; resumes: ReadonlySet<string> };
-const held = (): Held => ({ starts: starting.get(), stops: stopping.get(), resumes: resuming.get() });
-const useHeld = (): Held => ({ starts: useAtom(starting), stops: useAtom(stopping), resumes: useAtom(resuming) });
+/** model/paperLifecycle.ts startBlocked, with what the page knows now. */
+export const startBlocked = (listing: Listing | null, candidate: string, now = held(), place: Place = null, own = here.get()) => blocked(listing, candidate, now, place, own);
+const held = (): InFlight => ({ starts: starting.get(), stops: stopping.get(), resumes: resuming.get() });
+const useHeld = (): InFlight => ({ starts: useAtom(starting), stops: useAtom(stopping), resumes: useAtom(resuming) });
 export function useLifecycleBusy(action: string, own: { candidate?: string; run?: string }): string | null {
   const place = own.run ? placeOf(own.run).machine : null, listing = useListingAt(place), now = useHeld(), away = unreachable(place, useMachines());
   return away ?? lifecycleBusy(listing, action, own, now, place);
@@ -285,6 +262,8 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
     // A refusal settles this start, but one of the look-up itself says nothing of a start sent before.
     if (error instanceof ApiError && (answered || !before) && !unsettled(error.code)) confirmStart(pending.op_id);
     if (error instanceof ApiError && error.code === "NO_LAST_REPLAY") startDialog.set(candidate);
+    else if (place && error instanceof ApiError && unsettled(error.code) && unconfirmedStarts().some((p) => p.op_id === pending.op_id))
+      refuse(`Not known yet whether it started · ${candidate}${where}`, new ApiError(error.code, `The start was sent, and ${place}'s answer was lost. It is looked up there as soon as ${place} answers, and never sent again by itself.`));
     else refuse(title, error);
     return false;
   } finally {
@@ -293,5 +272,5 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
 }
 
 /** Whether `run` is being stopped: a stop asked from this page and not yet answered, or one the listing shows. */
-export const isStopping = (run: PaperRun, asked: ReadonlySet<string> = stopping.get()) => asked.has(runKey(run)) || run.state === "stopping";
+export const isStopping = (run: PaperRun, asked = stopping.get()) => stops(run, asked);
 export const useStopping = (run: PaperRun | undefined) => { const asked = useAtom(stopping); return run !== undefined && isStopping(run, asked); };

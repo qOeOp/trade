@@ -120,12 +120,13 @@ test("while another lifecycle operation holds the lock, a tile's Run again is of
   assert.equal(paper.startBlocked(paper.paperRuns.get(), "ema@2"), null, "its own start is shown by its own button");
   paper.starting.set(new Map());
   await listed([{ ...run, state: "stopping", symbols: [] }]);
+  const { lifecycleBusy } = await loader().namespace("model/paperLifecycle.ts"), inFlight = { starts: paper.starting.get(), stops: paper.stopping.get(), resumes: paper.resuming.get() };
   // Resume and Delete take the same lock: off, saying which run holds it, but not for the run's own state.
   const resumable = { ...run, paper_id: 5, state: "ended", symbols: [], recovery: null };
   assert.match(renderToStaticMarkup(createElement(tile.RunButton, { run: resumable })), /aria-disabled="true"[^>]*>.*Resume/s);
-  assert.match(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "5" }), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
+  assert.match(lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "5" }, inFlight, null), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
   assert.match(renderToStaticMarkup(createElement(tile.DeleteButton, { run: sealed })), /aria-disabled="true"/);
-  assert.equal(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "7" }), null, "a run is not held by itself");
+  assert.equal(lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "7" }, inFlight, null), null, "a run is not held by itself");
   const items = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(items) : [node, ...items(node.props?.children)];
   const menu = (r) => Object.fromEntries(items(tile.RunMenu({ run: r, children: null }).props.items)
     .filter((item) => item.props?.label).map((item) => [item.props.label, item.props.disabled === true]));
