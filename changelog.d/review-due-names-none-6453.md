@@ -1,0 +1,1 @@
+- Changed — registration: `REVIEW_DUE`'s remedy says that a recommendation may have no candidate subject while none can be recommended. It asked for the recommended candidate, so Agents recommended one whose cost margin research-round says to test first (#6453).
