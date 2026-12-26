@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 
-from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_source
+from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
@@ -750,6 +750,14 @@ class GateTests(unittest.TestCase):
         with mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all:
             self.agree_twice(Cache(), {"unknown_orders": {SYMBOL: [["V-9"]]}})
         cancel_all.assert_called()  # the existing path: every order on the contract goes
+        # Also on a contract the start left out as delisted for good, traded again since.
+        session = live.Session(self.session.manifest, self.session.output, "run", account_verified=True)
+        session.sources, session.keepers = {"ETHUSDT": mock.Mock()}, {SYMBOL: mock.Mock()}
+        session.cancel_entries = mock.Mock()
+        with mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
+                mock.patch.object(live_connection, "compare", return_value={"unknown_orders": {SYMBOL: [["V-9"]]}}):
+            live_connection.judge(session, Cache(), dict(self.snapshot))
+        self.assertEqual([call.args[0] for call in cancel_all.call_args_list], [session.keepers[SYMBOL]])
         self.assertEqual(set(self.session.connection.closed), {"bars_missing", "unknown_orders"})
         self.assertFalse(live_connection.rewarm_pending(self.session, Cache()))
         self.assertFalse(self.session.stopping)
@@ -1012,6 +1020,21 @@ class GateTests(unittest.TestCase):
                           live_connection.entries_open(self.session, "ETHUSDT")), (True, False))
         self.assertFalse(live_connection.rewarm_due(self.session))  # a restart could not admit ETHUSDT
         self.assertFalse(self.session.stopping or self.session.failed)
+        # Delisted for good, it is left out of the next start: the warm-up goes on, unless nothing else is left.
+        self.session.connection.closed["bars_missing"] = 0.0
+        for row, due in (({"status": "SETTLING"}, False), ({"status": "SETTLING", "deliveryDate": 4_133_404_800_000}, False),
+                         ({"status": "BREAK", "deliveryDate": 1}, False), ({"status": "SETTLING", "deliveryDate": 1}, True)):
+            snapshot["symbols"]["ETHUSDT"] = {"instrument": row}
+            live_connection.contract(self.session, snapshot)
+            self.session.pending_entries.clear()
+            with self.subTest(row=row):
+                self.assertEqual(live_connection.rewarm_due(self.session), due)
+        self.assertEqual(live_settlement.traded(self.session), [SYMBOL])
+        self.session.connection.halted[SYMBOL] = 0.0  # another contract that only paused is waited for
+        self.assertFalse(live_connection.rewarm_due(self.session))
+        self.session.settlement.ended.add(SYMBOL)
+        self.assertFalse(live_connection.rewarm_due(self.session))
+        del self.session.connection.closed["bars_missing"]
         # With the check under way for the denied entry, the next one gets its own.
         self.session.connection.halted.clear()
         self.session.pending_entries[:] = [eth, btc]

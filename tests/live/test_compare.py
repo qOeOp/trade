@@ -436,6 +436,29 @@ class Compare(unittest.TestCase):
         self.assertEqual({event["client_order_id"] for event in first["orders"]}, {"L-E", "L-S", "L-T"})
         self.assertEqual(refused(compare.segment, whole, 3).code, "LIVE_COMPARE_EMPTY")
 
+    def test_a_contract_delisted_for_good_before_a_start_is_not_replayed(self):
+        """It had no instance in that start (engine.live_settlement.traded), and the archive has no minutes of it."""
+        for delivery, warmed, replayed in ((START // 10**6, False, ["BTCUSDT"]),
+                                           (START // 10**6, True, ["BTCUSDT", "ETHUSDT"]),  # after it was built
+                                           (RESTART // 10**6 + 1, False, ["BTCUSDT", "ETHUSDT"])):
+            with self.subTest(delivery=delivery, warmed=warmed), tempfile.TemporaryDirectory() as root:
+                self.root = Path(root)
+                pack = Pack(self.root)
+                restart(pack)
+                directory = self.root / "runs" / pack.run_id
+                for name, change in (
+                        ("inputs/manifest.json", lambda value: value["symbols"].append("ETHUSDT")),
+                        ("out/connected-account-3.json", lambda value, when=delivery: value["symbols"].update(
+                            ETHUSDT={"instrument": {"status": "SETTLING", "deliveryDate": when}}))):
+                    value = json.loads((directory / name).read_text())
+                    change(value)
+                    (directory / name).write_text(json.dumps(value))
+                if warmed:
+                    with (directory / "out" / "evidence" / "market.jsonl").open("a") as stream:
+                        stream.write(json.dumps({**warmup_row((17, 18, 19), RESTART + 10**8),
+                                                 "instrument_id": "ETHUSDT-PERP.BINANCE"}) + "\n")
+                self.assertEqual(self.compared(pack)[0]["symbols"], replayed)
+
     def test_the_measures_sum_fills_fees_equity_and_holds_in_their_window(self):
         groups = [
             {"at_ns": 10, "orders": [

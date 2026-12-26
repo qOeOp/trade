@@ -54,6 +54,13 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
         oms_type=OmsType.HEDGING, use_position_ids=False, futures_leverages=None, futures_margin_types=None))
     node = builder.build()
     session.node = node
+
+    def keep(symbols: list[str]) -> None:
+        for symbol in symbols:
+            config = strategy_runtime.source_config(strategy_ids(manifest)[symbol])
+            session.keepers[symbol] = Strategy(config) if session.mode == "reconcile" else Keeper(session, config)
+            node.add_strategy(session.keepers[symbol])
+
     try:
         # Observer is always registered first; reconnect never constructs a trading source.
         node.add_strategy(Observer(session))
@@ -73,16 +80,15 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
                     # Native registration can apply Python-visible config fields (including
                     # order_id_tag), so validate the identity the running node will use.
                     strategy_runtime.require_source_config(source, strategy_ids(manifest)[symbol])
+                # A contract delisted for good has no source (engine.live_settlement.traded), but its orders and
+                # positions of earlier starts are in the native cache.
+                keep([symbol for symbol in manifest["symbols"] if symbol not in session.sources])
         else:
             # Register OMS before native cache load/reconciliation, including accepted entries
             # which have no first fill or position mapping yet. No old source is imported. A held or finishing start
             # journals each instance's native events, as the source does (#5250): an inherited stop that fills during
             # a hold closes the run's position in its journal too.
-            for symbol, strategy in strategy_ids(manifest).items():
-                config = strategy_runtime.source_config(strategy)
-                session.keepers[symbol] = Keeper(session, config) if session.mode in ("finish", "held") \
-                    else Strategy(config)
-                node.add_strategy(session.keepers[symbol])
+            keep(manifest["symbols"])
     except BaseException:
         node.dispose()
         session.node, session.entry_gate = None, None

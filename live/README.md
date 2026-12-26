@@ -107,8 +107,12 @@ account read, finds a contract's Binance status other than `TRADING`, entries on
 (`contract_status`, with its `symbol`): its staged and held entries and every new one on it that passes the entry
 checks are denied natively, flat or not, and the run goes on; working entries and positions with their exchange stops
 stay, and the other contracts trade on. Its status is then read every minute; back at `TRADING`, the run's entries
-reopen after the same two agreeing comparisons as after a reconnect. A start again (to warm up, or on a new image)
-waits while a contract is not trading. A native denial gives the source `OrderDenied`; nothing is sent. An order the
+reopen after the same two agreeing comparisons as after a reconnect. A start again to warm
+up waits for a contract that is not trading, unless Binance has delisted it for good (`SETTLING`, its `deliveryDate`
+past): Nautilus loads no such contract, so every trading start leaves it out (no instance, no warm-up, only its
+native identity) and the others trade; `live compare` leaves it out of that start's replay. Traded again
+by Binance, it gets an instance at the next trading start. When none is left, the
+run does not start again to warm up. A native denial gives the source `OrderDenied`; nothing is sent. An order the
 cache already holds, an entry submitted from within a denial's callbacks, or a denial that fails is refused, and the
 run ends. `live compare` attributes a fill the gate delayed, withdrew or denied, or its source cancelled while the
 gate held it, and a decision Live refused after a hold, to the cause `entry_gate` (decisions
