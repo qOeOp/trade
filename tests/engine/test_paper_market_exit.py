@@ -107,17 +107,12 @@ class MarketExitTests(Clocked):
         self.assertEqual(paper_terms.QUEUE, [])
         return self.engine.cache.order(order.client_order_id)
 
-    def test_a_limit_read_while_the_exit_runs_is_ended(self):
-        self.assertIsNone(self.exit_with_entry("limit", after=False).venue_order_id)
-
-    def test_a_limit_read_after_the_exit_is_not_sent(self):
-        self.assertIsNone(self.exit_with_entry("limit", after=True).venue_order_id)
-
-    def test_a_stop_market_read_while_the_exit_runs_is_ended(self):
-        self.assertIsNone(self.exit_with_entry("stop_market", after=False).venue_order_id)
-
-    def test_a_stop_market_read_after_the_exit_is_not_sent(self):
-        self.assertIsNone(self.exit_with_entry("stop_market", after=True).venue_order_id)
+    def test_an_entry_read_while_the_exit_runs_or_after_it_is_not_sent(self):
+        for kind, after in (("limit", False), ("limit", True), ("stop_market", False), ("stop_market", True)):
+            with self.subTest(kind=kind, after=after):
+                self.assertIsNone(self.exit_with_entry(kind, after=after).venue_order_id)
+            self.doCleanups()
+            self.setUp()
 
     def test_changed_terms_still_stop_the_run(self):
         self.addCleanup(paper_journal.STOP.clear)

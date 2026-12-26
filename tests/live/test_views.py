@@ -418,17 +418,6 @@ class LiveViewTests(LiveViewFixture):
         self.native("contract_settled", symbol="ETHUSDT")
         self.assertEqual([row["held"] for row in views.run_view(self.root, self.run_id)["gate"]], [False, False, True, None])
 
-    def test_missing_native_and_account_are_unknown_not_zero_or_flat(self):
-        (self.directory / "out" / "events.jsonl").unlink()
-        result = views.run_view(self.root, self.run_id)
-        self.assertIsNone(result["account"])
-        self.assertIsNone(result["orders"])
-        self.assertIsNone(result["positions"])
-        self.assertIsNone(result["minute_results"])
-        self.assertIsNone(result["terminal"])
-        self.assertFalse(result["complete"])
-        self.assertEqual(next(row for row in result["evidence"] if row["source"] == "native")["state"], "missing")
-
     def test_partial_fill_is_only_an_event_and_never_a_filled_order_or_position(self):
         self.native("order", native={"type": "OrderSubmitted", "client_order_id": "entry-1"})
         self.native("order", native={"type": "OrderAccepted", "client_order_id": "entry-1"})
@@ -722,8 +711,8 @@ class LiveViewTests(LiveViewFixture):
         result = views.run_view(self.root, self.run_id)
         self.assertEqual(result["host"]["state"], "prepared")
         self.assertIsNone(result["host"]["account_owned"])
-        self.assertIsNone(result["account"])
-        self.assertIsNone(result["terminal"])
+        for key in ("account", "terminal", "orders", "positions", "minute_results"):  # unknown, not zero or flat
+            self.assertIsNone(result[key], key)
         self.assertFalse(result["complete"])
         evidence = {row["source"]: row for row in result["evidence"]}
         self.assertTrue(evidence["host"]["complete"])
@@ -735,29 +724,18 @@ class LiveViewTests(LiveViewFixture):
         self.launch_record()
         (self.directory / "out" / "events.jsonl").unlink()
         before = self.files()
-        for running, expected in ((True, "running"), (False, "unresolved")):
+        for running, expected in ((True, "running"), (False, "unresolved"), (None, "unresolved")):
+            resources = {} if running is None else self.inspected(running=running)  # None: no container is left
             with self.subTest(running=running), patch.object(
-                    host_runtime, "docker", side_effect=self.docker_view(self.inspected(running=running), [])):
+                    host_runtime, "docker", side_effect=self.docker_view(resources, [])):
                 self.assertEqual(runs.observe(self.root, self.run_id)["state"], expected)
                 result = views.run_view(self.root, self.run_id)
             self.assertEqual(result["host"]["state"], expected)
             self.assertTrue(result["host"]["account_owned"])
+            self.assertFalse(result["custody"]["released"])
             self.assertIsNone(result["terminal"])
             self.assertIsNone(result["account"])
             self.assertFalse(result["complete"])
-        self.assertEqual(before, self.files())
-
-    def test_missing_runner_and_native_remain_unresolved(self):
-        self.launch_record()
-        (self.directory / "out" / "events.jsonl").unlink()
-        before = self.files()
-        result = views.run_view(self.root, self.run_id)
-        self.assertEqual(result["host"]["state"], "unresolved")
-        self.assertTrue(result["host"]["account_owned"])
-        self.assertFalse(result["custody"]["released"])
-        self.assertIsNone(result["terminal"])
-        self.assertIsNone(result["account"])
-        self.assertFalse(result["complete"])
         self.assertEqual(before, self.files())
 
     def test_retained_release_and_archive_explain_host_without_native(self):

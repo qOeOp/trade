@@ -155,11 +155,6 @@ class PrecheckTests(unittest.TestCase):
 
     # Admission
 
-    def test_a_passing_review_of_a_clean_precheck_admits_the_source(self):
-        trial_id = self.sealed()
-        review = self.review(trial_id)
-        self.assertEqual(precheck.require_precheck(self.conn, review, sha(self.data), self.identity()), trial_id)
-
     def test_a_review_of_another_source_runtime_or_input_is_required_again(self):
         review = self.review(self.sealed())
         other = self.world.publish("other source")

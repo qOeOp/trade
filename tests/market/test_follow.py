@@ -291,7 +291,6 @@ class MonthlyTests(unittest.TestCase):
         self.assertEqual(self.calls, [(FEB, ("BTCUSDT",))])
 
 
-
 class RepublishedTests(unittest.TestCase):
     def test_a_day_not_cached_leaves_no_later_day_stale(self):
         keys = follow._keys("BTCUSDT", FEB, False)
@@ -649,6 +648,10 @@ class RoundOrderTests(unittest.TestCase):
         status, _ = self.run_round(follow.Memory(), now=at(date(2025, 3, 3)))  # March 2 is still to come
         self.assertEqual(status["kinds"]["bars"]["scope"]["state"], "waiting")
         self.assertEqual(status["next_round"], (at(date(2025, 3, 3)) + follow.HOURLY).isoformat())
+        now = at(date(2025, 3, 10))  # bars and metrics hold March 1 only: both lagging, nothing waiting
+        status, _ = self.run_round(follow.Memory(), now=now)
+        self.assertEqual(status["kinds"]["bars"]["scope"]["state"], "lagging")
+        self.assertEqual(status["next_round"], (now + follow.HOURLY).isoformat())
 
     def test_klines_left_since_before_the_lag_are_lagging(self):
         def klines_(profile, listing, cache, memory, log, kinds, spend):
@@ -657,12 +660,6 @@ class RoundOrderTests(unittest.TestCase):
         status, _ = self.run_round(follow.Memory(), klines_=klines_)
         self.assertEqual((status["kinds"]["klines"]["1d"]["state"], status["kinds"]["klines"]["1h"]["state"]),
                          ("lagging", "waiting"))
-
-    def test_bars_behind_keep_the_rounds_hourly(self):
-        now = at(date(2025, 3, 10))  # bars and metrics hold March 1 only: both lagging, nothing waiting
-        status, _ = self.run_round(follow.Memory(), now=now)
-        self.assertEqual(status["kinds"]["bars"]["scope"]["state"], "lagging")
-        self.assertEqual(status["next_round"], (now + follow.HOURLY).isoformat())
 
     def test_a_failure_between_imports_is_retried_and_one_about_the_market_stops_everything(self):
         def monthly_(*args):
@@ -689,21 +686,6 @@ class RoundOrderTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def test_healthy_only_while_fresh_and_everything_caught_up_or_waiting(self):
-        now = at(FEB)
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "status.json"
-            self.assertEqual(health.check(path, now, list().append), 1)  # no round yet
-            for states, age, expected in ((("caught_up", "waiting"), 0, 0), (("caught_up", "lagging"), 0, 1),
-                                          (("stopped",), 0, 1), (("unknown",), 0, 1), (("caught_up",), 27, 1)):
-                follow.write_status(path, {"at": (now - timedelta(hours=age)).isoformat(),
-                                           "kinds": {"bars": {"scope": {"state": "caught_up"}},
-                                                     "trades": {str(n): {"state": s, "skipped": ["2025-01"]}
-                                                                for n, s in enumerate(states)}}})
-                with self.subTest(states=states, age=age):
-                    self.assertEqual(health.check(path, now, list().append), expected)
-
-
     def test_an_unhealthy_check_prints_why_on_one_line(self):
         now = at(FEB)
         with tempfile.TemporaryDirectory() as temp:
@@ -717,12 +699,17 @@ class CheckTests(unittest.TestCase):
                 "bars": {"scope": {"state": "caught_up"}},
                 "metrics": {"BTCUSDT": {"state": "lagging"}, "ETHUSDT": stopped}}})
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "waiting"}}}})
+            follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "unknown"}}}})
+            self.assertEqual(health.check(path, now, said.append), 1)
+            follow.write_status(path, {"at": now.isoformat(), "kinds": {
+                "bars": {"scope": {"state": "waiting"}},
+                "trades": {"BTCUSDT": {"state": "caught_up", "skipped": ["2025-01"]}}}})
             self.assertEqual(health.check(path, now, said.append), 0)
             self.assertEqual(said, [
                 "status unreadable (FileNotFoundError)",
                 "status is 27.0 h old",
-                "metrics/BTCUSDT lagging; metrics/ETHUSDT stopped (MONTH_GAP)"])
+                "metrics/BTCUSDT lagging; metrics/ETHUSDT stopped (MONTH_GAP)",
+                "bars/scope unknown"])
 
     def test_a_round_in_progress_is_fresh_until_it_has_run_longer_than_stale(self):
         now = at(FEB)

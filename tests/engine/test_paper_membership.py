@@ -165,14 +165,10 @@ class RunningPaperTests(Clocked):
         self.assertNotIn("entry_not_sent", [kind for kind, _ in self.lines])
         self.assertIsNone(paper_journal.SESSION.refused)  # not the recovery's refusal
 
-    def test_a_members_entry_that_breaks_the_order_rules_is_a_breach(self):
-        self.rule_breaking_entry(member=True)
-
-    def test_an_entry_that_breaks_the_order_rules_is_a_breach_outside_membership_too(self):
-        self.rule_breaking_entry(member=False)
-
-    def test_a_members_entry_that_breaks_the_order_rules_on_a_back_filled_bar_is_a_breach(self):
-        self.rule_breaking_entry(member=True, back_filled=True)
-
-    def test_an_exit_that_breaks_the_order_rules_on_a_back_filled_bar_is_a_breach(self):
-        self.rule_breaking_entry(member=True, back_filled=True, exit_=True)
+    def test_an_order_that_breaks_the_order_rules_is_a_breach_whatever_membership_or_a_back_fill_says(self):
+        for options in ({"member": True}, {"member": False}, {"member": True, "back_filled": True},
+                        {"member": True, "back_filled": True, "exit_": True}):
+            with self.subTest(options):
+                self.rule_breaking_entry(**options)
+            self.doCleanups()
+            self.setUp()

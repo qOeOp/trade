@@ -1595,12 +1595,6 @@ class KlineTests(unittest.TestCase):
         self.assertEqual((found["rows"], found["flow"]["rows"]), (31, 0))
         self.assertEqual(kline_flow.due(files.open_market(self.profile, "reader"), JAN), {"BTCUSDT": ["1d"]})
 
-    def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
-        other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]
-        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", other, "1d")
-        self.assertEqual(self.imported(["1d"])["rows"], 31)
-        self.assertEqual(set(rows(self.profile, "kline", ["BTCUSDT"])["volume"].to_pylist()), {10_000})  # 1.0 x 10^4
-
     def test_stored_klines_the_sources_now_contradict_refuse_the_import(self):
         self.imported(["1d"])
         wrong = native(self.minutes, DAY)

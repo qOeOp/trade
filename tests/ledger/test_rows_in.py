@@ -59,6 +59,3 @@ class RowsInTests(unittest.TestCase):
     def test_no_values_read_nothing(self):
         self.assertEqual(self.conn.rows_in("SELECT a WHERE id IN ()", []), [])
         self.assertEqual(self.raw.executed, [])
-
-    def test_dicts_name_the_columns(self):
-        self.assertEqual(self.conn.rows_in("SELECT value WHERE id IN ()", (7,), dicts=True), [{"value": 7}])

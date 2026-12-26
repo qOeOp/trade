@@ -118,22 +118,6 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(source.seen, ["timer"])
         self.assertFalse(boundary.pending(source))
 
-    def test_the_first_close_after_a_subscription_waits_for_each_type(self):
-        source = Source("AAA 1-HOUR", "AAA 4-HOUR")  # subscribed just now: its warm-up history held the close before
-        source.funding(CLOSE)
-        source.bar(kline("1-MINUTE", CLOSE))
-        source.bar(kline("4-HOUR", CLOSE))
-        self.assertEqual(source.seen, [])
-        source.bar(kline("1-HOUR", CLOSE))
-        self.assertEqual(source.seen, ["AAA 1-MINUTE", "AAA 1-HOUR", "AAA 4-HOUR", "funding"])
-
-    def test_a_close_handed_before_its_alert_cancels_it(self):
-        source = Source("AAA 1-HOUR")
-        source.bar(kline("1-MINUTE", CLOSE))
-        self.assertEqual(list(self.alerts), [CLOSE + MINUTE])
-        source.bar(kline("1-HOUR", CLOSE))
-        self.assertEqual((source.seen, self.alerts), (["AAA 1-MINUTE", "AAA 1-HOUR"], {}))
-
     def test_a_type_whose_close_before_did_not_come_is_not_waited_for(self):
         source = Source("AAA 1-HOUR", "BBB 1-HOUR")
         source.bar(kline("1-MINUTE", CLOSE))

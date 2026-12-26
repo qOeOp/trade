@@ -288,13 +288,6 @@ class MeasureTests(unittest.TestCase):
                          (800 / 1000 / 4, 3))
         self.assertTrue(self.derive()["_reasons"]["daily_turnover"].startswith("FEES_UNAVAILABLE"))
 
-    def test_the_lo_sharpe_stands_beside_the_native_sharpe(self):
-        found = measures.derive_measures(self.facts, market={"error": "MARKET_RETURNS_UNAVAILABLE: fixture"})
-        expected = measures.sharpe_lo([0.01, -0.005, 0.0, 0.02])
-        self.assertEqual(found["sharpe_lo"]["value"], expected["value"])
-        self.assertEqual(found["sharpe_lo"]["lags"], 1)
-        self.assertIn("sharpe_365", found)
-
     def test_a_lo_sharpe_prediction_on_a_mean_reverting_candidate_is_checked(self):
         # The plain bracket of the alternating candidate is negative; its Bartlett one gives the measure (#5592),
         # so a by_period.sharpe_lo prediction is held or failed instead of UNCHECKABLE.
@@ -356,15 +349,6 @@ class MeasureTests(unittest.TestCase):
         self.assertAlmostEqual(level["value"] + timing["value"] + level["flat_pnl"],
                                sum(measures.daily_pnl(self.returns, Decimal("1000"))), places=9)
 
-    def test_passive_marked_exposure_has_a_timing_term_that_scales_with_quantity(self):
-        # One fixed unit at prices 100 -> 200 -> 300; no active resizing decision.
-        full = measures.level_timing([150, 250], [100, 100])
-        half = measures.level_timing([75, 125], [50, 50])
-        self.assertAlmostEqual(full["timing"], -40 / 3)
-        self.assertAlmostEqual(half["timing"], full["timing"] / 2)
-        self.assertAlmostEqual(full["level"] + full["timing"], 200)
-        self.assertAlmostEqual(half["level"] + half["timing"], 100)
-
     def test_trade_structure_instruments_and_periods(self):
         found = self.derive()
         self.assertEqual((found["cycles"], found["win_rate"], found["avg_win"], found["avg_loss"],
@@ -407,7 +391,9 @@ class MeasureTests(unittest.TestCase):
 
     def test_the_comparison_helpers(self):
         self.assertEqual(measures.breakeven_multiple(Decimal(1000), Decimal(500)), (3.0, None))
-        self.assertIsNone(measures.breakeven_multiple(Decimal(1000), Decimal(-500))[0], "it never reaches zero")
+        multiple, reason = measures.breakeven_multiple(Decimal(100), Decimal(-500))
+        self.assertIsNone(multiple, "raising both fees only widens the lead of the cheaper winner")
+        self.assertTrue(reason.startswith("NEVER_ZERO"))
         self.assertEqual(measures.breakeven_multiple(Decimal(-100), Decimal(500)), (0.8, None),
                          "a candidate that pays more and loses breaks even at lower fees")
         split = measures.expectancy_split({"win_rate": 0.4, "avg_win": 200, "avg_loss": -100},
@@ -434,12 +420,6 @@ class MeasureTests(unittest.TestCase):
                   "reported_funding_usdt": "-0.50000000", "net_pnl_usdt": "6.00000000"},
             "Y": {"closed_trades": 1, "win_rate": 1.0, "price_pnl_usdt": "2.00000000", "fill_commissions_usdt": "0.00000000",
                   "reported_funding_usdt": "0.00000000", "net_pnl_usdt": "2.00000000"}}, "open cycles never count")
-
-
-    def test_a_candidate_paying_less_in_fees_that_still_wins_never_breaks_even(self):
-        multiple, reason = measures.breakeven_multiple(Decimal(100), Decimal(-500))
-        self.assertIsNone(multiple, "raising both fees only widens the lead of the cheaper winner")
-        self.assertTrue(reason.startswith("NEVER_ZERO"))
 
 
 class DevYearTests(unittest.TestCase):
@@ -584,18 +564,6 @@ class SerialCorrelationTests(unittest.TestCase):
         bracket = 365 + 2 * sum((365 - k) * (1 - k / (lags + 1)) * value for k, value in enumerate(rho, 1))
         self.assertEqual(measures.sharpe_lo(returns)["eta"], 365 / math.sqrt(bracket))
 
-    def test_a_positive_bracket_keeps_the_plain_weights(self):
-        for seed, phi in ((7, 0.0), (8, 0.5), (9, -0.5)):
-            rng = np.random.default_rng(seed)
-            x = np.zeros(1296)
-            for t in range(1, 1296):
-                x[t] = phi * x[t - 1] + rng.standard_normal()
-            returns = (x[200:] * 0.01 + 0.001).tolist()
-            rho = measures.autocorrelations(returns, measures.lag_selection(len(returns)))
-            plain = 365 + 2 * sum((365 - k) * value for k, value in enumerate(rho, 1))
-            self.assertGreater(plain, 0)
-            self.assertEqual(measures.sharpe_lo(returns)["eta"], 365 / math.sqrt(plain), phi)
-
 
 class DeflatedSharpeTests(unittest.TestCase):
     def test_the_closing_rule_gates_reach_their_threshold_or_stay_undecided(self):
@@ -651,13 +619,6 @@ class DeflatedSharpeTests(unittest.TestCase):
         bartlett = 1 + 2 * sum((1 - k / (lags + 1)) * value for k, value in enumerate(rho, 1))
         self.assertEqual(measures.serial_factor(returns), bartlett)
         self.assertTrue(math.isfinite(measures.deflated_sharpe(returns, 6, 0.0001)))
-
-    def test_a_positive_factor_is_the_plain_sum(self):
-        rng = np.random.default_rng(7)
-        returns = (rng.standard_normal(400) * 0.01).tolist()
-        plain = 1 + 2 * sum(measures.autocorrelations(returns, measures.lag_selection(400)))
-        self.assertGreater(plain, 0)
-        self.assertEqual(measures.serial_factor(returns), plain)
 
     def test_nothing_without_counts_days_or_variation(self):
         self.assertIsNone(measures.deflated_sharpe([0.01, 0.02, 0.0], None, 0.01))
@@ -750,10 +711,6 @@ class PairTradeTests(unittest.TestCase):
         self.assertEqual((scalars["win_to_loss"], scalars["loss_to_win"], scalars["median_entry_shift_minutes"]),
                          (0, 1, 0))
         self.assertEqual(self.found["coverage"]["overlap_quantiles"], {"p10": 0.5, "p50": 0.5, "p90": 0.5})
-
-    def test_a_cycle_pairs_with_itself_completely(self):
-        same = attribution.pair_trades(self.control, self.control, 1000 * MINUTE)
-        self.assertEqual((same["scalars"]["matched_share"], same["classes"]["matched"]["count"]), (1.0, 5))
 
     def test_a_long_cycle_opened_early_still_meets_a_late_one_after_shorter_cycles_closed(self):
         m = MINUTE

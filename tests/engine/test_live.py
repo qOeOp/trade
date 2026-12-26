@@ -95,7 +95,7 @@ class LiveTests(unittest.TestCase):
             live.bind_manifest(self.output, changed)
         self.assertEqual(json.loads((self.output / "manifest.json").read_text()), self.manifest)
 
-    def test_invalid_manifest_no_nan_and_distinct_symbols_with_terms(self):
+    def test_the_manifest_takes_distinct_symbols_with_terms_and_only_values_in_range(self):
         path = self.output / "input.json"
         terms = {**self.manifest["market"]["terms"], "ETHUSDT": self.manifest["market"]["terms"]["BTCUSDT"]}
         path.write_text(json.dumps({**self.manifest, "symbols": ["BTCUSDT", "ETHUSDT"],
@@ -106,25 +106,20 @@ class LiveTests(unittest.TestCase):
         path.write_text(json.dumps({**self.manifest, "symbols": ["币安人生USDT"],
                                     "market": {**self.manifest["market"], "terms": terms}}))
         self.assertEqual(live.read_manifest(path)["symbols"], ["币安人生USDT"])
+        config = self.manifest["config"]
+        for leverage in ("1", "125"):  # Binance's range
+            path.write_text(json.dumps({**self.manifest, "config": {**config, "leverage": leverage}}))
+            live.read_manifest(path)
         for change in ({"symbols": ["BTCUSDT", "ETHUSDT"]}, {"symbols": ["BTCUSDT", "BTCUSDT"]}, {"symbols": []},
                        {"symbols": ["USDT"]}, {"symbols": ["BTC_USDT"]}, {"symbols": ["BTCUSDC"]},
-                       {"config": {**self.manifest["config"], "drawdown_brake": "NaN"}},
-                       {"config": {**self.manifest["config"], "duration_seconds": True}}):
+                       {"format": "live-run-v1"}, {"config": {**config, "duration_seconds": True}},
+                       {"config": {key: value for key, value in config.items() if key != "drawdown_brake"}},
+                       *({"config": {**config, "drawdown_brake": limit}} for limit in ("0", "-0.1", "NaN", "0.1501")),
+                       *({"config": {**config, "leverage": value}} for value in ("0", "126", "03", "2.5", 3, None))):
             with self.subTest(change=change):
                 path.write_text(json.dumps({**self.manifest, **change}))
                 with self.assertRaisesRegex(LiveRefusal, "LIVE_MANIFEST_INVALID"):
                     live.read_manifest(path)
-
-    def test_the_manifest_takes_binances_leverage_range_from_engine_config(self):
-        path = self.output / "input.json"
-        for leverage in ("1", "125", "0", "126", "03", "2.5", 3, None):
-            path.write_text(json.dumps({**self.manifest, "config": {**self.manifest["config"], "leverage": leverage}}))
-            with self.subTest(leverage=leverage):
-                if leverage in ("1", "125"):
-                    live.read_manifest(path)
-                else:
-                    with self.assertRaisesRegex(LiveRefusal, "LIVE_MANIFEST_INVALID"):
-                        live.read_manifest(path)
 
     def test_linked_source_is_rejected_before_executing_or_connecting(self):
         source = SOURCE + "\n# native execution unsupported\nvalue = item.submit_order_list\n"
@@ -132,21 +127,6 @@ class LiveTests(unittest.TestCase):
         self.manifest["source"]["source_sha256"] = hashlib.sha256(source.encode()).hexdigest()
         with self.assertRaisesRegex(Refusal, "ORDER_RULE"):  # engine.load, before the file runs
             live.source_for_run(self.manifest)
-
-    def test_runner_refuses_any_other_manifest_format(self):
-        path = self.output / "other-format.json"
-        path.write_text(json.dumps({**self.manifest, "format": "live-run-v1"}))
-        self.assertEqual(refused(live.read_manifest, path, error=LiveRefusal).code, "LIVE_MANIFEST_INVALID")
-
-    def test_runner_requires_a_drawdown_brake_no_looser_than_the_target(self):
-        for limit in (None, "0", "-0.1", "NaN", "0.1501"):
-            with self.subTest(limit):
-                config = dict(self.manifest["config"], drawdown_brake=limit)
-                if limit is None:
-                    del config["drawdown_brake"]
-                path = self.output / "brake.json"
-                path.write_text(json.dumps({**self.manifest, "config": config}))
-                self.assertEqual(refused(live.read_manifest, path, error=LiveRefusal).code, "LIVE_MANIFEST_INVALID")
 
     def test_reconcile_build_has_no_source_constructor_or_source_callbacks(self):
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)

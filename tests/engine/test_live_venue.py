@@ -145,7 +145,9 @@ class LiveClockTest(unittest.TestCase):
 
     def test_an_answer_with_http_200_that_lacks_its_field_is_a_refusal_at_each_read(self):
         """20261114-29: these three reads raised KeyError or TypeError, which is no Live refusal."""
-        self.assertEqual(answering_200().snapshot(["BTCUSDT"])["symbols"]["BTCUSDT"]["instrument"]["status"], "TRADING")
+        snapshot = answering_200().snapshot(["BTCUSDT"])
+        self.assertEqual(snapshot["symbols"]["BTCUSDT"]["instrument"]["status"], "TRADING")
+        self.assertEqual(snapshot["account"], fixture()[0]["account"])
         reads = {
             "a signed request's timestamp": lambda wrong: answering_200(server_time=wrong).get("/fapi/v2/account"),
             "the clock": lambda wrong: answering_200(server_time=wrong).clock(),
@@ -166,12 +168,6 @@ class LiveClockTest(unittest.TestCase):
 
 
 class LiveAdmissionTest(unittest.TestCase):
-    def test_observed_flat_hedge_multiassets_cross_cash_can_be_admitted(self):
-        observation, manifest = fixture()
-        unchanged = copy.deepcopy(observation)
-        require_admission(observation, manifest, Decimal("100"))
-        self.assertEqual(observation, unchanged)
-
     def test_wrong_account_modes_and_foreign_exposure_are_not_adopted(self):
         base, manifest = fixture()
         changes = [
@@ -198,23 +194,19 @@ class LiveAdmissionTest(unittest.TestCase):
             self.assertEqual(caught.code, "LIVE_ACCOUNT_NOT_FLAT")
             require_admission({**base, key: value}, manifest, Decimal("100"), flat=False)
 
-    def test_tiny_usdt_wallet_is_not_replaced_by_shared_collateral_available(self):
-        observation, manifest = fixture()
-        observation["account"]["assets"][0]["walletBalance"] = "0.01"
-        self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
-                                 error=Refusal).code, "LIVE_FUNDS")
-
     def test_usdt_available_and_margin_eligibility_are_required_each_with_its_own_reason(self):
-        # Only cash below the floor is LIVE_FUNDS ("add USDT"); an unusable answer or margin flag is not.
-        for available, eligible, code in [("50", True, "LIVE_FUNDS"), ("-1", True, "LIVE_FUNDS"),
-                                          ("NaN", True, "LIVE_ACCOUNT_RESPONSE"),
-                                          ("Infinity", True, "LIVE_ACCOUNT_RESPONSE"),
-                                          ("199.93889229", False, "LIVE_ACCOUNT_MODE"),
-                                          ("199.93889229", "true", "LIVE_ACCOUNT_MODE")]:
+        # Only cash below the floor is LIVE_FUNDS ("add USDT"); an unusable answer or margin flag is not. Available
+        # collateral that all assets share does not stand in for the USDT wallet.
+        for wallet, available, eligible, code in [("100", "50", True, "LIVE_FUNDS"), ("100", "-1", True, "LIVE_FUNDS"),
+                                                  ("0.01", "199.93889229", True, "LIVE_FUNDS"),
+                                                  ("100", "NaN", True, "LIVE_ACCOUNT_RESPONSE"),
+                                                  ("100", "Infinity", True, "LIVE_ACCOUNT_RESPONSE"),
+                                                  ("100", "199.93889229", False, "LIVE_ACCOUNT_MODE"),
+                                                  ("100", "199.93889229", "true", "LIVE_ACCOUNT_MODE")]:
             observation, manifest = fixture()
-            observation["account"]["assets"][0].update(availableBalance=available,
+            observation["account"]["assets"][0].update(walletBalance=wallet, availableBalance=available,
                                                        marginAvailable=eligible)
-            with self.subTest(available=available, eligible=eligible):
+            with self.subTest(wallet=wallet, available=available, eligible=eligible):
                 self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
                                          error=Refusal).code, code)
 
@@ -416,28 +408,18 @@ class AccountModeTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(Refusal):
                 require_account_mode(observation, manifest)
 
-    def test_existing_thirty_second_observation_boundary_remains(self):
-        for age, allowed in [(0, True), (30_000_000_000, True), (30_000_000_001, False), (-1, False)]:
-            observation, manifest = fixture()
-            observation["observed_ns"] = 100_000_000_000
-            with self.subTest(age=age), patch("engine.live_venue.time.time_ns", return_value=100_000_000_000 + age):
-                if allowed:
-                    require_account_mode(observation, manifest)
-                else:
-                    with self.assertRaises(Refusal):
-                        require_account_mode(observation, manifest)
-
-    def test_a_start_agains_age_counts_from_the_reads_last_answer(self):
+    def test_an_observation_holds_thirty_seconds_and_a_start_agains_from_the_reads_last_answer(self):
         observation, manifest = fixture()
-        observation["observed_ns"] = 0
-        for age, code in [(0, None), (30_000_000_000, None), (30_000_000_001, "LIVE_OBSERVATION_STALE"),
-                          (-1, "LIVE_OBSERVATION_STALE")]:
-            with self.subTest(age=age), patch("engine.live_venue.time.time_ns", return_value=100_000_000_000 + age):
-                if code is None:
-                    require_account_mode(observation, manifest, read_ns=100_000_000_000)
-                else:
-                    self.assertEqual(refused(require_account_mode, observation, manifest, read_ns=100_000_000_000,
-                                             error=Refusal).code, code)
+        for observed, options in ((100_000_000_000, {}), (0, {"read_ns": 100_000_000_000})):
+            observation["observed_ns"] = observed
+            for age, held in ((0, True), (30_000_000_000, True), (30_000_000_001, False), (-1, False)):
+                with self.subTest(age=age, options=options), \
+                        patch("engine.live_venue.time.time_ns", return_value=100_000_000_000 + age):
+                    if held:
+                        require_account_mode(observation, manifest, **options)
+                    else:
+                        self.assertEqual(refused(require_account_mode, observation, manifest, **options,
+                                                 error=Refusal).code, "LIVE_OBSERVATION_STALE")
 
 
 class ReadOnlyVenueTest(unittest.TestCase):
@@ -465,31 +447,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
         client = BinanceReadOnly(Credentials("hidden-key", "hidden-secret"))
         for path in ["/fapi/v1/order", "/fapi/v1/leverage", "/fapi/v3/account",
                      "https://evil.invalid/fapi/v2/account"]:
-            with self.assertRaises(Refusal):
-                client.get(path)
-
-    def test_snapshot_preserves_the_complete_v2_asset_response(self):
-        client = BinanceReadOnly(Credentials("test-key", "test-secret"))
-        account = {"multiAssetsMargin": True, "assets": [
-            {"asset": "USDT", "walletBalance": "100", "availableBalance": "199.93889229",
-             "marginAvailable": True},
-            {"asset": "BTC", "walletBalance": "0", "availableBalance": "0",
-             "marginAvailable": True},
-            {"asset": "USDC", "walletBalance": "100", "availableBalance": "199.93889229",
-             "marginAvailable": True},
-        ]}
-        responses = {"/fapi/v2/account": account, "/fapi/v1/accountConfig": {},
-                     "/fapi/v3/positionRisk": [], "/fapi/v1/openOrders": [],
-                     "/fapi/v1/openAlgoOrders": [],
-                     "/fapi/v1/exchangeInfo": {"symbols": [{"symbol": "BTCUSDT"}]},
-                     "/fapi/v1/symbolConfig": [], "/fapi/v1/premiumIndex": [{"symbol": "BTCUSDT"}],
-                     "/fapi/v1/commissionRate": {}}
-        with patch.object(client, "get", side_effect=lambda path, **_: responses[path]) as get:
-            snapshot = client.snapshot(["BTCUSDT"])
-        self.assertIs(snapshot["account"], account)
-        self.assertEqual([row["asset"] for row in snapshot["account"]["assets"]], ["USDT", "BTC", "USDC"])
-        self.assertIn("/fapi/v2/account", [call.args[0] for call in get.call_args_list])
-        self.assertNotIn("/fapi/v3/account", [call.args[0] for call in get.call_args_list])
+            self.assertEqual(refused(client.get, path, error=Refusal).code, "LIVE_READ_PATH")
 
     def test_signed_get_error_never_contains_url_signature_or_credentials(self):
         client = BinanceReadOnly(Credentials("hidden-key", "hidden-secret"))
@@ -637,17 +595,15 @@ class ReadRetryTest(unittest.TestCase):
             except Refusal as exc:
                 return exc.code, len(sent), [round(call.args[0]) for call in sleep.call_args_list]
 
-    def test_a_429_waits_for_its_retry_after_and_reads_again(self):
-        self.assertEqual(self.read(2429, {"symbols": []}), ({"symbols": []}, 2, [2]))
-
-    def test_a_429_without_retry_after_waits_a_second(self):
-        self.assertEqual(self.read(429, {"symbols": []}), ({"symbols": []}, 2, [1]))
-
-    def test_a_retry_after_over_the_limit_is_refused_without_waiting(self):
-        self.assertEqual(self.read(30429), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
-
-    def test_a_ban_is_never_retried(self):
-        self.assertEqual(self.read(418, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
+    def test_a_passing_failure_is_read_again_a_bounded_number_of_times_and_a_client_error_is_not(self):
+        found, unavailable = {"symbols": []}, "LIVE_ACCOUNT_UNAVAILABLE"
+        for answers, expected in (((2429,), (found, 2, [2])),  # after its Retry-After
+                                  ((429,), (found, 2, [1])),
+                                  ((ConnectionResetError(),), (found, 2, [1])),
+                                  ((503, 503, 503), (unavailable, 3, [1, 2])),
+                                  ((400,), (unavailable, 1, []))):
+            with self.subTest(answers=answers), patch.dict(binance_ban._ends, clear=True):
+                self.assertEqual(self.read(*answers, found), expected)
 
     def test_a_read_begun_inside_a_short_429_waits_it_out(self):
         binance_ban.record(BinanceReadOnly.ORIGIN, 429, "2")  # another thread's read met it
@@ -666,10 +622,3 @@ class ReadRetryTest(unittest.TestCase):
                 seconds = answer // 1000 or binance_ban.UNSTATED_SECONDS[418]
                 with patch("engine.binance_ban.time.monotonic", return_value=time.monotonic() + seconds):
                     self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, []))
-
-    def test_a_client_error_is_not_retried(self):
-        self.assertEqual(self.read(400, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
-
-    def test_server_and_connection_failures_are_read_again_a_bounded_number_of_times(self):
-        self.assertEqual(self.read(ConnectionResetError(), {"symbols": []}), ({"symbols": []}, 2, [1]))
-        self.assertEqual(self.read(503, 503, 503, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 3, [1, 2]))

@@ -93,10 +93,6 @@ class SessionTests(unittest.TestCase):
                                save=lambda: {"phase": b"1"},
                                _paper_cadence={})
 
-    def test_native_default_hooks_are_not_an_explicit_recovery_protocol(self):
-        self.assertFalse(self.session(Empty).supported)
-        self.assertTrue(self.session().supported)
-
     def test_the_protocol_is_what_python_resolves_not_what_the_text_says_first(self):
         """declares_recovery is the runner's verdict the `started` line carries (user 2026-11-18): the last assignment
         wins, a computed value counts, and hooks bound by assignment or from a base count."""
@@ -119,7 +115,8 @@ class SessionTests(unittest.TestCase):
         for cls, expected in ((Reassigned, True), (Computed, True), (Bound, True), (Undone, False), (Empty, False)):
             with self.subTest(cls=cls.__name__):
                 self.assertIs(paper_session.declares_recovery(cls), expected)
-                self.assertIs(self.session(cls).declared, expected)
+                session = self.session(cls)
+                self.assertEqual((session.declared, session.supported), (expected, expected))
 
     def test_an_error_from_the_native_cache_defers_the_cut_and_never_escapes_the_timer(self):
         """A killed cache child gives RuntimeError: broken pipe. Out of the timer callback it stopped rc7's dispatch for
@@ -311,13 +308,14 @@ class SessionTests(unittest.TestCase):
                     session.before_stop(cache)
                     self.assertIn("cannot be restored", session.pause_error)
 
-    def test_pending_held_callback_or_source_timer_refuses(self):
+    def test_a_held_callback_or_a_source_timer_pending_or_already_fired_refuses(self):
         session = self.session()
-        for held, timers in (([object()], []), ([], ["a-user-timer"])):
-            strategy = SimpleNamespace(_paper_held=held, _paper_subscription_changes=False, _paper_user_timers=False,
-                                       _runner_klines={"bars": {"BTC-1-MINUTE-LAST-EXTERNAL"}, "flows": set()}, _runner_owed=lambda now: [],
-                                       clock=SimpleNamespace(timer_names=lambda: timers))
-            with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
+        for name, held, timers, fired in (("held callback", [object()], [], False), ("timer", [], ["a-user-timer"], False),
+                                          ("fired timer", [], [], True)):  # restoring cannot recreate its start
+            strategy = self.strategy()
+            strategy._paper_held, strategy._paper_user_timers = held, fired
+            strategy.clock.timer_names = lambda timers=timers: timers
+            with self.subTest(name), mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
                 with self.assertRaises(checkpoint.Refusal):
                     session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
         session.backend.snapshot.assert_not_called()
@@ -354,15 +352,6 @@ class SessionTests(unittest.TestCase):
         before, strategy._paper_cadence = strategy._paper_cadence, {}
         restored.restore_source(strategy, "BTC")
         self.assertEqual(strategy._paper_cadence, before)
-
-    def test_a_user_timer_that_already_fired_cannot_be_recreated_by_restore_start(self):
-        session = self.session()
-        strategy = self.strategy()
-        strategy._paper_user_timers = True
-        with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
-            with self.assertRaises(checkpoint.Refusal):
-                session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
-        session.backend.snapshot.assert_not_called()
 
     def test_native_stop_cannot_hide_a_source_timer_or_cancelled_order(self):
         for orders, timers in (([order(status="PENDING_CANCEL")], []), ([], ["source-timer"])):

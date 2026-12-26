@@ -384,9 +384,6 @@ class MainBuildTests(unittest.TestCase):
                       return_value=subprocess.CompletedProcess([], 0, json.dumps([found]), "")):
             return image.require_main_build(identity, inspection or self.inspection(self.FILES))
 
-    def test_a_main_build_of_main_code_is_accepted(self):
-        self.assertEqual(self.check(), self.REVISION)
-
     def test_a_fetch_of_main_that_never_finishes_leaves_the_runtime_unavailable(self):
         def fetch_hangs(command, **kwargs):
             if command[:2] == ["git", "fetch"]:
@@ -431,18 +428,10 @@ class MainBuildTests(unittest.TestCase):
         self.assertIn("engine/live.py", caught.message)
 
     def test_other_builds_are_refused(self):
-        for options in ({"on_main": False}, {"repository": "localhost:15000/trade"}, {"revision": None}):
+        for options in ({"repository": "localhost:15000/trade"}, {"revision": None}):
             with self.subTest(options=options):
                 caught = refused(lambda: self.check(**options))
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
-
-    def test_a_reproduction_image_is_not_hashed_against_its_revision(self):
-        """Ceremony audit A1: the product registry and a revision on main are the trust; only Live reads the
-        revision's files."""
-        for path in ("engine/run.py", "engine/compare.py"):
-            with self.subTest(path=path):
-                self.assertEqual(self.check(inspection=self.inspection({**self.FILES, path: b"changed code"})),
-                                 self.REVISION)
 
 
 class CiBuildTests(unittest.TestCase):

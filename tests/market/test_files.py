@@ -159,10 +159,6 @@ class WriteAndRead(Directory):
 
 
 class Commits(Directory):
-    def test_a_market_day_is_its_date(self):
-        self.assertEqual(files.parse_day("2026-11-03"), date(2026, 11, 3))
-        for ref in ("20261103000000000000000000000000", "2026-11-3", "2026-02-30", " 2026-11-03", None):
-            self.assertIsNone(files.parse_day(ref))
 
     def test_resolve_day(self):
         with self.refusal("MARKET_EMPTY"):
@@ -173,8 +169,9 @@ class Commits(Directory):
         for ref in (None, "", "head", newest):
             self.assertEqual(files.resolve_day(market, ref), newest)
         self.assertEqual(files.resolve_day(market, JAN_1.isoformat()), JAN_1.isoformat())
+        self.assertIsNone(files.parse_day(None))
         for ref in (date(2025, 1, 4).isoformat(), "2025-02-30", "20250103000000000000000000000000", "2025-01-03T00",
-                    "nope", "main", "0" * 32):
+                    "2025-1-3", " 2025-01-03", "20250103", "nope", "main", "0" * 32):
             with self.refusal("MARKET_DAY_UNRESOLVED"):
                 files.resolve_day(market, ref)
 
