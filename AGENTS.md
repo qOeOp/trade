@@ -52,9 +52,10 @@ pass rule and smallest detectable improvement fixed before the run; any simulati
 the ledger's history. The pass rule and the calibration requirements are those stated in
 product-doctor's `references/experiment-acceptance.md`, the only place they are written. An
 underpowered result is inconclusive: no change, issue stays open. A failed change is not made;
-record it on its issue and under `docs/plans/`. One exception, by the owner's decision without an
-experiment (2026-12-20): fixed deflated-Sharpe closing gates replace the user's two targets. Recheck
-them by this rule once the ledger's closing data allows (#5352); later changes take this rule.
+record it on its issue and under `docs/plans/`. Two exceptions, by the owner's decision without an
+experiment: fixed deflated-Sharpe closing gates replace the user's two targets (2026-12-20; recheck
+them by this rule once the ledger's closing data allows, #5352), and the holdout gate counts the looks
+of earlier version lines' ledgers (2026-12-25); later changes take this rule.
 Trading methods inside a strategy are research content, not covered here.
 
 ## Where things go

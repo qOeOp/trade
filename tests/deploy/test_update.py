@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
-from deploy import generation
+from deploy import generation, update
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
@@ -141,6 +141,12 @@ BASE = "https://doltremoteapi.dolthub.com/owner/research"
 HEAD = "h" * 32
 REFUSAL = '{"code": "SCHEMA_MISMATCH", "message": "research schema version 1, this code expects 2", "expected": "2"}'
 PUBLISH = ("exec", LEDGER, "python", "-m", "cli.main", "ledger", "publish", "--ledger", "research")
+LOOKS = ("exec", LEDGER, "python", "-m", "cli.main", "ledger", "looks", "--ledger", "research")
+
+
+def look(line: str, trials: int = 3, **changed) -> dict:
+    return {"line": line, "trade_start": "2024-10-01T00:00:00", "trade_end": "2026-10-01T00:00:00",
+            "symbols": ["BTCUSDT", "ETHUSDT"], "trials": trials, **changed}
 
 
 class Workstation(Fake):
@@ -165,6 +171,9 @@ class Workstation(Fake):
         self.stops: list[int] = []  # the runs asked to stop
         self.paper = "running"  # its controller's state
         self.replays = self.foreign = ""  # a replay; another ledger's runner
+        self.looks: object = {"ledger_commit": HEAD, "looks": [look("v0.5")]}  # None: a version without the command
+        self.told: list[dict] | None = None
+        self.fetched: list[dict] | None = None  # the count of a ledger of the new line that main already held
         self.held = lambda: None
         self.after_barrier = lambda: None  # what happens while Paper's lifecycle lock is waited for
 
@@ -206,6 +215,8 @@ class Workstation(Fake):
             return printed
         if args[0] == "compose" and args[-1] == "ledger" and "up" in args:
             self.started = True
+            told = self.data / "dolt-backups" / generation.EARLIER_LOOKS  # what its first start reads
+            self.told = json.loads(told.read_text())["looks"] if told.exists() else None
         return ""
 
     def result(self, *args: str):
@@ -215,6 +226,12 @@ class Workstation(Fake):
                 {"remote": self.stored, "tracked": self.tracked, "line": self.ledger_line, "head": HEAD}))
         if FIRST_START in args:
             return SimpleNamespace(returncode=0 if self.first_start else 1, stderr="", stdout=f"{self.first_start}\n")
+        if args == LOOKS and self.started:  # the new ledger: what its first start read, or main's own count
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"looks": (self.told or []) if self.fetched is None else self.fetched}))
+        if args == LOOKS:
+            return SimpleNamespace(returncode=2 if self.looks is None else 0, stdout=json.dumps(self.looks),
+                                   stderr="invalid choice: 'looks'" if self.looks is None else "")
         if args[0] == "exec":
             if self.published and not self.tracked:
                 self.tracked = ["main"]
@@ -562,6 +579,119 @@ class CutoverTests(unittest.TestCase):
                                                                                    "stop")),
                         "the old ledger publishes before it stops")
 
+    def begun(self) -> dict:
+        found, how = self.cutover.assess(self.running)
+        self.assertEqual(how, "cutover")
+        return self.cutover.begin(found)
+
+    def test_the_old_ledger_counts_its_looks_and_the_new_ones_first_start_finds_them(self):
+        """Counted by the old version's code once nothing else writes, kept in the journal before the ledger goes, and put
+        where the new ledger's first start reads them, after the archive took what that directory held (#6378)."""
+        seed = self.data / "deploy" / update.SEED
+        seed.parent.mkdir(exist_ok=True)
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        journal = self.begun()
+        self.assertEqual(journal["seed"], [look("v0.4", 9)])
+        self.docker.looks = {"looks": [look("v0.5", 5)]}  # it looked again since the trial run
+        with patch("deploy.update.services", return_value=self.running):
+            self.cutover.run(journal, ["compose"])
+        self.assertEqual(self.docker.told, [look("v0.4", 9), look("v0.5", 5)])
+        calls = self.docker.calls[:self.docker.calls.index(("rm", "--force", LEDGER)) + 1]
+        last = len(calls) - 1 - calls[::-1].index(LOOKS)
+        self.assertLess(len(calls) - 1 - calls[::-1].index(PUBLISH), last)
+        self.assertLess(last, calls.index(("rm", "--force", LEDGER)))
+        self.assertFalse(seed.exists(), "the new ledger counts them itself: the next cutover would find them twice")
+
+    def test_a_version_that_cannot_count_its_looks_is_refused_with_paper_running(self):
+        for looks in (None, {}, {"looks": [look("v0.6")]}, {"looks": [look("v0.5"), look("v0.5", 4)]},
+                      {"looks": [look("v0.5", 0)]}, {"looks": [look("v0.5", symbols=["ETHUSDT", "BTCUSDT"])]},
+                      {"looks": [look("v0.5", trade_end="2024-10-01T00:00:00")]}, {"looks": [{"line": "v0.5"}]},
+                      {"looks": [look("v0.5"), look("v0.5", trade_start="2024-10-01")]},  # one window, spelled twice
+                      {"looks": [look("v0.5", 2 ** 31)]}, {"looks": [look("v0.5", trade_start=1)]},
+                      {"looks": [look("v0.5", trade_end="2026-10-01T00:00:00+00:00")]},
+                      {"looks": [look("v0.5", symbols=[1])]}):
+            with self.subTest(looks=looks):
+                self.docker.looks, self.docker.calls = looks, []
+                with self.assertRaisesRegex(RuntimeError, "did not count its looks.*last version of its own line"):
+                    self.begun()
+                self.assertNotIn(("stop", PAPER), self.docker.calls)
+                self.assertFalse(self.cutover.journal.exists())
+
+    def test_a_seed_that_names_a_line_the_old_ledger_counts_is_refused(self):
+        seed = self.data / "deploy" / update.SEED
+        seed.parent.mkdir(exist_ok=True)
+        for text, why in ((json.dumps({"looks": [look("v0.5")]}), "counts line v0.5"), ("{", "does not give the looks")):
+            with self.subTest(why):
+                seed.write_text(text)
+                with self.assertRaisesRegex(RuntimeError, why):
+                    self.begun()
+                self.assertFalse(self.cutover.journal.exists())
+
+    def test_an_interruption_at_any_step_neither_loses_nor_doubles_the_looks(self):
+        seed = self.data / "deploy" / update.SEED
+        seed.parent.mkdir(exist_ok=True)
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        journal, whole = self.begun(), [look("v0.4", 9), look("v0.5")]
+        seed.unlink()  # the journal keeps it from the start
+        for target, present in (("deploy.update.generation.archive_data", True),
+                                ("deploy.update.Cutover.settle_first_start", False)):
+            with patch("deploy.update.services", return_value=self.running if present else {}), \
+                    patch(target, side_effect=RuntimeError("interrupted")), self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.cutover.run(journal, ["compose"])
+            journal = update.left(self.data)
+            self.assertEqual(journal["looks"], whole)
+        with patch("deploy.update.services", return_value={}):
+            self.cutover.run(journal, ["compose"])
+        self.assertEqual(self.docker.told, whole)
+
+    def test_a_seed_put_there_once_the_cutover_began_counts(self):
+        journal, seed = self.begun(), self.data / "deploy" / update.SEED
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        with patch("deploy.update.services", return_value=self.running):
+            self.cutover.run(journal, ["compose"])
+        self.assertEqual(self.docker.told, [look("v0.4", 9), look("v0.5")])
+        self.assertFalse(seed.exists())
+
+    def test_a_seed_put_there_after_the_archive_is_kept_and_named(self):
+        seed, said = self.data / "deploy" / update.SEED, io.StringIO()
+        archived = {**self.begun(), "phase": "archived", "looks": [look("v0.5")]}
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        with patch("deploy.update.services", return_value={}), redirect_stdout(said):
+            self.cutover.run(archived, ["compose"])
+        self.assertIn("WARNING: it does not count 9 looks of lines v0.4", said.getvalue())
+        self.assertTrue(seed.exists())
+
+    def test_the_lines_no_ledger_counts_are_named_before_paper_stops_and_at_the_end(self):
+        """A forgotten SEED, or a count an earlier cutover lost, is not refused: other installations never had one."""
+        said = io.StringIO()
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(said):
+            journal = self.begun()
+            self.assertIn("NOTE: no looks at the market of v0.4 are counted here", said.getvalue())
+            self.cutover.run(journal, ["compose"])
+        self.assertEqual(said.getvalue().count("NOTE: no looks at the market of v0.4"), 2)
+        self.assertIsNone(generation.uncounted("v0.6", ["v0.4", "v0.5"]))
+        self.assertIn("of v0.4, v0.9 are", generation.uncounted("v0.10", ["v0.5", "v0.6", "v0.7", "v0.8"]) or "")
+        self.assertIn("of v1 are", generation.uncounted("v3", ["v0.9", "v2"]) or "")
+        self.assertIn("of every v0 line are", generation.uncounted("v1", []) or "")
+
+    def test_a_ledger_main_already_held_keeps_its_count_and_the_update_says_what_it_lacks(self):
+        seed, said = self.data / "deploy" / update.SEED, io.StringIO()
+        seed.parent.mkdir(exist_ok=True)
+        seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
+        self.docker.fetched = [look("v0.5")]
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(said):
+            self.cutover.run(self.begun(), ["compose"])
+        self.assertIn("The new ledger counts 3 looks at the market of lines v0.5", said.getvalue())
+        self.assertIn("WARNING: it does not count 9 looks of lines v0.4", said.getvalue())
+        self.assertTrue(seed.exists())
+
+    def test_a_ledger_gone_with_no_count_in_the_journal_stops_the_cutover(self):
+        journal = self.begun()
+        with patch("deploy.update.services", return_value={}), \
+                self.assertRaisesRegex(RuntimeError, "holds no count of the old ledger's looks"):
+            self.cutover.run(journal, ["compose"])
+        self.assertIn(generation.VOLUME, self.docker.volumes, "nothing was archived")
+
     def test_a_failed_last_publish_stops_the_cutover_before_the_ledger_stops(self):
         self.cutover.assess(self.running)
         journal = self.cutover.begin({})
@@ -572,8 +702,8 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(self.stopped(), "the ledger still runs")
         self.assertTrue((self.data / "dolt/service.json").is_file(), "nothing archived")
         self.docker.published = True
-        with patch("deploy.update.services", return_value={}):  # a ledger this step removed after publishing
-            self.cutover.run(journal, ["compose"])
+        with patch("deploy.update.services", return_value={}):  # a ledger this step removed after publishing and counting
+            self.cutover.run({**journal, "looks": [look("v0.5")]}, ["compose"])
         self.assertFalse(self.cutover.journal.exists())
 
     def test_a_resumed_cutover_starts_a_stopped_old_ledger_to_publish_before_archiving(self):
@@ -626,7 +756,7 @@ class CutoverTests(unittest.TestCase):
         self.cutover.assess(self.running)
         journal = self.cutover.begin({})
         self.docker.calls.clear()
-        archived = {**journal, "phase": "archived"}
+        archived = {**journal, "phase": "archived", "looks": [look("v0.5")]}
         self.cutover.journal.write_text(json.dumps(archived))
         self.assertEqual(self.cutover.pending(), archived)
         self.cutover.run(self.cutover.pending(), ["compose"])
@@ -638,7 +768,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_first_start_that_failed_is_started_again_by_the_next_update(self):
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived", "looks": [look("v0.5")]}
         for state, again in (("waiting", True), ("blocked", True), ("done", False), ("", False)):
             with self.subTest(state=state):
                 self.cutover.journal.write_text(json.dumps(archived))
@@ -654,7 +784,7 @@ class CutoverTests(unittest.TestCase):
     def test_a_ledger_not_healthy_after_compose_s_wait_keeps_the_cutover_pending(self):
         # Compose's wait can time out and exit 0.
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived", "looks": [look("v0.5")]}
         # On Linux the archive is root's: this user cannot read into it.
         closed = self.data / generation.ARCHIVE / archived["archive"]
         (closed / "ledgers").mkdir(parents=True)
@@ -678,7 +808,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_first_start_under_way_ends_before_another_definition_starts(self):
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived", "looks": [look("v0.5")]}
         answers = {"running": "running", "failed": "waiting", "served": "done", "unanswered": ""}
 
         def ups() -> list:

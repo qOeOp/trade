@@ -130,7 +130,10 @@ and reload:
   `docker compose -p trade-ide down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
   trade-ide_trade-dolt-data`, and make the directories again. Move `$D/dolt-backups/paper` aside when it
   exists, and keep it: it belongs to the Paper database that went with the volume, and backing the new one up into it
-  is refused (`BACKUP_DIVERGED`, only in the ledger service's log).
+  is refused (`BACKUP_DIVERGED`, only in the ledger service's log). Leave `$D/dolt-backups/earlier-looks.json` where it is:
+  it says how often earlier lines' ledgers looked at the market. When the log says that very file is for another line, an
+  earlier cutover left it: let the update start this line's ledger (prepare again), which writes the right one. Without a
+  ledger to update from, move the file aside; the new ledger then names the lines whose looks it does not count.
 
 The other first-start refusals are in [Troubleshooting](../docs/operator/troubleshooting.md#first-start).
 
@@ -371,6 +374,19 @@ first start) comes after that, while `$TRADE_DATA/deploy/current` still names th
 finishes the cutover from its step, instead of starting a service by hand. The
 release host waits for this publication before its own cutover
 ([remote/README.md](remote/README.md#a-version-that-starts-a-new-data-generation)).
+
+The new ledger starts empty while a line's holdout stays the same two years, so it takes over how often the earlier
+ledgers looked at the market (table `earlier_look`, [the decision](../docs/plans/carry-holdout-looks-20261225.zh.md)).
+Before Paper stops, the update has the old ledger count them (`ledger looks`, its own version's code) and refuses a
+version without that command: update to the last version of its line first. It counts again after the last publish, writes
+the result into `generation.json` before the ledger is archived, and hands it to the first start in
+`$TRADE_DATA/dolt-backups/earlier-looks.json`, which stays there, so that a reset ledger finds it again. A first start that would replace an earlier line's `main` without that file, as on
+another computer, is refused, and so is any new ledger beside a file made for another line. Which
+earlier lines, from v0.4 on, a ledger holds no looks of, the update, the ledger's log, `research status` and every
+holdout reading say (`carried_looks`): right for a first installation, a lost count otherwise. v0.9's ledger does not hold the looks of v0.4 to v0.8: put them, once, in
+`$TRADE_DATA/deploy/earlier-looks.json` (made as the decision says) before the update to the next line; it prints the
+lines the new ledger counts, and removes the file. When `main` already held a ledger of the new line, that ledger's
+count stands, and the update warns of what it lacks.
 
 DoltHub shows a repository's default branch first: `main`, the ledger in use. Keep it so; the earlier lines' branches
 are listed beside it.

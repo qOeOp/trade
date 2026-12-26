@@ -33,7 +33,7 @@ a table of an earlier version), which goes into the archive's `market-retired/`.
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the setup container's.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, UTC
 import json
 import os
@@ -65,6 +65,10 @@ MARKET = "market"  # $TRADE_DATA/market, the market directory (deploy/compose.ya
 MARKET_KEPT = "lock"  # the market directory's import lock stays: an import without TRADE_LOCKS opens it
 RETIRED = "market-retired"  # the archive folder of what a kept market directory holds that the version no longer stores
 JOURNAL = "generation.json"
+# What earlier lines' ledgers counted (looks), for the new ledger's first start: in $TRADE_DATA/dolt-backups, which the
+# ledger service mounts and a reset of a failed first start leaves alone (README.md here), and where it stays, so that a
+# first start made again by hand finds it too; the next cutover archives it with the rest. It names the `line` it is for.
+EARLIER_LOOKS = "earlier-looks.json"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
 # runs and older archives are being removed; done (kept until a version that reads it is routed, deploy/release.py).
 # The release host takes one step per tick, so a tick stays within trade-release.service's TimeoutStartSec.
@@ -121,6 +125,57 @@ def order(line: str) -> tuple[int, int]:
     if found is None:
         raise ValueError(f"{line!r} is not a version line")
     return (0, int(found[1])) if found[1] is not None else (int(found[2]), 0)
+
+
+def _instant(value: object) -> datetime:
+    """`value`, a time as `ledger looks` prints one (naive UTC); ValueError for any other spelling, so that equal
+    windows are equal text."""
+    found = datetime.fromisoformat(value) if isinstance(value, str) else None
+    if found is None or found.tzinfo is not None or found.isoformat() != value:
+        raise ValueError(f"{value!r} is not a time as `ledger looks` prints one")
+    return found
+
+
+def looks(value: object, before: str) -> list[dict]:
+    """The rows of `value`, the looks earlier version lines' ledgers counted ({"looks": [{line, trade_start, trade_end,
+    symbols, trials}]}, as `ledger looks` prints them), all of lines before `before`; ValueError when it is anything else:
+    a count lost here would lower the holdout gate without a word."""
+    rows = value.get("looks") if isinstance(value, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("it holds no looks")
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"line", "trade_start", "trade_end", "symbols", "trials"}:
+            raise ValueError("a row is not {line, trade_start, trade_end, symbols, trials}")
+        symbols = row["symbols"]
+        if not isinstance(symbols, list) or not all(isinstance(symbol, str) and re.fullmatch(r"[^,\s]+", symbol)
+                                                    for symbol in symbols):
+            raise ValueError("a row's symbols are not a list of contracts")
+        if (not isinstance(row["line"], str) or not LINE.fullmatch(row["line"]) or not order(row["line"]) < order(before)
+                or not symbols or symbols != sorted(set(symbols))
+                or type(row["trials"]) is not int or not 0 < row["trials"] < 2 ** 31  # the column's INT
+                or not _instant(row["trade_start"]) < _instant(row["trade_end"])):
+            raise ValueError(f"a row of {row['line']} is not a count of an earlier line's looks")
+        seen.add((row["line"], row["trade_start"], row["trade_end"], tuple(symbols)))
+    if len(seen) != len(rows):
+        raise ValueError("a window and its contracts are counted twice for one line")
+    return rows
+
+
+FIRST_COUNTED = 4  # v0.4, the first line whose ledger can still be counted
+
+
+def uncounted(line: str, counted: Iterable[str]) -> str | None:
+    """What a ledger of `line` that holds looks of the lines `counted` has to say of the earlier lines it holds none of,
+    None when there is none. A count lost at any cutover shows here from then on. From 1.0 the v0 lines are named
+    together, when it holds none of any: how many there were is not in a line's name."""
+    major, minor, held = *order(line), set(counted)
+    before = [f"v0.{n}" for n in range(FIRST_COUNTED, minor)] if major == 0 else [f"v{n}" for n in range(1, major)]
+    lacking = [name for name in before if name not in held]
+    if major and not any(name.startswith("v0.") for name in held):
+        lacking.insert(0, "every v0 line")
+    return (f"no looks at the market of {', '.join(lacking)} are counted here: right only for a line whose ledger never held "
+            "this research, or counted none; else the holdout gate is lower than it should be") if lacking else None
 
 
 def archive_name(sha: str, now: datetime | None = None) -> str:

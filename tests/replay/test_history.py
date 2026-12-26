@@ -25,6 +25,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import research_commands
+from deploy import generation
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from market.tracks import TICKS
@@ -43,6 +44,7 @@ from tests.replay.test_stage_command import IDENTITY
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared import clock, locks, pools
 from shared.errors import Refusal
+from shared.version import product_version
 from tests.runtime.test_pairing import in_image
 from tests.helpers import http_service, refused, tempdir
 
@@ -971,6 +973,57 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(prior(other)["trials"], 1, "unchanged by its own closing")
         by_line = report_history.research_history(world.profile, lambda: world.market)["lines"]
         self.assertEqual([item["holdout_prior_trials"]["trials"] for item in by_line], [1, 1])
+
+    def test_an_earlier_ledger_s_looks_read_as_the_same_trials_in_this_one_would(self):
+        """#6378: another line's trials in this ledger, and the same ones counted by an earlier version line's ledger and
+        told to this one, give a line the same holdout reading."""
+        world = self.world
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        self.enterContext(patch.object(report_history, "SHORT_DAYS", 30))  # the stand-in market's holdout has 59
+        mine = world.line["line"]
+        registration, refs = registered_grid(world, ["one", "two"])
+        for ref in refs:
+            entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        other = second_line(world, "rsi-twin")
+        theirs = world.publish("theirs", parent=None)
+        body = world.body([theirs["candidate"]], {theirs["candidate"]: world.prechecked(theirs["source"])})
+        entry.run(world.profile, world.market, MARKET_DAY, theirs["candidate"], None, RUNNER_ARGV,
+                  registration=world.register(body, line=other)["registration_id"])
+        for returns, limit in (([0.002, -0.001], 1), ([0.003, -0.002], None)):  # two holdouts that differ
+            world.scenario = {"returns": returns}
+            history.run_history(world.profile, world.market, MARKET_DAY, mine, limit=limit)
+        history.run_history(world.profile, world.market, MARKET_DAY, other)
+
+        def read():
+            return report_history.research_history(world.profile, lambda: world.market, line=mine)["lines"][0]
+
+        together = read()
+        self.assertEqual((together["holdout_prior_trials"]["trials"], together["holdout_prior_trials"]["earlier_lines"]), (1, []))
+        self.assertGreater(together["discount"]["daily_sharpe_variance"], 0, "a deflated Sharpe the count moves")
+        whole = testing.counted_trials
+        elsewhere = {trial for (trial,) in world.conn.rows("SELECT trial_id FROM trial WHERE line_id = "
+                                                           "(SELECT line_id FROM research_line WHERE name = %s)", (other,))}
+
+        def kept(there):
+            def counted(conn, *args, **kwargs):
+                found = whole(conn, *args, **kwargs)
+                return {**found, "counted": [trial for trial in found["counted"] if (trial["trial_id"] in elsewhere) == there]}
+            return patch.object(testing, "counted_trials", counted)
+
+        with kept(True), patch.object(testing.publish, "ledger_line", return_value="v0.4"):
+            told = testing.looks(world.conn)
+        for look in told:
+            world.service.sql(world.profile, "INSERT INTO earlier_look (line, trade_start, trade_end, symbols, trials) "
+                              "VALUES (%s, %s, %s, %s, %s)", (look["line"], look["trade_start"], look["trade_end"],
+                                                              ",".join(look["symbols"]), look["trials"]))
+        world.service.sql(world.profile, "CALL DOLT_COMMIT('-Am', 'told')")
+        with kept(False):
+            split = read()
+        self.assertEqual(split["holdout_prior_trials"], {
+            **together["holdout_prior_trials"], "by_line": [], "carried_looks": {"lines": [
+                {"line": "v0.4", "trials": sum(look["trials"] for look in told)}],
+                "note": generation.uncounted(generation.line(product_version()), ["v0.4"])}, "earlier_lines": [{"line": "v0.4", "trials": 1}]})
+        self.assertEqual({**split, "holdout_prior_trials": None}, {**together, "holdout_prior_trials": None})
 
     def test_a_control_that_does_not_reproduce_the_run_voids_its_row(self):
         world = self.world

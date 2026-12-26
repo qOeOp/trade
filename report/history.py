@@ -28,7 +28,8 @@ not checked. Live takes only a candidate whose verdict is decided and true (requ
 Picking a candidate by these readings is a choice among the line's candidates, so each holdout carries its deflated
 Sharpe (_discount) with their number as the trials, and, for the gate, with the searches that already looked at the
 holdout added (_prior_trials). Lines opened in one quarter share a holdout, so another line's explore or closing replays
-count there; searches outside this ledger do not show. Both count every candidate, also when the test of one participant
+count there, and so do the looks the ledgers of earlier version lines counted (table earlier_look, from v0.4 on); other
+searches do not show. Both count every candidate, also when the test of one participant
 alone is read (`source`).
 """
 
@@ -364,7 +365,8 @@ def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, en
                   counted: list[dict]) -> dict | None:
     """`holdout_prior_trials`: the counted trials on the line's instruments (testing.line_instruments) whose trading
     window overlaps [dev_end, end), the holdout, the line's own history trials (`own`) left out, by line (null for a
-    trial on none) and purpose; None before the line's first research trial."""
+    trial on none) and purpose, and the looks of earlier version lines' ledgers that do (testing.earlier_looks), by version
+    line, beside every line whose looks the ledger was given (testing.carried_looks); None before the line's first research trial."""
     instruments = testing.line_instruments(conn, line_id)
     if instruments is None:
         return None
@@ -374,7 +376,12 @@ def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, en
     for name, purpose in conn.rows_in("SELECT l.name, t.purpose FROM trial t LEFT JOIN research_line l "
                                       "ON l.line_id = t.line_id WHERE t.trial_id IN ()", found):
         groups[(name, purpose)] = groups.get((name, purpose), 0) + 1
-    return {"trials": len(found), "instruments": sorted(instruments),
+    earlier: dict[str, int] = {}
+    for look in testing.overlapping_trials(testing.earlier_looks(conn), instruments, dev_end, end):
+        earlier[look["line"]] = earlier.get(look["line"], 0) + look["trials"]
+    return {"trials": len(found) + sum(earlier.values()), "instruments": sorted(instruments),
+            "carried_looks": testing.carried_looks(conn),
+            "earlier_lines": [{"line": line, "trials": n} for line, n in sorted(earlier.items())],
             "by_line": [{"line": name, "purpose": purpose, "trials": n} for (name, purpose), n in
                         sorted(groups.items(), key=lambda item: (item[0][0] is None, item[0]))]}
 

@@ -20,14 +20,25 @@ export const unreadLabel = (cell: HistoryCell): string => (cell.untradable ? "No
 /** Whether a cell takes the star: report/history.py judged it, as a segment a verdict reads, passing its gate. */
 export const passesGate = (cell: HistoryCell | null): boolean => cell?.passes === true;
 
-/** `holdout_prior_trials` as the API gives it: the count of counted trials in this ledger that already searched the line's
- *  holdout (its own history trials left out), or null when the API gave none (before the line's first research trial,
- *  or an older server). Zero is a count: none was counted here, which says nothing of searches outside the ledger. */
+/** `holdout_prior_trials` as the API gives it: the count of counted trials, in this ledger and those of earlier version lines,
+ *  that already searched the line's holdout (its own history trials left out), or null when the API gave none (before the
+ *  line's first research trial). Zero is a count: none was counted, which says nothing of searches outside them. */
 export const priorTrials = (line: HistoryLine): number | null => line.holdout_prior_trials?.trials ?? null;
 
-/** The earlier searches by line and purpose, one phrase each ("rsi-twin, history: 2 trials"; "no line" for a trial on none). */
-export const priorGroups = (line: HistoryLine): string[] =>
-  (line.holdout_prior_trials?.by_line ?? []).map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${g.trials} ${g.trials === 1 ? "trial" : "trials"}`);
+/** The earlier searches by line and purpose, one phrase each ("rsi-twin, history: 2 trials"; "no line" for a trial on none), then
+ *  those of each earlier version line's ledger ("ledger of v0.8: 182 trials"). */
+export const priorGroups = (line: HistoryLine): string[] => {
+  const prior = line.holdout_prior_trials, words = (n: number) => `${n} ${n === 1 ? "trial" : "trials"}`;
+  return prior ? [...prior.by_line.map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${words(g.trials)}`),
+    ...prior.earlier_lines.map((g) => `ledger of ${g.line}: ${words(g.trials)}`)] : [];
+};
+
+/** Whose looks the ledger was given when it was made, and the earlier lines it holds none of, one sentence each. */
+export const carriedWords = (line: HistoryLine): string[] => {
+  const carried = line.holdout_prior_trials?.carried_looks;
+  return !carried ? [] : [...(carried.lines.length ? [`This ledger was given the looks of ${carried.lines.map((g) => g.line).join(", ")}`] : []),
+    ...(carried.note ? [`Note: ${carried.note}`] : [])];
+};
 
 /** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the
  *  development run's deflated Sharpe, the control run, a countable holdout and its deflated Sharpe; a name this page does not know is shown as it came. */

@@ -29,7 +29,7 @@
 
 ---
 
-状态：**第 1 到 4 项已批准，尚未实现**。对应 [#6378](https://github.com/qOeOp/trade/issues/6378) 第 1 项，诊断见[上一份记录](holdout-looks-across-ledgers-20261225.zh.md)（下称"诊断"）。
+状态：**第 1 到 4 项已批准并实现，见[第 10 节](#10-实现记录)；真正的切换要到下一个版本线才第一次运行**。对应 [#6378](https://github.com/qOeOp/trade/issues/6378) 第 1 项，诊断见[上一份记录](holdout-looks-across-ledgers-20261225.zh.md)（下称"诊断"）。
 
 所有者 2026-12-25 被问"升下一代账本时把累计查看次数带进去：先出设计，还是先不定？"，答：「先出设计」。这批准的是出一份可读的设计，不是批准改动。
 
@@ -305,3 +305,54 @@
 > 以上不改变字段的必要性。抬高及格线仍须所有者作例外批准。
 
 **怎么处理的**：第一次评审的六项全部采纳，"丢掉过期行"也按建议去掉。最大的改动是改成存合约：初稿说"存不存结果一样"，只对含 BTC、ETH 或 SOL 的线成立。复查的两处必须补的、以及排序和唯一键的提醒，已写进第 2、3 节；这最后一次修改没有再复查。
+
+## 10. 实现记录
+
+**与设计不同或设计留待决定的：**
+
+- **唯一键**：在 Dolt 2.7.2 上试过，主键是版本线、窗口起止和合约列表的 SHA-256（库内生成列，与 `candidate` 相同的做法）；重复行、0 次和倒置的窗口都被库拒绝。
+- **写权限**：写账号的 INSERT 改为逐表授予，不含 `earlier_look`；对它的 INSERT、REPLACE、UPDATE、DELETE 都有拒绝测试。
+- **补数文件怎样交给更新程序**：不用命令行参数，放在 `$TRADE_DATA/deploy/earlier-looks.json`。IDE 入口启动的更新也读得到，切换开始时写进切换日志；切换已开始、旧账本还没归档时才放进去也算数；更晚的不算，会警告并留下；新账本确实计入后删掉。它与旧账本自己的版本线重名、或形状不对时，在 Paper 停止之前就拒绝。没有这个文件不拒绝：别人的安装没有这些旧账本；更新在停 Paper 之前和结束时都会点名没有次数的版本线。读它的代码在再下一个版本线删掉。
+- **交给新账本的文件**：`$TRADE_DATA/dolt-backups/earlier-looks.json`，归档之后写，之后留着，并写明是给哪个版本线的。首次启动失败后按说明清空目录再手工启动，也读得到。
+- **只在本机的账本缺这份文件**：第 3 节要求拒绝，账本服务做不到，因为它分不清这是换代还是全新安装。改由两处保证：切换总会先写好这份文件，否则自己停下；文件放在重置时不清空的目录。真的丢了也看得见：更新程序、账本服务的日志、`research status`、每个保留期读数和历史页的提示都点名 v0.4 以来没有次数的更早版本线（`carried_looks`，由表现算，没有新存字段）。丢掉的次数在以后每一代都会继续被点名；1.0 起，v0 各线一条次数都没有时合起来点名；只缺其中几条时看不出，因为版本线名看不出有过几条。
+- **文件是给别的版本线的**：凡是要新建账本就拒绝，不论本机、空仓库还是替换旧线；只有直接取用 `main` 上本线账本时才不读它。
+- **`main` 上已经有新版本线的账本**（另一台电脑先切换了）：直接取用那本，它的次数在建库时已定。更新程序会问新账本实际计了多少，缺了就警告，并留下补数文件。
+- **技能文字**：[#6386](https://github.com/qOeOp/trade/pull/6386) 加的"关线时手工数旧账本"一步和它的用例随本实现删掉。留着会把同一批查看说两遍，并写出"判定不含它们"这句不再成立的话。
+
+**在公开副本上核对**（临时的新账本，第一次启动时读入 v0.4 到 v0.9 的 181 行、4,427 次）：2024-10-01 起的留出期，BTC、ETH 是 524 次，BNB 是 259 次，630 个合约是 132 次；2025-01-01 起，BTC、ETH 是 1,082 次。与第 1 节相同。在 v0.9 公开副本的临时拷贝上补入 149 行，`pa-intraday-session-momentum` 的试验数从 32 变成 524，及格线从 0.866 变成 1.265，`@10` 的留出期紧缩夏普从 0.603 变成 0.360，留出期门槛由过变成不过。[#6403](https://github.com/qOeOp/trade/pull/6403) 之后关线判定也读开发期门槛，`@10` 的开发期紧缩夏普是 0.072，所以它的总判定不带这些次数也已经是不过；第 5 节的表写于那之前。
+
+**补数的 149 行怎么得到。** 每个版本线用它最后一个版本的代码，读公开账本 `vincent/trade-research` 同名分支的只读副本。归档分支从不改写，所以任何人随时可以重做。用的版本与提交：
+
+| 版本线 | 代码 | 账本提交 | 行 | 次数 |
+|---|---|---|---|---|
+| v0.4 | v0.4.4 | `rah0i0u9ehq2besq95isujpun0lkqerm` | 35 | 935 |
+| v0.5 | v0.5.4 | `fdui41v1djgecbfhd02k46me8knl99qr` | 53 | 1,309 |
+| v0.6 | v0.6.15 | `jme298r9mot6kaqjhst7uhrger9lpnop` | 14 | 349 |
+| v0.7 | v0.7.3 | `3ip2ldi6cra2997f39evqhs3lpaodjkv` | 7 | 90 |
+| v0.8 | v0.8.6 | `331e8m0145c3g60kuqdqfeva4tjuj29c` | 40 | 1,401 |
+
+把分支克隆到本机，用 `dolt sql-server --readonly` 提供；在该版本的源码目录里运行下面的脚本，再把五份的 `looks` 按版本线次序接成一个 `{"looks": [...]}`：
+
+```python
+import json, sys, collections
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+import pymysql
+from types import SimpleNamespace
+from ledger import db
+try: from report.testing import counted_trials
+except ImportError: from report.status import counted_trials
+line, at, database, out = sys.argv[1:]
+host, port = at.split(":")
+raw = pymysql.connect(host=host, port=int(port), user="root", database=database, autocommit=True)
+conn = db.LedgerConnection(raw, SimpleNamespace(database=database, name=line, holds="research"), "reader")
+found = [n for (n,) in conn.rows("SELECT version FROM ledger_schema")]; assert found == [db.SCHEMA_VERSION], (found, db.SCHEMA_VERSION)
+counted = counted_trials(conn)["counted"]
+bare = lambda s: s if isinstance(s, str) else str(s)
+g = collections.Counter((t["trade_start"], t["trade_end"], tuple(sorted(map(bare, t["instruments"])))) for t in counted)
+head = conn.rows("SELECT DOLT_HASHOF('HEAD')")[0][0]
+json.dump({"ledger_commit": head, "looks": [{"line": line, "trade_start": a.isoformat(), "trade_end": b.isoformat(), "symbols": list(s), "trials": n} for (a, b, s), n in sorted(g.items())]}, open(out, "w"), indent=1)
+print(line, "schema", found[0], head, "rows", len(g), "trials", sum(g.values()))
+```
+
+合并后的文件 149 行、4,084 次，用 `json.dumps(..., indent=1)` 加换行写出时，SHA-256 是 `25b9ede7e7fa056c0dcef07b69a7a58b010c7dad1f7b4e344492f6cbb435ed26`。它不进 Git：能随时重算。切换之前由 Agent 重算、核对这个值，请所有者看过后放到上面的位置。
