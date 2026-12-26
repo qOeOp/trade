@@ -1,0 +1,1 @@
+- Removed — research-round: the 16-section report template, opened once in ten strategy sessions. `replay report` computes a run's report; a report an Agent writes still opens with the development gate, the raw development Sharpe and its main reason (#6459).
