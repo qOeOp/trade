@@ -327,11 +327,10 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
         if overlap is None:
             return None
         record, _, found = overlap
-        checker, records = availability.check_identity(), precheck.review_records(conn)
-        reading = line_reading(conn, line_id, counted, checker, records)
+        assess = report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn))
+        reading = multiple_testing(conn, line_id, counted, assess)
         assert reading is not None  # the line has a research trial
-        passed, _ = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record),
-                                                           record["universe_rule"])
+        passed, _ = report_candidates.passed_research_runs(conn, assess, lines.dev_window(record), record["universe_rule"])
         own = set(lines.line_trials(conn, line_id)["trials"])  # before another line's run of the same candidate
         newest = {row["candidate"]: row["trial_id"] for row in sorted(passed, key=lambda row: row["trial_id"] in own)}
         named = [name for (name,) in conn.rows(
