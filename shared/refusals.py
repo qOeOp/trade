@@ -150,8 +150,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "no position, precheck the same source where its order paths run and cite that "
                                "precheck's passed review.",
                                "When the review failed only because activity is unresolved and its precheck sealed a "
-                               "fill or a position, drop the source: no later precheck on that image makes it "
-                               "registrable on those contracts."),
+                               "fill or a position, precheck the same source once more, at most 7 trading days with "
+                               "the same contracts, configuration and market day, where its order paths run, and cite "
+                               "that precheck's passed review. When that one failed too, drop the source: no third "
+                               "precheck makes it registrable on those contracts."),
     "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
                                "invalid is tried again by a new registration naming its own in `retry_of`.",),
     # Execution captures (ledger/execution.py)
@@ -214,7 +216,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
                                "actually consumed this source; such a rebuild on another image cites a new precheck "
                                "on that image. Without retry_of only the cited precheck is exempt, with the same run on "
-                               "an earlier image, once per image. When one precheck alone sealed a result on these "
+                               "an earlier image, once per image, and one earlier precheck whose review failed on "
+                               "activity alone. When one precheck alone sealed a result on these "
                                "contracts and the image changed since, precheck again on the new image with the same "
                                "contracts, window and market day, and cite its passed review. Otherwise drop the source: no later precheck makes it "
                                "registrable on these contracts. Register a new source for a new research hypothesis, "

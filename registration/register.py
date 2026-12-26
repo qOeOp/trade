@@ -413,7 +413,10 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
     matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches) of a trial not
     counted by (1) to (3), on any image: it rereads bytes already accounted for; (5) an unregistered trial that ran
     on another image what a passed run of (1) or a precheck of (3) ran (REPEATED: contracts, window, market day,
-    configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure (#6446)."""
+    configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure
+    (#6446); (6) the source's first trial, when it is a precheck like (3) but for its image and window, and the only
+    trial of the source with a failed review: require_precheck passed the cited one, so that review failed on activity
+    alone, and the source was prechecked once more (#6448)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
     for point in points:
         source = point["source_sha256"]
@@ -447,6 +450,12 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
             if purpose == "explore" and any(reproduction.matches(conn, trial_id, original) for original in uncounted):
                 continue
             if registration is None and _repeats_elsewhere(conn, trial_id, anchors, ran):
+                uncounted.append(trial_id)
+                continue
+            if registration is None and trial_id == min(ran) and {trial_id} == ran.keys() & {
+                    record["trial_id"] for record in precheck.review_records(conn, source)
+                    if record["verdict"] == "failed"} and precheck.exposure_exempt(
+                    conn, trial_id, source, {**execution, "image_ref": ran[trial_id]["image_ref"]}):
                 uncounted.append(trial_id)
                 continue
             detail = (f"consumed by registration {registration}" if registration is not None else

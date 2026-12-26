@@ -247,6 +247,47 @@ class ContinuityTests(unittest.TestCase):
                 else:
                     self.assertEqual(refused(self.world.register, body).code, code)
 
+    def test_a_source_whose_review_failed_on_activity_alone_is_prechecked_once_more(self):
+        """#6448: each case's prechecks (days, review, options; the last is cited) and the refusal, if any."""
+        never = {"activity": {"status": "unresolved", "note": "one order path never ran"}}
+        causal = {**never, "causal": {"status": "failed", "note": "reads the next close"}}
+        old, new = {"runtime": RUNTIME}, {"runtime": OTHER_RUNTIME}
+        market_day = {**new, "identity_overrides": {"market_day": "2026-03-02"}}
+        exposed, failed = "SOURCE_ALREADY_EXPOSED", "SOURCE_PRECHECK_FAILED"
+        cases = {"in another window": ([(3, never, new), (7, {}, new)], None),
+                 "a third time": ([(3, never, new), (4, never, new), (2, {}, new)], exposed),
+                 "a third time after passing": ([(3, never, new), (4, {}, new), (2, {}, new)], exposed),
+                 "for eight days": ([(3, never, new), (8, {}, new)], exposed),
+                 "after one of eight days": ([(8, never, new), (2, {}, new)], exposed),
+                 "after one that passed": ([(3, {}, new), (2, {}, new)], exposed),
+                 "after one never reviewed": ([(3, None, new), (2, {}, new)], exposed),
+                 "after one on another market day": ([(3, never, market_day), (2, {}, new)], exposed),
+                 "after a causal failure": ([(3, causal, new), (2, {}, new)], failed),
+                 "after activity off the signal": ([(3, {"activity": {"status": "failed", "note": "off the signal"}}, new),
+                                                    (2, {}, new)], failed),
+                 "failing again": ([(3, never, new), (2, never, new)], failed),
+                 "on the new image": ([(3, never, old), (2, {}, new)], None),
+                 "and both moved to the new image": ([(3, never, old), (2, {}, old), (2, {}, new)], None),
+                 "a third window on the new image": ([(3, never, old), (2, {}, old), (4, {}, new)], exposed),
+                 "a third time on the new image": ([(3, never, old), (2, never, old), (2, {}, new)], exposed),
+                 "after the failure was repeated there": ([(3, never, old), (3, never, new), (2, {}, new)], exposed),
+                 "after a pass": ([(2, {}, old), (3, never, old), (2, {}, new)], exposed)}
+        for label, (prechecks, code) in cases.items():
+            published = self.world.publish(label, parent=None)
+            data, ref = published["source"], published["candidate"]
+            for days, items, options in prechecks:
+                trial_id = self.world.open_precheck(data, days=days, **options)
+                capture(self.world.conn, trial_id, data, fingerprint={"fills": {"rows": 3}, "positions": {"rows": 1}})
+                if items is not None:
+                    review = precheck.record_review(self.world.profile, self.world.review_body(
+                        trial_id, "failed" if items else "passed", **items), "reviewer-b")["review_id"]
+            body = self.world.body([ref], {ref: review})
+            with self.subTest(label=label), self.on_new_runtime():
+                if code is None:
+                    self.assertFalse(self.world.register(body)["replayed"])
+                else:
+                    self.assertEqual(refused(self.world.register, body).code, code)
+
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
         self.reproduction({"fixture": "different"}, runtime=OTHER_RUNTIME)
