@@ -29,7 +29,8 @@ Picking a candidate by these readings is a choice among the line's candidates, s
 Sharpe (_discount) with their number as the trials, and, for the gate, with the searches that already looked at the
 holdout added (_prior_trials). Lines opened in one quarter share a holdout, so another line's explore or closing replays
 count there; searches outside this ledger do not show. Both count every candidate, also when the test of one participant
-alone is read (`source`).
+alone is read (`source`), and every participant whose holdout ran before it lost its economic evidence: it keeps no row,
+but its look was taken (lost-evidence-look-20261226.zh.md).
 """
 
 from __future__ import annotations
@@ -237,6 +238,13 @@ def not_run(item: Mapping, failed: set[str]) -> bool:
             and item["source_sha256"] in failed)
 
 
+def _year_return(cell: Mapping) -> float | None:
+    """A veto year's annual return; -1 when its equity reached zero, the whole account lost: a day's return of -1 or
+    less, from which its series is unusable, or a drawdown of 1 or more at a bar's MARK."""
+    read = cell["measures"]
+    return -1.0 if max(-(read["worst_day_return"] or 0), read["mark_max_drawdown"] or 0) >= 1 else read["annual_return"]
+
+
 def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[str]]:
     """The whole veto years' counts, readings and verdict (an `untradable` one is none, _cell), and the years the
     verdict lacks (`veto YEAR`): the `planned` years (history_plan's veto segments with something to trade, each with
@@ -251,9 +259,9 @@ def _veto(cells: list[dict], planned: Mapping[str, bool]) -> tuple[dict, list[st
     years = [cell for cell in tradable.values() if cell["whole_year"]]
     read = [cell for cell in years if cell["status"] == "passed"]
     for cell in read:
-        cell["passes"] = None if cell["short"] else closing_rule.veto_year(cell["measures"]["annual_return"])
+        cell["passes"] = None if cell["short"] else closing_rule.veto_year(_year_return(cell))
     judged = [cell for cell in read if cell["passes"] is not None]
-    annual = [cell["measures"]["annual_return"] for cell in judged]
+    annual = [value for cell in judged if (value := _year_return(cell)) is not None]
     drawdown, days = ([value for cell in read if (value := cell["measures"][name]) is not None]
                       for name in ("mark_max_drawdown", "worst_day_return"))
     whole = {label for label, cell in tradable.items() if cell["status"] == "passed"
@@ -278,7 +286,7 @@ def _holdout(cells: list[dict], deflated: tuple[float | None, float | None] | No
     """The holdout's readings and verdict (closing_rule.holdout on `deflated`'s second, the deflated Sharpe with its
     prior trials), and what the verdict lacks: `holdout` without a countable run (_countable); with one, `other holdouts`
     while another candidate's has no run (`deflated` None, _gate), else `holdout deflated Sharpe` when it is undefined
-    (under two participants' holdouts with returns, or the earlier searches not read)."""
+    (under two participants' holdouts with returns, the earlier searches not read, or its own series unusable)."""
     judged = next(filter(_countable, cells), None)
     read = {} if judged is None else judged["measures"]
     plain, prior = deflated or (None, None)
@@ -409,8 +417,9 @@ def qualified(conn: db.LedgerConnection, line_id: int) -> list[dict]:
 
 
 def _trials_of(conn: db.LedgerConnection, record: Mapping, every: list[dict]) -> tuple:
-    """(the line's history trials, the image its test moved to or None, the kind of a trial's segment (_kind), each
-    candidate of `every`'s latest trial per segment (_latest))."""
+    """(the line's history trials, the image its test moved to or None, the kind of a trial's segment (_kind), the latest
+    trial per segment (_latest) of each candidate of `every` and of each source whose holdout has a run though it is no
+    candidate now, on whatever image that ran)."""
     dev_start, dev_end = lines.dev_window(record)
     held = datetime.combine(lines.holdout_end(dev_end.date()), time())
     found = lines.history_trials(conn, record["line_id"])
@@ -418,8 +427,11 @@ def _trials_of(conn: db.LedgerConnection, record: Mapping, every: list[dict]) ->
 
     def kind(row: dict) -> str:
         return _kind(row, dev_start, dev_end, held)
-    return found, image, kind, {item["source_sha256"]: _latest(
-        [row for row in found if row["source_sha256"] == item["source_sha256"]], kind, image) for item in every}
+    images: dict[str, str | None] = {row["source_sha256"]: None for row in found
+                                     if row["status"] is not None and row["trade_start"] >= dev_end}
+    images.update((item["source_sha256"], image) for item in every)
+    return found, image, kind, {sha: _latest([row for row in found if row["source_sha256"] == sha], kind, on)
+                                for sha, on in images.items()}
 
 
 def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: Mapping[int, dict],
@@ -441,6 +453,9 @@ def _gate(conn: db.LedgerConnection, record: Mapping, trials: tuple, readings: M
          for sha, row in holdouts.items()}, daily, None if prior is None else prior["trials"])
     if not record["closed"] and any(row is None or row["status"] is None for row in holdouts.values()):
         return dict.fromkeys(holdouts), discount, prior, set()
+    for sha, row in holdouts.items():  # a series that does not compound to the equity: past zero, a loss reads as a gain
+        if row is not None and row["status"] == "passed" and readings[row["trial_id"]]["measures"]["annual_return"] is None:
+            deflated[sha] = (None, None)
     return deflated, discount, prior, _failed(held, holdouts, deflated)
 
 
@@ -450,12 +465,14 @@ def failed_holdouts(conn: db.LedgerConnection, line_id: int, days: tuple[date, d
     reads them on `days` (market_days), from their holdout runs alone: the ones `line history` starts no other segment of and
     `line close` takes without the rest (not_run). `every`: the candidates when already read (qualified)."""
     record = lines.read_line(conn, line_id)
-    trials = _trials_of(conn, record, qualified(conn, line_id) if every is None else every)
+    every = qualified(conn, line_id) if every is None else every
+    trials = _trials_of(conn, record, every)
     _, _, kind, segments = trials
     passed = {row["trial_id"] for own in segments.values() for row in own
               if kind(row) == "holdout" and row["status"] == "passed"}
     readings, returns, _, _ = _readings(conn, passed, passed)
-    return _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
+    failed = _gate(conn, record, trials, readings, returns, days[1], testing.counted_trials(conn)["counted"])[3]
+    return failed & {item["source_sha256"] for item in every}
 
 
 def planned(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, Mapping]) -> tuple[list[dict], set[str]]:

@@ -27,14 +27,16 @@ def _repeats_elsewhere(conn: db.LedgerConnection, trial_id: int, anchors: list[i
 
 
 def _prechecked_again(conn: db.LedgerConnection, execution: Mapping, sources: tuple[str, ...],
-                      ran: Mapping[int, Mapping]) -> int | None:
-    """Condition (6) of check for a source and its copies `sources`: their first trial, when it is a precheck like (3)
+                      ran: Mapping[int, Mapping], registered: bool) -> int | None:
+    """Condition (6) of check: the first trial of `sources` (a source and its copies), when it is a precheck like (3)
     but for its image and window, no other trial has a failed review and its own failed before the next precheck ran.
     That review failed on activity alone: precheck.require_precheck refused any other failure for the cited precheck.
-    A precheck that sealed a result on other contracts only was the one more already (#6448)."""
-    if any(trial_id not in ran and not precheck.sealed_no_result(conn, trial_id, source) for trial_id, source in conn.rows(
-            "SELECT trial_id, source_sha256 FROM trial WHERE purpose = 'precheck' AND source_sha256 IN ("
-            + db.marks(sources) + ")", sources)):
+    For a source not `registered` yet, a precheck on other contracts only was the one more already, unless it sealed no
+    result (#6448)."""
+    if not registered and any(
+            trial_id not in ran and not precheck.sealed_no_result(conn, trial_id, source)
+            for trial_id, source in conn.rows("SELECT trial_id, source_sha256 FROM trial WHERE purpose = 'precheck' AND "
+                                              "source_sha256 IN (" + db.marks(sources) + ")", sources)):
         return None
     first, *later = sorted(trial_id for trial_id in ran if trial_id == min(ran) or ran[trial_id]["purpose"] == "precheck")
     failed = [record for record in precheck.review_records(conn, sources[0])
@@ -62,11 +64,12 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
     configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure
     (#6446); (6) the precheck whose failed review the source was prechecked once more for (_prechecked_again)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
-    registered = {item["source_sha256"] for prior in chain for item in prior["grid"]}
+    rebuilt = {item["source_sha256"] for prior in chain for item in prior["grid"]}
     tried = precheck.tried_sources(conn) if exclude is None else set()
     for point in points:
         source = point["source_sha256"]
-        sources = (source, *(precheck.same_code(conn, source, tried) if source not in registered else ()))
+        registered = exclude is not None or source in rebuilt
+        sources = (source, *(() if registered else precheck.same_code(conn, source, tried)))
         cited: dict[int, list[Mapping]] = {point["precheck_trial"]: [execution]}
         for prior in transitions:
             review = {item["source_sha256"]: item["source_review_id"] for item in prior["grid"]}.get(source)
@@ -98,7 +101,7 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
             if purpose == "explore" and any(reproduction.matches(conn, trial_id, original) for original in uncounted):
                 continue
             if (registration is None and _repeats_elsewhere(conn, trial_id, anchors, ran)
-                    or trial_id == _prechecked_again(conn, execution, sources, ran)):
+                    or trial_id == _prechecked_again(conn, execution, sources, ran, registered)):
                 uncounted.append(trial_id)
                 continue
             detail = (f"consumed by registration {registration}" if registration is not None else
@@ -107,7 +110,8 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
                 days = (trade_end - trade_start).total_seconds() / 86_400
                 detail += (f"; {days:g} trading days and a sealed result; of prechecks of at most "
                            f"{precheck.PRECHECK_MAX_DAYS} days with matching execution identity, only the cited one and "
-                           "a first one whose review had failed on activity alone are not counted")
+                           "a first one whose review had failed on activity alone are not counted, the latter only when "
+                           "the source had no other traded precheck, on any contract")
             if ran[trial_id]["source_sha256"] != source:
                 detail += "; its source differs from this one only in comments or layout"
             raise refuse("SOURCE_ALREADY_EXPOSED", f"grid source of {point['candidate']} already ran in trial "
