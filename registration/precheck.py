@@ -73,7 +73,7 @@ def _capture(conn: db.LedgerConnection, trial_id: int) -> dict:
 def exposure_exempt(conn: db.LedgerConnection, trial_id: int, source_sha256: str, identity: Mapping) -> bool:
     """True when the trial is a declared native precheck matching the execution `identity` whose trading
     window is at most PRECHECK_MAX_DAYS long and whose instruments are among the identity's. (Only the
-    precheck the registration cites is asked; register decides that.)"""
+    precheck the registration cites is asked; registration.exposure decides that.)"""
     trial = trial_identity(conn, trial_id)
     if (trial["purpose"] != "precheck" or trial["source_sha256"] != source_sha256
             or trial["image_digest"] != digest_of(identity.get("image_ref"))
