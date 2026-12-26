@@ -219,14 +219,27 @@ def trial_counts(conn: db.LedgerConnection, line: str | int, counted: Iterable[M
     return None if overlap is None else _counts(conn, overlap[0], overlap[2])
 
 
+def _evidenced(conn: db.LedgerConnection, assessed: Mapping[int, Mapping]) -> set[int]:
+    """The runs of `assessed` (report.candidates.assess_runs) that carry economic evidence now, or lost it to a failed
+    source review alone after their source's holdout ran on their line: the look was taken, so the other candidates
+    are judged with it still (docs/plans/lost-evidence-look-20261226.zh.md)."""
+    lost = [trial_id for trial_id, reading in assessed.items() if reading["reasons"] and all(
+        reason.startswith("SOURCE_REVIEW_FAILED") for reason in reading["reasons"])]
+    return {trial_id for trial_id, reading in assessed.items() if reading["economic_evidence_available"]} | {
+        trial_id for (trial_id,) in conn.rows_in(
+            "SELECT DISTINCT t.trial_id FROM trial t JOIN research_line l ON l.line_id = t.line_id JOIN trial h ON "
+            "h.line_id = t.line_id AND h.source_sha256 = t.source_sha256 AND h.purpose = 'history' AND h.trade_start >= "
+            "l.dev_end JOIN run r ON r.trial_id = h.trial_id WHERE t.trial_id IN ()", lost)}
+
+
 def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping],
-                     available: Callable[[list[int]], set[int]]) -> dict | None:
+                     assess: Callable[[list[int]], Mapping[int, Mapping]]) -> dict | None:
     """The trials behind a line's runs: the counted trials (counted_trials) that traded one of the
     instruments of the line's research trials in a trading window overlapping the line's development
     window, across market days and lines (`research_trials`; `all_purpose_trials` adds precheck,
     explore and history trials; `trials_with_sweeps` adds the variants their lines' search_exposure
     judgments declare, `sweeps`). From the trade-window daily returns of the overlapping research
-    runs with economic evidence (`available`) whose returns vary (`runs_with_returns`): the mean squared
+    runs with economic evidence (_evidenced by `assess`) whose returns vary (`runs_with_returns`): the mean squared
     pairwise correlation over common days (`mean_squared_correlation`), the effective rank of a correlation
     matrix of research_trials trials with that mean (`effective_trials`, beside the raw research_trials) and the sample variance of their daily Sharpe ratios
     (`daily_sharpe_variance`), so the counts and the variance come from one population.
@@ -240,7 +253,7 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
         return None
     record, instruments, found = overlap
     research = [trial for trial in found if trial["purpose"] == "research"]
-    evidenced = available([trial["trial_id"] for trial in research if trial["status"] not in (None, "invalid")])
+    evidenced = _evidenced(conn, assess([trial["trial_id"] for trial in research if trial["status"] not in (None, "invalid")]))
     bounds = {trial["trial_id"]: (clock.moment_ns(trial["trade_start"]), clock.moment_ns(trial["trade_end"]))
               for trial in research if trial["trial_id"] in evidenced}
     series: dict[int, dict[int, float]] = {trial_id: {} for trial_id in bounds}
@@ -263,11 +276,8 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
 
 def line_reading(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping], checker: Mapping,
                  records: list) -> dict | None:
-    """multiple_testing of a line over the runs that carry economic evidence now (report.candidates.assess_runs)."""
-    def available(trial_ids: list[int]) -> set[int]:
-        return {trial_id for trial_id, reading in report_candidates.assess_runs(conn, trial_ids, checker, records).items()
-                if reading["economic_evidence_available"]}
-    return multiple_testing(conn, line, counted, available)
+    """multiple_testing of a line with the review `records` and `checker` a caller reading several lines reads once."""
+    return multiple_testing(conn, line, counted, lambda ids: report_candidates.assess_runs(conn, ids, checker, records))
 
 
 def deflated_range(returns: Sequence[float], testing: Mapping | None) -> dict | None:
