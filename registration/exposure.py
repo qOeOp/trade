@@ -28,9 +28,13 @@ def _repeats_elsewhere(conn: db.LedgerConnection, trial_id: int, anchors: list[i
 
 def _prechecked_again(conn: db.LedgerConnection, execution: Mapping, source: str, ran: Mapping[int, Mapping]) -> int | None:
     """Condition (6) of check: the source's first trial, when it is a precheck like (3) but for its image and window,
-    and no other trial has a failed review and its own failed before the next trial ran. That review failed on
-    activity alone: precheck.require_precheck refused any other failure for the cited precheck (#6448)."""
-    first, *later = sorted(ran)
+    no other trial has a failed review and its own failed before the next precheck ran. That review failed on activity
+    alone: precheck.require_precheck refused any other failure for the cited precheck. A precheck that sealed a result
+    on other contracts only was the one more already (#6448)."""
+    if any(trial_id not in ran and not precheck.sealed_no_result(conn, trial_id, source) for trial_id, in conn.rows(
+            "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (source,))):
+        return None
+    first, *later = sorted(trial_id for trial_id in ran if trial_id == min(ran) or ran[trial_id]["purpose"] == "precheck")
     failed = [record for record in precheck.review_records(conn, source)
               if record["verdict"] == "failed" and record["trial_id"] in ran]
     if ({record["trial_id"] for record in failed} == {first} and later
