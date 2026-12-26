@@ -93,10 +93,6 @@ class SessionTests(unittest.TestCase):
                                save=lambda: {"phase": b"1"},
                                _paper_cadence={})
 
-    def test_native_default_hooks_are_not_an_explicit_recovery_protocol(self):
-        self.assertFalse(self.session(Empty).supported)
-        self.assertTrue(self.session().supported)
-
     def test_the_protocol_is_what_python_resolves_not_what_the_text_says_first(self):
         """declares_recovery is the runner's verdict the `started` line carries (user 2026-11-18): the last assignment
         wins, a computed value counts, and hooks bound by assignment or from a base count."""
@@ -119,7 +115,8 @@ class SessionTests(unittest.TestCase):
         for cls, expected in ((Reassigned, True), (Computed, True), (Bound, True), (Undone, False), (Empty, False)):
             with self.subTest(cls=cls.__name__):
                 self.assertIs(paper_session.declares_recovery(cls), expected)
-                self.assertIs(self.session(cls).declared, expected)
+                session = self.session(cls)
+                self.assertEqual((session.declared, session.supported), (expected, expected))
 
     def test_an_error_from_the_native_cache_defers_the_cut_and_never_escapes_the_timer(self):
         """A killed cache child gives RuntimeError: broken pipe. Out of the timer callback it stopped rc7's dispatch for
@@ -311,15 +308,16 @@ class SessionTests(unittest.TestCase):
                     session.before_stop(cache)
                     self.assertIn("cannot be restored", session.pause_error)
 
-    def test_pending_held_callback_or_source_timer_refuses(self):
+    def test_a_held_callback_or_a_source_timer_pending_or_already_fired_refuses(self):
         session = self.session()
-        for held, timers in (([object()], []), ([], ["a-user-timer"])):
-            strategy = SimpleNamespace(_paper_held=held, _paper_subscription_changes=False, _paper_user_timers=False,
-                                       _runner_klines={"bars": {"BTC-1-MINUTE-LAST-EXTERNAL"}, "flows": set()}, _runner_owed=lambda now: [],
-                                       clock=SimpleNamespace(timer_names=lambda: timers))
-            with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
-                with self.assertRaises(checkpoint.Refusal):
-                    session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
+        for name, held, timers, fired in (("held callback", [object()], [], False), ("timer", [], ["a-user-timer"], False),
+                                          ("fired timer", [], [], True)):  # restoring cannot recreate its start
+            strategy = self.strategy()
+            strategy._paper_held, strategy._paper_user_timers = held, fired
+            strategy.clock.timer_names = lambda timers=timers: timers
+            with self.subTest(name), mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
+                caught = refused(session.cut, SimpleNamespace(orders=list, **order_indexes(list)), error=checkpoint.Refusal)
+                self.assertIn("timers outside" if fired else "remains pending", str(caught))
         session.backend.snapshot.assert_not_called()
 
     def test_a_cut_needs_the_minutes_the_declared_klines_and_no_refused_subscription(self):
@@ -354,15 +352,6 @@ class SessionTests(unittest.TestCase):
         before, strategy._paper_cadence = strategy._paper_cadence, {}
         restored.restore_source(strategy, "BTC")
         self.assertEqual(strategy._paper_cadence, before)
-
-    def test_a_user_timer_that_already_fired_cannot_be_recreated_by_restore_start(self):
-        session = self.session()
-        strategy = self.strategy()
-        strategy._paper_user_timers = True
-        with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
-            with self.assertRaises(checkpoint.Refusal):
-                session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
-        session.backend.snapshot.assert_not_called()
 
     def test_native_stop_cannot_hide_a_source_timer_or_cancelled_order(self):
         for orders, timers in (([order(status="PENDING_CANCEL")], []), ([], ["source-timer"])):
@@ -429,12 +418,15 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
         # #6322: of a contract that stopped trading, one the cut had passed, or still ahead at the resume (T - 1 min),
         # is no longer followed; one between may have fallen in the interruption.
-        for iid, next_ns, expected in ((IID, T - 21 * MINUTE_NS, False), ("ETH", T - 21 * MINUTE_NS, True),
-                                       (IID, T - 2 * MINUTE_NS, True), (IID, T, False), ("ETH", T, True)):
+        # #6390: one named at or after the delisting itself never fell; one before it may have.
+        for iid, stopped, next_ns, expected in (
+                (IID, None, T - 21 * MINUTE_NS, False), ("ETH", None, T - 21 * MINUTE_NS, True),
+                (IID, None, T - 2 * MINUTE_NS, True), (IID, None, T, False), ("ETH", None, T, True),
+                (IID, T - 2 * MINUTE_NS, T - 2 * MINUTE_NS, False), (IID, T - 2 * MINUTE_NS, T - 3 * MINUTE_NS, True)):
             stale = {"cut_ns": T - 20 * MINUTE_NS, "recorder": {"funding": {IID: next_ns}},
                      "sources": {IID: {"cadence": {IID: {"mark_minute": None, "next_funding_ns": next_ns}}}}}
-            drop_settlements(stale, frozenset({iid}), T - MINUTE_NS)
-            with self.subTest(iid=iid, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
+            drop_settlements(stale, {iid: stopped}, T - MINUTE_NS)
+            with self.subTest(iid=iid, stopped=stopped, next_ns=next_ns), mock.patch("engine.paper_session.time.time_ns", return_value=T):
                 self.assertEqual(self.session(saved=stale).held, expected)
         # One due after the process started, once the node runs the source, still refuses: latched for the runner's
         # stop timer to journal with its reason (#4160), no source started.

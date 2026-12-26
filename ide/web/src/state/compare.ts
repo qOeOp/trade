@@ -14,7 +14,7 @@ export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount
 /** What a source received besides klines (crosscheck/fed.py VALUES). */
 export type Fed = "metrics" | "premium_index" | "index_price";
 type FedCounts<K extends Fed = Fed> = Record<`${"missing" | "late" | "differing"}_${K}`, number>;
-export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | Fed | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
+export type Cause = "settlement" | "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | Fed | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
 type Fill = { ts: string; ts_ns: number; qty: string; px: string; commission: string };
 type OrderSide = { order: string; type: string; init: string; init_ns: number; qty: string; price: string | null; trigger: string | null; status: string; fill: Fill | null };
 export type OrderRow = {
@@ -62,7 +62,7 @@ type ContractBars = { archive: number; live: number; missing_bars: number; late_
 /** A contract's metrics, or closes of an index, in a Paper or Live comparison: complete counts, and the first of each kind listed. */
 type ContractFed<K extends Fed> = { archive: number; live: number; missing: string[]; late: string[]; live_only: string[];
   differing: { at: string; fields: Record<string, [string | null, string | null]> }[] } & FedCounts<K> & Record<`live_only_${K}`, number>;
-/** comparison.json (run-comparison@2026-12-25.1); `groups` is null when the replay wrote no order events. */
+/** comparison.json (run-comparison@2026-12-25.2); `groups` is null when the replay wrote no order events. */
 type Result = {
   kind: "paper" | "live"; paper_id?: number; window: { start: string; end: string }; market_day: string; image_ref: string;
   /** "rest": a preliminary comparison, the minutes after `preliminary.market_day` read from Binance's public REST. */

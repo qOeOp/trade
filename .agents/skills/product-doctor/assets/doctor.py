@@ -1655,7 +1655,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):
         raise SystemExit(f"{args.directory} is not under the temporary root")
-    args.tree = args.tree or next((row["tree"] for row in rows(args.directory) if row.get("tree")), "origin/main")
+    args.tree = getattr(args, "tree", None) or next((row["tree"] for row in rows(args.directory) if row.get("tree")), "origin/main")
     args.function(args)
 
 

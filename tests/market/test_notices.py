@@ -44,10 +44,8 @@ class ClockTests(unittest.TestCase):
                                                                             ms("2024-12-20 04:30")])
         self.assertEqual(notices.clocks("at 2024-12-20 04:00 (UTC+8) and 2024-12-20 05:00 PM (UTC)"),
                          [(32, 51, ms("2024-12-20 17:00"))])
-
-    def test_utc_marks_a_list_joined_by_a_serial_comma(self):
-        text = "at 2024-12-20 04:00, 2024-12-20 04:30, and 2024-12-20 05:00 (UTC)"
-        self.assertEqual([at for _, _, at in notices.clocks(text)],
+        serial = "at 2024-12-20 04:00, 2024-12-20 04:30, and 2024-12-20 05:00 (UTC)"
+        self.assertEqual([at for _, _, at in notices.clocks(serial)],
                          [ms("2024-12-20 04:00"), ms("2024-12-20 04:30"), ms("2024-12-20 05:00")])
 
     def test_a_response_of_another_announcement_is_refused(self):

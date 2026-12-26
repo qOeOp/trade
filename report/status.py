@@ -122,12 +122,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
                 if reading.get("unverified_records"):
                     unverified.append({"trial_id": row["trial_id"], "reason": reading["reasons"][0]})
                 counted["valid" if reading["economic_evidence_available"] else "diagnostic"] += 1
-
-        def available(trial_ids: list[int]) -> set[int]:
-            return {trial_id for trial_id, reading in assess(trial_ids).items()
-                    if reading["economic_evidence_available"]}
         line = line or (opened[0] if len(opened) == 1 else None)
-        testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
+        testing = multiple_testing(conn, line, found["counted"], assess) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
     return {"ledger_commit": commit, "trials": len(found["counted"]), "multiple_testing": testing,
             "excluded_trials": excluded, "lines": scope,
@@ -182,7 +178,7 @@ def comparison_table(conn: db.LedgerConnection, line: str | int, checker: Mappin
     for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed]):
         measured = measures.derive_measures(facts, market=measures.market_for(facts),
                                             wanted=(*TABLE_MEASURES, "net_without_top_instrument"))
-        read[trial_id] = (measured, deflated_range(facts, testing),
+        read[trial_id] = (measured, deflated_range(measures.window_returns(facts), testing),
                           splits.table_columns(facts, measured["net_without_top_instrument"]))
     found = [{"candidate": row["candidate"], "trial_id": row["trial_id"],
               "execution_identity": identities[row["trial_id"]],

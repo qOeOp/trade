@@ -28,15 +28,18 @@ AGGREGATE_LATE_NS = 60 * history.SECOND_NS
 
 
 def node_base(name: str, trader_id: str, environment: Environment, catalog: Path | None, instrument_ids: list[str],
-              proxy_url: str | None, binance: BinanceEnvironment = BinanceEnvironment.LIVE):
+              proxy_url: str | None, binance: BinanceEnvironment = BinanceEnvironment.LIVE,
+              external: list | None = None, status_poll_secs: int | None = None):
     """A LiveNode builder with the data engine a replay builds (ACCOUNT_CONTRACT), the run's Catalog when given (the
     warm-ups are requested from it, which they fill at T: engine.history), warnings-only logging and the public data
-    client of `instrument_ids` in the `binance` environment, reached through `proxy_url`."""
+    client of `instrument_ids` in the `binance` environment, reached through `proxy_url`. `external`: the data clients
+    whose data comes over the node's external message bus; `status_poll_secs`: the adapter's own contract status read, 0 for
+    none (its default when None)."""
     account = ACCOUNT_CONTRACT
     data = LiveDataEngineConfig(
         time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
         time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-        validate_data_sequence=account["validate_data_sequence"])
+        validate_data_sequence=account["validate_data_sequence"], external_clients=external)
     if catalog is None:
         builder = LiveNode.builder(name, TraderId(trader_id), environment)
         builder.with_data_engine_config(data)
@@ -46,7 +49,7 @@ def node_base(name: str, trader_id: str, environment: Environment, catalog: Path
             catalogs=[DataCatalogConfig(path=str(catalog))]))
     builder.with_logging(LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False))
     builder.add_data_client(account["venue"], BinanceDataClientFactory(), BinanceDataClientConfig(
-        product_type=BinanceProductType.USD_M, environment=binance, proxy_url=proxy_url,
+        product_type=BinanceProductType.USD_M, environment=binance, proxy_url=proxy_url, instrument_status_poll_secs=status_poll_secs,
         instrument_provider=BinanceInstrumentProviderConfig(load_all=False, load_ids=instrument_ids)))
     return builder
 

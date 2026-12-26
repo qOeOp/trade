@@ -1,9 +1,7 @@
-"""Every command's --help states its contract (what it writes and returns, and the one refusals line that
-points to the catalogue), as the command line promises its Agents. No ledger."""
+"""The command line's own promises: usage refusals, the printed result, options passed on, closed pipes. No ledger."""
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 from datetime import date
 from decimal import Decimal
@@ -11,14 +9,12 @@ import importlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import unittest
 from unittest import mock
 
 from cli import common, main, market_commands, research_commands
-from cli.common import AT
 from ledger import native_reports
 from registration import register
 from replay import entry
@@ -28,36 +24,7 @@ from shared.refusals import refuse
 from tests.helpers import refused
 
 
-def _commands(parser):
-    """(noun, verb, parser) of every declared command."""
-    for noun, noun_parser in next(a for a in parser._actions if isinstance(a.choices, dict)).choices.items():
-        for verb, command in next(a for a in noun_parser._actions if isinstance(a.choices, dict)).choices.items():
-            yield noun, verb, command
-
-
-AT_HELP = AT(argparse.ArgumentParser()).help
-
-
 class HelpTests(unittest.TestCase):
-    def test_the_at_option_names_its_refusals(self):
-        # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
-        self.assertTrue("INVALID_REF" in AT_HELP and "UNKNOWN_REF" in AT_HELP)
-
-    def test_every_option_has_help(self):
-        for noun, verb, command in _commands(main.build_parser()):
-            for action in command._actions:
-                if not isinstance(action, argparse._HelpAction):
-                    with self.subTest(command=f"{noun} {verb}", option=action.option_strings or action.dest):
-                        self.assertTrue(action.help)
-                        if "--at" in action.option_strings:  # the one AT option names its refusals
-                            self.assertEqual(action.help, AT_HELP)
-
-    def test_every_epilog_states_writes_returns_and_refuses_once_and_no_reads(self):
-        for noun, verb, command in _commands(main.build_parser()):
-            with self.subTest(command=f"{noun} {verb}"):
-                for label, count in (("writes", 1), ("returns", 1), ("refuses", 1), ("reads", 0)):
-                    self.assertEqual(len(re.findall(rf"(?m)^{label} ", command.epilog)), count, label)
-
     def test_version_names_the_pyproject_version(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

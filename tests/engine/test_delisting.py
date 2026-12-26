@@ -59,6 +59,22 @@ class AnnounceTests(unittest.TestCase):
                           status.ts_init, status.reason),
                          (IID, "PRE_CLOSE", None, 5, 5, "Binance deliveryDate 2024-05-16T08:00:00+00:00"))
 
+    def test_a_delisted_contract_gives_one_close_beside_its_pre_close(self):
+        """#6390: Paper hands the CLOSE itself, as a replay's, once Binance no longer trades the contract."""
+        source, handed = Source(IID), []
+        closed = lambda found: delisting.delisted_ms(found, DELISTING_MS * 10**6)  # noqa: E731
+        delisting.strategy_runtime.STRATEGIES.update(A=source)
+        for status in ("TRADING", "SETTLING", "CLOSE"):
+            row_of = delisting.rows_by_instrument([row(status=status)])
+            for action, when_of in ((delisting.MarketStatusAction.PRE_CLOSE, delisting.scheduled_ms),
+                                    (delisting.MarketStatusAction.CLOSE, closed)):
+                delisting.announce(row_of, 5, lambda _, found: handed.append(found.action.name), action, when_of)
+        self.assertEqual(handed, ["PRE_CLOSE", "CLOSE"])
+        for found in (row(status="SETTLING", deliveryDate=delisting.UNSCHEDULED_MS), row(status=None), None,
+                      row(status="SETTLING", contractType="CURRENT_QUARTER")):
+            self.assertIsNone(closed(found))
+        self.assertIsNone(delisting.delisted_ms(row(status="PRE_SETTLE"), DELISTING_MS * 10**6 - 1), "not before its time")
+
     def test_a_source_that_raises_does_not_stop_the_others(self):
         first, second = Source(IID), Source(IID)
         delisting.strategy_runtime.STRATEGIES.update(A=first, B=second)
@@ -102,16 +118,14 @@ class PollTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_it_reads_only_while_a_source_follows_a_status_and_at_most_every_poll(self):
+    def test_it_reads_at_most_every_poll_and_gives_the_rows_of_each_read_once(self):
         handed = []
         poll = delisting.Poll(list, clock=lambda: self.now[0])
-        poll.tick(lambda source, status: handed.append(status))
-        self.assertEqual(self.reads, [])
         delisting.strategy_runtime.STRATEGIES["A"] = Source(IID)
         poll.tick(lambda source, status: handed.append(status))
         self.assertEqual(len(self.reads), 1)
         self.reads[0].set_exception(OSError("dropped"))
-        poll.tick(lambda source, status: handed.append(status))  # the failed read is dropped
+        self.assertIsNone(poll.tick(lambda source, status: handed.append(status)))  # the failed read is dropped
         self.now[0] = delisting.POLL_SECONDS - 1
         poll.tick(lambda source, status: handed.append(status))
         self.assertEqual(len(self.reads), 1)
@@ -120,8 +134,13 @@ class PollTests(unittest.TestCase):
         self.assertEqual(len(self.reads), 2)
         poll.tick(lambda source, status: handed.append(status))  # still reading
         self.reads[1].set_result([row()])
-        poll.tick(lambda source, status: handed.append(status))
+        self.assertEqual(poll.tick(lambda source, status: handed.append(status)), [row()])
         self.assertEqual([status.action.name for status in handed], ["PRE_CLOSE"])
+        self.now[0] += 10
+        self.assertIsNone(poll.tick(lambda source, status: handed.append(status)))
+        self.assertEqual(len(self.reads), 2)
+        poll.tick(lambda source, status: handed.append(status), 10)  # sooner, once a delisting is due
+        self.assertEqual(len(self.reads), 3)
 
 
 if __name__ == "__main__":

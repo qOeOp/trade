@@ -1,1 +1,0 @@
-- Fixed — Atelier: while the ledger service is away, a read tool answers within its 50 seconds that the ledger does not answer and what to do. Before, it answered only that the call took too long and should be narrowed.

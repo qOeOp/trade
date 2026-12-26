@@ -15,9 +15,10 @@ from nautilus_trader.adapters.binance import (  # type: ignore[attr-defined]  # 
 from nautilus_trader.model import CustomData, DataType
 
 from engine.config import MINUTE_NS
+from engine.tracks import TRACKS
 
-KIND = "BinanceBar"
-DIRECTORY = "binance_bars"  # under the export's data/, one directory a bar type, as its bars
+KIND = TRACKS["kline_flow"].type_name
+DIRECTORY = TRACKS["kline_flow"].directory  # under the export's data/, one directory a bar type, as its bars
 WEIGHT = 4  # a row held for the stream takes the memory of about this many bars (1,760 against 550 bytes, measured)
 ROWS: dict[str, dict] = {}  # a replay's: instrument ID -> the export row its warm-up reads from (engine.run.replay)
 

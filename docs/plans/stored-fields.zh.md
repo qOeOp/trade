@@ -1,6 +1,6 @@
 # 存储字段登记表
 
-状态：现行规范（AGENTS.md 要求新增存储字段先审阅并在 `docs/plans/` 记下决定，本表是登记处，最近一次增补在 #5461，2026-12-17 核对）。
+状态：现行规范（AGENTS.md 要求新增存储字段先审阅并在 `docs/plans/` 记下决定，本表是登记处，最近一次增补在 #6394，2026-12-25）。
 
 AGENTS.md 要求新增存储字段（账本或记录的列、表或存储值）前先由独立子代理审阅，并在本目录记下决定。本表把 2026-10-18..11-21 的 10 份审阅合成一份：每个经过审阅的字段一行，写它的消费者、它记的独立事实、为什么不能从已存数据推出，以及用户的授权原话。审阅的完整推理、备选做法与实测在各自 PR 和 [合并前的原文](https://github.com/qOeOp/trade/tree/fb37817f4c3d6a26ca472ccae298db239ccfcd81/docs/plans)（`*-field-review*`、`report-storage-fields`、`store-once-review`、`paper-run-storage-decision`、`live-paper-reconciliation-gate-review-20261121`）。
 
@@ -21,7 +21,7 @@ AGENTS.md 要求新增存储字段（账本或记录的列、表或存储值）�
 | `run_return`：日收益、当日平均名义敞口 | 配对检验、回撤与资金使用读数 | 引擎的逐日收益 | 日收益是配对检验的单位；逐分钟敞口不进账本后，平均敞口无处可算 | 2026-10-18，同第一行 |
 | `run_cycle`：合约、方向、开平时刻、已实现盈亏、手续费、资金费、期末浮动、计划标签、最后一张平仓单的类型与标签 | 交易结构、交易配对、出场类别（含 `exit_net`）、逐合约与逐月下钻 | 原生持仓的每个周期 | 订单、成交、持仓明细不进账本；价格盈亏由三列推出，不存 | 2026-10-18，同第一行 |
 | `judgment.variants`（`INT NULL`，只在 `kind = 'search_exposure'` 时有值且 ≥ 0，CHECK）与 `judgment.decision`（`ENUM('approach_change','line_decision') NULL`，只在 `priority` 上，CHECK），取代正文首行 `Evaluated variants: K` 和开头句 `Change of approach.` / `Line decision.`；随下一代模式（#5608）落地 | `variants`：`research status` 的 `multiple_testing`（`sweep_variants`、`trials_with_sweeps`，折扣夏普上端）；`decision`：`research status` 的换思路计数（`approach_changed_through`、`runs_without_narrowing`，决定何时该换思路）和研究图的 `approach_change`、`line_decision` 事件（IDE 谱系标记） | `variants`：Agent 离线评估过、没登记也没回放的变体个数；`decision`：Agent 声明替用户做了一项决定 | 扫描跑在 `/tmp`，跑完就没了，只有写判断的 Agent 知道；决定是 Agent 的声明，`kind` 与判断主体都表达不了。原来存在正文里，代码按措辞解析，与“代码不读判断正文”相悖；两个拒绝码保留并改按字段判断：`SEARCH_EXPOSURE_VARIANTS_MISSING`（`search_exposure` 缺 `--variants`，或别的种类给了它），`DECISION_OPENING_INVALID`（`priority` 首行点名了决定却没给 `--decision`，或别的种类给了它），读者不再解析正文 | 2026-12-19 独立子代理审阅（结论：存，此形状；#5610）；同日所有者「Approve」，回答“批准新增 judgment.variants 和 judgment.decision 两个字段吗？”。原决定 2026-11-12 用户“按建议做”，理由是加列会让第一代账本读不了；1.0 前每代从新账本开始、不迁移，这个理由已不成立 |
-| `trial.purpose` 新增取值 `check`。批准后未实现：它服务的机制 2026-12-12 已结束、不实现（[研究验收方案](research-acceptance-without-user-targets-20261212.zh.md) 状态行），`ledger/schema.sql` 的 `purpose` 不含它（产品在开发期隐藏检查段上回放路线当前参照候选，每 5 次研究运行一次；关线前对所有读者屏蔽，跨线的 `overlapping_trials` 也过滤） | 过拟合自动停线（`line check`、`CHECK_DUE`、`LINE_STOPPED`）、自动关线、IDE 检查次数、计数试验 | 产品在路线某一时点、对当时的参照候选做过一次检查，结果封存 | `history` 会冻结参与者并结束登记；`research` 要有登记和网格点，还会进入换思路、停滞、预算计数；`precheck`、`explore` 由 Agent 发起，不封存运行；没有任何关系记下"产品跑过检查"。不加列，只给已有枚举加一个取值 | 2026-12-12 独立子代理审阅（结论：新增）；所有者「批准」（经协调会话转达，[研究验收方案](research-acceptance-without-user-targets-20261212.zh.md) A2、第 8 节，#5218） |
+| `trial.purpose` 新增取值 `check`。批准后未实现：它服务的机制 2026-12-12 已结束、不实现（[研究验收方案](research-acceptance-without-user-targets-20261212.zh.md) 状态行），`ledger/schema.sql` 的 `purpose` 不含它（产品在开发期隐藏检查段上回放路线当前参照候选，每 5 次研究运行一次；关线前对所有读者屏蔽，跨线的 `overlapping_trials` 也过滤） | 过拟合自动停线（`line check`、`CHECK_DUE`、`LINE_STOPPED`）、自动关线、IDE 检查次数、计数试验 | 产品在路线某一时点、对当时的参照候选做过一次检查，结果封存 | `history` 会冻结参与者并结束登记；`research` 要有登记和网格点，还会进入换思路、停滞、预算计数；`precheck`、`explore` 由 Agent 发起，不封存运行；没有任何关系记下"产品跑过检查"。不加列，只给已有枚举加一个取值 | 2026-12-12 独立子代理审阅（结论：新增）；所有者「批准」（经协调会话转达，[研究验收方案（原文）](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/research-acceptance-without-user-targets-20261212.zh.md) A2、第 8 节，#5218） |
 
 **每件事实只存一份**（2026-10-20，用户授权去掉新试验和新运行的重复存储，请求方转述）：策略源码只在候选行（没有候选时留在开始回执）；覆盖回执只在开始回执；指纹只在 `run.fingerprints`；捕获里的这些副本只记哈希；引擎不再把摘要回显到标准输出；导出回执不存资金费逐次时刻（钉住的市场提交能读回）。
 
@@ -66,6 +66,14 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 | `config.environment`（`live` 或 `demo`，清单格式升为 `live-run-6`）（D-102） | 运行器选 Binance 主机与 Nautilus `BinanceEnvironment`（`engine/live.py`、`engine/live_node.py`、`engine/realtime.py`、`engine/klines.py`、`engine/kline_events.py`）；出口代理按运行放行的主机（`live/host.py`、`engine/egress.py`）；密钥检查（`live/key.py`，demo 没有 `apiRestrictions`）；`live compare`、每日对照、Telegram 与 Live 页标出 Demo | 用户为这次运行选的 Binance 环境 | `account_id`、`credential_binding`（API key 的 SHA-256）、`credential_ref` 都不含它；向交易所试探要有效 key 和一次网络调用，key 被撤销时两边答得一样，而运行器在第一次读之前就要选主机；出口日志要启动后才有 | 2026-11-21 用户「同意」（#3367） |
 | 凭证按环境分目录：`credentials/<environment>/`（各自的版本、`metadata.jsonl` 与选中），环境是路径，不是记录里的值 | Live 页的 Live/Demo 开关（列出、保存、删除、检查哪个环境的 key）；准备运行时只从运行的环境里取选中的 key（`live/credentials.py`） | 这把 key 属于哪个环境 | 独立审阅（#3367）认为一次只跑一个运行时不必存：交易所在准入时拒绝另一环境的 key，运行经 `credential_ref` 绑定 key 版本，代价是换环境要重新保存。用户不接受这个代价，两个环境各有自己的 key；key 字符串、`credential_binding`、`credential_ref` 都推不出环境。选了最省的形状：按目录分，不在行里加值 | 2026-11-21 用户「为什么只存一把 这是两个不同的环境吧 应该有按钮切换 demo 和 live都有各自的key才对吧」（#3367） |
 | `evidence` 条目含义放宽（不加键、不改类型）：`{trial_id, starting_balance_usdt, image_ref}` 的 `starting_balance_usdt` 可以不是该试验自己的起始资金——是 Live 控制端按该已封存运行的记录身份、只换起始资金（账户检查读到的钱包，取到分）和镜像（执行镜像）重放、审计通过后的余额（`live/wallet_replay.py`） | 运行器 `require_evidence` 比钱包与余额（不改）；运行审阅与运行页列出证据 | 这次运行由哪次已审计的重放、从哪个余额支撑 | 重放结果只在控制端内存，账本里没有这次重放；但窗口、合约、杠杆、行情日都由 `trial_id` 在 `research_at` 推出，所以不新增键；是否为重新定额的条目可由余额与该试验存的 `starting_balance` 比较得出 | 2026-11-29 用户「保留，页面上补操作」（Keep gates, add buttons：Live 自己跑钱包规模的重放）；独立审阅推荐此形状（选项 d），审阅过程在 PR 正文 |
+
+## Live 运行日志与账户读数
+
+只在 Live 私有根的 `runs/<run>/out/`，不进研究账本、DoltHub 或 Git。
+
+| 字段 | 消费者 | 独立事实 | 为何不能派生 | 授权 |
+|---|---|---|---|---|
+| `events.jsonl` 的 `contract_settled` 行（`symbol`、`observation`，每合约每次启动至多一行）及所指账户读数 `settlement-account-<ns>.json` 里的 `settlements`（币安结算订单与成交原文）；其他保留的账户读数若在同一时刻读到，也含 `settlements` | `live compare` → `attribute` 的原因 `settlement`（订单号、`deliveryDate`）；价格、手续费、订单名无代码读者，依 #6394 要求供运营者查看 | 币安以自己的哪张订单、什么价格和手续费结算了退市合约 | 已入账时原生成交价按最小变动价位取整，且没有币安订单名；多笔成交或停机期间结算时没有原生成交；其他账户读数不保证留下。方向、数量、笔数可推出，不另存 | 独立审阅后用户 2026-12-25「批准」（#6394） |
 
 ## Live 每日对照记录
 

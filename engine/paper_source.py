@@ -110,6 +110,8 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         now = NOW()
         if violation(self, order, position_id, client_id, params):
             return super().submit_order(order, position_id, client_id, params)  # the order rules report it
+        if self._paper_ended("order", order):
+            return None
         if not order.is_reduce_only and not self._paper_membership.member_at(now):
             paper_journal.journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
                     client_order_id=str(order.client_order_id), ts_ns=now)
@@ -120,15 +122,26 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
             return super().submit_order(order, position_id, client_id, params)
         return self._paper_wait(order, position_id, client_id, params)
 
+    def _paper_ended(self, what: str, order=None) -> bool:
+        """Whether Binance delisted the contract (engine.settlement), and `what` is journalled as not sent: a replay's
+        engine takes no order after it either, and here the Sandbox would fill it at the last price."""
+        ended = self._paper_instrument_id in paper_journal.SESSION.ended
+        if ended:
+            paper_journal.journal("entry_not_sent", code="PAPER_INSTRUMENT", instrument_id=self._paper_instrument_id,
+                                  reason=f"Binance delisted the contract; the {what} is not sent",
+                                  client_order_id=None if order is None else str(order.client_order_id))
+        return ended
+
     def _unsent_check(self, kind: str) -> bool:
-        """The recovery's gate on the source's cancels and market exit (engine.paper_session.Session.command)."""
-        return bool(paper_journal.SESSION.command(kind))
+        """The recovery's gate on the source's cancels and market exit (engine.paper_session.Session.command), and a
+        delisted contract's on the exit."""
+        return bool(paper_journal.SESSION.command(kind)) or kind == "exit" and self._paper_ended("market exit")
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None, reduce_only=None,
                        quote_quantity=None, params=None):
         """A close on a back-filled bar is a MARKET order the recovery refuses; after a refusal none is sent
         (engine.paper_session.Session.command)."""
-        if paper_journal.SESSION.command("close"):
+        if paper_journal.SESSION.command("close") or self._paper_ended("position close"):
             return None
         return super().close_position(position, client_id, tags, time_in_force, reduce_only, quote_quantity, params)
 
@@ -360,7 +373,7 @@ def paper_callbacks(strategy_class: type) -> dict:
             _hold(self, source["on_data"], data, data)
 
     def _status_handed(self, status):
-        """A PRE_CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
+        """A PRE_CLOSE or CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
         status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
         releases no held callback, as a fed row (on_data above)."""
         paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status),

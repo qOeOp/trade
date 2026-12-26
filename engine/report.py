@@ -20,10 +20,11 @@ from nautilus_trader.model import ClientOrderId, OrderType, Position, Venue
 
 from engine.config import (ACCOUNT_LOOKBACK_MINUTES, EXECUTION_BAR_MINUTES, MARK_CARRY_MAX_MINUTES, MINUTE_NS,
                            AccountContract, Refusal, Window, utc_text)
-from engine.load import DAY_NS, LIFECYCLE_COUNTS, diagnostics
+from engine.load import DAY_NS, LIFECYCLE_COUNTS, catalog_files, diagnostics
 from engine.compare import WORKING
 from engine.index_klines import SERIES
 from engine.native_csv import refusal_reasons
+from engine.warmup import bar_files
 
 
 EXPOSURE_COLUMNS = ("ts_event_ns", "position_id", "notional_value", "unrealized_pnl", "realized_pnl")
@@ -167,11 +168,9 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
         if not stamps_of.get(instrument):
             continue
         fill_times = np.array(sorted(set(stamps_of[instrument])), dtype=np.int64)
-        data = Path(row["catalog_path"]) / "data"
-        root = data / "bars" / f"{instrument}-{EXECUTION_BAR_MINUTES}-MINUTE-LAST-EXTERNAL"
-        bar_files = sorted(root.glob("*.parquet"))
+        bars = bar_files(row, f"{EXECUTION_BAR_MINUTES}-MINUTE")
         quotes = execution == "quotes"
-        files = sorted((data / "quotes" / instrument).glob("*.parquet")) if quotes else bar_files
+        files = catalog_files(row, "QuoteTick") if quotes else bars
         times = [parquet.read_table(file, columns=["ts_event"])["ts_event"].cast(pa.int64()).to_numpy() for file in files]
         every = np.concatenate(times) if times else np.array([], dtype=np.int64)
         order = np.argsort(every, kind="stable") if np.any(np.diff(every) < 0) else np.arange(len(every))
@@ -185,7 +184,7 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
                 for at, bar in zip(fill_times.tolist(), last.tolist(), strict=True) if bar >= 0})
         opened_of.update(((instrument, at), opened) for at, opened in met.items())
         closes = pa.array(sorted({opened - 1_000_000 + bar_ns for opened in met.values()}), pa.int64())
-        for file in bar_files:
+        for file in bars:
             table = parquet.read_table(file, columns=["ts_event", "volume"])
             held = table.filter(compute.is_in(table["ts_event"].cast(pa.int64()), value_set=closes))
             for close, volume in zip(held["ts_event"].cast(pa.int64()).to_pylist(), held["volume"].to_pylist(),

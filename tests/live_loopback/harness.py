@@ -208,7 +208,7 @@ class Loopback:
         return [row for row in self.events() if row.get("event") == event]
 
     def native(self, kind: str) -> list[dict]:
-        return [row["native"] for row in self.events() if (row.get("native") or {}).get("type") == kind]
+        return [row["native"] for row in self.events() if isinstance(row.get("native"), dict) and row["native"].get("type") == kind]
 
     def wait_exit(self, timeout: float = 120) -> int:
         try:

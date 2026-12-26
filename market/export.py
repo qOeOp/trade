@@ -17,6 +17,7 @@ market day (`market.read_funding`, `market bars`), and the receipt is sealed wit
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 import errno
@@ -175,7 +176,7 @@ def _export_episode(job: dict, path: Path) -> dict:
     for piece, (cut_low, cut_high) in zip(split, cuts, strict=True):
         last, mark = piece["last"], piece["mark"]
         made, record = instrument.build_instrument(symbol, terms, precision, piece["instrument_id"], on_grid=grid)
-        if piece["episode"] is not None:
+        if piece["episode"] is not None and piece["episode"]["sources"]:  # an inferred price: engine.settle_at
             lifecycle.require_native_price(piece["episode"], made, start_ns, end_ns)
         root = path / piece["catalog_dir"] if piece["catalog_dir"] else path
         root.mkdir(parents=True, exist_ok=True)
@@ -338,7 +339,8 @@ def usable_workers() -> int:
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
-                    tracks: tuple[str, ...] = (), split_halts: bool = True, terms_day: str | None = None) -> dict:
+                    tracks: tuple[str, ...] = (), split_halts: bool = True, terms_day: str | None = None,
+                    settlements: Mapping[str, tuple[int, str]] | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
     `tracks` (market.tracks) adds to the bars, marks, funding and klines what it names, each with its count: the inferred
@@ -348,6 +350,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
     `terms_day`, a market day at or before the export's, gives each instrument the terms observed by then instead of by
     the export's day, as a Live run trades on its manifest's terms (live.compare): an
     old day's export then stays the same at every later market day; all other inputs are unchanged.
+    `settlements` ends each contract it names at the time (ns) and price a Paper run settled it at (engine.settlement),
+    for that run's comparison only: always a fresh export.
     """
     step = MINUTE * 1_000_000
     if type(start_ns) is not int or type(end_ns) is not int or start_ns >= end_ns or start_ns % step or end_ns % step:
@@ -364,6 +368,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if terms_day > market_day:
             raise refuse("MARKET_DAY_UNRESOLVED", f"terms day {asked} is after the export's market day {market_day}",
                          missing=(asked,))
+    if settlements and (episodes or not fresh):
+        raise refuse("EPISODE_SHAPE", "a run's settlements go with a fresh export without a lifecycle bundle")
     if fresh:
         if root is not None:
             Path(root).mkdir(parents=True, exist_ok=True)
@@ -435,6 +441,10 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     if symbol in (episodes or {}):
                         job["episodes"] = lifecycle.listed_spans(symbol, (episodes or {})[symbol],
                                                                  stored[symbol]["halts"])
+                        job["cuts"] = history.piece_cuts(job["episodes"])
+                    elif symbol in (settlements or {}):
+                        at_ns, price = (settlements or {})[symbol]
+                        job["episodes"] = [lifecycle.derived_episode(symbol, lifecycle.native_symbol(symbol), at_ns, price=price)]
                         job["cuts"] = history.piece_cuts(job["episodes"])
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),

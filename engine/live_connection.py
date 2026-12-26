@@ -39,7 +39,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation
+from engine import delisting, live_observation, live_settlement
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -324,10 +324,11 @@ def bar(session, bar) -> bool:
 
 def rewarm_due(session) -> bool:
     """rewarm_pending without the cache: a missing bar closed entries, and nothing else holds them closed that a
-    restart's own checks would not clear."""
-    closed = session.connection.closed
+    restart's own checks would not clear. A contract that does not trade is waited for, unless Binance has delisted it
+    for good: the next start leaves it out (engine.live_settlement.traded) while another is left."""
+    closed, ended = session.connection.closed, session.settlement.ended
     return (session.mode == "run" and not session.stopping and not session.pending_entries
-            and not session.connection.halted and "bars_missing" in closed
+            and set(session.connection.halted) <= ended < set(session.manifest["symbols"]) and "bars_missing" in closed
             and set(closed) - {"bars_missing"} <= RECOVERABLE)
 
 
@@ -496,6 +497,13 @@ def tick(session, observer, now: float) -> None:
            for pending in session.pending_entries):
         deny_queued(session, gate_reason(session), "entry_hold_expired")
         return
+    for symbol in session.settlement.delivery:
+        if live_settlement.due(session, symbol):
+            halt(session, symbol, None)
+    live_settlement.follow(session, observer.cache)
+    if live_settlement.unbookable(session) and not session.gaps.since:
+        session.interrupt_requested.set()  # nothing is closed: the next start holds around the other positions
+        return
     for key, since in list(state.disconnected.items()):
         if now - since >= LOST_SECONDS and "lost:" + key not in state.notified:
             state.notified.add("lost:" + key)
@@ -522,12 +530,21 @@ def tick(session, observer, now: float) -> None:
         return
     checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarm_pending(session, observer.cache)
     interval = (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
-        if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
+        if checking or state.suspect or session.settlement.awaited else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
     if now - state.last_compare >= interval:
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
         renew(session, observer, now)
+
+
+def halt(session, symbol: str, status: str | None) -> None:
+    """Entries on `symbol` alone close: it does not trade (`status`), or its delisting time has come (None: before a
+    read showed it)."""
+    if symbol not in session.connection.halted:
+        session.connection.halted[symbol] = time.monotonic()
+        session.event("entries_closed", reason="contract_status", strict=False, symbol=symbol, status=status)
+        deny_staged(session, "contract_status", symbol)
 
 
 def contract(session, snapshot: dict) -> None:
@@ -545,14 +562,13 @@ def contract(session, snapshot: dict) -> None:
         except (KeyError, TypeError, IndexError):
             continue  # an incomplete read says nothing about the contract
         rows[symbol] = row
+        live_settlement.scheduled(session, symbol, row)
         if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,40}", status):
             continue
         state = session.connection
-        if status != "TRADING" and symbol not in state.halted:
-            state.halted[symbol] = time.monotonic()
-            session.event("entries_closed", reason="contract_status", strict=False, symbol=symbol, status=status)
-            deny_staged(session, "contract_status", symbol)
-        elif status == "TRADING" and symbol in state.halted:
+        if status != "TRADING" or live_settlement.due(session, symbol):
+            halt(session, symbol, status)
+        elif symbol in state.halted:
             del state.halted[symbol]
             state.closed.setdefault("unverified", time.monotonic())
             state.agreed = None
@@ -580,6 +596,9 @@ def settle_stale(state: Connection, found: dict) -> None:
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     contract(session, snapshot)
+    live_settlement.prove(session, cache, snapshot)
+    if live_settlement.booking(session):
+        return  # compared once the engine has booked the settlement
     found = compare(snapshot, cache, session.manifest)
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
@@ -621,7 +640,7 @@ def judge(session, cache, snapshot: dict) -> None:
         state.suspect = state.suspect or "stale_orders" in found  # another contract's: the next read settles it soon
         close_entries(session, "unknown_orders", orders=found["unknown_orders"])
         for symbol in found["unknown_orders"]:
-            source = session.sources.get(symbol)
+            source = session.owner(strategy_ids(session.manifest)[symbol])
             if source is not None:
                 # Every order on the contract, at the venue (HTTP cancel-all for regular and conditional orders):
                 # the cache cannot say which of them protect a position.

@@ -49,9 +49,10 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 from collections.abc import Callable
+import uuid
 
 from nautilus_trader.model import (
-    ClientId, Currency, OrderType, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
+    ClientId, ClientOrderId, Currency, OrderSide, OrderType, PositionSide, Price, TimeInForce, TrailingOffsetType, TriggerType, Venue,
 )
 from nautilus_trader.trading import Strategy
 
@@ -233,10 +234,38 @@ def exposure(cache, order) -> Decimal | None:
     return sum((value.as_decimal() for value in values), Decimal(0))
 
 
+class OrderFactory:
+    """The native order factory, whose orders carry IDs in the order they were made (UUIDv7). The native cache lists
+    orders, and cancel_all_orders cancels them, by client order ID: by the native factory's random UUID4 two replays of
+    one run cancelled in two orders and wrote other account rows between (#6418)."""
+
+    MAKERS = frozenset({"market", "limit", "stop_market", "stop_limit", "market_to_limit", "market_if_touched",
+                        "limit_if_touched", "trailing_stop_market", "trailing_stop_limit"})
+
+    def __init__(self, native):
+        self._native = native
+
+    def generate_client_order_id(self) -> ClientOrderId:
+        return ClientOrderId(str(uuid.uuid7()))
+
+    def __getattr__(self, name):
+        found = getattr(self._native, name)
+        if name not in self.MAKERS:
+            return found
+
+        def make(*args, client_order_id=None, **kwargs):
+            return found(*args, client_order_id=client_order_id or self.generate_client_order_id(), **kwargs)
+        return make
+
+
 class OrderRules:
     """The rules around the native order commands; `_runner_breach(code, text)` is the runner's."""
 
     _runner_breach: Callable[[str, str], Any]  # engine.strategy.Subscriptions records; Live raises
+
+    @property
+    def order_factory(self) -> OrderFactory:
+        return OrderFactory(Strategy.order_factory.__get__(self, type(self)))
 
     def _runner_rule(self, text: str):
         return self._runner_breach(CODE, f"{_strategy_id(self)}: {text}")
@@ -293,7 +322,7 @@ class OrderRules:
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None, reduce_only=None,
                        quote_quantity=None, params=None):
-        # Native close_position sends its MARKET order past submit_order (rules 5 and 8); a GTD one panics natively.
+        # Its MARKET order is sent past submit_order (rules 5 and 8); a GTD one panics natively.
         if str(_strategy_id(self)) in WARMING:
             return self._runner_rule("no close before the warm-up has ended and on_start has run")
         if (position is None or not position.is_open or position.strategy_id != _strategy_id(self)
@@ -303,7 +332,11 @@ class OrderRules:
             return self._runner_rule(f"Live cannot send a {time_in_force.name} MARKET order")
         if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
             return self._runner_rule(f"{position.id}: a MARKET close {found}")
-        return super().close_position(position, client_id, tags, time_in_force, True, False)  # type: ignore[misc]
+        # The native close's own order, with the factory's ID; sent natively, past a submit_order of the source's.
+        order = self.order_factory.market(
+            position.instrument_id, OrderSide.SELL if position.side == PositionSide.LONG else OrderSide.BUY,
+            position.quantity, time_in_force, reduce_only=True, tags=tags)
+        return Strategy.submit_order(self, order, position_id=position.id, client_id=client_id)  # type: ignore[arg-type]
 
     def market_exit(self):
         # The native exit sends its MARKET closes past submit_order and closes again every 100 ms (rule 8).

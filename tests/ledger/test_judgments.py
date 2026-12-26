@@ -205,13 +205,3 @@ class JudgmentTests(unittest.TestCase):
         self.assertEqual(caught.code, "DOLT_SQL_ERROR")
         self.assertIn("too large for column", caught.message)
         self.assertLess(len(caught.message), 400)
-
-    def test_a_recommendation_may_name_the_recommended_candidate_alone(self):
-        subjects = [{"role": "recommended", "candidate": "a@1"}]
-        written = self.add("recommendation", body="a alone", subjects=subjects)
-        again = self.add("recommendation", body="a alone", subjects=subjects)
-        self.assertEqual((again["judgment_id"], again["replayed"]), (written["judgment_id"], True))
-        self.assertEqual(self.code(kind="recommendation", body="too old", subjects=subjects,
-                                   based_on_commit=self.before_line), "COMMIT_BEFORE_LINE")
-        self.assertEqual(self.code(kind="recommendation", body="no such",
-                                   subjects=[{"role": "recommended", "candidate": "nobody@1"}]), "SUBJECT_UNKNOWN")

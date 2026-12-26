@@ -1,102 +1,48 @@
 # ide
 
-The trade IDE: a local page onto the research. Its first view is the research graph.
-
-Design rationale and detail once written here: [`docs/plans/ide-readme-rationale-20261214.zh.md`](../docs/plans/ide-readme-rationale-20261214.zh.md).
-
-Draws one research line as a graph. Layout uses the standard library and the service also the product's `shared.http`;
-building the page needs node and npm:
+The trade IDE: a local page onto the research, Paper and Live. Its first view draws one research line as a graph. Building the
+page needs node and npm:
 
 ```bash
 uv run --frozen python ide/ide.py serve --ledger=PROFILE [--port=8765] [--dev-assets=URL] ...   # --help lists every option
 node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 ```
 
+Design rationale and detail: [`docs/plans/ide-readme-rationale-20261214.zh.md`](../docs/plans/ide-readme-rationale-20261214.zh.md).
+
 ## Service
 
-`ide.py serve` serves one ledger's graph as a page that follows the ledger (`research_graph/serve.py`, the standard
-library, `shared.http` and `shared.page_steps`, which words a refusal's next steps for the page in the product image). It runs the product's command line (`ledger sql` for the head, `research graph --at=<hash>
---without-comparisons --without-counts` for a graph, `research counts` for its summary's trial counts at each commit
-it is served at, `research comparison` for the one version a page opens, under
-`/api/comparison?registration=&trial_id=&at=`, `research state --without-image` for the line menu, under
-`/api/state?line=&at=`, `research multiple-testing` for the shown backtest's deflated Sharpe range, under
-`/api/testing?line=&at=`) and imports no product package but `shared.http` and `shared.page_steps`. The page is the web renderer's page: it
-reads `/api/view?line=&since=&at=` (200 a view, 202 a state, 503 the failure while no head can be read; a refused
-graph reaches the page as an `error` state carrying its refusal, and each later request asks for it again; without
-`line` the graph is the only open line's, and when several are open the page lists them as links that add `line`) and
-follows `/api/events` (Server-Sent Events: the current state on connect, then `fetching`, `checking`, `queued`,
-`computing`, `ready`, `unchanged` or `error`, with a heartbeat every 15 s). A hidden page closes its stream and reads
-the view again when shown. While a page without `at` is open the head is read every 5 s. With `--research` (a mirror)
-it comes from the mirror's controller, which syncs from DoltHub every 60 s, so no product process runs per read. Only
-the first head is waited for: later `/api/view` answers at once with the last view while a head read runs in the
-background. A failed refresh is told as `error` over the view a page holds. When the head moves, the page replaces its
-view in place and keeps the selected version. Each SSE state identifies the target `ledger_commit` and, when
-different, the `available_commit` the page can already display. The graph's own `scope.ledger_commit` and toolbar
-remain its actual snapshot; the status bar separately names the background update's target. An explicit `at` always
-reads exactly that snapshot. Meanwhile the status bar shows the update's stage beside a turning ring, or the failure
-behind a red warning mark, and the old graph stays. Only the configured Host is served, cross-site requests are
-refused and no CORS header is sent.
+`ide.py serve` serves one ledger's graph as a page that follows the ledger. It reads the product through its command line and
+imports no product package but `shared`; `research_graph/serve.py` has the routes, what is cached and for how long, and the
+checks of each request.
 
-A browser that takes gzip gets it: JSON answers of 1 KB or more and everything from the paper and overview services,
-streams included. The page carries an ETag and is asked for again at each open, so an
-unchanged page costs a 304 (`private, no-cache`, as it holds the paper token); every other answer stays `no-store`. The
-page's polls stop while it is hidden and read once when it shows again.
+- **The view.** The page reads `/api/view?line=&since=&at=` (200 a view, 202 a state, 503 the failure while no head can be read)
+  and follows `/api/events` (Server-Sent Events, a heartbeat every 15 s). Without `line` the graph is the only open line's; with
+  several open the page lists them. An explicit `at` always reads exactly that snapshot.
+- **Following the head.** While a page without `at` is open the head is read every 5 s; with `--research` (a mirror) it comes
+  from the mirror's controller, which syncs from DoltHub every 60 s. When it moves, the page replaces its view in place and keeps
+  the selected version. A failed refresh is told over the view the page holds, and the status bar names the update's target
+  apart from the snapshot shown. A hidden page closes its stream and stops its polls. A phone draws no graph and reads neither.
+- **The Research line menu** lists every line, closed ones too (`/api/lines`), and the open line's gates before the next
+  registration (`/api/state`). Switching changes `?line=`; it writes no selection to the ledger. A failure of `/api/lines` does
+  not block a valid graph.
+- **Access.** Only the configured Host is served, cross-site requests are refused and no CORS header is sent. A POST must come
+  from the page itself (`Sec-Fetch-Site: same-origin`) and carry the token the service generated at start and put in the page
+  (`X-Trade-Paper-Token`).
 
-With `--paper=URL`, requests under `/api/paper/` go to the paper daemon (`python -m cli.main paper
-serve`, the compose service `paper` on port 8767; `paper/serve.py`), and the page gets paper runs:
-▶ and ■ on each version, and the runs' charts, trades, orders and events on the Runs page. A POST there must come from the
-page itself (`Sec-Fetch-Site: same-origin`) and carry the token the service generated at start and
-put in the page (`X-Trade-Paper-Token`). The daemon reads the runs and their journals; it starts,
-stops and seals runs through the command line, and seals runs that ended on their own. Design:
-[`docs/plans/paper-trading-design.zh.md`](../docs/plans/paper-trading-design.zh.md).
-
-With `--overview=URL`, GETs under `/api/overview/` go to the market overview service (`overview/`, Node 24 running its
-TypeScript directly, no runtime dependencies; started beside serve by the deployment's entrypoint), and the page gets
-the Market page, first on the left stripe: the whole Binance USDT perpetual market as a drill-down heatmap, with
-Details for the level or the picked coin and the Coins and News tool windows. Any other method there is refused 405.
-The service reads the public market data of Binance, Bybit, OKX, Bitget, Gate, Hyperliquid and CoinGecko with no
-credential (GET only, except Hyperliquid's read-only `info` query, which that host takes as a POST, plus the
-liquidation streams Binance, Bybit and OKX push over public WebSockets), and the headlines of six crypto RSS feeds,
-Binance Square and the announcements of Binance, Bybit, OKX and Bithumb, and for the whole market alternative.me,
-DefiLlama's stablecoins, Coinbase, Binance spot, Kraken, Upbit and Deribit; it keeps everything in memory, and answers
-`/api/overview/health`, `/api/overview/snapshot`, `/api/overview/coin?symbol=` and `/api/overview/news`. `npm test`
-and `npm run check` in `overview/`. Design:
-[`docs/plans/ide-market-overview.zh.md`](../docs/plans/ide-market-overview.zh.md).
-
-With `--market-import=FILE` (the status file `market follow` writes; in compose the `trade-market-import`
-volume, mounted read-only), `/api/market-import` answers that file as it is, read at each request, with
-`stale` when the round in progress, else the last one, began over 26 hours ago (`market.health.check()`'s
-rule); 503 without a readable status. The status bar then names the service's state (`Market: caught up`, `waiting`, `lagging`,
-`stopped — CODE`), and clicking it lists each kind and contract as the file has them.
-
-The Research line menu lists every line, including closed lines, through `/api/lines?at=<commit>` and the read-only
-`line list` command. A live page preloads the current index at startup and follows new head notifications; a page with
-an explicit `at` keeps that snapshot's index. A phone draws no graph, so it holds no `/api/view` or `/api/events`: it
-reads the index once and follows the head its `/api/readings` answers name, which the service reads itself while no
-live page keeps it fresh (and draws nothing for). Each entry shows its window and Open/Closed state. Switching changes
-`?line=`, retains an explicit `at`, and drops the previous line's `since` and selected-version fragment. It does not
-write a selection to the ledger. Opening the menu also reads the line's `research state` at the drawn commit
-(`/api/state`, kept per line and commit): every gate before the next registration, the graph's two until it answers,
-and under Review the runs since the last recommendation against `review_every`, with a dot when it is reached.
-
-With `--execution-plane` (the release host's Web) the service serves Paper, Live, `/api/lines`, `/api/readings`, `/api/about`
-and `/api/market-import` only: the graph, every read behind it and `/api/market/local` answer 409
-`RESEARCH_ON_WORKSTATION`, it mounts no market directory, and the page (its `trade-plane` meta)
-follows no graph. It opens on Runs, its toolbar's Version lists each open line's versions (the recommended one first)
-for Run paper and Live's launch, and it has no Line-close history page or phone Research tab.
-
-A navigation metadata failure is reported by `/api/lines` without blocking a valid graph.
+| Option | What the page gets |
+|---|---|
+| `--paper=URL` | `/api/paper/` from the paper daemon (`python -m cli.main paper serve`, port 8767; `paper/serve.py`): ▶ and ■ on each version and the Runs page. The daemon writes only through the command line ([design](../docs/plans/paper-trading-design.zh.md)) |
+| `--overview=URL` | GETs under `/api/overview/` (any other method is 405) from the market overview service (`overview/`, Node 24, no runtime dependencies): the Market page. It reads public market data and headlines with no credential and keeps everything in memory ([design](../docs/plans/ide-market-overview.zh.md)); check it with `npm test` and `npm run check` there |
+| `--market-import=FILE` | `/api/market-import`, the status file `market follow` writes, with `stale` once its round began over 26 hours ago (503 without a readable status); the status bar names the service's state |
+| `--execution-plane` | the release host's Web: Paper, Live, `/api/lines`, `/api/readings`, `/api/about` and `/api/market-import` only. The graph, every read behind it and `/api/market/local` answer 409 `RESEARCH_ON_WORKSTATION`. It opens on Runs, and the toolbar's Version picks the version for Run paper and Live's launch |
 
 ## Developing the page
 
-`--dev-assets=URL` serves the page from a Vite dev server of `web/` instead of the built page, with hot updates:
-`ide.py serve` reads the dev server's `index.html` at each open, puts the same token meta in it as in production,
-and forwards every other GET outside `/api/` (modules, styles, Vite's client) and Vite's hot-update WebSocket to it.
-The browser opens only the IDE's address, so the page and its API share one origin and Paper, setup and Live
-actions pass the same Host, same-origin and token checks as in production. The dev server has no `/api` of its own
-and its page carries no token. Both must be on loopback: serve refuses `--dev-assets` off loopback or with a
-`--host` that is not. `npm run dev` listens on `127.0.0.1:5173` only (`strictPort`, so another server on that port
-stops it rather than moving it).
+`--dev-assets=URL` serves the page from a Vite dev server of `web/` instead of the built page, with hot updates. The browser
+opens only the IDE's address, so Paper, setup and Live actions pass the same Host, same-origin and token checks as in
+production. Both must be on loopback: serve refuses `--dev-assets` off loopback or with a `--host` that is not. `npm run dev`
+listens on `127.0.0.1:5173` only; another server on that port stops it.
 
 Against an isolated temporary ledger (nothing touches the active one), each in its own terminal:
 
@@ -166,58 +112,27 @@ Positions are in research units, never pixels.
 | `sources` | `items`: each version's `id`, `parent` (null when it is not in the graph) and `source` (null when the graph holds none), by id |
 
 `status` is one of `recommended`, `masked`, `interrupted` (no run, and its latest research replay was sealed
-interrupted or as a host failure), `precheck_failed`, `unrun`, `ran` (it carries no verdict: the closing rule's
-development gate, deflated Sharpe at the line's effective trial count at least 0.5, moves with every overlapping
-trial, so the page reads it from `research multiple-testing` and shows it only once that reading is loaded); `prediction` one of `held`, `failed`, `mixed`, `none`. A new kind of chart is a new widget
-type, which the page draws by its own renderer.
+interrupted or as a host failure), `precheck_failed`, `unrun`, `ran`; it carries no verdict, since the closing rule's
+development gate moves with every overlapping trial and the page reads it from `research multiple-testing`. `prediction` is one
+of `held`, `failed`, `mixed`, `none`.
 
 ## Renderer
 
-The page reads nothing but the view model. `research_graph/render.py` builds the page (index.html and the hashed files
-under `assets/` it names, kept for good by the browser) from [`web/`](web/) (React, React Flow, Tailwind, Radix
-primitives, TanStack Table, visx, cmdk, CodeMirror; its own npm toolchain), laid out like an IntelliJ IDE with the
-Islands theme, following the design rules in
-[`docs/plans/research-graph-design-spec.zh.md`](../docs/plans/research-graph-design-spec.zh.md). The lineage is one
-figure on the trial axis at a fixed scale: a canvas that pans but never zooms, with each version's role shown by its
-mark's shape and parent-to-child lines drawn as git graphs draw them; a ruler above numbers every trial and marks
-between trials each decision the Agent made for the user (a hollow diamond for a change of approach, a solid one for a
-line decision, its judgment on hover). In Annual return vs drawdown, where runs crowd, the wheel zooms in around the
-pointer, a drag pans and a double-click (or Reset zoom) shows them all again. Tab reaches either chart and the arrow
-keys step from run to run (Enter selects, Escape lets go). The main toolbar carries IntelliJ-style widgets (Research
-line, Ledger commit and Recommended, whose menu lists every version the recommendation rested on), the
-recommendation's readout, search and settings (theme, layout reset); the status bar shows the path to the selected
-version (line › ancestors › version, each clickable) and the version under the pointer. As in IntelliJ, a stripe on
-each side opens tool windows, one per side: Versions (the versions as a tree by lineage) and Sources (one
-`<version>.py` file per version, a strategy with several revisions a folder of them) on the left, Details (the
-selected version as cards in groups) on the right, and Progress (research-run returns as bars from zero on the
-canvas's x), Annual return vs drawdown (the scatter with the non-dominated frontier), Version table, Data gaps and
-Trades (`⌥9`, the paper run's trades, events, exceptions and comparison) at the bottom, switched by the stripe as on
-the sides; each island has the same header with its actions (locate, expand all, collapse all, hide).
-`⌥1`–`⌥7` and `⌥9` toggle the tool windows, `⌘B` and `⌘J` the right and bottom sides, `⇧Esc` hides the active one.
-Runs (`⌥8`, on the left stripe, where one of Market, Versions, Sources, Runs and Line-close history is open at a time) closes the left tool window and turns the editor
-into the Runs page of the selected version (design: `docs/plans/ide-runs-page-design.zh.md`): its paper runs as one
-chart (`[` and `]` once the chart has the focus show another run's stretch, `F` fits the view to it and `⇧F` to all),
-the run picked in the toolbar's run menu (every run by version; runs naming no version of this line under
-Unattributed) after the line and ledger widgets, with ■ or ▶, the run's equity, return and state, and its delete.
-Details and Trades follow the stage the page shows, the backtest (the version's last research run with economic
-evidence) or a paper run: Details names it over its readings (a paper run's account under them) and adds its
-Performance group, on both pages; on the lineage the readings stay the last research run's. The first time it shows,
-the page opens Details and Trades. Hovering any mark highlights its version everywhere; `⌘K` jumps to a version or
-runs a command; `Home` goes back to the start of the axis; `#<version>` in the address opens on that version and
-follows the selection; when the line does not hold that version, a notice says so and what the page shows instead. The
-editor follows the left tool window last chosen: with Versions it shows the lineage, with Sources the open file, one
-at a time and without tabs, under a header naming it. Double-clicking a version anywhere (canvas, Versions, Sources,
-or Enter in Sources), or Open source in its context menu, switches the left side to Sources and opens the version's
-source in place of the open one: read-only Python in CodeMirror. Compare with parent in the header is a toggle: while
-on, the file shows as its unified diff against its parent's source, and it stays on as other versions open.
-Right-clicking a version anywhere (canvas, trees, table) offers Locate in graph (back to Versions and the lineage),
-Show in details, Open source, Open runs, Copy version name and Copy link (the page's address, with the line and the
-version). Tool-window sides, sizes and the theme are kept in browser storage when it is available. Without
-`--dev-assets`, serve builds the page itself when it starts and the files under `web/` but `scripts/` (the web tests and rules check) differ from
-the ones it was built from (`dist/source.sha256`), reinstalling first when the lockfile differs from the one
-`node_modules` was installed from; a build by hand (`npm run build`) writes neither stamp, so serve builds again. It
-reads the built page once, so a rebuild needs serve restarted. The page needs JavaScript, so it opens in a browser. A
-new widget type is a renderer in `web/src/widgets/registry.ts` and a tool window in `web/src/shell/toolWindows.ts`.
+The page reads the graph through the view model alone. `research_graph/render.py` builds it from [`web/`](web/) (React, its own
+npm toolchain), laid out like an IntelliJ IDE with the Islands theme, following the design rules in
+[`docs/plans/research-graph-design-spec.zh.md`](../docs/plans/research-graph-design-spec.zh.md) and, for the Runs page,
+[`docs/plans/ide-runs-page-design.zh.md`](../docs/plans/ide-runs-page-design.zh.md).
+
+- The tool windows and their shortcuts are in `web/src/shell/toolWindows.ts`, every command and key in
+  `web/src/shell/commands.ts`; `⌘K` lists them on the page.
+- `#<version>` in the address opens on that version and follows the selection; a notice says so when the line does not hold it.
+- Details and Trades follow the stage the page shows: the backtest (the version's last research run with economic evidence) or a
+  paper run. On the lineage the readings stay the last research run's.
+- A new widget type is a renderer in `web/src/widgets/registry.ts` and a tool window in `web/src/shell/toolWindows.ts`.
+
+Without `--dev-assets`, serve builds the page itself when it starts and the files under `web/` (but `scripts/`) differ from the
+ones it was built from (`dist/source.sha256`), reinstalling first when the lockfile changed; a build by hand (`npm run build`)
+writes no stamp, so serve builds again. It reads the built page once, so a rebuild needs serve restarted.
 
 ### Code layout and rules (`web/src`)
 
@@ -232,11 +147,9 @@ new widget type is a renderer in `web/src/widgets/registry.ts` and a tool window
 | `widgets/` | one renderer per view-model widget type (`registry.ts`) | the above |
 | `shell/` | the window: islands, toolbar, status bar, command palette | the above and widgets |
 
-`npm run check` runs `tsc`, the lineage geometry regression tests (`npm test`), and `scripts/check-rules.mjs`, which fails the build on: a colour literal outside
-`tokens.css`, `var(--…)` in TypeScript outside `roles.ts` (role classes and `v()` instead), `<svg>` outside icons and the
-chart widgets, a `<button>` or colour inline style outside `ui/`, arbitrary `text-[…]`/`rounded-[…]` classes,
-storage outside `lib/storage.ts`, an import against the table above, a file over 20 KiB, data hues that differ from
-the validated set.
+`npm run check` runs `tsc`, `scripts/check-rules.mjs`, `knip` and every web test (`npm test`), and the build refuses to start
+when any fails. `check-rules.mjs` holds the rules `tsc` cannot express, each with its reason: the imports of the table above,
+colours only in `tokens.css`, controls only in `ui/`, storage only in `lib/storage.ts`, a file at most 20 KiB, and more.
 
 Icons are [Lucide](https://lucide.dev)'s line icons (npm `lucide-static`, version pinned). ISC License, © Lucide Icons
 and Contributors; icons derived from Feather are MIT, © Cole Bemis. The licence text and a notice are in

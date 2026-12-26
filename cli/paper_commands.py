@@ -71,7 +71,9 @@ def paper_defaults(args):
 
 
 def paper_compare(args):
+    from market import sources
     from paper import compare
+    sources.answered = compare.minutely("paper compare: reads Binance's public REST")
     fetched = None
     if args.remote is not None:
         if args.until is not None or args.preliminary:

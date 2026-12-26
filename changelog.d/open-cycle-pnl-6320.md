@@ -1,1 +1,0 @@
-- Fixed — IDE: in a backtest's Trades and on its contract chart, the P&L of a position still open at the window's end includes its mark there, and the equity chart no longer draws it as a close.

@@ -72,7 +72,7 @@ start, end = option("--start"), option("--end")
 trade_start = option("--trade-start") or start
 symbols = option("--symbols", many=True)
 # Every replay passes the execution binding; the stand-in reads it with the runner's own field set
-# (engine.run.execution_metadata), so a replay path that omits or misnames it fails here as in the image.
+# (engine.config.execution_metadata), so a replay path that omits or misnames it fails here as in the image.
 from engine.config import EXECUTION_BINDING_FIELDS, key_difference
 named = option("--execution-binding")
 execution = Path(mounts["/strategy"]) / Path(named).name if named else None
@@ -156,7 +156,7 @@ class Market(FakeMarket):
     """The fake market with the one exported piece in each receipt, as market.export_episode writes it."""
 
     def export_catalogs(self, commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, tracks=(),
-                        split_halts=True, terms_day=None):
+                        split_halts=True, terms_day=None, settlements=None):
         done = super().export_catalogs(commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh)
         counts = dict.fromkeys((name for name in tracks if name != "quote"), 1)
         for symbol, receipt in done["receipts"].items():

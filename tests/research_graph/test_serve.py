@@ -809,27 +809,20 @@ class HttpTests(unittest.TestCase):
                       f"registration=12&trial_id=x&at={at}", f"registration=%C2%B2&trial_id=3&at={at}"):
             self.assertEqual(self.get(f"/api/comparison?{query}").status, 400, query)
 
-    def test_a_line_state_is_read_once_per_commit_and_its_refusal_reaches_the_page(self):
+    def test_a_line_reading_is_read_once_per_commit_and_its_refusal_reaches_the_page(self):
         at = "c" * 32
-        for _ in range(2):
-            response = self.get(f"/api/state?line=line-a&at={at}")
-            self.assertEqual((response.status, json.loads(response.read())["unreviewed_trials"]), (200, [3]))
-        self.assertEqual(self.hub.product.stated, [("line-a", at)])
-        response = self.get(f"/api/state?line=unknown&at={at}")
-        self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "LINE_UNKNOWN"))
-        for query in (f"at={at}", "line=line-a", "line=line-a&at=main"):
-            self.assertEqual(self.get(f"/api/state?{query}").status, 400, query)
-
-    def test_a_line_multiple_testing_reading_is_read_once_per_commit_and_its_refusal_reaches_the_page(self):
-        at = "c" * 32
-        for _ in range(2):
-            response = self.get(f"/api/testing?line=line-a&at={at}")
-            self.assertEqual((response.status, json.loads(response.read())["deflated_sharpe"]),
-                             (200, {"3": {"effective_trials": 0.5, "trials_with_sweeps": 0.1}}))
-        self.assertEqual(self.hub.product.tested, [("line-a", at)])
-        response = self.get(f"/api/testing?line=unknown&at={at}")
-        self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "LINE_UNKNOWN"))
-        self.assertEqual(self.get("/api/testing?line=line-a&at=main").status, 400)
+        product = self.hub.product
+        for kind, asked, key, found in (("state", product.stated, "unreviewed_trials", [3]), (
+                "testing", product.tested, "deflated_sharpe", {"3": {"effective_trials": 0.5, "trials_with_sweeps": 0.1}})):
+            with self.subTest(kind):
+                for _ in range(2):
+                    response = self.get(f"/api/{kind}?line=line-a&at={at}")
+                    self.assertEqual((response.status, json.loads(response.read())[key]), (200, found))
+                self.assertEqual(asked, [("line-a", at)])
+                response = self.get(f"/api/{kind}?line=unknown&at={at}")
+                self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "LINE_UNKNOWN"))
+                for query in (f"at={at}", "line=line-a", "line=line-a&at=main"):
+                    self.assertEqual(self.get(f"/api/{kind}?{query}").status, 400, query)
 
     def test_the_line_state_reads_research_state_without_an_image_and_keeps_what_the_menu_reads(self):
         product = serve.Product.__new__(serve.Product)

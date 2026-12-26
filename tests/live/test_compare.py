@@ -176,7 +176,7 @@ class Compare(unittest.TestCase):
         given: dict = {}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None, held=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None):
             given.update(source=source, entry_class=entry_class, image_ref=image_ref, symbols=symbols, start=start,
                          end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received),
                          memory=memory, terms_day=terms_day)
@@ -309,6 +309,46 @@ class Compare(unittest.TestCase):
         _, result = self.compared(pack, replay_events=replay)
         self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
 
+    def test_binances_settlement_of_a_delisted_contract_is_named(self):
+        delisted = close_of(5)  # the run's order comes minutes after it, the replay's then
+        closed = {**order("77", "", "SELL", close_of(8), price="98.0"), "tags": None, "reduce_only": True}
+        settled = [*trade("L", "P-1", "0.00004")[:3], closed, fill("77", close_of(8), "98.0", "SELL", "P-1", "0.00008")]
+        theirs = trade("R", "R-1", "0.00004")[:3]
+        expiry = {**closed, "client_order_id": "EXPIRY", "ts_init": delisted, "ts_event": delisted}
+        replays = {"its own order": [*theirs, expiry, fill("EXPIRY", delisted, "98.5", "SELL", "R-1", "0.00008")],
+                   "no close": theirs}
+        pack = Pack(self.root, reports=False)
+        path = self.root / "runs" / pack.run_id / "out" / "events.jsonl"
+        kept = [row for line in path.read_text().splitlines()[:-1] if (row := json.loads(line))["event"] != "order"]
+        symbol = closed["instrument_id"].split("-")[0]
+        (path.parent / "settlement-account-1.json").write_text(json.dumps({
+            "symbols": {symbol: {"instrument": {"deliveryDate": delisted // 10**6}}},
+            "settlements": {symbol: [{"orderId": 77}]}}))
+        for name, replayed in replays.items():
+            for journalled, cause in ((True, "settlement"), (False, "unexplained")):
+                with self.subTest(replay=name, journalled=journalled):
+                    rows = [*kept, *({"event": "order", "native": event} for event in settled)]
+                    rows += [{"event": "contract_settled", "symbol": symbol, "observation": "settlement-account-1.json"}] if journalled else []
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                    shutil.rmtree(self.root / "out", ignore_errors=True)
+                    [group] = self.compared(pack, replayed)[1]["groups"]
+                    self.assertEqual(group["cause"], cause)
+
+    def test_an_unreadable_settlement_read_fails_the_comparison(self):
+        """LIVE_COMPARE_EMPTY would have the daily comparison pass the start over (live.daily)."""
+        pack = {"out": self.root, "events": [{"event": "contract_settled", "symbol": "XRPUSDT", "observation": "s.json"}]}
+        for text in (None, '{"symbols": {', '{"symbols": {"XRPUSDT": {"instrument": {}}}, "settlements": {"XRPUSDT": []}}'):
+            if text is not None:
+                (self.root / "s.json").write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(refused(compare.delisted, pack, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+
+    def test_a_difference_before_the_settlement_is_not_named_after_it(self):
+        group = {"orders": [{"run": {"order": "L-E", "init_ns": 0, "fill": None}, "replay": None},
+                            {"run": {"order": "77", "init_ns": 10 * MINUTE, "fill": None}, "replay": None}]}
+        self.assertFalse(shared._settled({**group, "first": 0}, {"77": 8 * MINUTE}))
+        self.assertTrue(shared._settled({**group, "first": 1}, {"77": 8 * MINUTE}))
+
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},
                   {"event": "entry_cancel_requested", "client_order_id": "O-2", "reason": "disconnected"},
@@ -395,6 +435,29 @@ class Compare(unittest.TestCase):
         self.assertEqual(compare.wallet(first)[0], "57.5")
         self.assertEqual({event["client_order_id"] for event in first["orders"]}, {"L-E", "L-S", "L-T"})
         self.assertEqual(refused(compare.segment, whole, 3).code, "LIVE_COMPARE_EMPTY")
+
+    def test_a_contract_delisted_for_good_before_a_start_is_not_replayed(self):
+        """It had no instance in that start (engine.live_settlement.traded), and the archive has no minutes of it."""
+        for delivery, warmed, replayed in ((START // 10**6, False, ["BTCUSDT"]),
+                                           (START // 10**6, True, ["BTCUSDT", "ETHUSDT"]),  # after it was built
+                                           (RESTART // 10**6 + 1, False, ["BTCUSDT", "ETHUSDT"])):
+            with self.subTest(delivery=delivery, warmed=warmed), tempfile.TemporaryDirectory() as root:
+                self.root = Path(root)
+                pack = Pack(self.root)
+                restart(pack)
+                directory = self.root / "runs" / pack.run_id
+                for name, change in (
+                        ("inputs/manifest.json", lambda value: value["symbols"].append("ETHUSDT")),
+                        ("out/connected-account-3.json", lambda value, when=delivery: value["symbols"].update(
+                            ETHUSDT={"instrument": {"status": "SETTLING", "deliveryDate": when}}))):
+                    value = json.loads((directory / name).read_text())
+                    change(value)
+                    (directory / name).write_text(json.dumps(value))
+                if warmed:
+                    with (directory / "out" / "evidence" / "market.jsonl").open("a") as stream:
+                        stream.write(json.dumps({**warmup_row((17, 18, 19), RESTART + 10**8),
+                                                 "instrument_id": "ETHUSDT-PERP.BINANCE"}) + "\n")
+                self.assertEqual(self.compared(pack)[0]["symbols"], replayed)
 
     def test_the_measures_sum_fills_fees_equity_and_holds_in_their_window(self):
         groups = [
@@ -547,7 +610,7 @@ class Compare(unittest.TestCase):
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None, held=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None):
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:

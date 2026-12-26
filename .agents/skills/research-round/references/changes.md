@@ -26,9 +26,9 @@ with Paper or Live), the market data, the runtime contract or the line's executi
   reviews, and replace a control only with its comparable rebuilt source. Then recommend again from
   comparable, economically available evidence, and add the new recommendation and its trade-offs as
   a judgment and tell the user.
-- A source with one earlier traded precheck, its review passed, and no `retry_of` registers on that
-  precheck's image citing it, then moves with `replay_reproduce`; a second traded precheck leaves
-  `SOURCE_ALREADY_EXPOSED` whichever is cited.
+- A source with one earlier traded precheck and no registration: `replay_precheck` it on the new image
+  with the same contracts, window and market day, and cite that precheck's passed review. A second traded
+  precheck on one image, or one in another window, leaves `SOURCE_ALREADY_EXPOSED` whichever is cited.
 - Otherwise the line cannot continue: return to `research-start` for a line under the new identity.
   The new line starts from a template root or a candidate revision with a
   substantive change; never edit unrelated bytes to get past `SOURCE_EXISTS` or the exposure check.

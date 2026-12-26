@@ -179,11 +179,13 @@ def clean(docker: Docker, references: list[str], now: datetime, owned: set[str])
         if identity:
             kept.add(identity)
     images = docker.inspect("image", sorted(set(docker("image", "ls", "-aq", "--no-trunc").split())))
-    for image in removable(images, kept):
-        names = sorted({*(image.get("RepoTags") or []), *(image.get("RepoDigests") or [])})
-        if docker("image", "rm", *names, check=False):
-            done.append(f"image {image['Id'][:19]} ({', '.join(names)})")
-    return done
+    going = {image["Id"]: sorted({*(image.get("RepoTags") or []), *(image.get("RepoDigests") or [])})
+             for image in removable(images, kept)}
+    for names in going.values():  # exits 1 for a digest that went with the image's last tag, so what is left is asked
+        docker("image", "rm", *names, check=False)
+    there = docker("image", "ls", "-aq", "--no-trunc").split() if going else []
+    return done + [f"image {identity[:19]} ({', '.join(names)})" for identity, names in going.items()
+                   if identity not in there]
 
 
 def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> list[str]:

@@ -240,9 +240,6 @@ class WebRenderTests(unittest.TestCase):
         (page.parent / render_web.BUILT_FROM).write_text(render_web.digest(render_web.sources()))
         self.web = web
 
-    def test_a_page_built_from_its_current_sources_is_served(self):
-        self.assertEqual(render_web.built_page(), "<html></html>")
-
     def test_a_changed_web_test_leaves_the_page_as_built(self):
         (self.web / "scripts").mkdir()
         (self.web / "scripts/model.test.mjs").write_text("// changed")

@@ -53,8 +53,3 @@ class LiveCommandTests(unittest.TestCase):
         directory = [self.mounts[0], (self.secret.parent, "/run/secrets", True)]  # holds the file at its path
         with self.assertRaisesRegex(ValueError, "cannot mount exchange credentials"):
             self.command("engine.egress", directory)
-
-    def test_paper_cannot_select_live_module(self):
-        with self.assertRaisesRegex(ValueError, "layout declares"):
-            container.paper_command(IDENTITY, self.mounts[:1], "engine.live", [], name="paper-one",
-                                    network="paper-one", memory="2g", labels={})

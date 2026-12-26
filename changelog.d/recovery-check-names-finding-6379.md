@@ -1,1 +1,0 @@
-- Fixed — Paper: a start refused because its recovery check's replay did not pass (`PAPER_RECOVERY_UNCHECKED`) now names what the audit found; before, it said only that there was a problem, and the file with the finding was already deleted (#6379).

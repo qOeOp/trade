@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from engine import config as engine_config
 from ledger import db, execution, lines, sealed_runs, strategies, trials
-from market.tracks import FLAGS, TRACKS
+from engine.tracks import FLAGS
+from market.tracks import TRACKS
 from registration import reproduction
 from shared.refusals import refuse
 from shared.errors import Refusal
@@ -460,6 +461,16 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         caught = refused(self.reproduce, trial_id, "changed-reports")
         self.assertEqual((caught.code, caught.write_status),
                          ("REPRODUCTION_MISMATCH", "written"))
+        self.assertNotIn("input changed", caught.message, "#6404: on the run's own input the difference is not its")
         self.assertTrue((self.world.output("changed-reports") / "reports").is_dir())
+        with patch.object(self.world.market, "export_catalogs", side_effect=changed_export):
+            caught = refused(self.reproduce, trial_id, "changed-both")
+            self.world.fingerprint = None
+            failed = refused(self.reproduce, trial_id, "changed-failed").message
+        self.assertIn("input changed", failed)
+        self.assertNotIn("not the engine", failed, "nothing was compared, so the input explains nothing")
+        self.assertEqual((caught.code, caught.write_status), ("REPRODUCTION_MISMATCH", "written"))
+        for said in ("tables: fills", "input changed", "not the engine", changed["export_content_sha256"], recorded["export_content_sha256"]):
+            self.assertIn(said, caught.message, "#6404")
         self.assertEqual([row["export_sha256"] for row in reproduction.reproductions(conn, trial_id)],
                          [changed["export_content_sha256"]], "a different result adds no inputs")

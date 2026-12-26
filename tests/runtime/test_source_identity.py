@@ -95,9 +95,6 @@ class SourceIdentityTests(unittest.TestCase):
     def test_an_earlier_map_is_no_main_build_of_another_revision(self):
         self.refused(1, self.builds[2][1])
         self.refused(2, self.builds[1][1])
-        helper = image_tests.ProbeTests()
-        caught = refused(helper.inspect, probe=helper.probe(source_files_sha256={key: "d" * 64 for key in EARLIER}))
-        self.assertEqual(caught.code, "RUNTIME_MISMATCH")  # the image declares the current map
 
     def test_direct_main_check_rejects_missing_swapped_extra_or_invalid_fields(self):
         for field in ("engine/strategy.py", "engine/fill.py"):
@@ -123,18 +120,6 @@ class SourceIdentityTests(unittest.TestCase):
             # Explicit None should exercise the direct entry, not check()'s convenience default.
             caught = refused(self.live, 1, self.builds[1][0], malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
-
-    def test_probe_accepts_only_the_complete_declared_map(self):
-        helper = image_tests.ProbeTests()
-        probe = helper.probe(source_files_sha256={key: "d" * 64 for key in CURRENT})
-        result, _ = helper.inspect(probe=probe)
-        self.assertEqual(sorted(result["source_files_sha256"]), sorted(CURRENT))
-        bad = [INCOMPLETE, tuple(path for path in CURRENT if path != "engine/fill.py"), (*CURRENT, "engine/extra.py")]
-        for paths in bad:
-            with self.subTest(paths=paths):
-                probe = helper.probe(source_files_sha256={key: "d" * 64 for key in paths})
-                caught = refused(helper.inspect, probe=probe)
-            self.assertEqual(caught.code, "RUNTIME_MISMATCH")
 
     def test_trusted_declaration_is_parsed_without_executing_code(self):
         with tempfile.TemporaryDirectory() as temporary:

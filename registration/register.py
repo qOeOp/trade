@@ -31,8 +31,8 @@ import jsonschema
 from ledger import db, evidence, execution as ledger_execution, lines, strategies, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import (availability, comparability, duties, inputs as registration_inputs, precheck, reproduction,
-                          runner, seams, warmup)
+from registration import (availability, comparability, duties, exposure, inputs as registration_inputs, precheck,
+                          reproduction, runner, seams, warmup)
 
 
 METHOD = "paired-circular-log-mean-v1"
@@ -240,7 +240,8 @@ def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None
         if not binding and not _parent_failed(conn, parent["source_sha256"]):
             raise _invalid(f"a derived registration without a control run needs the research runs of "
                            f"{strategies.name(parent)} to show its fault or zero activity (each run invalid or without "
-                           "fills); otherwise name a comparable control run, or register a restart (as on a new "
+                           "fills); otherwise name a comparable control run (`replay reproduce --trial-id TRIAL_ID "
+                           "--image IMAGE --output DIR` moves one to a new image), or register a restart (as on a new "
                            "runtime contract) as a root with no parent, control or change", "control_trial_id")
         if not plan["body"]["rationale"]["local"].strip():
             raise _invalid("without a control run, rationale.local cites the parent run's fault or zero activity",
@@ -387,52 +388,6 @@ def _check_retry(conn: db.LedgerConnection, chain: list[dict], plan: Mapping, ex
     return transitions
 
 
-def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[dict], chain: list[dict],
-                    exclude: int | None, transitions: list[dict]) -> None:
-    """A grid source has already run, and cannot be registered as new, when a trial sealed an economic
-    result of it the researcher could read on a contract this registration trades (a trial with no recorded
-    contract counts on every one). Not counted: (1) the earlier trials of the registration being
-    bound and of its retry chain; (2) a precheck that sealed no result (precheck.sealed_no_result); (3) the
-    cited short precheck matching the registration's identity, and the one a linked runtime rebuild cited,
-    matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches) of a trial not
-    counted by (1) to (3), on any image: it rereads bytes already accounted for."""
-    retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
-    for point in points:
-        source = point["source_sha256"]
-        cited: dict[int, list[Mapping]] = {point["precheck_trial"]: [execution]}
-        for prior in transitions:
-            review = {item["source_sha256"]: item["source_review_id"] for item in prior["grid"]}.get(source)
-            if review is not None:
-                previous = {**prior["execution"], "symbols": execution["symbols"]}  # the same export content
-                cited.setdefault(precheck.require_precheck(conn, review, source, previous), []).append(previous)
-        uncounted, counted = [], []
-        symbols = sorted(set(execution["symbols"]))
-        on_contracts = (" AND (NOT EXISTS (SELECT 1 FROM trial_instrument i WHERE i.trial_id = t.trial_id) OR "
-                        "EXISTS (SELECT 1 FROM trial_instrument i WHERE i.trial_id = t.trial_id AND i.symbol IN ("
-                        + db.marks(symbols) + ")))") if symbols else ""
-        for trial_id, registration, purpose, trade_start, trade_end in conn.rows(
-                "SELECT t.trial_id, t.research_registration_id, t.purpose, t.trade_start, t.trade_end FROM trial t "
-                "WHERE t.source_sha256 = %s" + on_contracts + " ORDER BY t.trial_id", (source, *symbols)):
-            if (registration in retried
-                    or (purpose == "precheck" and precheck.sealed_no_result(conn, trial_id, source))
-                    or any(precheck.exposure_exempt(conn, trial_id, source, identity)
-                           for identity in cited.get(trial_id, ()))):
-                uncounted.append(trial_id)
-            else:
-                counted.append((trial_id, registration, purpose, trade_start, trade_end))
-        for trial_id, registration, purpose, trade_start, trade_end in counted:
-            if purpose == "explore" and any(reproduction.matches(conn, trial_id, original) for original in uncounted):
-                continue
-            detail = (f"consumed by registration {registration}" if registration is not None else
-                      f"an unregistered {purpose}; no registration consumed it, so retry_of does not apply")
-            if purpose == "precheck":
-                days = (trade_end - trade_start).total_seconds() / 86_400
-                detail += (f"; {days:g} trading days and a sealed result; only the cited precheck of at most "
-                           f"{precheck.PRECHECK_MAX_DAYS} days with matching execution identity is not counted")
-            raise refuse("SOURCE_ALREADY_EXPOSED", f"grid source of {point['candidate']} already ran in trial "
-                                                   f"{trial_id} ({detail})", missing=(point["candidate"],))
-
-
 def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], dict | None, dict[str, bytes]]:
     """The checks of a registration `plan` (validate's) that read only its body and its grid candidates' published
     sources: the comparison design, the grid, the changed duties (written into the body, from the header lines) and the
@@ -511,7 +466,7 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
                                                             () if before_export else precheck.PRECHECK_COLUMNS)
     transitions = _check_retry(conn, chain, {**plan, "points": points}, execution, before_export)
     if not before_export:
-        _check_exposure(conn, execution, points, chain, exclude, transitions)
+        exposure.check(conn, execution, points, chain, exclude, transitions)
     return points
 
 
@@ -622,7 +577,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
         if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
-            from runtime import pairing
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
@@ -650,6 +604,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
+            pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
             for name, files in sources:
                 if not _bundle_exists(c, name):  # named by its content: an existing one is this one
                     evidence.write_files(c, name, files, kind="source")

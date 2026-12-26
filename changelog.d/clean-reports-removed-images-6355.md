@@ -1,0 +1,1 @@
+- Fixed — setup: an update's `clean` step also names an image it removed by its tag; Docker then found no image for its digest, and the step left it out.

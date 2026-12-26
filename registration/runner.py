@@ -102,8 +102,7 @@ def runner_inputs(runner_argv: list[str]) -> dict:
         raise refuse("WINDOW_INVALID", "runner arguments: the window needs --start <= --trade-start < --end",
                      missing=("--start", "--trade-start", "--end"), expected="--start <= --trade-start < --end")
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
-    streamed = {"quote": known.execution == "quotes", "trade": known.trade_ticks, "metrics": known.metrics,
-                "kline_flow": known.kline_flow, **dict.fromkeys(known.index_series or (), True)}
+    streamed = {"quote": known.execution == "quotes", "trade": known.trade_ticks, **dict.fromkeys(known.tracks or (), True)}
     return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle,
             "tracks": tuple(name for name in TRACKS if streamed.get(name))}
 

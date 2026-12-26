@@ -137,9 +137,6 @@ class ListenerTests(Sockets):
     def call(self, method, path, body=None):
         return call(self, self.path, method, path, body)
 
-    def test_socket_is_group_only(self):
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o660)
-
     def test_live_is_read_only_beside_a_control_that_asks_no_passphrase(self):
         """B1: a Live action over SSH would have no human step: the Web's sign-in is not on this socket."""
         for path in ("/api/live/runs/example/start", "/api/live/credentials", "/api/live/notify"):

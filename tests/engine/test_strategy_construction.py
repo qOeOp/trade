@@ -80,7 +80,7 @@ class ConstructionTests(unittest.TestCase):
         self.assertFalse(hasattr(source, "_source_constructor_args"))
         order = source.order_factory.market(InstrumentId.from_str("BTCUSDT-PERP.BINANCE"),
                                             OrderSide.BUY, Quantity.from_str("0.001"))
-        self.assertEqual(UUID(str(order.client_order_id)).version, 4)
+        self.assertEqual(UUID(str(order.client_order_id)).version, 7)  # they sort in the order they were made
 
     def test_replay_importable_bridge_preserves_inherited_allocation_and_declares_its_warmup(self):
         source = SOURCE.replace("class ConfiguredSource(Strategy):",

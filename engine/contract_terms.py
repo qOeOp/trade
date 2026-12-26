@@ -5,6 +5,7 @@ only: Live's control imports it too.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 
 # The contract terms Paper and Live compare with the market's at the run's market day (TERMS_CHANGED).
@@ -39,6 +40,13 @@ def venue_inactive(row: dict) -> str | None:
         return None
     fields = ", ".join(f"{name} {value}" for name, value in found.items())
     return f"not an active USDT-margined perpetual ({fields})"
+
+
+def ended(row: Mapping, now_ns: int) -> bool:
+    """Whether Binance has delisted the contract of a fapi/v1/exchangeInfo symbol row for good: SETTLING, at or past its
+    deliveryDate. Any other status than TRADING, or a SETTLING row without a past date, may be a pause."""
+    when = row.get("deliveryDate")
+    return row.get("status") == "SETTLING" and type(when) is int and 1 <= when <= now_ns // 1_000_000
 
 
 def not_trading(rows: list[dict], symbols: list[str]) -> dict[str, str]:

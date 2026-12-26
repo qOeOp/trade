@@ -1,5 +1,7 @@
 # 重复或修订的收盘 K 线不再交给源码（2026-11-21）
 
+> 2026-12-26 精简；原文：[repeated-bar-20261121.zh.md](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/repeated-bar-20261121.zh.md)
+
 状态：已实施（0.5.0：`engine/paper_source.py` 的 `_repeated` 与 `engine/live_connection.py` 丢掉重复 K 线并记 `bar_repeated`，见 CHANGELOG 0.5.0，2026-12-14 核对）。
 
 来源：[0.5.0 重判](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md) C-067；审计 [T-15](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/doctor/2026-11-14-pre-production-audit.zh.md)（回环 `s10_dup_live`）；doctor 20261121-40。
@@ -14,7 +16,6 @@ Live 与 Paper 收到一根外部 K 线，其 `ts_event` 不晚于同类型上�
 
 - Live（`engine.live_connection.bar`）与 Paper（`engine.paper._repeated`）在源码收到之前丢掉这类外部 K 线，各记一行 `bar_repeated`（类型、上一根与收到的时间戳）。证据包与 Paper 的 `bar` 行照旧记下收到的每一根。
 - 不关入场，也不算缺根：重复不是缺失。
-- 回放不受影响（没有重复），回放闭包没有改动。
 
 ## 没有覆盖的部分
 

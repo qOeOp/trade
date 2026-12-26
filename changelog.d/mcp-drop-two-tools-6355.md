@@ -1,0 +1,1 @@
+- Changed — MCP: the Agent's tool list no longer has `research_unchanged` and `research_counts`, which only the IDE uses. Their commands stay, and `research_graph` gives a line's trial counts (#6355).

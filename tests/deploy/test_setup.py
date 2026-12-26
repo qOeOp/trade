@@ -112,8 +112,8 @@ class Engine:
             return json.dumps({"line": self.lines[args[args.index(generation.ORIGIN) - 2]]})
         if args[:2] == ("volume", "ls"):
             return "\n".join(self.volumes)
-        if args[:2] in (("image", "rm"), ("volume", "rm")):
-            return "removed"
+        if args[:2] == ("image", "rm"):
+            self.images = [image for image in self.images if not {*args[2:]} & {*image["RepoTags"], *image["RepoDigests"]}]
         if args[0] == "compose" and "config" in args:
             return "".join(f"{name} {self.hash}\n" for name in (*setup.FIRST, setup.MARKET_IMPORT))
         if args[0] == "compose" and "up" in args:

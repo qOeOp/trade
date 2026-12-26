@@ -9,6 +9,9 @@ import ast
 from pathlib import Path
 import re
 import shlex
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS
@@ -69,6 +72,28 @@ def local_copies(path: Path) -> set[str]:
     return sources
 
 
+# check-native-runtime.py's replay of the image, in a process that finds only the image's first-party modules and the
+# tests'.
+IMAGE_CHECK = """
+import sys
+from pathlib import Path
+
+class OutsideTheImage:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        top = name.partition(".")[0]
+        if top in first_party and top != "tests" and name != "engine" and name not in held:
+            raise ModuleNotFoundError(f"the replay image does not hold {name}")
+
+root, output, first_party, held = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4].split()
+sys.path.insert(0, root)
+sys.meta_path.insert(0, OutsideTheImage)
+from tests.engine.test_fill_model import audited_replay
+audit = audited_replay(Path(output))
+assert audit["passed"], audit
+"""
+
+
 REPLAY_CHANGED, CI_PATHS = (load_script(f".github/scripts/{name}.py") for name in ("replay-changed", "ci-paths"))
 
 
@@ -86,6 +111,16 @@ class ReplayClosureTests(unittest.TestCase):
         self.assertEqual(set(REPLAY_CHANGED.replay_paths(ROOT)) - closure(), {
             ".github/workflows/runtime-image.yml", "engine/runtime/replay.Dockerfile",
             "engine/runtime/replay.Dockerfile.dockerignore", "pyproject.toml", "uv.lock"})
+
+    def test_the_image_check_loads_no_module_the_image_lacks(self):
+        """A change to a module the image does not hold builds no image, so only this fails with it (#6424)."""
+        held = [path.removesuffix(".py").replace("/", ".") for path in local_copies(REPLAY_DOCKERFILE)
+                if path.startswith("engine/")]
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", IMAGE_CHECK, str(ROOT), f"{temp}/reports",
+                                   " ".join(FIRST_PARTY), " ".join(held)], cwd=temp, capture_output=True, text=True,
+                                  timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_fresh_install_waits_for_a_replay_image_only_when_the_replay_inputs_changed(self):
         """ide-image's fresh-install replays on this commit's replay image when its replay inputs changed, else on

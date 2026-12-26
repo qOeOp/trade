@@ -707,7 +707,7 @@ class PauseTests(unittest.TestCase):
 
     def test_an_order_a_back_filled_bar_cannot_wait_for_is_not_sent(self):
         """engine.paper_session.Session.submitted refused the recovery: the order never reaches the venue."""
-        source = SimpleNamespace(_paper_membership=SimpleNamespace(member_at=lambda _: True))
+        source = SimpleNamespace(_paper_ended=lambda *_, **__: False, _paper_membership=SimpleNamespace(member_at=lambda _: True))
         session = SimpleNamespace(submitted=mock.Mock(return_value="O-1 is a MARKET order"))
         found = SimpleNamespace(is_reduce_only=False)
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_source, "violation", return_value=None):
@@ -1045,7 +1045,9 @@ class StartedTests(unittest.TestCase):
 
     def test_a_resumed_run_knows_which_of_its_contracts_binance_says_stopped_trading(self):
         rows = [{"symbol": "AAAUSDT", "status": "TRADING"}, {"symbol": "BBBUSDT", "status": "SETTLING"}, {"symbol": "CCCUSDT"}]
-        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE"}), (OSError("no network"), set())):
+        dated = [{"symbol": "BBBUSDT", "status": "SETTLING", "contractType": "PERPETUAL", "deliveryDate": 1_790_000_000_000}]
+        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE": None}), (OSError("no network"), {}),
+                                (dated, {"BBBUSDT-PERP.BINANCE": 1_790_000_000_000 * 10**6})):
             with self.subTest(expected=expected), mock.patch.object(klines, "contracts", side_effect=[found]):
                 self.assertEqual(paper.stopped_trading(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"], None), expected)
 
@@ -1229,6 +1231,18 @@ class CadenceTests(unittest.TestCase):
         cadence = Cadence()
         stamps = [DAY + 1_000_000, DAY + 2_000_000_000, DAY + MINUTE_NS, DAY + MINUTE_NS + 5, DAY + 3 * MINUTE_NS]
         self.assertEqual([cadence.mark(mark(ts)) for ts in stamps], [True, False, True, False, True])
+
+    def test_a_delisted_contract_gives_the_settlement_before_its_delisting_and_waits_for_none_after(self):
+        """#6390: Binance goes on naming the next one, which never comes and would hold back every checkpoint."""
+        settlement, stopped, following = (DAY + hours * 3600 * 10**9 for hours in (8, 9, 16))
+        update = lambda at, named: FundingRateUpdate(IID, Decimal("0.0001"), at, at, None, named)  # noqa: E731
+        cadence = Cadence()
+        cadence.funding(update(DAY, settlement))
+        cadence.end(stopped)
+        self.assertEqual(cadence.next_funding_ns, settlement)
+        self.assertEqual([item.ts_event for item in cadence.funding(update(settlement + 3, following))], [settlement])
+        self.assertIsNone(cadence.next_funding_ns)
+        self.assertEqual(cadence.funding(update(following + 3, following + 1)), [])
 
     def test_each_contract_an_instance_follows_has_its_own_cadence(self):
         """#3657: one cadence passed the first contract's MARK of a minute and its settlement, and dropped the others'."""
@@ -1538,6 +1552,20 @@ class EntryTermsTests(unittest.TestCase):
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)
 
+    def test_no_order_of_a_source_goes_out_on_a_contract_binance_delisted(self):
+        """#6390: a replay's engine takes none after a settlement either; the Sandbox would fill it at the last price."""
+        with mock.patch.object(paper_journal.SESSION, "ended", frozenset({str(IID)})):
+            for reduce_only in (False, True):
+                with self.subTest(reduce_only=reduce_only):
+                    self.journal.reset_mock()
+                    _, get = self.submit(self.exchange("0.10"), reduce_only=reduce_only)
+                    get.assert_not_called()
+                    self.sent.assert_not_called()
+                    [call] = self.journal.call_args_list
+                    self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
+                                     (("entry_not_sent",), "PAPER_INSTRUMENT", "O-1"))
+        self.assertEqual(paper_journal.STOP_REASON, [])
+
     def test_a_contract_answer_without_its_status_refuses_the_entry(self):
         answer = self.exchange("0.10")
         del answer["symbols"][1]["status"]
@@ -1731,8 +1759,8 @@ class SandboxConfigTests(unittest.TestCase):
             with self.subTest(supported=supported, sources=sources):
                 session = paper.Session.__new__(paper.Session)
                 session.saved, session.working, session.declared = {"sources": sources}, set(), supported
-                session.supported, session.fallen = supported, None
-                session.backend = SimpleNamespace(config=None, accounts=lambda: {"a": account},
+                session.supported, session.fallen, session.settled = supported, None, frozenset()
+                session.backend = SimpleNamespace(config=None, port=1, accounts=lambda: {"a": account},
                                                   open_contracts=lambda: set())
                 builder = mock.MagicMock()
                 with mock.patch.object(realtime.LiveNodeBuilder, "from_config", return_value=builder), \

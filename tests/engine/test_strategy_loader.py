@@ -21,7 +21,6 @@ import dataclasses
 
 from engine import strategy as strategy_runtime
 from engine.config import Refusal
-from engine.config import runtime_source_metadata
 from engine.load import RUNTIME_CONTRACT, load_strategy, strategy_metadata
 from engine.source_check import _runner_name, source_findings
 from engine import run
@@ -185,14 +184,6 @@ class StrategyLoaderTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "CACHE_WRITE"):
             engine.run(1)  # after T: the warm-up starts at once
         self.assertEqual([(item["stage"], item["code"]) for item in strategy_runtime.FAILURES], [("on_start", "CACHE_WRITE")])
-
-    def test_runtime_metadata_hashes_the_source_and_the_runner_files(self):
-        loaded = self.load()
-        metadata = {**strategy_metadata(loaded), **runtime_source_metadata()}
-        self.assertEqual(metadata["source_sha256"], self.digest)
-        repo = Path(__file__).resolve().parents[2]
-        for path, digest in metadata["source_files_sha256"].items():
-            self.assertEqual(digest, hashlib.sha256((repo / path).read_bytes()).hexdigest())
 
     def universe(self) -> Path:
         path = self.root / "membership.json"

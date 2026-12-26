@@ -16,6 +16,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from engine import settlement
 from paper import compare
 from registration import seams as registration_seams
 from crosscheck import comparison as shared, equity, fed, rerun
@@ -437,7 +438,7 @@ class InputTests(unittest.TestCase):
                 mock.patch("paper.recovery.operation", return_value=nullcontext()), \
                 mock.patch("replay.seams.current"):
             assert_refused(self, "COMPARE_UNCOVERED", compare.compare, object(), {}, None, 7, Path("/nonexistent"))
-        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE))
+        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE, {}))
 
     def test_a_sealed_run_reads_its_native_order_events_and_a_running_one_has_none(self):
         """#5512: the trailing terms come from the seal's native events; an in-run comparison has none to read."""
@@ -559,6 +560,49 @@ class InputTests(unittest.TestCase):
             self.assertEqual((commit, dict(found)), ("c" * 32, {"BTCUSDT": rows}))
             self.assertEqual(stored.call_count, 2, "then the comparison reads the contract's minutes once")
         self.assertIs(stored.call_args.kwargs.get("funding"), False)
+
+    def test_a_contract_delisted_in_the_run_is_held_to_its_minutes_before_that(self):
+        """#6390: Binance has no bar of it later, so the archive covers the run and none is missing after."""
+        from unittest import mock
+        from market import read
+        at = START + 2 * MINUTE
+        with mock.patch.object(read, "stored_bars", return_value={"market_day": "c" * 32, "bars": {"rows": archived(2)}}) as stored:
+            assert_refused(self, "COMPARE_UNCOVERED", rerun.archive, {}, None, ["BTCUSDT"], START, START + 5 * MINUTE)
+            _, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 5 * MINUTE, {"BTCUSDT": [at, "100.05"]})
+            self.assertEqual(found["BTCUSDT"], archived(2))
+            self.assertEqual(stored.call_args.args[5:7], (shared.utc_text(START), shared.utc_text(at)))
+        lines = [*journal([], 4), {"kind": "delisted", "instrument_id": BTC, "termination_ns": at, "wall_ns": at},
+                 {"kind": "settlement", "instrument_id": BTC, "termination_ns": at, "price": "100.05", "wall_ns": at + MINUTE}]
+        self.assertEqual(record(lines, [])["ended"], {"BTCUSDT": [at, "100.05"]})
+        inputs = compared(lines, [], {"BTCUSDT": archived(2)}, START + 5 * MINUTE)["inputs"]["BTCUSDT"]["bars"]
+        self.assertEqual((inputs["live"], inputs["archive"]), (2, 2), "what the feed still sent after it is not compared")
+
+
+    def test_a_settlement_pairs_with_the_replays_at_the_same_price_and_names_what_differs(self):
+        """#6390: the run closes a delisted contract by its own order, minutes after the replay's engine does."""
+        at, sent = START + 3 * MINUTE, START + 5 * MINUTE
+        opened = [initialized("P1", "ENTRY"), filled("P1", close_of(1), "100.0", "1")]
+        closing = "EXPIRATION-PAPER-P-1"
+        tag = settlement.TAG
+        paper = [*opened, {**initialized(closing, tag, "SELL"), "ts_event": sent, "order_type": "LIMIT", "price": "100.05",
+                           "reduce_only": True, "quantity": "1"}, filled(closing, sent, "100.05", "1", "SELL")]
+        replay = [initialized("R1", "ENTRY"), filled("R1", close_of(1), "100.0", "1"),
+                  {**initialized("EXPIRATION-BINANCE-1", tag, "SELL"), "ts_event": at, "order_type": "MARKET",
+                   "reduce_only": True, "quantity": "1"}, filled("EXPIRATION-BINANCE-1", at, "100.05", "1", "SELL")]
+        for events in (paper, replay):
+            for event in events:
+                event["position_id"] = "P-1"
+        said = {"kind": "settlement", "instrument_id": BTC, "termination_ns": at, "price": "100.05", "orders": [closing],
+                "wall_ns": sent + 10**9}
+        delisted = {"kind": "delisted", "instrument_id": BTC, "termination_ns": at, "wall_ns": at + 10**9}
+        found = compared([*journal(paper, 3), delisted, said], replay, {"BTCUSDT": archived(3)}, START + 6 * MINUTE)
+        (group,) = found["groups"]
+        self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("settlement", False))
+        row = group["orders"][group["first"]]
+        self.assertEqual([row[side]["fill"]["px"] for side in ("run", "replay")], ["100.05", "100.05"])
+        # Without the run's own record of a settlement it stays unexplained.
+        unsaid = compared(journal(paper, 3), replay, {"BTCUSDT": archived(3)}, START + 6 * MINUTE)["groups"][0]
+        self.assertEqual(unsaid["cause"], "unexplained")
 
 
 class ExportTests(unittest.TestCase):

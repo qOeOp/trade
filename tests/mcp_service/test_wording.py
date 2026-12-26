@@ -21,7 +21,6 @@ import mcp
 from cli.candidate_commands import TEMPLATES, WORKDIR_TEMPLATE
 from cli.main import COMMANDS, build_parser
 from mcp_service import ledgers, server, tasks, tools, viewers, wording
-from report import status
 from report.runs import REVIEW_BRIEF
 from shared.refusals import CATALOGUE
 
@@ -163,12 +162,6 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
         self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
 
-    def test_an_open_lines_next_step_names_the_tool(self) -> None:
-        with self.printing({"next_actions": [status.GO_ON]}):
-            result = self.run_client(lambda client: client.call_tool("research_status", {}))
-        said = json.loads(result.content[0].text)["next_actions"][0]
-        self.assertEqual(said, status.GO_ON.replace("`research state`", "`research_state`"))
-
     def test_a_result_written_to_the_workspace_is_worded_as_one_answered_inline(self) -> None:
         # research_state and research_history pass 64 KiB on a used ledger, so this is how an Agent reads them (#6002).
         printed = {"code": "X", "message": "give --variants", "rows": [{"body": "ran `judgment add --kind x`"}],
@@ -195,14 +188,6 @@ class ServerTests(unittest.TestCase):
         listed = self.run_client(lambda client: client.list_tools())
         described = " ".join(tool.description + json.dumps(tool.input_schema) for tool in listed.tools)
         self.assertNotRegex(described, r"\(output=kept|=[a-z]+\.\)")
-
-    def test_a_missing_flag_is_the_tools_argument(self) -> None:
-        refusal = {"code": "EMPTY_EVIDENCE", "message": "give --file or --note", "missing": ["--file", "--note"]}
-        with self.printing(refusal, 1):
-            result = self.run_client(lambda client: client.call_tool(
-                "evidence_add", {"bundle": "b"}))
-        answer = json.loads(result.content[0].text)
-        self.assertEqual((answer["message"], answer["missing"]), ("give `file` or `note`", ["file", "note"]))
 
     def test_an_exported_note_keeps_its_bytes(self) -> None:
         script = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "

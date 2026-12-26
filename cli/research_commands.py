@@ -274,7 +274,7 @@ COMMANDS = [
                 "refused while the others started with it run; any other failure of a segment stops the test: the segments already "
                 "running still seal and no other starts."),
     command(line_progress, "line", "progress", "how far the line's closing history test got", (
-        "nothing; reads the ledger's history trials and runs and the running replay containers, so it answers "
+        "nothing; reads the ledger's history trials and runs, the running replay containers and the line's lock, so it answers "
         "whoever started the test and whether its process still lives",
         "line, market_day, total (segments to replay at the line's own market day, without not_run), holdouts_left (the "
         "holdouts without a run: until 0, total, left and the time are the most it can take), not_run (segments no longer "
@@ -355,7 +355,7 @@ COMMANDS = [
         "window overlaps the line's, across market days and lines; all_purpose_trials adds precheck, explore "
         "and history), sweep_variants (the variants assessed without a replay that the current search_exposure "
         "judgments of the line and of those trials' lines declare, the largest K along each supersession chain), "
-        "trials_with_sweeps (all_purpose_trials + sweep_variants), runs_with_returns (the overlapping research runs with economic evidence and varying "
+        "trials_with_sweeps (all_purpose_trials + sweep_variants), runs_with_returns (the overlapping research runs with economic evidence, or that lost it to a source review after their holdout ran, and varying "
         "daily returns), mean_squared_correlation (their mean squared pairwise daily-return correlation over the n common days, each "
         "adjusted to r^2 - (1 - r^2) / (n - 2)), "
         "effective_trials (the effective rank, (sum of eigenvalues)^2 / sum of squared eigenvalues, of a correlation "
@@ -449,25 +449,27 @@ COMMANDS = [
         "superseded (the segment's earlier "
         "history trials: an invalid run replayed again, or one before the move to `image`)}], control_reproduces, not_run [label] (segments "
         "never replayed since its holdout failed: neither read nor missing), summary "
-        "{veto {whole_years, profitable_years, losing_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
+        "{development {deflated_sharpe (the research run's effective_trials end in "
+        "`research status`), passes}, veto {whole_years, profitable_years, losing_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
         "worst_day_return, passes, uncovered [YEAR] (whole years of the line this run's data does not cover "
         "whole, or untradable)}, holdout {annual_return, mark_max_drawdown, worst_day_return, passes, "
-        "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (veto and holdout, veto, holdout, or null), missing [veto YEAR, "
-        "control, holdout, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
+        "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (the parts failing, or all read when it passes), missing [development deflated Sharpe, veto YEAR, "
+        "control, holdout, other holdouts, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
         "holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
         "trials}]} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
         "when lost after its history runs. "
-        "The closing rule (fixed by the product, no user target): the veto passes when every whole veto year trading "
-        "short_days or more has a compound annual return of at least 0 (a shorter one is not judged); "
+        "The closing rule (fixed by the product): the development passes at a deflated_sharpe >= 0.5; "
+        "the veto passes when every whole veto year trading "
+        "short_days or more has a compound annual return of at least 0 (a shorter one is not judged; equity at zero counts as -1); "
         "the holdout and a summary's passes as --holdout says. Annual return, drawdown and the worst day are readings "
         "only. The verdict "
-        "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
-        "market; an untradable one is no reading) without a history run yet, a whole veto year whose run is invalid or missing or lacks its annual return, "
-        "a part veto year without a passed run (a passed one is read in no summary), a control without a run (or, on `image`, without a passed one), a holdout without a countable reading or a computable deflated Sharpe are named in "
-        "missing; then a part that fails still decides (false, judged_on that part), else passes and judged_on are null. "
+        "needs every reading it is defined on: a planned veto year with something to trade (an untradable one is no reading) "
+        "without a history run, a whole veto year whose run is invalid or missing or lacks its annual return, "
+        "a part veto year without a passed run, a control without a run (or, on `image`, without a passed one), a holdout without a countable reading, a deflated Sharpe that cannot be computed are named in "
+        "missing; then a part that fails still decides, else passes and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates"), LEDGER, MARKET,
          option("--line", help="one research line (default: every line with history trials)"),
@@ -476,11 +478,11 @@ COMMANDS = [
                      "them designs or researches no line whose holdout starts before they end. A holdout cell's years "
                      "are its years from its start, each {label, days, short (under the short days), annual_return, "
                      "close_drawdown (on daily-close equity)}: they decide nothing. discount counts the trials (the "
-                     "participants) and trials_with_prior (plus holdout_prior_trials), with daily_sharpe_variance "
+                     "participants, and the sources that lost their evidence after their holdout ran) and trials_with_prior (plus holdout_prior_trials), with daily_sharpe_variance "
                      "the variance of the holdouts_with_returns' per-day holdout Sharpe ratios. The holdout passes "
-                     "when deflated_sharpe_with_prior_trials is at least 0.5, and it is undecided when that cannot be "
-                     "computed (fewer than two participants' holdouts with returns); a summary passes when both the "
-                     "veto and the holdout pass, or the holdout alone when the test has no whole veto year. "
+                     "when deflated_sharpe_with_prior_trials is at least 0.5, and it is undecided while another's holdout has no run (on an open line) or when that cannot be "
+                     "computed (fewer than two participants' holdouts with returns, or its own daily series unusable); a summary passes when the "
+                     "development, the veto and the holdout pass, the veto left out when the test has no whole veto year. "
                      "deflated_sharpe is the holdout's deflated Sharpe at the participant count (the `research "
                      "status` formula), null when it cannot be computed; deflated_sharpe_with_prior_trials is at the "
                      "participants plus holdout_prior_trials, same variance, null without that count. "
@@ -531,7 +533,7 @@ COMMANDS = [
                      "is the same (`research comparison` gives one version's)"),
          option("--without-counts", action="store_true",
                 help="leave the line's trial_counts null and skip reading them, with their refusals; the rest "
-                     "of the graph is the same (`research counts` gives them, and a caller must read them)"),
+                     "of the graph is the same"),
          AT,
          epilog="Composes the product's readers and adds no rule, so one ledger commit gives one graph; --since "
                 "marks where the scope under study starts. Render and compare it with ide/ide.py. Writes nothing."),

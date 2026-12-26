@@ -542,15 +542,29 @@ class Sending(Base):
 
     def test_a_contract_not_trading_and_the_reopening_after_it_are_noticed(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None,
-                 "status": "SETTLING"},
+                 "status": "SETTLING", "symbol": "ETHUSDT"},
                 {"event": "entries_checking", "observed_ns": "2", "reasons": ["unverified"], "socket": None,
                  "status": "TRADING"},
                 {"event": "entries_opened", "observed_ns": "3", "reasons": ["unverified"], "socket": None, "status": None}]
         sent = [(key, text) for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
         self.assertEqual([key for key, _ in sent], ["run-a:gate:1", "run-a:gate:3"])
-        self.assertIn("Binance lists its contract as SETTLING, so entries are closed", sent[0][1])
-        self.assertIn("a new entry from the strategy is denied and the run goes on", sent[0][1])
+        self.assertIn("Binance lists ETHUSDT as SETTLING, so entries on it are closed", sent[0][1])
+        self.assertIn("a new one from the strategy is denied and the run goes on", sent[0][1])
+        self.assertIn("if it only paused, entries on it reopen once it trades again", sent[0][1])
         self.assertIn("entries are open", sent[1][1])
+
+    def test_a_delisting_time_that_has_come_is_noticed(self):
+        gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None, "status": None}]
+        [text] = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+        self.assertIn("the delisting time of a contract has come, so entries on it are closed", text)
+
+    def test_a_settlement_names_its_contract_and_cause(self):
+        for held, said in ((False, "takes no more entries on that contract and closes no other position because of it"),
+                           (True, "and then ends without trading again"), (None, "closed the run's position there itself.")):
+            gate = [{"event": "contract_settled", "observed_ns": "1", "reasons": [], "symbol": "ETHUSDT", "held": held}]
+            [text] = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+            self.assertIn("Binance settled ETHUSDT, which it delisted", text)
+            self.assertIn(said, text)
 
     def test_the_brake_and_a_failed_key_check_and_its_recovery_are_noticed(self):
         facts = run(brake={"peak": "104", "fired": {"equity": "88", "peak": "104", "drawdown": "0.1538",
@@ -663,6 +677,14 @@ class Sending(Base):
             self.assertIn("The run trades again by itself once the account is flat", text)
         for text in (texts[2], texts[3], texts[4], texts[6], texts[7]):
             self.assertNotIn("NO STOP", text)
+
+    def test_a_run_that_cannot_book_a_settlement_says_it_ends(self):
+        for settled in (False, True):
+            restarts = [{"event": "venue_flat_while_held", "observed_ns": "1", "settled": settled},
+                        {"event": "resuming", "observed_ns": "2", "held": False, "settled": settled}]
+            texts = [text for key, text in notify.messages(run(restarts=restarts)) if ":restart:" in key]
+            self.assertEqual(["It now ends" in text for text in texts], [settled] * 2)
+            self.assertEqual(["trades" in text for text in texts], [not settled] * 2)
 
     def test_a_closed_run_stays_read_until_the_summary_after_its_last_fill_and_while_it_holds_the_newest_wallet(self):
         self.tick(DAY)

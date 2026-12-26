@@ -33,7 +33,7 @@ from unittest import mock
 from ledger import db, paper as records, strategies
 from crosscheck import run_journal
 from shared.errors import Refusal
-from paper import journal as paper_journal, runs, serve
+from paper import comparisons, journal as paper_journal, runs, serve
 from crosscheck import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, kline, line, snapshot, START, MINUTE
@@ -908,6 +908,41 @@ class CompareOutputTests(unittest.TestCase):
             self.assertTrue((root / "3-20261109T000001Z").exists())
             register("other.example")  # another host's run 3 is another run
             self.assertEqual(daemon.requested.compared(3, remote=True)["state"], "none")
+
+    def test_a_comparison_that_goes_on_outlasts_its_limit_and_one_that_hangs_is_stopped(self):
+        """#6416: a pool's comparison takes over the hour one may say nothing for. A stopped one gets to remove its
+        replay's container; one that does not end is killed. Here the hour is a second."""
+        pool = "import sys, time\nfor n in range(12): print(n, file=sys.stderr, flush=True); time.sleep(0.25)\nprint('{}')"
+        hung = "import signal, sys, time\nprint('started', file=sys.stderr, flush=True)\n{}\ntime.sleep(60)"
+        popen = subprocess.Popen
+        with tempfile.TemporaryDirectory() as name:
+            root, daemon = Path(name), new_daemon(market=None)
+            ends = f"signal.signal(signal.SIGTERM, lambda *_: (open({str(root / 'removed')!r}, 'w').close(), sys.exit(143)))"
+            ignores = "signal.signal(signal.SIGTERM, signal.SIG_IGN)"
+            for case, child, least, most, error in (("goes on", pool, 3, 30, None), ("hangs", hung.format(ends), 1, 30, True),
+                                                    ("ignores its stop", hung.format(ignores), 1.5, 30, True)):
+                children, ended = [], threading.Event()
+
+                def spawn(_, child=child, children=children, **kwargs):
+                    children.append(popen([sys.executable, "-c", child], **kwargs))
+                    return children[-1]
+                keeper, seen, began = comparisons.Keeper(daemon), [], time.monotonic()
+
+                def told(_, failure, seen=seen, ended=ended):
+                    seen.append(failure)
+                    ended.set()
+                    return {"state": "failed" if failure else "done"}
+                with self.subTest(case), mock.patch.object(comparisons.subprocess, "Popen", spawn), \
+                        mock.patch.object(comparisons, "SILENT_SECONDS", 1), mock.patch.object(comparisons, "STOP_SECONDS", 0.5):
+                    keeper.start(root / "3", case, {}, [], told)
+                    self.assertTrue(ended.wait(most))
+                    self.assertGreaterEqual(time.monotonic() - began, least)
+                    self.assertIsNotNone(children[0].returncode, "no process is left")
+                    if error:
+                        self.assertIn("said nothing for", seen[0]["message"])
+                    else:
+                        self.assertEqual(seen, [None])
+            self.assertTrue((root / "removed").exists())
 
     def test_a_comparison_keeps_only_the_latest_output_and_a_delete_removes_it(self):
         with tempfile.TemporaryDirectory() as name:

@@ -5,9 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from engine.index_klines import SERIES
 from ledger import trials
-from market.tracks import FLAGS
+from engine.tracks import FLAGS
 from runtime import container
 from runtime.identity import IDENTITY_FIELDS
 from registration import runner, seams
@@ -129,7 +128,6 @@ class RunnerTests(unittest.TestCase):
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
         self.assertEqual([*FLAGS.values()][:3], ["--metrics", "--kline-flow", "--premium-index"])
         for track, flag in FLAGS.items():
-            name = "index_series" if track in SERIES else track
             with self.subTest(flag):
                 self.assertEqual(runner.runner_inputs([*window[:4], flag, *window[4:]])["tracks"], (track,))
                 argv, _ = runner.container_runner_args([*window[:4], flag, *window[4:]],
@@ -138,7 +136,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(argv[:5], [*window[:4], flag])
                 plain, given = (config.parse_configuration(["--describe", "--market-root", "/x", "--market-day", "a" * 32,
                                                             *window, *extra]) for extra in ([], [flag]))
-                self.assertEqual((bool(getattr(plain, name)), bool(getattr(given, name))), (False, True))
+                self.assertEqual((plain.tracks, given.tracks), ((), (track,)))
                 self.assertEqual(config.effective_configuration(plain), config.effective_configuration(given))
 
     def test_the_identity_probe_is_given_the_exported_market_to_read(self):

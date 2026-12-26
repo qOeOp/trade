@@ -3,7 +3,7 @@ import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
 import { hiddenWords, invalidElsewhere, leading, lineAnswer, needWords, partGate, partReading, partReadings, pctTo, segmentReturns, shortName, unjudged, type Column, type Gate, type Group, type Hidden, type Texts } from "../../model/historyLine";
-import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
+import { causeWord, failures, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { InsideFocusable, Tip } from "../../ui/Tip";
 import { activates } from "../../ui/activates";
@@ -100,7 +100,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
         <span data-part="answer-counts" className="text-fg-faint tabular-nums"><span className="text-meets-fg">{c.passes}</span> pass · <span className="text-misses-fg">{c.fails}</span> fail · <span className="text-fg-muted">{c.undecided}</span> undecided</span></div>
       {near ? <>
         <div className={`${CELL} ${RULE} flex-col items-start justify-center leading-tight`}>
-          <Tip content={<div className="space-y-0.5"><p>{near.candidate ?? near.source_sha256}</p>{waits.length > 0 && <p>Waits on {waits.join(", ")}</p>}</div>}>
+          <Tip content={<div className="space-y-0.5"><p>{near.candidate ?? near.source_sha256}</p>{developmentFailure(near) && <p>{developmentFailure(near)}</p>}{waits.length > 0 && <p>Waits on {waits.join(", ")}</p>}</div>}>
             <span data-part="leading-name" className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
           <span data-part="leading-verdict" className={tone}>{w}</span></div>
         <PartCells row={near} line={line} part="veto" prefix={prefix} />
@@ -131,6 +131,9 @@ function partWords(row: HistoryRow, part: Part): ReactNode {
   return <span>{name} not judged{r.why ? ` · ${r.why}` : ""}</span>;
 }
 
+/** The leading participant's failed development gate in words, which neither part's words say. */
+const developmentFailure = (row: HistoryRow): string | null => failures(row).find((f) => f.part === "development")?.words ?? null;
+
 /** An opened line's box, and its line of counts as wide as the page. */
 export const BODY = "col-span-full border-t border-line bg-island pb-4 [contain:inline-size]";
 export const COUNTS = "sticky left-0 flex h-9 w-[calc(100cqw-18px)] items-center gap-3 px-4 whitespace-nowrap text-fg-faint";
@@ -145,7 +148,7 @@ function Body({ line, cols, texts, near, prefix, groups, metric, shortDays, pick
     <div className={BODY}>
       <div className={COUNTS}>
         <span className="min-w-0 flex-1 truncate">{near ? <>leading <Tip content={near.candidate ?? near.source_sha256}><span className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
-          {" · "}{partWords(near, "veto")}{" · "}{partWords(near, "holdout")}{waits.length > 0 && ` · waits on ${waits.join(", ")}`}</>
+          {developmentFailure(near) && <>{" · "}<span className="text-misses-fg">{developmentFailure(near)}</span></>}{" · "}{partWords(near, "veto")}{" · "}{partWords(near, "holdout")}{waits.length > 0 && ` · waits on ${waits.join(", ")}`}</>
           : noLeading(line, hidden)}</span>
         <span className="shrink-0">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
         <Tip content={<PriorTip line={line} />}><span className="shrink-0 underline decoration-fg-ghost decoration-dotted underline-offset-4">{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>

@@ -53,7 +53,7 @@ class PaperCommandTests(unittest.TestCase):
                  ({"name": "a b"}, "name or labels"), ({"labels": {1: "1"}}, "name or labels"),
                  ({"labels": {"k": 1}}, "name or labels"), ({"labels": {"a=b": "1"}}, "name or labels"),
                  ({"labels": {"k": "a\nb"}}, "name or labels"),
-                 ({"module": "engine.run"}, "layout declares"),
+                 ({"module": "engine.run"}, "layout declares"), ({"module": "engine.live"}, "layout declares"),
                  ({"mounts": [(Path(self.reports[0]), "/inputs", True)]}, "no writable /reports")]
         for options, why in cases:
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, why):

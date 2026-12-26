@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
-from registration import duties, precheck, register, seams
+from registration import duties, exposure, precheck, register, seams
 from runtime import container
 from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, close_line, coverage, market,
                                prechecked, pinned, sha, source)
@@ -19,6 +19,7 @@ from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RU
                                       capture,
                                        config, stored_body)
 from tests.helpers import refused
+from tests.runtime.test_pairing import in_image
 
 OTHER_DIGEST = "sha256:" + "c" * 64
 OTHER_RUNTIME = {**RUNTIME, "image_ref": "ghcr.io/qoeop/trade-runtime@" + OTHER_DIGEST, "image_digest": OTHER_DIGEST}
@@ -144,6 +145,16 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(said[1:], [None], "a registration given no room probes with no label")
         self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")
         self.assertEqual(self.world.plan(registered["registration_id"])["execution"]["image_ref"], RUNTIME["image_ref"])
+        export = self.world.market.export_catalogs
+
+        def changed(*args, **kwargs):
+            found = export(*args, **kwargs)
+            (found["root"] / "AAAUSDT/bars.parquet").write_bytes(b"a new exporter's bytes")
+            return found
+        with in_image():  # it pairs another runtime than the one the registration, not run yet, is on
+            self.assertTrue(self.world.register(body)["replayed"], "the same registration again pins nothing new")
+            with patch.object(self.world.market, "export_catalogs", changed):
+                self.assertEqual(self.code(body), "RUNTIME_NOT_PAIRED", "#6447: a changed export registers anew")
         other = self.world.publish("other-image")
         trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)
         capture(self.world.conn, trial_id, other["source"])
@@ -317,8 +328,9 @@ class RegisterTests(unittest.TestCase):
         other = self.world.publish("another change", difference="cap volume at 6%")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], other["candidate"]])),
                          "LINEAGE_MISMATCH", "one registration tests one change")
-        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], "rsi@1"])), "LINEAGE_MISMATCH",
-                         "one registration has one parent")
+        grandchild = self.world.publish("the same change again", parent=self.child["candidate"])
+        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], grandchild["candidate"]])),
+                         "LINEAGE_MISMATCH", "one registration has one parent, whatever the difference says")
         with self.body_first():
             self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
             self.assertEqual(self.code(self.derived(prechecks={self.child["candidate"]: 999_999})),
@@ -344,7 +356,7 @@ class RegisterTests(unittest.TestCase):
         class Checked(Exception):
             pass
         with patch.object(db.LedgerConnection, "dicts", dicts), \
-                patch.object(register, "_check_exposure", side_effect=Checked):
+                patch.object(exposure, "check", side_effect=Checked):
             with self.assertRaises(Checked):
                 self.world.register(body)
         self.assertEqual(len(scans), 1)
@@ -805,6 +817,7 @@ class LineRecordTests(unittest.TestCase):
         exc = refused(world.register, restart)
         self.assertEqual((exc.code, exc.missing), ("REGISTRATION_INVALID", ("control_trial_id",)),
                          "another reason, such as a contract that no longer runs, does not excuse the control")
+        self.assertIn("`replay reproduce --trial-id", exc.message, "#6451: what moves a control to a new image")
         root = world.publish("restart", parent=None)
         registered = world.register(world.body([root["candidate"]], {
             root["candidate"]: world.prechecked(root["source"])}, comparison=None, rationale=restart["rationale"]))
@@ -931,6 +944,10 @@ class RetryTests(unittest.TestCase):
         first, trial_id = self.attempt(None, "passed")
         with RegisterTests.body_first():
             self.assertEqual(self.code(first), "RETRY_NOT_ALLOWED")
+        tuned = self.world.publish("tuned root", parent=None)
+        self.assertEqual(refused(self.world.register, self.world.body([tuned["candidate"]], {
+            tuned["candidate"]: self.world.prechecked(tuned["source"])}, retry_of=first)).code, "RETRY_NOT_ALLOWED",
+                         "another source of the same strategy repairs nothing: that run passed")
         self.world.qualification.unavailable.add(trial_id)
         self.world.register({**self.body, "retry_of": first})
         self.world.qualification.unavailable.clear()

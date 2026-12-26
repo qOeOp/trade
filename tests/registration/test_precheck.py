@@ -155,11 +155,6 @@ class PrecheckTests(unittest.TestCase):
 
     # Admission
 
-    def test_a_passing_review_of_a_clean_precheck_admits_the_source(self):
-        trial_id = self.sealed()
-        review = self.review(trial_id)
-        self.assertEqual(precheck.require_precheck(self.conn, review, sha(self.data), self.identity()), trial_id)
-
     def test_a_review_of_another_source_runtime_or_input_is_required_again(self):
         review = self.review(self.sealed())
         other = self.world.publish("other source")
@@ -216,6 +211,13 @@ class PrecheckTests(unittest.TestCase):
         self.review(trial_id, "failed", causal={"status": "failed", "note": "reads the next bar's close"})
         self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(data), self.identity()).code,
                          "SOURCE_PRECHECK_FAILED")
+        quiet = self.world.publish("activity-failed-later")["source"]
+        cited = self.sealed(quiet)
+        passed = self.review(cited)
+        self.review(cited, "failed", activity={"status": "unresolved", "note": "the added order path never ran"})
+        self.review(self.sealed(quiet, fingerprint=untraded(3, 3)))
+        self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(quiet), self.identity()).code,
+                         "SOURCE_PRECHECK_FAILED", "a later traded precheck does not clear the one cited")
 
     def test_a_failed_source_review_of_an_earlier_precheck_fails_admission_on_any_image(self):
         def precheck_of(data: bytes, fills: int, verdict="passed", runtime=None, **items) -> tuple[int, int]:
@@ -234,9 +236,9 @@ class PrecheckTests(unittest.TestCase):
                          "SOURCE_PRECHECK_FAILED")
         across = self.world.publish("quiet-on-another-image")["source"]
         precheck_of(across, 0, "failed", runtime=OTHER_RUNTIME, activity={"status": "unresolved", "note": "no fill"})
-        _, passed = precheck_of(across, 3)
-        self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(across), self.identity()).code,
-                         "SOURCE_PRECHECK_FAILED", "a traded precheck resolves activity failures on its image only")
+        trial_id, passed = precheck_of(across, 3)
+        self.assertEqual(precheck.require_precheck(self.conn, passed, sha(across), self.identity()), trial_id,
+                         "#6446: a later traded precheck resolves an activity failure on any image")
         quiet = self.world.publish("quiet-earlier")["source"]
         precheck_of(quiet, 0, "failed", activity={"status": "unresolved", "note": "no order filled"})
         trial_id, passed = precheck_of(quiet, 3)

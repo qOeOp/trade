@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 import hashlib
@@ -9,10 +10,11 @@ import json
 import math
 import statistics
 
-from ledger import db, evidence, lines, problems
+from ledger import db, evidence, lines, problems, publish
 from registration import availability, precheck, reproduction
 from report import candidates as report_candidates, closing_rule, correlation, measures
 from shared import clock
+from shared.refusals import refuse
 
 
 def failure_receipts(data: bytes) -> list[dict] | None:
@@ -144,6 +146,19 @@ def overlapping_trials(trials: Iterable[Mapping], instruments: set[str], start: 
             and _contracts(trial["instruments"]) & instruments]
 
 
+def looks(conn: db.LedgerConnection) -> list[dict]:
+    """The counted trials (counted_trials) by trading window and contracts, for a later version line's ledger, which
+    reads no table of this one (docs/plans/carry-holdout-looks-20261225.zh.md): each row the version line of this
+    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`."""
+    line = publish.ledger_line(conn.rows)
+    if line is None:
+        raise refuse("LEDGER_UNKNOWN", f"{conn.database} names no version line (no line tag), so its looks have no owner")
+    groups = Counter((trial["trade_start"], trial["trade_end"], tuple(sorted(trial["instruments"])))
+                     for trial in counted_trials(conn)["counted"])
+    return [{"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
+            for (start, end, symbols), n in sorted(groups.items())]
+
+
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:
     """The instruments of a line's research trials; None before its first one."""
     own = lines.line_trials(conn, line_id)["trials"]
@@ -204,14 +219,27 @@ def trial_counts(conn: db.LedgerConnection, line: str | int, counted: Iterable[M
     return None if overlap is None else _counts(conn, overlap[0], overlap[2])
 
 
+def _evidenced(conn: db.LedgerConnection, assessed: Mapping[int, Mapping]) -> set[int]:
+    """The runs of `assessed` (report.candidates.assess_runs) that carry economic evidence now, or lost it to a failed
+    source review alone after their source's holdout ran on their line: the look was taken, so the other candidates
+    are judged with it still (docs/plans/lost-evidence-look-20261226.zh.md)."""
+    lost = [trial_id for trial_id, reading in assessed.items() if reading["reasons"] and all(
+        reason.startswith("SOURCE_REVIEW_FAILED") for reason in reading["reasons"])]
+    return {trial_id for trial_id, reading in assessed.items() if reading["economic_evidence_available"]} | {
+        trial_id for (trial_id,) in conn.rows_in(
+            "SELECT DISTINCT t.trial_id FROM trial t JOIN research_line l ON l.line_id = t.line_id JOIN trial h ON "
+            "h.line_id = t.line_id AND h.source_sha256 = t.source_sha256 AND h.purpose = 'history' AND h.trade_start >= "
+            "l.dev_end JOIN run r ON r.trial_id = h.trial_id WHERE t.trial_id IN ()", lost)}
+
+
 def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping],
-                     available: Callable[[list[int]], set[int]]) -> dict | None:
+                     assess: Callable[[list[int]], Mapping[int, Mapping]]) -> dict | None:
     """The trials behind a line's runs: the counted trials (counted_trials) that traded one of the
     instruments of the line's research trials in a trading window overlapping the line's development
     window, across market days and lines (`research_trials`; `all_purpose_trials` adds precheck,
     explore and history trials; `trials_with_sweeps` adds the variants their lines' search_exposure
     judgments declare, `sweeps`). From the trade-window daily returns of the overlapping research
-    runs with economic evidence (`available`) whose returns vary (`runs_with_returns`): the mean squared
+    runs with economic evidence (_evidenced by `assess`) whose returns vary (`runs_with_returns`): the mean squared
     pairwise correlation over common days (`mean_squared_correlation`), the effective rank of a correlation
     matrix of research_trials trials with that mean (`effective_trials`, beside the raw research_trials) and the sample variance of their daily Sharpe ratios
     (`daily_sharpe_variance`), so the counts and the variance come from one population.
@@ -225,7 +253,7 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
         return None
     record, instruments, found = overlap
     research = [trial for trial in found if trial["purpose"] == "research"]
-    evidenced = available([trial["trial_id"] for trial in research if trial["status"] not in (None, "invalid")])
+    evidenced = _evidenced(conn, assess([trial["trial_id"] for trial in research if trial["status"] not in (None, "invalid")]))
     bounds = {trial["trial_id"]: (clock.moment_ns(trial["trade_start"]), clock.moment_ns(trial["trade_end"]))
               for trial in research if trial["trial_id"] in evidenced}
     series: dict[int, dict[int, float]] = {trial_id: {} for trial_id in bounds}
@@ -246,8 +274,14 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
 
 
-def deflated_range(facts: Mapping, testing: Mapping | None) -> dict | None:
-    """One run's deflated Sharpe (measures.deflated_sharpe) over its trading-window daily returns, at each
+def line_reading(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping], checker: Mapping,
+                 records: list) -> dict | None:
+    """multiple_testing of a line with the review `records` and `checker` a caller reading several lines reads once."""
+    return multiple_testing(conn, line, counted, lambda ids: report_candidates.assess_runs(conn, ids, checker, records))
+
+
+def deflated_range(returns: Sequence[float], testing: Mapping | None) -> dict | None:
+    """One run's deflated Sharpe (measures.deflated_sharpe) over its `returns` (measures.window_returns), at each
     end of the line's multiple-testing reading: `effective_trials` and `trials_with_sweeps`, both with its
     `daily_sharpe_variance`; an end is None when it cannot be computed. `development_passes` is the closing rule's
     development gate on the `effective_trials` end (closing_rule.development; None, undecided, when that end is
@@ -255,7 +289,6 @@ def deflated_range(facts: Mapping, testing: Mapping | None) -> dict | None:
     upper end only."""
     if testing is None:
         return None
-    returns = [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
     found = {name: measures.deflated_sharpe(returns, testing[name], testing["daily_sharpe_variance"])
              for name in ("effective_trials", "trials_with_sweeps")}
     return {**found, "development_passes": closing_rule.development(found["effective_trials"])}
@@ -270,12 +303,8 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
     with db.read_as_of(db.profile(ledger), at) as conn:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
-
-        def available(trial_ids: list[int]) -> set[int]:
-            return {trial_id for trial_id, reading in report_candidates.assess_runs(conn, trial_ids, checker, records).items()
-                    if reading["economic_evidence_available"]}
-        testing = multiple_testing(conn, line, counted_trials(conn)["counted"], available)
+        testing = line_reading(conn, record["line_id"], counted_trials(conn)["counted"], checker, records)
         passed, _ = report_candidates.passed_research_runs(conn, checker, records, line_ids=[record["line_id"]])
-        ranges = {str(trial_id): deflated_range(facts, testing)
+        ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
         return {"ledger_commit": db.head_commit(conn), "multiple_testing": testing, "deflated_sharpe": ranges}

@@ -1,3 +1,0 @@
-- Added — strategies: a source declaring `METRICS = "1-HOUR"` gets one row of open interest and long/short ratios an hour (the row of minute 35, at minute 55) in replay, Paper and Live, so Paper and Live can follow up to 700 contracts.
-- Changed — Paper and Live: a source that follows the open interest and ratios of more contracts than Binance's request limit serves (250 every five minutes, 700 every hour) is refused `METRICS_OVER_LIMIT` as it subscribes, instead of losing rows with a warning; a replay lists it in its limitations.
-- Changed — Paper: a recovery reads the open interest and ratios it missed in bulk, before it starts unless a funding settlement is near, not row by row; a stop no longer waits for Binance's request limit.

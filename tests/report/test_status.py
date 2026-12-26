@@ -17,8 +17,10 @@ from unittest import mock
 
 import numpy as np
 
+from deploy import generation
 from shared import clock, refusals
 from shared.errors import Refusal
+from shared.version import product_version
 from ledger import db, evidence, judgments, lines, metrics, problems, sealed_runs, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
@@ -216,8 +218,19 @@ class TrialCountTests(unittest.TestCase):
         again = world.open_precheck(data, effective_config=base, purpose="explore")
         with db.connect(world.profile, "reader") as conn:
             found = testing.counted_trials(conn)
+            looks = testing.looks(conn)
         counted = {row["trial_id"] for row in found["counted"]}
         self.assertEqual((first in counted, other in counted, found["reproductions"]), (True, True, [again]))
+        # What the next version line's ledger is told: the counted trials alone, one row per window and contracts.
+        self.assertEqual([look for look in looks if look["symbols"] == ["AAAUSDT"]
+                          and look["trade_start"] == datetime(2026, 1, 6)],
+                         [{"line": generation.line(product_version()), "trade_start": datetime(2026, 1, 6),
+                           "trade_end": datetime(2026, 1, 8), "symbols": ["AAAUSDT"], "trials": 2}])
+        self.assertEqual(sum(look["trials"] for look in looks), len(found["counted"]))
+        with db.connect(world.profile, "reader") as conn, mock.patch.object(testing.publish, "ledger_line", return_value=None), \
+                self.assertRaises(Refusal) as unnamed:
+            testing.looks(conn)
+        self.assertEqual(unnamed.exception.code, "LEDGER_UNKNOWN", "looks of no line would not be counted once there")
 
 def trial(start: str, end: str, instruments=("BTCUSDT",), purpose="research") -> dict:
     return {"trade_start": datetime.fromisoformat(start), "trade_end": datetime.fromisoformat(end),
@@ -279,6 +292,7 @@ class MultipleTestingTests(unittest.TestCase):
             with self.subTest(note):
                 self.assertAlmostEqual(rank(matrix), expected)
         self.assertLess(ratio(block), 7, "about one trial per family")
+        self.assertEqual(correlation.effective_trials(-0.01, 30), 30.0, "never more trials than were run (#6460)")
         noisy = np.random.default_rng(5393).normal(size=(30, 2000))
         noisy[:6] += 3 * noisy[0]  # one family of six correlated variants among independent ones
         found = correlation.effective_trials(
@@ -292,10 +306,6 @@ class MultipleTestingTests(unittest.TestCase):
         self.assertGreater(correlation.effective_trials(correlation.mean_squared_correlation(
             [dict(enumerate(row)) for row in short]), 40), 32,
             "independent trials sharing only 20 days are not counted as correlated")
-
-    def test_effective_trials_stay_between_one_and_the_trial_count(self):
-        self.assertEqual(correlation.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")
-        self.assertEqual(correlation.effective_trials(0.0, 30), 30.0)
         self.assertIsNone(correlation.effective_trials(None, 30))
 
 
@@ -399,6 +409,14 @@ class ComparisonTableTests(unittest.TestCase):
             self.assertEqual(item["deflated_sharpe"], {**ends, "development_passes": ends["effective_trials"] >= 0.5},
                              "each end at one count, over the trade window; the development gate on the effective one")
             self.assertIsNotNone(item["deflated_sharpe"]["effective_trials"])
+        with db.read_as_of(self.world.profile) as conn, mock.patch.object(testing, "sweeps", return_value=5):
+            counted = testing.counted_trials(conn)["counted"]
+            unrun = {**next(trial for trial in counted if trial["trial_id"] == ids[0]), "trial_id": 10**6, "status": None}
+            more = testing.multiple_testing(conn, self.world.line["line"], [*counted, unrun], lambda _: {i: {"economic_evidence_available": True, "reasons": []} for i in ids})
+        self.assertEqual((more["effective_trials"], more["runs_with_returns"]),
+                         (correlation.effective_trials(found["mean_squared_correlation"], 3), 2),
+                         "a research trial without returns counts as a trial (#6460)")
+        self.assertEqual(more["trials_with_sweeps"], more["all_purpose_trials"] + 5, "declared variants count (#6460)")
 
     def test_the_line_reading_alone_gives_the_status_reading_and_each_run_of_the_line_its_range(self):
         counts = status.research_status(self.world.profile)
@@ -652,10 +670,6 @@ class SameKeyLineCandidatesTests(unittest.TestCase):
         self.assertEqual(counts["lines"], [self.other])
         self.assertEqual((counts["comparison"], counts["multiple_testing"]), (named["comparison"], named["multiple_testing"]))
         self.assertIsNotNone(counts["comparison"], "several lines are open, so only the line named gives a table")
-
-    def test_the_table_lists_the_lines_own_candidates_and_its_start(self):
-        self.assertEqual(self.table(self.started)["candidates"], sorted([self.follows, self.mine]))
-        self.assertEqual(self.table(self.other)["candidates"], [self.theirs])
 
 
 OTHER_DIGEST = "sha256:" + "c" * 64

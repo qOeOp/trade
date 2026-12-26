@@ -296,14 +296,16 @@ class LiveViewTests(LiveViewFixture):
         self.native("comparison", agreed=True)
         self.native("connection_lost", socket="BINANCE wss://fstream.binance.com/ws", seconds=60)
         self.native("orphan_orders", orders=["O-7"], seconds=600)
-        self.native("entries_closed", reason="contract_status", status="SETTLING")
+        self.native("contract_settled", symbol="ETHUSDT", observation="settlement-account-1.json")
+        self.native("entries_closed", reason="contract_status", status="SETTLING", symbol="SECRET symbol")
         self.native("entries_closed", reason="contract_status", status="SECRET status")
         result = views.run_view(self.root, self.run_id)
         self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
                          [("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]), ("connection_lost", []),
-                          ("orphan_orders", []),
+                          ("orphan_orders", []), ("contract_settled", []),
                           ("entries_closed", ["contract_status"]), ("entries_closed", ["contract_status"])])
         self.assertEqual([row["status"] for row in result["gate"][-2:]], ["SETTLING", None])
+        self.assertEqual([row["symbol"] for row in result["gate"][-3:]], ["ETHUSDT", None, None])
         self.assertNotIn("SECRET", json.dumps(result))
 
     def test_the_brake_and_key_checks_show_known_values_only(self):
@@ -388,16 +390,33 @@ class LiveViewTests(LiveViewFixture):
             "Binance now. It also could NOT cancel 1 inherited entry order(s): they are still working at Binance. A "
             "fill has no stop: cancel them at Binance now."), views.HELD_COVERED])
 
-    def test_missing_native_and_account_are_unknown_not_zero_or_flat(self):
-        (self.directory / "out" / "events.jsonl").unlink()
-        result = views.run_view(self.root, self.run_id)
-        self.assertIsNone(result["account"])
-        self.assertIsNone(result["orders"])
-        self.assertIsNone(result["positions"])
-        self.assertIsNone(result["minute_results"])
-        self.assertIsNone(result["terminal"])
-        self.assertFalse(result["complete"])
-        self.assertEqual(next(row for row in result["evidence"] if row["source"] == "native")["state"], "missing")
+    def test_a_hold_beside_a_settlement_does_not_promise_to_trade_again(self):
+        def held():
+            self.native("resuming", held=True)
+            self.native("held_covered", holding=0)
+            result = views.run_view(self.root, self.run_id)
+            return [("trades again by itself" in row["text"], "the run ends" in row["text"], row["settled"])
+                    for row in result["restarts"][-2:]], [row["held"] for row in result["gate"]]
+
+        def position(symbol, kind, n=0):
+            self.native("position", native={"type": f"Position{kind}", "instrument_id": f"{symbol}-PERP.BINANCE",
+                                            "position_id": f"P-{symbol}-{n}"})
+
+        position("BTCUSDT", "Opened")
+        position("ETHUSDT", "Opened")
+        self.native("contract_settled", symbol="BTCUSDT")
+        self.native("contract_settled", symbol=["damaged"])
+        position("BTCUSDT", "Closed")  # booked
+        for n in range(views.MAX_ROWS):  # past the closed position's rows
+            position("SOLUSDT", "Closed", n)
+        self.assertEqual(held(), ([(True, False, False)] * 2, [False, False]))
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual(held(), ([(False, True, True)] * 2, [False, False, True]))
+        self.native("resuming", held=False)
+        self.native("stopping", reason="requested")
+        self.native("resuming", held=True)  # finishes that stop: it closes what is open
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual([row["held"] for row in views.run_view(self.root, self.run_id)["gate"]], [False, False, True, None])
 
     def test_partial_fill_is_only_an_event_and_never_a_filled_order_or_position(self):
         self.native("order", native={"type": "OrderSubmitted", "client_order_id": "entry-1"})
@@ -692,8 +711,8 @@ class LiveViewTests(LiveViewFixture):
         result = views.run_view(self.root, self.run_id)
         self.assertEqual(result["host"]["state"], "prepared")
         self.assertIsNone(result["host"]["account_owned"])
-        self.assertIsNone(result["account"])
-        self.assertIsNone(result["terminal"])
+        for key in ("account", "terminal", "orders", "positions", "minute_results"):  # unknown, not zero or flat
+            self.assertIsNone(result[key], key)
         self.assertFalse(result["complete"])
         evidence = {row["source"]: row for row in result["evidence"]}
         self.assertTrue(evidence["host"]["complete"])
@@ -705,29 +724,18 @@ class LiveViewTests(LiveViewFixture):
         self.launch_record()
         (self.directory / "out" / "events.jsonl").unlink()
         before = self.files()
-        for running, expected in ((True, "running"), (False, "unresolved")):
+        for running, expected in ((True, "running"), (False, "unresolved"), (None, "unresolved")):
+            resources = {} if running is None else self.inspected(running=running)  # None: no container is left
             with self.subTest(running=running), patch.object(
-                    host_runtime, "docker", side_effect=self.docker_view(self.inspected(running=running), [])):
+                    host_runtime, "docker", side_effect=self.docker_view(resources, [])):
                 self.assertEqual(runs.observe(self.root, self.run_id)["state"], expected)
                 result = views.run_view(self.root, self.run_id)
             self.assertEqual(result["host"]["state"], expected)
             self.assertTrue(result["host"]["account_owned"])
+            self.assertFalse(result["custody"]["released"])
             self.assertIsNone(result["terminal"])
             self.assertIsNone(result["account"])
             self.assertFalse(result["complete"])
-        self.assertEqual(before, self.files())
-
-    def test_missing_runner_and_native_remain_unresolved(self):
-        self.launch_record()
-        (self.directory / "out" / "events.jsonl").unlink()
-        before = self.files()
-        result = views.run_view(self.root, self.run_id)
-        self.assertEqual(result["host"]["state"], "unresolved")
-        self.assertTrue(result["host"]["account_owned"])
-        self.assertFalse(result["custody"]["released"])
-        self.assertIsNone(result["terminal"])
-        self.assertIsNone(result["account"])
-        self.assertFalse(result["complete"])
         self.assertEqual(before, self.files())
 
     def test_retained_release_and_archive_explain_host_without_native(self):

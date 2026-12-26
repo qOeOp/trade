@@ -1,5 +1,7 @@
 # 订单规则 5：只放行 Live 发得出的订单（2026-11-21）
 
+> 2026-12-26 精简；原文：[order-rules-live-shapes-20261121.zh.md](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/order-rules-live-shapes-20261121.zh.md)
+
 状态：已实施（`engine/order_rules.py` 的 `GTD_LEAD_NS`、`SEND_MARGIN_NS` 与只收 `DEFAULT`/`NO_TRIGGER` 的 `TRIGGERS`，2026-12-14 核对）。
 
 来源：[0.5.0 全量重判](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md) 的 C-160、C-143、C-058；doctor 行 20261114-36 与 20261121-31。
@@ -15,7 +17,3 @@
   - 有效期：`common/enums.rs` `BinanceTimeInForce::try_from` 只收 GTC、IOC、FOK、GTD；DAY、AT_THE_OPEN、AT_THE_CLOSE 为 `UnsupportedTimeInForce`。`close_position` 的市价单不经 `submit_order`，规则在 `OrderRules.close_position` 里另查（GTD 市价平仓在原生代码里直接 panic）。
   - 移动止损偏移只收 `BASIS_POINTS`（`validate_order` 的 `UnsupportedTrailingOffsetType`）。
   - GTD 不能 post-only（`determine_futures_order_lifetime`）。
-
-## 证明
-
-`tests/engine/test_order_rules.py` 先写失败用例（每种形状一例，另有放行的反例），修复后通过；配对原生验收见 PR。已封存的运行不受影响；用到这些形状的源码要出新版本。

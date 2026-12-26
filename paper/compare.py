@@ -14,17 +14,19 @@ there; paper.parity does this on run days 1, 2, 4, 8, … (Gate B).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 import gzip
 import json
+import math
 import os
 from pathlib import Path
+import sys
 import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records
-from crosscheck import comparison as shared, fed, rerun, run_journal
+from crosscheck import comparison as shared, delistings, fed, rerun, run_journal
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
@@ -34,8 +36,7 @@ from paper.remote import Fetched, host_key
 # An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
 # at most in_run_stage_mib, the one limit of its first attempt and any retry (replay.entry), which paper.parity waits
 # for; its catalog export reads with one worker (four took 4.7-5.3 GiB, one 1.4-1.6 GiB, #5236), its process a lower
-# CPU priority, and its REST reads half the klines budget an import may (market.sources.REST_INTERVAL), the rest left
-# to the runners and seals on the same IP.
+# CPU priority.
 IN_RUN_CPUS = "1"
 IN_RUN_WORKERS = 1
 
@@ -46,6 +47,19 @@ def in_run_stage_mib(contracts: int, fills: int, periods: int) -> int:
     (crosscheck.rerun.stage_memory). paper.parity waits for it with the fills the run has so far, never fewer than the
     comparison counts before its cut."""
     return -(-rerun.stage_memory(contracts, fills, periods) // 2**20)
+
+
+def minutely(line: str) -> Callable[[], None]:
+    """What says `line` on stderr, once a minute however often it is called: progress, which paper.comparisons.watched
+    waits for."""
+    last = -math.inf
+
+    def say() -> None:
+        nonlocal last
+        if (now := time.monotonic()) - last >= 60:
+            last = now
+            print(line, file=sys.stderr, flush=True)
+    return say
 
 
 def window(started: Mapping | None, seal: Mapping) -> tuple[int, int]:
@@ -109,8 +123,9 @@ def trails(native: bytes | None) -> dict[str, dict]:
 def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict], terms: Mapping | None = None,
           fees: Mapping | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
-    processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
-    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
+    processes' starts, the contracts Binance delisted (`ended`) and the orders that settled them (`delisted`: order ID ->
+    delisting time), order events and equity path with the funding `settled` (which its account did not book), when each
+    minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
     (every pause and resume, held or not: a run receives no mark while it is down, #5886).
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
@@ -131,6 +146,9 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
+            "ended": delistings.of(read),
+            "delisted": {order: line["termination_ns"] for line in read.settlements.values()
+                         for order in line.get("orders") or ()},
             "equity": run_journal.equity_path(read, settled)[0],
             "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
             "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
@@ -207,10 +225,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             # Its window ends a minute before the cut, as a sealed run's at its stop: the bar that closes at the cut
             # reaches the runner after it.
             sealed = {"stopped_ns": until - shared.MINUTE_NS}
-            from market import export, sources
-            sources.REST_INTERVAL *= 2  # this process only, as the stage limits, its export and its CPU priority
-            sources.FUNDING_INTERVAL *= 2
-            export.MOST_WORKERS = IN_RUN_WORKERS
+            from market import export
+            export.MOST_WORKERS = IN_RUN_WORKERS  # this process only, as the stage limits and its CPU priority
             os.nice(10)
             with suppress(OSError):  # not Linux: the kernel's first choice in the controller when it runs out (#5241)
                 Path("/proc/self/oom_score_adj").write_text("1000")
@@ -220,7 +236,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         start, end = window(read.started, seal)
         symbols = list(row["symbols"])
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
-            market_day, archived = rerun.archive(market, at, symbols, start, end)
+            market_day, archived = rerun.archive(market, at, symbols, start, end, delistings.of(read))
         opened = files.open_market(market, "reader")
         settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
         run = shared.run_record(lines, **parts(
@@ -244,7 +260,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            [name for name in fed.VALUES if run[name]], output / "market", intervals)
-            market_day, archived = rerun.archive(market, None, symbols, start, end)
+            market_day, archived = rerun.archive(market, None, symbols, start, end, run["ended"])
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,

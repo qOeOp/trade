@@ -38,7 +38,8 @@ import math
 from pathlib import Path
 import secrets
 
-from engine.config import utc_text
+from engine.config import instrument_id, utc_text
+from engine.contract_terms import ended
 from crosscheck import run_journal
 from live import state
 from crosscheck import comparison as shared, rerun
@@ -296,6 +297,23 @@ def gate(events: list[dict]) -> dict:
                         and row.get("held_ns") is not None and isinstance(row.get("ts_init"), int)]}
 
 
+def delisted(pack: Mapping) -> dict[str, int]:
+    """{Binance's order ID, under which rc7 books it: the contract's delisting time (ns)} of each settlement order in the
+    account reads the run journalled as `contract_settled` (engine.live_settlement)."""
+    found: dict[str, int] = {}
+    for row in pack["events"]:
+        if row.get("event") != "contract_settled":
+            continue
+        try:
+            snapshot = json.loads((pack["out"] / row["observation"]).read_text(encoding="utf-8"))
+            delivery = snapshot["symbols"][row["symbol"]]["instrument"]["deliveryDate"] * shared.MILLISECOND_NS
+            found |= {str(order["orderId"]): delivery for order in snapshot["settlements"][row["symbol"]]}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise state.fail("LIVE_RECORD_UNAVAILABLE",
+                             "the account read of a contract Binance settled cannot be read") from exc
+    return found
+
+
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its evidence pack's market rows:
     its native order events, the entries its gate changed, its process's start, its equity path from `balance` with
@@ -307,7 +325,9 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
          and row.get("result") is not None), key=lambda point: point[0]), settled)
     # One process (segment): its side connection is down from its first journal line to its first up.
     return {"side_starts": [row["observed_ns"] for row in pack["events"][:1] if isinstance(row.get("observed_ns"), int)],
-            "events": pack["orders"], "gate": gate(pack["events"]), "settlements": settled, "equity": equity,
+            "events": pack["orders"], "gate": gate(pack["events"]),
+            "delisted": delisted(pack),
+            "settlements": settled, "equity": equity,
             "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),
             "fees": _fees(snapshot, list(pack["manifest"]["symbols"]))}
 
@@ -378,10 +398,14 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     state.declared(manifest, "source.entry_class", "runtime.image_ref", "symbols", "candidate", "config.environment",
                    "config.leverage", "market.market_day")
     image_ref = manifest["runtime"]["image_ref"]
-    symbols = list(manifest["symbols"])
     start, end = window(pack)
     pack = {**pack, "orders": in_window(pack["orders"], end)}
     balance, snapshot = wallet(pack)
+    # A contract Binance had delisted for good had no instance in the start (engine.live_settlement.traded), so no
+    # warm-up; one delisted after the start chose its contracts had both.
+    warmed = {row["instrument_id"] for row in pack["market"] if row.get("kind") == "warmup"}
+    symbols = [symbol for symbol in manifest["symbols"] if instrument_id(symbol) in warmed
+               or not ended(((snapshot.get("symbols") or {}).get(symbol) or {}).get("instrument") or {}, start)]
     market_day, archived = rerun.archive(market, at, symbols, start, end)
     lines = journal(pack, start)
     run = shared.run_record(pack["market"], **parts(

@@ -11,6 +11,7 @@ from nautilus_trader.model import InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import audit, config, live_errors, load, report, run, warmup
+from engine.tracks import TRACKS
 from market import instrument, lifecycle, writers
 from tests.helpers import refused
 
@@ -39,6 +40,8 @@ class CatalogueTests(unittest.TestCase):
         refusals = self.raised(r'(?:Refusal|_refusal)\(\s*"([A-Z_]+)"', live=False)
         self.assertTrue(refusals)
         self.assertLessEqual(refusals, set(config.REFUSALS))
+        self.assertLessEqual({f"{track.code}_{end}" for track in TRACKS.values() for end in ("MISSING", "NOT_SERVED")}
+                             - {"QUOTES_NOT_SERVED"}, set(config.REFUSALS))  # no source may ask for quotes
         findings = self.raised(r'finding\(\s*"([A-Z_]+)"')
         self.assertTrue(findings)
         self.assertLessEqual(findings, set(audit.FINDINGS))

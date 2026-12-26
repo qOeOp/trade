@@ -141,12 +141,13 @@ def _built(identity: Mapping) -> dict:
 
 
 def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research,
-            membership_end: int | None = None, terms_day: str | None = None) -> tuple[dict, dict]:
+            membership_end: int | None = None, terms_day: str | None = None,
+            settlements: Mapping[str, tuple[int, str]] | None = None) -> tuple[dict, dict]:
     """(runner inputs {window, selection, lifecycle_bundle}, exported inputs) of one replay."""
     runner = registration_runner.runner_inputs(list(runner_argv))
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
-                                                     membership_end=membership_end, terms_day=terms_day,
+                                                     membership_end=membership_end, terms_day=terms_day, settlements=settlements,
                                                      tracks=runner["tracks"])
 
 
@@ -371,8 +372,7 @@ def admitted(ledger: db.LedgerProfile, label: str, need: int = container.STAGE_M
     with contextlib.ExitStack() as held:
         with seams.stopping():
             held.enter_context(reservations.hold(
-                label, "room", reservations.fits(need), lambda taken: "in the host's replay reservations "
-                f"({need / 2**30:g} GiB needed, {taken / 2**30:.1f} GiB held)", room.POLL))
+                label, "room", reservations.fits(need), lambda _: reservations.says(need), room.POLL))
         yield container.Held(reservations.label, need)
 
 
@@ -490,7 +490,7 @@ class Unrecorded:
     arguments `argv`, on `market` at market day `at`. `name` prefixes the stage containers; `membership_end` is where
     the strategy's membership ends and `research` the research ledger a lifecycle bundle is read from
     (registration.inputs.market_inputs), `terms_day` the market day of its contract terms (a Live run's own,
-    market.export_catalogs); each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY) and
+    market.export_catalogs), `settlements` the contracts its Paper run settled (the same); each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY) and
     `timeout` the seconds the stages have together."""
     market: Mapping
     at: str | None
@@ -504,6 +504,7 @@ class Unrecorded:
     research: db.LedgerProfile | None = None
     memory: int | None = None
     terms_day: str | None = None
+    settlements: Mapping[str, tuple[int, str]] | None = None
 
     def deadline(self) -> float | None:
         return None if self.timeout is None else time.monotonic() + self.timeout
@@ -511,7 +512,8 @@ class Unrecorded:
     def export(self) -> dict:
         """Its inputs, exported fresh, so that they go with it (registration.inputs.cleanup): on the Paper host the
         temporary directory persists."""
-        return _export(self.market, self.at, self.argv, True, self.research, self.membership_end, self.terms_day)[1]
+        return _export(self.market, self.at, self.argv, True, self.research, self.membership_end, self.terms_day,
+                       self.settlements)[1]
 
     def inspect(self, identity: Mapping, exported: Mapping) -> Mapping:
         return registration_seams.current.inspect_runtime(identity, list(self.argv), exported, None,

@@ -30,7 +30,6 @@ from engine.audit import audit, uncovered_intervals
 from engine.config import parse_window, utc_text
 from engine.report import Replay, write_fill_volumes, write_native_reports
 from engine.run import ACCOUNT_CONTRACT, add_venue
-from market.instrument import ASSUMED
 from tests.engine.helpers import runner_market
 
 
@@ -54,9 +53,14 @@ def load_file(path: Path) -> ModuleType:
     return module
 
 
+# The exporter's assumed rates (market.instrument.ASSUMED), written out: the replay image, whose check runs
+# audited_replay, holds no module of market (#6424).
+FEES = {"maker_fee": "0.0002", "taker_fee": "0.0005"}
+
+
 def fees() -> MakerTakerFeeModel:
-    """The exporter's assumed rates (market.instrument.ASSUMED), as the replay's venue charges them."""
-    return MakerTakerFeeModel(Decimal("0.0002"), Decimal("0.0005"))
+    """FEES, as the replay's venue charges them."""
+    return MakerTakerFeeModel(*map(Decimal, FEES.values()))
 
 
 START = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp() * 1e9)
@@ -174,7 +178,7 @@ def audited_replay(output: Path, count: int = 12) -> dict:
             "format": "execution-input-coverage-v1", "input_identity": {"market_day": "c" * 32},
             "effective_config": {"start": window.start, "trade_start": window.trade_start, "end": window.end},
             "membership": {"market_day": "c" * 32, "membership": {"AAAUSDT": [[START, end]]}},
-            "export_receipts": {"AAAUSDT": {"assumed": ASSUMED, "pieces": [
+            "export_receipts": {"AAAUSDT": {"assumed": FEES, "pieces": [
                 {"index": None, "instrument_id": str(INSTRUMENT_ID), "last_bar_ns": end - 1_000_000}]}}}))
     return audit(output)
 

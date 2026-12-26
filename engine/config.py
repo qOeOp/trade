@@ -23,6 +23,8 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple, TypedDict
 
+from engine.tracks import TRACKS
+
 
 # replay-contract@v8 (docs/plans/r1-runtime-contract-20261110.zh.md): the runner allocates and configures the
 # source (HEDGING positions), warms it from its WARMUP declaration before on_start (engine.history), and applies
@@ -64,8 +66,8 @@ KLINE_VOLUME_SHORT = 0.01  # a longer kline holding this share less volume than 
 
 
 def instrument_id(symbol: str) -> str:
-    """The native ID of a Binance USD-M contract in Paper and Live (a replay's Catalog spells its own,
-    market.export.native_symbol)."""
+    """The native ID of a Binance USD-M contract in replay, Paper and Live, a non-ASCII coin as Binance names it: a source
+    may sort, hash or compare its text. Only a lifecycle episode's differs (market.lifecycle.native_symbol)."""
     return f"{symbol}-PERP.BINANCE"
 
 
@@ -87,6 +89,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/config.py",
     "engine/run.py",
     "engine/recovery.py",
+    "engine/settle_at.py",
     "engine/held.py",
     "engine/load.py",
     "engine/source_check.py",
@@ -96,6 +99,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/fill.py",
     "engine/flow.py",
     "engine/index_klines.py",
+    "engine/tracks.py",
     "engine/order_rules.py",
     "engine/protection.py",
     "engine/warmup.py",
@@ -251,7 +255,8 @@ REFUSALS: dict[str, str] = {
     "TRADES_NOT_SERVED": "A strategy subscribed to trades the run does not stream (no --trade-ticks, native "
                          "subscribe_trades, or paper trading); it would see none.",
     "SUBSCRIPTION_OUTSIDE_CONTRACT": "A strategy subscribed to data no run serves (quotes, books, subscribe_index_prices, "
-                                     "option data, the Binance client's own custom data other than a subscribed kline's BinanceBar, or bars "
+                                     "option data, a native type through subscribe_data, the Binance client's own custom data "
+                                     "other than a subscribed kline's BinanceBar, or bars "
                                      "other than Binance's LAST klines, 1-MINUTE or a period "
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
@@ -433,7 +438,6 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from engine.index_klines import SERIES
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--describe", action="store_true", help="print the runtime identity and resolved configuration")
     strategy = parser.add_argument_group("strategy reference")
@@ -446,17 +450,12 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--market-day", required=True, help="the market day (YYYY-MM-DD) they were exported from")
     inputs.add_argument("--universe", type=Path, help="universe membership JSON handed to every strategy")
     inputs.add_argument("--symbols", nargs="+", required=True, help="Binance symbols, e.g. BTCUSDT")
-    inputs.add_argument("--metrics", action="store_true",
-                        help="every trading month of an active contract holds exported metrics (custom data); not "
-                             "part of the effective configuration, the export receipts count them")
-    inputs.add_argument("--kline-flow", action="store_true",
-                        help="every kline of the periods WARMUP declares holds its exported trade count, quote volume and "
-                             "taker buys (custom data); not part of the effective configuration, the export receipts "
-                             "count them")
-    for series in SERIES.values():
-        inputs.add_argument(series.flag, action="append_const", const=series.name, dest="index_series",
-                            help=f"every trading month of an active contract holds the exported {series.words} (custom data); "
-                                 "not part of the effective configuration, the export receipts count it")
+    for track in TRACKS.values():
+        if track.flag:
+            inputs.add_argument(track.flag, action="append_const", const=track.name, dest="tracks",
+                                help=f"the export holds every active contract's {track.name} over its trading window (custom "
+                                     f"data; else {track.code}_MISSING); not part of the effective configuration, the "
+                                     "export receipts count it")
     inputs.add_argument("--held", type=Path,
                         help="a held replay's instructions (engine.held): stay at each cut for the next day's export; "
                              "not part of the effective configuration")
@@ -496,13 +495,11 @@ class RunnerConfiguration:
     output: Path | None
     execution: str = "bars"
     margin_rates: tuple[str, str] | None = None  # (initial, maintenance) decimal strings, quotes only
-    metrics: bool = False
     starting_balance: str = ACCOUNT_CONTRACT["starting_balance_usdt"]  # canonical decimal text
     leverage: str = ACCOUNT_CONTRACT["default_leverage"]  # canonical integer text
     recovery_check: bool = False
     held: Path | None = None
-    kline_flow: bool = False
-    index_series: tuple[str, ...] = ()  # the names of engine.index_klines.SERIES it streams
+    tracks: tuple[str, ...] = ()  # the engine.tracks.TRACKS its flags require
 
 
 def starting_balance_of(text: str) -> str:
@@ -568,8 +565,8 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
                                args.execution_binding, args.market_root, args.market_day,
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
-                               args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
-                               args.recovery_check, args.held, args.kline_flow, tuple(args.index_series or ()))
+                               starting_balance_of(args.starting_balance), leverage_of(args.leverage),
+                               args.recovery_check, args.held, tuple(dict.fromkeys(args.tracks or ())))
 
 
 def read_regular_file(path: Path) -> bytes:
@@ -642,7 +639,7 @@ class EffectiveConfiguration:
 
 
 HOST_PATH_KEYS = ("market_root", "universe_path")
-# The execution binding the replay entry writes and engine.run.execution_metadata checks.
+# The execution binding the replay entry writes and execution_metadata checks.
 EXECUTION_BINDING_FIELDS = frozenset({"runtime_identity", "effective_config", "effective_config_sha256"})
 
 
@@ -751,3 +748,34 @@ def describe(config: RunnerConfiguration) -> dict:
         "effective_config": effective.values,
         "effective_config_sha256": effective.digest,
     }
+
+
+def execution_metadata(config) -> dict:
+    """The execution binding checked against the configuration this runner resolves itself."""
+    if config.execution_binding is None:
+        return {}
+    try:
+        binding = json.loads(read_regular_file(config.execution_binding))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise Refusal("EXECUTION_BINDING_MISMATCH",
+                      f"the execution binding is unreadable or not JSON: {error}") from error
+    if not isinstance(binding, dict) or set(binding) != EXECUTION_BINDING_FIELDS:
+        found = key_difference(binding, EXECUTION_BINDING_FIELDS) if isinstance(binding, dict) else \
+            f"it is a {type(binding).__name__}, not an object"
+        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding must hold exactly the runtime and "
+                                                    f"effective configuration: {found}")
+    effective = effective_configuration(config)
+    stated = binding["effective_config"]
+    if stated != effective.values or binding["effective_config_sha256"] != effective.digest:
+        differing = (sorted(key for key in set(stated) | set(effective.values)
+                            if stated.get(key) != effective.values.get(key))
+                     if isinstance(stated, dict) else ["effective_config"])
+        raise Refusal("EXECUTION_BINDING_MISMATCH", "the execution binding differs from the resolved runner "
+                                                    "configuration in " + (", ".join(differing) or
+                                                                           "effective_config_sha256"))
+    identity = binding["runtime_identity"]
+    if not isinstance(identity, dict) or identity.get("runtime_contract") != RUNTIME_CONTRACT:
+        named = identity.get("runtime_contract") if isinstance(identity, dict) else None
+        raise Refusal("EXECUTION_BINDING_MISMATCH", f"the execution binding names runtime contract {named!r}, the "
+                                                    f"runner is {RUNTIME_CONTRACT}")
+    return {"runtime_identity": identity, "effective_config_sha256": effective.digest}

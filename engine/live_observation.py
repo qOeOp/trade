@@ -6,6 +6,7 @@ import threading
 import time
 from nautilus_trader.model import AccountId
 from nautilus_trader.trading import Strategy
+from engine import live_settlement
 from engine.live_errors import LiveRefusal as Refusal
 
 
@@ -35,19 +36,25 @@ CLOCKED = frozenset({"entry", "compare"})
 def observe_account(session, purpose: str) -> AccountObservation:
     """Read-only I/O must not block native socket, protection or expiry dispatch."""
     reader, symbols = session.account_reader, list(session.manifest["symbols"])
+    awaited = {symbol: when for symbol, when in session.settlement.delivery.items()
+               if symbol in session.settlement.awaited} \
+        if purpose in ("connected", "entry", "compare", "held") else {}
     future: Future = Future()
 
     def read():
         if not future.set_running_or_notify_cancel():
             return
         try:
-            reader.wait_room(symbols, fees=purpose == "connected", clock=purpose in CLOCKED, wallet=purpose == "brake")
+            reader.wait_room(symbols, fees=purpose == "connected", clock=purpose in CLOCKED, wallet=purpose == "brake",
+                             settlements=len(awaited))
             observation.begun = time.monotonic()
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
             snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols, fees=purpose == "connected")
             if clock is not None:
                 snapshot["clock"] = clock
+            if awaited:
+                snapshot["settlements"] = live_settlement.read(reader, snapshot, awaited)
         except BaseException as exc:
             future.set_exception(exc)
         else:

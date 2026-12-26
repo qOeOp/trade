@@ -28,7 +28,7 @@ import pandas as pd
 
 from engine import audit_prices, protection as stop_coverage
 from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS, Refusal, parse_window
-from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, strategy_id, trading_end
+from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, run_end, strategy_id, trading_end
 from engine.native_csv import dict_reader, refusal_reasons
 
 
@@ -78,7 +78,8 @@ FINDINGS: dict[str, str] = {
     "EVENT_ORDER_STATE_MISMATCH": "The event history's status, quantity, filled quantity, side or type differs from "
                                   "the orders report.",
     "EVENT_FILL_MISMATCH": "The event history's fills differ from the fills report.",
-    "UNPROTECTED_POSITION": "A position exceeded its working stops for longer than one execution bar without a closing stop's fill.",
+    "UNPROTECTED_POSITION": "A position exceeded its working stops for longer than one execution bar without a closing stop's fill; "
+                            "none is asked of a contract from the delisting its Paper run recorded.",
     "LIFECYCLE_NATIVE_COUNT_INVALID": "A native lifecycle count is not a nonnegative integer, or an instance repeats.",
     "LIFECYCLE_BUNDLE_MISSING": "Native lifecycle events exist but the inputs name no lifecycle bundle.",
     "LIFECYCLE_COVERAGE_MISMATCH": "The coverage receipt's format, window or market day differs from the summary.",
@@ -91,7 +92,8 @@ FINDINGS: dict[str, str] = {
     "ORDER_OPEN_AT_TERMINATION": "An order was not filled or ended before an unpriced termination (noticed or "
                                  "derived); an update or cancel request alone does not end it.",
     "DATA_ENDS_WITHOUT_TERMINATION": "A contract's bars end more than the MARK carry limit before the window's end "
-                                     "and before its lifecycle termination (or it has none).",
+                                     "and before its termination (or it has none): its lifecycle's, or "
+                                     "the delisting its Paper run recorded.",
     "LATE_ORDER_EVENT": "An order of a terminated contract was created at or after its termination, or (without "
                         "a settlement price) has events at or after it.",
 }
@@ -355,7 +357,7 @@ def _positive(value: str, what: str) -> Decimal:
     return quantity
 
 
-def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) -> list[dict]:
+def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, delisted: dict | None = None) -> list[dict]:
     """engine.uncovered_intervals: intervals longer than one bar (and `bar_delay_ns` while a stop closes the side, as Gaps)
     in which a strategy's positions on one side of a contract exceed the working reduce-only stops that close that side.
 
@@ -366,7 +368,7 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) 
     state read after them, so nothing depends on the order of different orders' events within one nanosecond. Each
     order's native status is rebuilt from its events and coverage is engine.protection's: a stop covers its unfilled
     quantity while ACCEPTED, and once one is triggered each stop fill of a side's only position starts the interval
-    again (filling). Indexes keep a timestamp to its own sides' live state.
+    again (filling). Indexes keep a timestamp to its own sides' live state. A contract of `delisted` ({ID: when}) ends then.
     """
     Side = tuple[str, str, str]  # strategy, contract, LONG or SHORT
     held_by: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> its open quantity
@@ -380,7 +382,7 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) 
     intervals: list[dict] = []
 
     def close(scope, end, open_at_end=False):
-        value = uncovered.pop(scope)
+        value, end = uncovered.pop(scope), min(end, (delisted or {}).get(scope[1], end))
         if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS + (bar_delay_ns if value.pop("closing") else 0):
             intervals.append({**value, "end_ns": end, "open_at_end": open_at_end})
 
@@ -484,7 +486,7 @@ def protection(events: list[dict], orders: list[dict], fills: list[dict], summar
     findings = event_report_findings(events, orders, fills, venue_cancels)
     try:
         intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value,
-                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS)
+                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS, summary.get("delisted"))
     except (ValueError, ArithmeticError) as exc:
         # Recorded here, not by generic_audit: the reconciliation findings above and the remaining checks stay.
         findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: {type(exc).__name__}: {exc}"))
@@ -589,13 +591,11 @@ class _OrderState(TypedDict):
 
 def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], events: list[dict],
                        coverage: dict) -> list[str]:
-    """engine.lifecycle_findings: no order is created at or after a contract's termination (the engine's
-    own EXPIRATION orders at a settlement excepted); before a termination without a settlement price
-    every native position of the contract is flat and every order filled or ended, and no order has
-    events at or after it. A settlement price is the engine's own settlement and reconciles like any
-    fill. One finding per order. A contract whose bars stop before the window's end (from the coverage
-    receipt) without a termination there is DATA_ENDS_WITHOUT_TERMINATION: the replay would hold it
-    unvalued and untradeable without saying why."""
+    """engine.lifecycle_findings: no order is created at or after a contract's termination (the engine's own EXPIRATION
+    orders at a settlement excepted); before a termination without a settlement price every native position of the
+    contract is flat and every order filled or ended, and no order has events at or after it. A settlement price is the
+    engine's own settlement and reconciles like any fill. One finding per order. A contract whose bars stop before the
+    window's end without a termination there is DATA_ENDS_WITHOUT_TERMINATION: held unvalued and untradeable unsaid."""
     config = coverage["effective_config"] if isinstance(coverage.get("effective_config"), dict) else {}
     # Unvalidated JSON: a value that is not a string fails parse_window, which generic_audit records.
     window = parse_window(config.get("start"), None, config.get("end"))  # type: ignore[arg-type]
@@ -604,7 +604,7 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
         pieces = receipt.get("pieces") if isinstance(receipt, dict) else None
         for piece in pieces if isinstance(pieces, list) and pieces else [{}]:
             episode = piece.get("episode") if isinstance(piece, dict) else None
-            until = trading_end(episode, window.end_ns)
+            until = min(trading_end(episode, window.end_ns), run_end(coverage, symbol, window.end_ns))
             if episode is not None and ((episode.get("start_ns") or 0) >= window.end_ns or until <= window.start_ns):
                 continue  # listed after the window or terminated before it
             last = piece.get("last_bar_ns") if isinstance(piece, dict) else None

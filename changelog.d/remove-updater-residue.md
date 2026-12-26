@@ -1,1 +1,0 @@
-- Changed — deploy: the setup container's refusals during a move to a new version line say to prepare again; they still said "update again", for the removed `deploy/update.sh`. Before the old ledger's last publish that move stops Live's control too.

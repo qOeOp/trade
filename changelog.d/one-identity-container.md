@@ -1,1 +1,0 @@
-- Fixed — replay: a replay's identity check starts one container instead of two. The second one read the image's own list of source paths, the same answer for every replay of an image; the check now reads it in the container it already runs.

@@ -7,7 +7,7 @@ from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
 from nautilus_trader.model import OrderStatus, TimeInForce
 from nautilus_trader.trading import Strategy
-from engine import live_connection, live_held, live_observation, unsent
+from engine import live_connection, live_held, live_observation, live_settlement, unsent
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
@@ -146,6 +146,10 @@ def dispatch_entry(session: Session) -> None:
         if not live_connection.holdable(session):
             live_connection.deny_queued(session, live_connection.gate_reason(session))  # ends the run
         return  # held entries wait for the gate (engine.live_connection.hold)
+    if session.account_observation is None:
+        if live_settlement.booking(session):
+            return
+        live_observation.start_observation(session, "entry")
     pending = session.pending_entries[0]
     symbol = symbol_of(pending.order.instrument_id)
     try:
@@ -154,6 +158,10 @@ def dispatch_entry(session: Session) -> None:
             return
         observation = keep(session.output, "entry-account", snapshot)
         live_connection.contract(session, snapshot)
+        live_settlement.prove(session, native_cache(session.any_source()), snapshot)
+        if live_settlement.booking(session):
+            session.account_observation = None  # the entry reads again once the engine has booked the settlement
+            return
         if not live_connection.entries_open(session, symbol):
             return  # its contract is not TRADING (denied natively) or another is again (held)
         if pending not in session.pending_entries:
