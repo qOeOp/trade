@@ -24,7 +24,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
   return (
     <div className="space-y-0.5">
       <p className="font-semibold">{KIND[cell.kind]}{column.kind === "veto" ? ` ${column.label}` : ""} · trial {cell.trial_id}</p>
-      <p>{day(cell.trade_start)} to {day(cell.trade_end)} UTC{cell.short ? ` · under ${shortDays} days, ${cell.whole_year ? "its drawdown alone counted" : "counted in no summary"}` : ""}</p>
+      <p>{day(cell.trade_start)} to {day(cell.trade_end)} UTC{cell.short ? ` · under ${shortDays} days, judged on nothing` : ""}</p>
       {cell.kind === "veto" && !cell.whole_year && !cell.short && <p>Part of the year: the rest is before the market</p>}
       {cell.cut && <p>Cut: it ends before the holdout's end or the market's, so it counts in no verdict</p>}
       {m ? <>

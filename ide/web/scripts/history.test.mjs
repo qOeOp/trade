@@ -326,6 +326,8 @@ test("a row with no whole veto year: not judged for that, and judged on the hold
   const r = row(1, [part], { whole_years: 0, median_annual_return: null, worst_annual_return: null, worst_mark_max_drawdown: null, passes: null }, {}, { judged_on: "holdout", missing: [] });
   assert.equal(hl.unjudged(r, "veto").word, "no whole veto year");
   assert.equal(hl.partReading(r, "veto").why, "no whole veto year");
+  r.summary.missing = ["veto 2021"];
+  assert.equal(hl.unjudged(r, "veto").word, "not replayed yet", "a whole year is planned and has no run yet");
 });
 
 test("the line opened first is the one whose leading participant is read on the most parts, else the first line", () => {
