@@ -316,7 +316,7 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
 
 def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str | None:
     """What the message with a recommendation says of its search (#6450), in one line: the trials behind it, each
-    recommended candidate's newest run on the line's development window with both ends of its deflated Sharpe
+    recommended candidate's newest run on the line's development window (the line's own before another's) with both ends of its deflated Sharpe
     (deflated_range) and its development gate, and the other lines whose windows overlap. None before the line's first
     research trial."""
     with db.read_as_of(db.profile(ledger), at) as conn:
@@ -331,7 +331,8 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
         assert reading is not None  # the line has a research trial
         passed, _ = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record),
                                                            record["universe_rule"])
-        newest = {row["candidate"]: row["trial_id"] for row in passed}
+        own = set(lines.line_trials(conn, line_id)["trials"])  # before another line's run of the same candidate
+        newest = {row["candidate"]: row["trial_id"] for row in sorted(passed, key=lambda row: row["trial_id"] in own)}
         named = [name for (name,) in conn.rows(
             "SELECT CONCAT(c.strategy_id, '@', c.revision) FROM judgment_subject s JOIN candidate c ON "
             "c.source_sha256 = s.source_sha256 WHERE s.judgment_id = %s AND s.role = 'recommended' ORDER BY s.seq",

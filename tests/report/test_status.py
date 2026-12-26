@@ -439,6 +439,10 @@ class ComparisonTableTests(unittest.TestCase):
                       f"{ends['trials_with_sweeps']:.3f} at {many}; ", said)
         self.assertIn(f"alone: {'passed' if ends['development_passes'] else 'not passed'}; ", said)
         self.assertIn(f"overlap: none (ledger commit {counts['ledger_commit']})", said)
+        real = report_candidates.passed_research_runs
+        with mock.patch.object(report_candidates, "passed_research_runs", lambda *args: (
+                [*real(*args)[0], {"candidate": self.refs[1], "trial_id": 10**6}], [])):
+            self.assertEqual(testing.recommendation_line(self.world.profile, judged), said, "another line's later run")
         with mock.patch.object(testing, "deflated_range", return_value=None):
             self.assertIn("no run with economic evidence", testing.recommendation_line(self.world.profile, judged))
         with mock.patch.object(testing, "deflated_range", return_value={

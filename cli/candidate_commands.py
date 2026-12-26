@@ -206,9 +206,8 @@ def judgment_add(args):
     if args.kind in ("recommendation", "priority"):
         with contextlib.suppress(Refusal), db.connect(profile, "reader") as conn:  # the judgment is written either way
             added["next_actions"] = status.line_gates(conn, lines.read_line(conn, args.line))[1]
-    if args.kind == "recommendation":
-        with contextlib.suppress(Refusal):
-            added["tell_user"] = testing.recommendation_line(profile, added["judgment_id"], added["ledger_commit"])
+            if args.kind == "recommendation":
+                added["tell_user"] = testing.recommendation_line(profile, added["judgment_id"], added["ledger_commit"])
     return added
 
 
