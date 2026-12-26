@@ -198,8 +198,8 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
   const bad = runs.filter((c) => c.status === "invalid" && !c.untradable);
   if (bad.length) return { word: "invalid", causes: [...new Set(bad.flatMap((c) => causeNames(c.causes)))] };
   if (part === "veto" && vetoNotRun(row)) return { word: "not run · holdout failed", causes: [] };
-  // Every veto segment ran but none is a whole year (report/history.py's _veto): nothing to judge them on.
-  if (part === "veto" && s.veto.whole_years === 0) return { word: "no whole veto year", causes: [] };
+  // No veto segment is left to replay and none is a whole year (report/history.py's _veto): nothing to judge them on.
+  if (part === "veto" && s.veto.whole_years === 0 && !s.missing.some((m) => m.startsWith("veto "))) return { word: "no whole veto year", causes: [] };
   if (part === "holdout" && runs.some((c) => c.cut)) return { word: "cut short", causes: [] };
   if (part === "holdout" && s.missing.includes("other holdouts")) return { word: "waits for other holdouts", causes: [] };
   if (part === "holdout" && s.missing.includes("holdout deflated Sharpe"))

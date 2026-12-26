@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
+import { someOf } from "../../lib/format";
 import { runKey, runName, startDefaults, type StartDefaults } from "../../lib/paperApi";
 import type { Place } from "../../lib/place";
 import { executionPlane } from "../../lib/plane";
@@ -40,13 +41,13 @@ function StartDialog({ candidate }: { candidate: string }) {
   const arrived = useAtom(refusal);
   useEffect(() => { if (arrived) { setRefused(arrived); refusal.set(null); } }, [arrived]);
   useEffect(() => {
-    startDefaults(candidate).then(({ symbols: found, outside, account }) => {
+    startDefaults(candidate).then(({ symbols: found, outside, stopped, account }) => {
       setAccount(account);
       if (found) setText(found.join(", "));
-      const left = outside.length > 4 ? `${outside.slice(0, 3).join(", ")} and ${outside.length - 3} more` : outside.join(", ");
+      const less = [outside.length && `${outside.length} the current month's universe does not hold (${someOf(outside)})`,
+        stopped.length && `${stopped.length} Binance does not trade now (${someOf(stopped)})`].filter(Boolean).join(" and ");
       setNote(!found ? "It has no research replay: name the contracts."
-        : outside.length ? `From this version's last research replay, less ${outside.length} the current month's universe does not hold: ${left}.`
-        : "From this version's last research replay.");
+        : `From this version's last research replay${less && `, less ${less}`}.`);
     }).catch(() => setNote("The last research replay could not be read: name the contracts."));
   }, [candidate]);
   const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);

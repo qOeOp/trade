@@ -145,6 +145,7 @@
 - [研究验收不再用用户目标（#5177，2026-12-12；机制部分已结束，不实现）](research-acceptance-without-user-targets-20261212.zh.md)
 - [研究技能的评测用例与评分标准修正（#6117、#5644，2026-12-19 至 12-23）](research-new-cases-20261223.zh.md)
 - [8 条研究流程预注册实验（#5352，2026-12-13，5 PASS、3 FAIL，附后来的处置）](research-process-experiments-20261213.zh.md)
+- [复盘到期时，成本余量薄的候选怎样记（#6453，2026-12-27）：补一句话，采用](review-due-thin-margin-20261227.zh.md)
 - [#5352 各行的可行性清点（2026-12-22，六行等待数据或预算）](research-process-rows-feasibility-20261222.zh.md)
 - [滚动 90 天稳定性作开发期读数（#5352，2026-12-22；FAIL，不改）](rolling-stability-dev-reading-20261222.zh.md)
 - [规则 A 怎样看出 P 的损失（#6469，2026-12-27）：一个设定时做不到两头更好，多个设定时有更好的写法，待所有者决定](rule-a-p-history-check-20261227.zh.md)

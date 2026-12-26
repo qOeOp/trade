@@ -83,6 +83,16 @@ class MarksTests(unittest.TestCase):
         self.assertEqual(found[1], [60_000, 1.0, 2.0, 0.5, 1.5, 10.0])
         self.assertEqual(asked, [("https://demo-fapi.binance.com", 0, 1500), ("https://demo-fapi.binance.com", 90_000_000, 500)])
 
+    def test_a_contract_binance_is_delisting_is_not_trading_and_no_answer_says_nothing(self):
+        rows = {"symbols": [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "MOVRUSDT", "status": "SETTLING"}]}
+        with patch("live.prices._PublicRead._get_once", side_effect=[rows, marks._Passing("failed"), []]) as asked:
+            self.assertEqual(marks.not_trading(["BTCUSDT", "MOVRUSDT"]), {"MOVRUSDT": "SETTLING"})
+            self.assertIsNone(marks.not_trading(["MOVRUSDT"]))
+            self.assertIsNone(marks.not_trading(["MOVRUSDT"]), "an answer of another shape")
+            self.assertEqual(asked.call_count, 3, "one attempt a read: the page waits for it")
+            with patch("engine.binance_ban.left", return_value=5):
+                self.assertIsNone(marks.not_trading(["MOVRUSDT"]), "nothing is asked during a ban")
+
 
 if __name__ == "__main__":
     unittest.main()

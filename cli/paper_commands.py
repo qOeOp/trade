@@ -221,8 +221,8 @@ COMMANDS = [
          option("--prepared", help="on a machine: the month files another computer sent, a JSON file (paper serve)")),
     command(paper_defaults, "paper", "defaults", "the contracts a page's start of a candidate defaults to", (
         "nothing",
-        "last: {trial_id, symbols (those the current month's universe holds), outside (the rest)}, or null without "
-        "a research replay"),
+        "last: {trial_id, symbols (those the current month's universe holds and Binance trades), outside "
+        "(the universe), not_trading (with Binance's status; null: it did not answer)}, or null without a research replay"),
          MARKET, CANDIDATE,
          option("--research-ledger", help="the research ledger the candidate is read from (default: the active one)")),
     command(paper_compare, "paper", "compare", "replay a sealed paper run on the archive, or a running one up to --until "
