@@ -1,42 +1,16 @@
 # 远程执行主机走 SSH：实施设计（2026-12-20）
 
-状态：实施中。A、B、C、D1（#5781）、D2（#5800）已合并，C2 未实施；E 的计划见 [`remote-execution-removal-20261220.zh.md`](remote-execution-removal-20261220.zh.md)。实施分为第 8 节的几个 PR，每个 PR 都基于 `main`。
+状态：A、B、C、D1（#5781）、D2（#5800）、E1（#5810）已合并，**C2 未实施**，E2 至 E4 见 [撤除计划](remote-execution-removal-20261220.zh.md)。上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。[精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/remote-execution-ssh-20261220.zh.md)。
 
-上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。本文只写怎么做，不改那里已经定的事。所有者的相关原话：
+所有者的原话：
 
 - 「远程执行主机走 SSH 这个很重要啊 不能往后放」（12.19）
 - 「两条都按建议」（12.17：研究类准入在本地、账户类在远程，远程 Live 每次启动要口令）
 - 「不会再有部署的web服务了」（2026-12-08）
 
-## 1. 现在的样子
-
-远程主机上，浏览器经 OAuth2 Proxy 进远程 Web。远程 Web 再把 `/api/live/*` 转给 Live 控制的私有 Unix 套接字（`ide/research_graph/live_proxy.py`），把 `/api/paper/*` 转给 `paper-router:8767`。两个控制都直接读远程的研究账本副本：
-
-- Live 准备（`live/control.py` `_stage` → `live/runs.py` `stage`）在研究副本的最新提交上读候选源码，检查历史检验（`live/admission.py` `unfalsified`），找回放依据（`runs._evidence`），按钱包余额的回放也在远程的子容器里跑（`live/wallet_replay.py`）。
-- 首次启动时，Live 问自己的服务进程 Paper 是否对得上（`live/reconcile.py`），对账读 Paper 库和市场目录，比较在 Live 控制的子容器里跑。
-- 预检前 Live 也在研究副本上核对这次运行的候选（`control._operation` 调 `runs.review`）；运行中的 Live 每月初从市场目录补写成分文件（`runs.write_months_locked`）。
-- Paper 启动（`paper/runs.py` `start`）也从研究副本拷源码。
-
-工作站上的 IDE 没有 Live（`LIVE_NOT_CONFIGURED`），只有 Demo 专用控制（`deploy.live_demo`）。
-
-## 2. 目标形态
-
-```
-本地（用户电脑，服务镜像）                         远程执行主机
-┌───────────────────────────┐   ssh trade-exec@host   ┌──────────────────────────────┐
-│ IDE Paper/Live 页面        │ ─────────────────────► │ sshd: 强制命令 exec-gateway   │
-│  选择执行环境：本地 / 远程   │   一次请求一个连接       │   └► …/trade-exec/run/api.sock│
-│ 研究类准入（产品代码）       │                        │        exec-api（服务镜像）    │
-│ 比较与对账（本地计算）       │ ◄───────────────────── │          ├► Live 控制套接字    │
-│ 账本、市场目录、Paper 记录   │   执行记录、日志、状态    │          └► paper-router      │
-└───────────────────────────┘                        └──────────────────────────────┘
-```
-
-远程不开公网端口，只开 sshd。
+远程不开公网端口，只开 sshd。本地页面选执行环境，一次请求一个 SSH 连接。
 
 ## 3. 执行接口：SSH 上的一次一请求
-
-### 3.1 三层，各管一件事
 
 | 层 | 在哪里 | 谁装 | 管什么 |
 |---|---|---|---|
@@ -46,66 +20,25 @@
 
 网关只用 Python 标准库，一个文件，装好以后很少变；业务白名单放在随版本发布的执行接口里。这样主机配置改动只有第 7 节那一次，以后的版本只换容器。
 
-### 3.2 帧格式
+一次 SSH 连接只带一个请求，没有会话、没有长连接。请求和应答各一行 JSON；应答上限 4 MiB。
 
-一次 SSH 连接只带一个请求，连接结束即请求结束，没有会话、没有长连接：
-
-- 请求（stdin）：一行 JSON `{"method": "GET"|"POST", "path": "/api/...", "body": <JSON 或 null>}`，总长不超过 64 KiB（和现在 `live_proxy.MAX_BODY` 一样）。
-- 应答（stdout）：一行 JSON `{"status": <HTTP 状态>, "body": <JSON>}`，不超过 4 MiB（`shared.exec_ssh.MAX_ANSWER`）。
-- 网关和执行接口都不重试。没有完整应答时，本地回 `EXEC_RESPONSE_UNKNOWN`（远程执行接口自己没拿到上游应答时，照现在的规矩回 `LIVE_RESPONSE_UNKNOWN`，Paper 为 `PAPER_UNAVAILABLE`），页面按请求 ID 查询原请求的结果。`ssh` 确定没连上（拒绝连接、认证失败、解析不了主机名）时回 `EXEC_REMOTE_UNAVAILABLE`，表示什么都没发出。Paper 的事件流不经 SSH（`EXEC_NO_STREAM`），页面轮询。Live 的账户操作已有请求 ID 与幂等（`live/control.py` `_require_unused`、`runs.sent_locked`），Paper 有 `op_id`，所以断线后再发同一请求是安全的。通知设置没有请求 ID，再发就是再做一次（它不碰账户）。
-
-日志尾巴这类读操作也是一次一请求，页面按现在的节奏轮询（9.4「不做本地副本」）。
-
-### 3.3 本地这一侧
-
-- 本地登记：`python3 -m deploy.exec_register --data <TRADE_DATA> --host <主机>`（见下一条的文件）。
-- IDE 新增路由前缀 `/api/exec/remote/live/*` 与 `/api/exec/remote/paper/*`：去掉 `/api/exec/remote` 前缀后经 `deploy/exec_ssh.py` 发到远程；`/api/live/*`、`/api/paper/*` 保持指本地。页面按所选执行环境选前缀。浏览器侧的同源与令牌检查和本地写操作完全一样（`live_proxy.forward` 的检查原样复用，只换掉最后一跳）。
-- 远程登记：`<TRADE_DATA>/remote/` 下 `host.json`（`host`、`port`、`user`）、`known_hosts`（主机密钥，登记时由用户对照主机上打印的指纹确认，不做首次信任）。私钥 `remote/id_ed25519` 由登记时本地生成，公钥交给用户装到远程（第 7 节）。私钥只挂进 IDE 容器，只读，不进 Agent 能读的工作区。
-- 没有登记远程时，远程选项不可选，接口回 `EXEC_REMOTE_UNCONFIGURED`。
-
-### 3.4 为什么不用端口转发或 Unix 套接字转发
-
-`ssh -L` 转 TCP 或 `StreamLocal` 转套接字都要打开 sshd 的转发；转发能连到受限账户有权限连的任何套接字（例如全局可写的 D-Bus），而强制命令只能连一个固定路径。强制命令也让 `restrict` 关掉所有转发、终端、代理转发和 `~/.ssh/rc`。
+- **网关和执行接口都不重试。** 没有完整应答时，本地回 `EXEC_RESPONSE_UNKNOWN`（远程执行接口自己没拿到上游应答时，照现在的规矩回 `LIVE_RESPONSE_UNKNOWN`，Paper 为 `PAPER_UNAVAILABLE`），页面按请求 ID 查询原请求的结果。`ssh` 确定没连上（拒绝连接、认证失败、解析不了主机名）时回 `EXEC_REMOTE_UNAVAILABLE`，表示什么都没发出。Paper 的事件流不经 SSH（`EXEC_NO_STREAM`），页面轮询。Live 的账户操作已有请求 ID 与幂等（`live/control.py` `_require_unused`、`runs.sent_locked`），Paper 有 `op_id`，所以断线后再发同一请求是安全的。通知设置没有请求 ID，再发就是再做一次（它不碰账户）。
+- 远程主机密钥在登记时由用户对照主机上打印的指纹确认，不做首次信任。私钥本地生成，只读挂进 IDE 容器，不进 Agent 能读的工作区。没有登记时回 `EXEC_REMOTE_UNCONFIGURED`。
+- **不用端口转发或套接字转发**：转发能连到受限账户有权限连的任何套接字，强制命令只能连一个固定路径，还能让 `restrict` 关掉所有转发、终端和代理转发。
 
 ## 4. 远程 Live 的准入拆分
-
-### 4.1 远程 Live 控制的新模式：只执行
 
 Live 控制的配置快照增加模式（`execution_only`）。只执行模式下没有 `research_ledger`、不读 `market_root`，不跑按钱包余额的回放。准备、预检、启动、停止、对账、日志的语义不变，拒绝码不变（9.3「检查项和拒绝码不变，变的只是在哪里执行」）。本地 Live 和 Demo 专用控制仍是现在的完整模式，读本地账本。
 
 ### 4.2 准备：本地做研究类检查，远程收材料
 
-本地 IDE 的 Live 页面对远程准备时，先在本地服务镜像里跑研究类检查，再把结果发给远程。检查就是今天 `runs.stage` 里研究的那部分，抽成一个函数 `live.admission.dossier(...)`，本地完整模式的 `stage` 也改为调它，保证两处是同一段代码：
+本地用与完整模式同一段代码（`live/dossier.py`）做候选、历史检验、回放依据、按钱包余额的回放、成分和条款，结果作为 `dossier` 随准备请求发出。比对的执行镜像是**远程宣告的**运行时 digest。
 
-1. 在本地账本最新提交上读候选（`runs.runnable`），得 `research_at`、源码、`source_sha256`、`entry_class`；
-2. 历史检验（`admission.unfalsified`）；
-3. 回放依据（`runs._evidence`），比对的执行镜像是**远程宣告的**运行时 digest（远程 `/api/live` 列表返回它，本地用同一 digest 的镜像做 `--describe`）；
-4. 按钱包余额的回放在本地跑（本地有账本和运行时镜像）；钱包余额来自远程预检读到的值（预检结果在 `status` 里，今天页面已经这样拿）；
-5. 成分（`market.universe.selection`）和合约条款（`runs._market_terms`）从本地市场目录取。
-
-本地发给远程的 `prepare` 请求体多一个 `dossier`：
-
-```
-{"research_at", "candidate": {strategy_id, revision}, "source": {source_sha256, entry_class},
- "source_text", "universe", "market": {market_day, terms}, "runtime_digest", "evidence": [...],
- "history": {state, line, judged_on}}
-```
-
-远程只执行模式的 `stage` 不读账本，只核对它能核对的：`sha256(source_text) == source_sha256`；`universe` 能被 `read_universe` 读出这些合约；`runtime_digest` 等于远程配置的配对运行时（不等就拒绝 `LIVE_IDENTITY_CHANGED`）；`history.state == "passed"`（否则按原码 `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED`）。然后与完整模式同样落盘：源码、成分、manifest 照旧（D1 实施时不另存整份材料：除历史检验的结论外各项都已在 manifest、`strategy.py` 与 `universe.json` 里；结论在这里核对，与完整模式一样不存，没有读它的地方）。运行器自己的检查不变：钱包在依据余额的 10% 内（`LIVE_EVIDENCE_BALANCE`）、平仓、账户模式、杠杆、现金底线。
-
-`review` 在只执行模式下显示 manifest 里的材料，不再去账本核对（远程没有账本）。
+远程不读账本，只核对它能核对的：源码哈希、合约集合、运行时 digest（不等拒绝 `LIVE_IDENTITY_CHANGED`）、`history.state == "passed"`、杠杆、材料的市场日没有比当前 UTC 日期早两天以上。历史检验的结论在这里核对而不存，与完整模式一样，没有读它的地方。运行器自己的检查不变。
 
 ### 4.3 启动：本地对账，远程核口令
 
-首次启动之前，本地对账（`live.reconcile.require` 的逻辑在本地跑，读本地 Paper 记录，或第 5 节从远程读回的记录），通过后把结果一起发：
-
-```
-POST /api/live/runs/<run_id>/start
-{"request_id", "confirm_real_orders": <source_sha256>, "passphrase": <口令>,
- "paper": {"paper_id", "state": "reconciled", "source_sha256"}}
-```
-
-远程只执行模式：`paper.state == "reconciled"` 且 `paper.source_sha256` 等于 manifest 的，才当作对账通过（D1 不把 `paper` 写进 `launch_requested` 行：没有读它的地方，完整模式也不存对账结论）；然后核口令（第 6 节）；然后照旧检查密钥权限、账户槽、运行器。
+首次启动前本地对账，结论随启动请求发出；远程核对它的源码哈希、合约集合和回放代码，再核口令。中断后的重启不要。
 
 ### 4.4 远程仍然检查的（账户类）
 
@@ -137,45 +70,21 @@ POST /api/live/runs/<run_id>/start
 
 ## 7. 受限的 SSH 账户与主机安装（所有者在主机上执行）
 
-两个账户：
+文件是 `deploy/remote/install-exec.sh`、`trade-exec.sshd.conf`、`exec-gateway`，步骤见 `deploy/remote/README.md` 的 Execution over SSH。
 
-| 账户 | 用途 | 密钥 |
-|---|---|---|
-| `trade-exec` | 本地 IDE 连接执行接口 | 本地登记时生成的那把，产品持有 |
-| 所有者自己的管理账户 | 安装、升级、设置口令 | 所有者自己的，产品和 Agent 都不持有 |
-
-`trade-exec` 的约束：
-
-- `/etc/ssh/sshd_config.d/trade-exec.conf`：
-  ```
-  Match User trade-exec
-      ForceCommand /opt/trade-exec/exec-gateway /var/lib/trade-exec/run/api.sock
-      DisableForwarding yes
-      PermitTTY no
-      PermitUserRC no
-      PermitTunnel no
-      AuthenticationMethods publickey
-      AuthorizedKeysFile /etc/trade-exec/authorized_keys
-  ```
-- `/etc/trade-exec/authorized_keys` 属主 root、0644，每行 `restrict,command="/opt/trade-exec/exec-gateway /var/lib/trade-exec/run/api.sock" ssh-ed25519 ...`（`python3 -m deploy.exec_register` 打印这一行）；账户自己的家目录里没有可写的 `.ssh`。
-- 账户不进 `docker` 组，不进 `sudo`；家目录 `/var/empty/trade-exec`，属主 root，不可写；登录 shell `/bin/sh`（强制命令要靠 shell 执行，所以不能是 `nologin`；交互 shell 被 `ForceCommand` 和 `PermitTTY no` 挡住）。
-- 只属于 `trade-exec-api` 组；`/var/lib/trade-exec/run/` 属主 root:trade-exec-api、2750（设置组 ID，套接字因此属于这个组），里面只有 `api.sock`（0660，由以 root 运行的远程 Web 创建）。
-
-`deploy/remote/` 新增 `exec-gateway`、`trade-exec.sshd.conf`、`install-exec.sh`（由管理账户以 root 运行：建账户、建目录、装网关、`sshd -t` 并用 `sshd -T` 核对实际生效的设置后重载）和 README 的「Execution over SSH」一节。产品代码不执行其中任何一步；Agent 只写代码和步骤，在主机上运行要先问所有者。
+- `trade-exec` 只给本地 IDE 连接执行接口，密钥由产品持有；安装、升级、设置口令用所有者自己的管理账户，**产品和 Agent 都不持有它的密钥**。
+- `trade-exec` 不进 `docker` 组，不进 `sudo`，家目录不可写。登录 shell 不能是 `nologin`，强制命令要靠 shell 执行。账户口令设为 `*` 而不是 `!`：不用 PAM 的 sshd 连密钥登录也会拒绝锁定账户。
+- 产品代码不执行安装的任何一步；Agent 只写代码和步骤，在主机上运行要先问所有者。
 
 验收（主机上由所有者执行或授权后执行）：用 `trade-exec` 的密钥 `ssh -tt` 拿不到终端；`ssh ... ls`、`ssh -N -L`、`ssh -W`、`scp`、`sftp` 全部失败；`ssh ... < 非法帧` 回 400；`ssh ... < '{"method":"GET","path":"/api/live"}'` 回 Live 列表。
 
 ## 8. 实施顺序
 
+还没做的：
+
 | PR | 内容 | 上线条件 |
 |---|---|---|
-| A | 本文 | — |
-| B | 第 3 节：网关、执行接口套接字、本地传输、IDE 的 `/api/exec/remote/*`、第 7 节的主机文件与步骤。**Live 在执行接口上只读**：POST 一律 `EXEC_LIVE_READ_ONLY` | 可单独上线：Paper 与 Live 的读走 SSH；Live 的操作仍只在远程 Web（有登录）上 |
-| C | 第 5 节的比较：远程已封存 Paper 运行的记录读回（`GET /api/paper/runs/<id>/records` 分页），本地 `paper compare --remote` 在本地市场上回放比较；本地 `paper serve` 的 `POST /api/paper/remote/runs/<id>/compare` | 可单独上线 |
 | C2 | 第 5 节其余：Paper 启动由本地发源码与成分（先测预热数据）、Live 与回放的每日比较挪本地。Live 启动前的对账由 D 接上 C 的比较（它只为 Live 启动而做） | 可单独上线；每日比较要在 D 的只执行模式之后 |
-| D1 | 第 4、6 节的远程一侧：Live 只执行模式（`live/dossier.py` 的 `build` 由完整模式与本地共用、`check` 由只执行模式核对）、口令（`live/passphrase.py`、`deploy/remote/exec-passphrase`）、主机上输入密钥（`deploy/remote/live-key`）、只执行模式下拒绝研究类读、不跑每日比较与月度成分补写。执行接口上的 Live 仍只读 | 可单独上线：主机不设 `TRADE_LIVE_EXECUTION_ONLY` 时行为不变 |
-| D2 | 第 4 节的本地一侧：本地服务生成材料（含按钱包余额的回放）与远程 Paper 的对账结论（接 C 的比较）、IDE 拒绝页面自带的 `dossier`/`paper`、月度成分补发、执行接口按路由放宽准备请求到 16 MiB，并去掉执行接口上的 Live 只读限制；页面改动与 `ide-confirm-pages` 会话在 PR 描述里对齐 | 12.17 的"三样同时"：Live 操作只在 D2 里经 SSH 打开，口令和受限账户此时都已在。发版说明按顺序写主机步骤：设口令、在主机上存密钥、切只执行模式、再在本地选远程 |
-| E | 撤掉远程 Web、OAuth、对外入口、研究副本、研究镜像的计划（ceremony audit D1、D2） | 写在 D 合并之后 |
 
 远程主机切到只执行模式，是所有者在主机上改配置的一步（AGENTS.md：主机配置要所有者授权），写进 D 的发版说明，不由发布自动完成。
 
@@ -183,9 +92,7 @@ POST /api/live/runs/<run_id>/start
 
 问题是：撤掉远程 Web 后，远程 Live 的密钥经 SSH 上的执行接口保存（会经过本地 IDE 进程的内存），还是只在远程主机上本人输入。所有者的回答：「在远程主机上输入」。所以密钥由所有者在主机上运行的命令保存（第 6 节"密钥不经 SSH"），永远不经过 Agent 所在的电脑；执行接口上没有保存密钥的路。
 
-### 8.5 设计盲审后的修正（2026-12-20）
-
-不看实现说明的子 Agent 审了本文，以下按它的发现改定，D 照此实施：
+### 8.5 设计盲审后改定的（2026-12-20）
 
 - **本地 IDE 自己生成材料。** 本地 `/api/exec/remote/live/*` 的准备与启动，`dossier` 和 `paper` 由本地 IDE 服务调产品代码生成；页面发来的请求体里出现这两个字段就拒绝。否则本地任何脚本都能不经检查发一份"已对账"。
 - **口令也管账户设置。** 只执行模式下改通知设置要口令（它是账户设置，AGENTS.md 要用户本人授权）；密钥按 8.4 只在主机上输入，经 SSH 一律拒绝；停止、对账、预检、自动恢复照 9.3 不要口令。
@@ -200,17 +107,14 @@ POST /api/live/runs/<run_id>/start
 - **主机验收**用 `sshd -T -C user=trade-exec,...` 看实际生效的设置（`install-exec.sh` 已这样查），网关用 `python3 -IS` 运行，忽略 `PYTHON*` 环境变量和用户 site。账户口令设为 `*` 而不是锁定的 `!`：不用 PAM 的 sshd 连密钥登录也会拒绝锁定账户。
 - **撤 Web 之前（E）** 必须先有 8.4 的答案：已有（主机上的 `live-key`），撤掉远程 Web 后密钥在主机上保存。
 
-### 8.6 D2 的实施（2026-12-20）
+### 8.6 D2 的实施取舍（2026-12-20）
 
 - **本地谁读研究。** 本地 compose 新增 `live` 服务：Live 控制的第四种模式"只做研究"（快照格式 `live-admission-v1`）。它回答候选、历史检验、证据与按钱包余额的回放、Paper 对账，以及一次运行的材料（`GET /api/live/candidates/<id>/<rev>/material/<杠杆>/<合约>`）；一切账户操作答 `LIVE_ADMISSION_ONLY`。没有密钥文件或变量，研究和 Paper 账本用只读账户，市场目录只读挂载。
 - **它怎么用 Docker。** 它自己的 docker-api 实例（`docker-api-live`，Paper 的规则：容器名 `trade-paper-`、运行时镜像），挂载只放行它自己的目录。docker-api 不放行服务镜像的子容器，所以按钱包余额的回放和 Paper 比较是它容器里的子进程（`live wallet-replay`、`live paper-compare`，内存不够时内核先杀它们），回放的各阶段仍是运行时容器，名为 `trade-paper-live-wallet-<root>`。
 - **IDE 怎么连它。** 套接字 0660，归 `TRADE_GID`；IDE 以 `group_add` 加入这个组，套接字所在的卷只读挂进 IDE。没有用 `--live-router`：那条路要求对端是发布主机的登录路由，本地没有。
-- **IDE 加什么。** 准备：向本地控制读材料，加为 `dossier`。启动：经 SSH 读远程这次运行的候选、源码哈希和合约，首次启动向本地读 Paper 对账，对上了（源码哈希相同、带回放代码）才加 `paper`，否则在本地答 `LIVE_PAPER_UNRECONCILED`，口令不发出去；重启不读本地，`paper` 为空。页面自带 `dossier` 或 `paper` 一律 `EXEC_REQUEST`。本地控制不在时答 `EXEC_ADMISSION_UNAVAILABLE`，什么都不发给远程。
-- **执行接口。** 每个 Live 操作转发前先读 Live 控制的列表，它说自己是只执行模式才转发，否则 `EXEC_LIVE_READ_ONLY`。准备请求上限 16 MiB，其余 64 KiB；同时最多读两个准备请求，第三个答 `EXEC_BUSY`。
-- **页面。** 远程 Live（IDE 有 `--remote` 而没有本机 Live 时，页面带 `trade-live=remote`）的读写走 `/api/exec/remote/live`。远程控制是只执行模式时，启动和改通知前弹出口令框（`type=password`、`autocomplete=off`），口令只交给这一次请求，不保存；没有回答的请求"再发一次"时不带口令。
 - **留到后面。** 运行中远程 Live 的月度成分补发；远程上跑的 Paper 运行的对账（本地控制只对账本地 Paper 记录里的运行）；`docker-api-live` 只放行它自己的容器名前缀（今天它与 Paper 共用 `trade-paper-` 的名字空间，要改 docker-api）。
 
-## 9. 情况矩阵（实施时逐项有测试或主机验收）
+## 9. 情况矩阵
 
 | # | 情况 | 期望 |
 |---|---|---|
@@ -252,5 +156,3 @@ POST /api/live/runs/<run_id>/start
 | H1 | 发布交接中的请求 | `LIVE_RELEASE_UNAVAILABLE`（现有），经 SSH 原样返回；候选 Web 预热时不抢套接字，旧 Web 停了才接手 |
 | H2 | 主机密钥轮换 | 本地 `EXEC_REMOTE_HOST_KEY`，用户重新登记 |
 | H3 | 请求或应答超过上限 | 413 或 `EXEC_RESPONSE_UNKNOWN`，不截断转发 |
-
-开发完成后，按 AGENTS.md 由不看实现说明的子 Agent 做盲审（只给 base、分支和本节矩阵），再由新的子 Agent 跑 product-doctor 的改动检查。

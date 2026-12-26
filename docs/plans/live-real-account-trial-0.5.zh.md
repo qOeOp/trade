@@ -1,15 +1,13 @@
 # 0.5.0 真实账户受控试运行清单
 
+> 2026-12-26 精简；原文：[live-real-account-trial-0.5.zh.md](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/live-real-account-trial-0.5.zh.md)
+
 状态：待做（清单要用户在真实账户上逐步执行；仓库里没有找到试运行的读数或结论，`live/README.md` 仍把它列为真实账户前要做的事，2026-12-14 核对）。
 
 2026-11-21 用户对[全量重判](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md)里需用户的行答「全按推荐」：0.5.0 发布后，用户做一次小资金的受控试运行，把只有真实账户能回答的问题一次问完（C-139、D-150、D-156、D-289）。读数出来后，D-289 的修法按用户的委托决定；C-111 的衰减阈值要等最初几天真实的 Live 对回放日对照。
 
-本清单收的是这几处列过、`origin/main`（`22cc3572e`）上还没有答案的真实账户问题：
-
-- C-139 合并的清单：上线前审计 [`doctor/2026-11-14-pre-production-audit.zh.md`](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/doctor/2026-11-14-pre-production-audit.zh.md) 的 D 节（D.1 的 D-1..D-15、D.4 的四种受控情形）、“需要用户授权的事项”第 1 组（L-09、L-10、M-13、L-07、L-11、M-14、M-02、L-25、O-04、O-08、M-11、L-05、L-20、L-23）、待证实表、(e)1 第 8、9、10 类，以及执行链表 N10、N15；
-- 被 #3274 删掉的 `live-acceptance.zh.md` 草稿、`binance-live-hedge-design.zh.md`、`binance-live-hedge-implementation.zh.md`、`live-release.zh.md`（在 `3ddcd1446^` 上），以及 step3、step4、step5、step7b 各自写着“没有验证”的项；
-- D-289（索引 20261114-25、-29 剩下的部分）、D-150、D-156；
-- C-141 下单一侧：结果不明的下单。`RETAIN_UNRESOLVED` 在 `origin/main` 上没有启用，这一项仍未解决。
+问题的来源（各审计行号、被删草稿里"没有验证"的项）见原文；下面各项标题里保留了编号。之后产品又改过，预期以发布版本的 `live/README.md` 为准，
+例如结果不明的下单现在由 `RETAIN_UNRESOLVED` 保留并查询（O5），缓存与 Binance 不一致时的收尾多了 `venue_closed`（第 12、13 项）。
 
 ## 谁做什么
 
@@ -19,7 +17,7 @@
 
 ## 前提
 
-1. **0.5.0 已发布、已部署，Live 空闲。** 把 Live 页显示的运行镜像摘要记下来。在途的几个 PR 会改变部分预期：#3350（STOP 平仓被 Binance 明确拒绝时重发）、#3348（回放证据须用同一杠杆）、#3344（重复或修订的收盘 K 线不交给源码）、#3356（迟到太久的聚合 bar 关入场）。试运行时以发布版本的 `live/README.md` 为准。
+1. **0.5.0 已发布、已部署，Live 空闲。** 把 Live 页显示的运行镜像摘要记下来。试运行时以发布版本的 `live/README.md` 为准。
 2. **候选能通过 Live 准入**（`live/README.md`）：
    - 它所在线的关线历史检验判它达标，否则拒绝 `LIVE_CANDIDATE_FALSIFIED` 或 `LIVE_HISTORY_UNDECIDED`；
    - 有回放证据：起始资金在钱包的 10% 以内，合约正好是这次运行的合约，否则拒绝 `LIVE_EVIDENCE_MISSING` 或 `LIVE_EVIDENCE_BALANCE`；

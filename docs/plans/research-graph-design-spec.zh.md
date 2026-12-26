@@ -1,72 +1,14 @@
 # 研究图谱页设计规格（2026-10-24 用户已确认）
 
-状态：现行规范（`ide/README.md`、`ide/web/src/theme/tokens.css` 与 `ide/web/src/widgets/charts/chartTheme.ts` 以本文为设计规则，2026-12-14 核对）。
+> 2026-12-26 精简；原文：[research-graph-design-spec.zh.md](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/research-graph-design-spec.zh.md)
 
-第 7 节的六项决定用户 2026-10-24 全部同意，规格已实施。其中第 4 项全历史概览条做过以后去掉了（4.2）；研究进展图和谱系画布共用的平移与缩放现在是 `ide/web/src/state/linking.ts` 的 `useAxisView`。下文保留确认时的原文，以代码为准。
-
-对象：`ide/web`（当时在 `services/ide/web`）渲染的研究图谱页（IntelliJ Islands 风格工作台），以及页内三张图：研究进展柱状图、年化与回撤散点、谱系画布。
+状态：现行规范（`ide/web/src/theme/tokens.css` 与 `ide/web/src/widgets/charts/chartTheme.ts` 以本文为设计规则）。间距、控件高度和焦点以后来的
+[IDE 设计语言](ide-design-language.zh.md)为准。
 
 起因：用户反馈整页「AI 味重、细节不足，像一堆没有高级特性的 frame 和样式拼起来」，图表「没有质感」。
 
-本文先诊断原因，再给出一套成体系的规格。第 7 节列出需要用户拍板的决定；确认之前不改代码。
-
-## 1. 诊断：为什么显得粗糙
-
-以下每条都对应代码或截图里的证据，行号以 main `8fbadf854` 为准。
-
-### 1.1 层次手段太少
-
-- 字号有四档，都挤在 10.5–13px 之间，相邻档只差 0.5–1px（`src/theme/tokens.css` 的 `--text-ui/dense/small/badge`）。
-- 强调只用颜色，字重几乎不变（全仓 `font-semibold` 只出现 8 处），这是早先定下的「统一字体字号字重、只用颜色强调」。
-- 结果是每张卡片、每个标题都一样重，页面没有视觉焦点。
-- 参照：IntelliJ 自己用 4 档字号（12/13/16/18），并用粗体做唯一的强调手段（[JetBrains Typography](https://plugins.jetbrains.com/docs/intellij/typography.html)）；Linear 标题用 Inter Display，正文用 Inter（[Linear 改版 Part II](https://linear.app/now/how-we-redesigned-the-linear-ui)）。
-
-### 1.2 面、边缘和层级是默认值，不成系统
-
-- **圆角不同心**：卡片圆角 8px，放在圆角 10px 的岛里、离岛边 8px。Vercel 指南要求嵌套圆角同心，且子级不大于父级（[web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines)）。
-- **弹层阴影是套件默认值**：直接用 Tailwind 的 `shadow-xl` / `shadow-lg`（`Dropdown.tsx:27`、`VersionMenu.tsx:28`、`Tip.tsx:14`），没有自己的层级体系。指南要求至少两层阴影（环境光加直射光），并配半透明描边。
-- **卡片没有层级**：卡片只是一块 `bg-island-alt` 纯色圆角矩形，没有描边，也没有层级差。
-- **颜色是手抄的**：
-  - 十六进制值是手工抄来的。悬停、按下统一叠一层黑或白的透明度，不随所在表面变化。
-  - Linear 的做法是在 LCH 色彩空间里只用 3 个输入（底色、强调色、对比度）生成整套主题，表面层级也由同一公式拉开（同上 Part II）。
-
-### 1.3 动效有令牌，几乎没用
-
-- `base.css` 里定义了 `--t-fast 110ms`、`--t-mid 180ms` 和缓动曲线，但组件基本只用 Tailwind 默认的 `transition-colors`。
-- 面板开合、选中切换、标签切换都是瞬间跳变。
-- 菜单和提示用 `.enter` 关键帧动画。这违反了两条通行规则：
-  - 高频操作（右键菜单、命令菜单）不做动画（[Rauno Freiberg](https://rauno.me/craft/interaction-design)、[Emil Kowalski](https://emilkowal.ski/ui/you-dont-need-animations)）。
-  - 动画要能被打断，关键帧做不到（[Emil Kowalski](https://emilkowal.ski/ui/great-animations)）。
-- 更正：我上一轮说「没有自己的动效规则」不准确，规则存在，只是没有落到组件上。
-
-### 1.4 内容没有经过设计
-
-- 详情里「改了什么」「结论」是账本原文直接贴出：中英混排，夹着哈希和路径，不分段、不提炼。
-- 一大段文字墙对「AI 味」的贡献可能最大，边框做得再细也盖不住。
-
-### 1.5 图表停在库默认值或临时决定上
-
-- **研究进展**：
-  - 网格线是虚线（`Progress.tsx:50`）。
-  - 选中的柱子靠描边标出（`Progress.tsx:69`）。
-  - 「目标 20%」标签直接用数据色绿色（`Progress.tsx:53`）。
-  - 柱子四角都是 1.5px 圆角。
-  - 视野里常常只有两三根柱子，整张图大半是空的。
-- **散点**：
-  - 两个方向都有网格线（`Scatter.tsx:43-44`），还有 visx 默认的刻度线。
-  - 所有点同一种灰，半径 3.5px，没有防重叠的底色描边（`Scatter.tsx:68`）。
-  - 「两项都达标」区只有 6% 不透明度，暗色主题下几乎看不见（`Scatter.tsx:46`）。
-  - 图注挤在右上角压着绘图区（`Scatter.tsx:89`）。
-- **谱系画布**：
-  - 全宽的行条纹让大片空白也有了「内容感」。
-  - 版本树和画布上重复了几十个「失去资格」灰色徽章。
-  - 主视图常常大半是空的。
-
-### 1.6 做法本身容易出这种结果
-
-- 这一轮是「看截图 → 改一处 → 加一条几何检查」，从没先定规格再统一套用。
-- `verify.mjs` 能保证对齐、不越界，但保证不了好看。
-- 没有具体参照时，结果会滑向所有界面的平均值（[superdesign](https://www.superdesign.dev/blog/why-ai-design-looks-generic)、[saasui](https://www.saasui.design/blog/saas-ui-looks-ai-generated)）。
+用户 2026-10-24 全部同意的六项：引入 600 字重和 16/18px 标题；岛间距 4px；中性色改为 OKLCH 生成、偏暖低饱和；全历史概览条（做过后去掉，见 4.2）；
+散点只给前沿上色；详情长文默认折叠。
 
 ## 2. 原则
 
@@ -121,7 +63,7 @@
   | 次要 | 12px | 读数、表格 |
   | 注释 | 11px | 轴、图例；最小字号，取消 10.5px |
 
-- **字重**：只用 400 和 600 两种，600 只给标题和当前项（**需确认**，见第 7 节）。
+- **字重**：只用 400 和 600 两种，600 只给标题和当前项。
 - **字体**（10-24 用户定）：所有拉丁字母和数字用 PP Supply Mono（等宽，字体文件在 `web/fonts/`，取自 vibe-trading），Supply 缺的少数符号落到 Inter。
   - 中文用 HarmonyOS Sans SC（10-25 用户定，在四款候选里对比后选定）：结构几何、笔画均匀，和 Supply 的技术感最接近；`size-adjust: 96%`：94% 时中文和 Supply 一样大，但同为 400 的中文笔画比 Supply 细，放大到 96% 补一点笔画（独立复查建议，用户采纳）；不把 400 映射到 Medium，那样太重。字重分界与 Supply 相同（400 用 Regular，600 用 Medium）。
   - 页面是一个从磁盘打开的文件，内嵌整套中文字体会有十几 MB，所以按 unicode-range 切好的 woff2 留在 jsDelivr（版本随 npm 锁定），浏览器只下载屏幕上出现的字所在的切片；离线时中文落到系统字体。
@@ -138,7 +80,7 @@
 ### 3.3 间距与尺寸
 
 - **网格**：全部取 4px 的倍数，取消 3px、6px 这类零碎值。
-- **岛**：圆角 10px，岛间距从现在的 6px 改为 4px，与 IntelliJ 一致（[Islands](https://plugins.jetbrains.com/docs/intellij/supporting-islands-theme.html)，**需确认**）。
+- **岛**：圆角 10px，岛间距 4px，与 IntelliJ 一致（[Islands](https://plugins.jetbrains.com/docs/intellij/supporting-islands-theme.html)）。
 - **组件度量**（取自 JetBrains 自己的 Jewel 组件库源码，[Jewel styling](https://github.com/JetBrains/intellij-community/tree/master/platform/jewel/int-ui/int-ui-standalone/src/main/kotlin/org/jetbrains/jewel/intui/standalone/styling)）：
   - 树和列表：行高 24px，水平内边距 12px，图标与文字间距 4px。
   - 标签：高 40px，水平内边距 8px，下划线 3px。
@@ -200,7 +142,7 @@
 
 ### 3.8 图标
 
-- **线宽**：IntelliJ 图标是 16px、2px 线宽、像素对齐（[Icons style](https://plugins.jetbrains.com/docs/intellij/icons-style.html)）。我们现在用 Lucide 1.25 线宽，比 IDE 图标细，导致图标显得发虚。
+- **线宽**：IntelliJ 图标是 16px、2px 线宽、像素对齐（[Icons style](https://plugins.jetbrains.com/docs/intellij/icons-style.html)）。Lucide 的 1.25 线宽比 IDE 图标细，会显得发虚。
 - **建议**：16px 图标用 1.5 线宽，并检查像素对齐。
 - **文字配合**：图标加文字的组合里，图标线宽和文字字重相配（Vercel 指南）。
 
@@ -287,41 +229,8 @@
 - 行高 24px，悬停用色阶 4，选中用选中色。
 - 列分隔只用间距，不画竖线；表头下方一条色阶 6 的分隔线。
 
-## 5. 实施顺序
-
-1. **令牌**：OKLCH 中性色阶、字号字重、间距、圆角、阴影、时长。只改 `theme/`，整页随之变化，截图对比。
-2. **组件状态**：按 3.7 补全每个组件；菜单去掉动画。侧栏开合不加过渡（10-24 定）：IntelliJ 打开工具窗本身是瞬时的，过渡期间画布和图表每一帧都要重排，还可能引回 #1660 修掉的画布闪动。
-3. **图表**：先做 4.1 的共用部分，再逐张做 4.2–4.4。
-4. **内容**：详情摘要与折叠、胶囊化的长串、失格版本的表达。
-5. **验收**：每一步与 IntelliJ / Linear 截图并排评审；交给用户前，先由带审美技能（dataviz、artifact-design）的独立子代理看亮暗两套截图复查，合格才交付。`verify.mjs` 只为能证明产品真坏的回归加检查（越界、对齐、交互），不为样式数值加检查。
-
 ## 6. 不做的事
 
 - 不加渐变、玻璃模糊、噪点纹理、发光等装饰效果（Few 规则 9：不用光影效果）。
 - 不换掉 IntelliJ Islands 的骨架，不另起一套视觉语言。
 - 不改数据四色及其含义。
-
-## 7. 需要用户确认的决定
-
-1. **字重**：放开「统一字重、只用颜色强调」，引入 600 字重和 16/18px 标题（3.2）。
-2. **岛间距**：从 6px 改为 IntelliJ 的 4px（3.3）。
-3. **中性色**：整套改为 OKLCH 生成、偏暖低饱和（3.1）。所有灰色都会变。
-4. **全历史概览条**：给研究进展图加概览条，可拖动视野框联动画布（4.2）。
-5. **散点着色**：只给前沿上色，其余全灰（4.3）。
-6. **详情长文**：默认折叠，只显示一行摘要（3.9）。
-
-## 参考
-
-- JetBrains：[Typography](https://plugins.jetbrains.com/docs/intellij/typography.html) · [Supporting Islands theme](https://plugins.jetbrains.com/docs/intellij/supporting-islands-theme.html) · [Icons style](https://plugins.jetbrains.com/docs/intellij/icons-style.html) · [Tooltip](https://plugins.jetbrains.com/docs/intellij/tooltip.html) · [Jewel styling 源码](https://github.com/JetBrains/intellij-community/tree/master/platform/jewel/int-ui/int-ui-standalone/src/main/kotlin/org/jetbrains/jewel/intui/standalone/styling) · [expUI 主题 JSON](https://github.com/JetBrains/intellij-community/blob/master/platform/platform-resources/src/themes/expUI/expUI_dark.theme.json)
-- Linear：[How we redesigned the Linear UI](https://linear.app/now/how-we-redesigned-the-linear-ui) · [Behind the latest design refresh](https://linear.app/now/behind-the-latest-design-refresh)
-- 界面细节：[Vercel web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) · [Rauno Freiberg：Invisible Details of Interaction Design](https://rauno.me/craft/interaction-design) · [Emil Kowalski：You don't need animations](https://emilkowal.ski/ui/you-dont-need-animations) · [Emil Kowalski：Great animations](https://emilkowal.ski/ui/great-animations)
-- 颜色与对比：[Radix 色阶](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale) · [OKLCH in CSS](https://evilmartians.com/chronicles/oklch-in-css-why-quit-rgb-hsl) · [APCA in a Nutshell](https://git.apcacontrast.com/documentation/APCA_in_a_Nutshell.html) · [Stripe：Accessible color systems](https://stripe.com/blog/accessible-color-systems)
-- 阴影与层级：[Josh Comeau：Designing beautiful shadows](https://www.joshwcomeau.com/css/designing-shadows/) · [Tobias Ahlin：Layered smooth box shadows](https://tobiasahlin.com/blog/layered-smooth-box-shadows/) · [Apple HIG：Dark Mode](https://developer.apple.com/design/human-interface-guidelines/dark-mode) · [Apple HIG：Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
-- 动效：[Material 3 Durations](https://api.flutter.dev/flutter/material/Durations-class.html)
-- 排版：[Inter](https://rsms.me/inter/) · [W3C clreq](https://www.w3.org/TR/clreq/) · [CSS text-autospace](https://developer.mozilla.org/en-US/docs/Web/CSS/text-autospace)
-- 图表：
-  - TradingView lightweight-charts：[Crosshair](https://tradingview.github.io/lightweight-charts/docs/api/interfaces/CrosshairLineOptions) · [CrosshairMode](https://tradingview.github.io/lightweight-charts/docs/api/enumerations/CrosshairMode) · [Grid](https://tradingview.github.io/lightweight-charts/docs/api/interfaces/GridLineOptions)
-  - [Observable Plot 轴的默认值](https://raw.githubusercontent.com/observablehq/plot/main/src/marks/axis.js)
-  - Datawrapper：[Better charts](https://www.datawrapper.de/blog/better-charts) · [配色](https://www.datawrapper.de/blog/colors-for-data-vis-style-guides) · [图中文字](https://www.datawrapper.de/blog/text-in-data-visualizations) · [字体](https://www.datawrapper.de/blog/fonts-for-data-visualization)
-  - [Stephen Few：Rules for using color](https://www.perceptualedge.com/articles/visual_business_intelligence/rules_for_using_color.pdf) · [Tufte：Sparkline theory](https://www.edwardtufte.com/notebook/sparkline-theory-and-practice-edward-tufte/) · [Apple HIG：Charts](https://developer.apple.com/design/human-interface-guidelines/charts)
-  - [Vega-Lite 悬停高亮示例](https://vega.github.io/vega-lite/examples/interactive_bar_select_highlight.html) · [Chartability](https://chartability.fizz.studio/) · [Optuna 帕累托图源码](https://raw.githubusercontent.com/optuna/optuna/master/optuna/visualization/_pareto_front.py) · [The Data School：圆角柱的问题](https://thedataschool.co.uk/jonathan-allenby/the-dangers-of-rounded-bar-charts)

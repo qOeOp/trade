@@ -1,5 +1,7 @@
 # 远程执行主机撤掉 Web、登录、对外入口、研究副本与研究镜像：计划（2026-12-20）
 
+[精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/remote-execution-removal-20261220.zh.md)。
+
 状态：E1 已合并（#5810），E2 至 E4 未实施。每一步都有前提（第 3 节），前提满足之前不开始。主机上的改动都由所有者执行（第 6 节）。
 
 上位设计：[`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 9.2、第 11 节第 5 步；[`ceremony-audit-20261212.zh.md`](ceremony-audit-20261212.zh.md) D1、D2、D5；[`remote-execution-ssh-20261220.zh.md`](remote-execution-ssh-20261220.zh.md) 第 8 节 E 行。所有者原话：
@@ -23,14 +25,10 @@
 
 撤掉：远程 Web（IDE 镜像、`ide-router`、手机页面、市场概览）、OAuth2 Proxy、Caddy（`edge`，80/443 端口）、研究账本副本（`ledger mirror`、`ledger sync` 与 `REPLICA_*`）、远程的 IDE 镜像。
 
-## 2. 现在谁还依赖它们
+## 2. 撤之前要换掉的依赖
 
-| 要撤的 | 现在依赖它的地方 | 撤之前改成 |
-|---|---|---|
-| 远程 Web | 执行接口的套接字由 Web 提供（`--exec-socket`）；每次发布把 Live 控制与 Web 的版本配对（`--release-web`）；发布的健康检查读"路由后的 Web"的 `/api/live`、`/api/paper`，并要求未登录被拒；Live 的操作在执行接口上只读期间只能在 Web 上做 | E1：执行接口成为独立进程；Live 与发布版本配对；健康检查改读执行接口。D2 之后 Live 操作走 SSH |
-| OAuth2 Proxy、Caddy | 只为 Web 服务；发布后检查"公开 API 未登录被拒" | 随 Web 一起撤（E2） |
-| 研究副本 | 远程 Paper 启动从副本拷源码；完整模式的 Live 准备、预检核对、每日比较、月度成分补写读副本；发布每轮写研究读者配置；数据代切换时副本从新线的 `main` 重建；IDE 读副本的同步状态（`--research`） | C2：Paper 源码由本地发；D2：Live 只执行；每日比较挪到本地（C2）。之后 E3 撤副本 |
-| 远程 IDE 镜像 | 只有 Web 用 | E4：远程发布只拉服务镜像和运行时镜像 |
+- **Web**：执行接口已独立（E1）；发布把 Live 控制与 Web 的版本配对，E2 改成与发布版本配对；通知读的 `/api/lines` 随 Web 删。
+- **研究副本**：远程 Paper 启动从副本拷源码，每日比较读副本（C2 换掉）；完整模式的 Live 准备读副本（D2 换掉）。
 
 ## 3. 前提
 
@@ -45,7 +43,7 @@ E2 的前提是 1 和 4，E3 的前提是 1、2、3，E4 的前提是 E2。
 
 **E1 执行接口独立。** 执行接口改由服务镜像里的独立进程提供，作为长驻 compose 服务随版本移动（与 `ledger`、`docker-api` 一样）。发布把 Live 控制与发布版本配对，不再与 Web 配对。发布的健康检查改成经执行接口的套接字读 `/api/live` 和 `/api/paper`。Web 此时还在，照常可用。验收：发布在临时主机（或测试里的假主机）上配对、切换、回滚都只看执行接口；Web 停掉后 SSH 上的读和 D2 的操作不受影响。
 
-实施记录（E1 的 PR）：执行接口是服务镜像里的 `ide.py exec`，作为 compose 服务 `exec` 随版本移动（`deploy/services.py` 的 `VARIABLES`）。它对每个请求读一次发布的提交点 `router/active.json`，从中得出已提交版本的修订号，再转给 `state/live/<修订号>/socket/control.sock`；切换和回滚因此不用重启它。发布在提交之后、安装时的 `verify` 和 compose 服务移动前后，都经它读 Paper 和 Live；只读 `/api/lines` 的通知仍读 Web，到 E2 随 Web 一起删。Live 控制与"Web 名"配对改成与"版本"配对，挪到 E2 和提交点的替换一起做：在 Web 还在时，Web 名和修订号一一对应，这时改它只会让主机上要重装的 `live-key` 多一次变化。主机上要所有者做一次：在已路由版本的定义下 `up -d --no-deps exec`（README，Execution over SSH）；之后由发布移动它。没起它之前，compose 服务的移动会等，提交后的健康检查会报失败，发布本身不回滚。
+E1 已合并（#5810）：执行接口是 `ide.py exec`，compose 服务 `exec`。它对每个请求读一次发布的提交点，所以切换和回滚不用重启它。Live 控制与“版本”配对挪到 E2，因为 Web 还在时改它只会让主机多重装一次 `live-key`。主机上要所有者做一次 `up -d --no-deps exec`；没起它之前，compose 服务的移动会等，提交后的健康检查会报失败，发布本身不回滚。
 
 **E2 撤 Web、登录和对外入口。** 从发布和 compose 里删掉 Web、`ide-router`、`oauth2`、`edge`，以及 `Caddyfile`、`oauth2-proxy.cfg`、GitHub OAuth 的配置与密钥文件变量、`TRADE_DOMAIN`、发布内存等待里 Web 那一份（ceremony audit D5）。删掉对应的测试与检查脚本里的 Web 部分，README 的"Login and HTTPS"一节改成"只经 SSH"。同一 PR 加主机上的紧急停止命令 `/opt/trade-exec/live-stop`（第 7 节）。保留 Live 空闲等待、账户锁、受保护容器的身份检查（ceremony audit D1）。
 
