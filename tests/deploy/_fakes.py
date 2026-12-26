@@ -2,6 +2,7 @@
 Each answers only what the release code asks of it, in memory or on temporary directories; never a host, ledger or
 venue."""
 
+from collections.abc import Callable
 from contextlib import contextmanager, redirect_stdout
 import fcntl
 import io
@@ -17,6 +18,7 @@ from deploy.paper_host import PAPER, route_config as paper_route, route_name as 
 from deploy.paper_release import PaperRelease
 from deploy.release_host import WEB, Config, DockerHost, revision, route_config, route_name
 from deploy.refusals import HostCondition
+from deploy.update import Docker
 
 A, B, C, D = (letter * 40 for letter in "abcd")
 TARGET = {"revision": B, "image": "ghcr.io/qoeop/trade-ide@sha256:" + "e" * 64,
@@ -30,6 +32,27 @@ OWNER = (os.getuid(), os.getgid())  # root's on a host (LiveHost.owner); this te
 
 class Crash(BaseException):
     pass
+
+
+class Answers(Docker):
+    """Docker answering by a command's first words, with a text or a function of the whole command, and refusing any
+    other: for deploy.update.Docker, and for DockerHost.docker."""
+
+    def __init__(self, answers: dict[tuple[str, ...], str | Callable[..., str]]):
+        super().__init__()
+        self.answers = answers
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str, check: bool = True, **_) -> str:
+        self.calls.append(args)
+        for words, answer in self.answers.items():
+            if args[:len(words)] == words:
+                return answer(*args) if callable(answer) else answer
+        raise AssertionError(f"docker {args} is not expected here")
+
+    def ran(self, *words: str) -> list[str]:
+        """The word after `words` in each command that began with them."""
+        return [call[len(words)] for call in self.calls if call[:len(words)] == words]
 
 
 class IdleLive:

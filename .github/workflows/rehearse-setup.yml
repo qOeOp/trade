@@ -2,11 +2,15 @@ name: rehearse-setup
 
 # A real first install and a real upgrade on throwaway runners, through the entry container as an Agent calls it
 # (.github/scripts/rehearse-setup.py): the newest released version, then main's images as the next one. Started by hand
-# before a release. It publishes nothing: the images, the release list and Binance's hosts are answered by the
-# runner itself (.github/scripts/rehearse-host.sh).
+# before a release, or for a pull request's change, whose images hold GitHub's merge commit
+# (`gh pr view N --json potentialMergeCommit`): name it as the revision. It publishes nothing: the images, the release
+# list and Binance's hosts are answered by the runner itself (.github/scripts/rehearse-host.sh).
 
 on:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: The commit whose images are the next release (empty, the newest of main that CI built)
 
 permissions: {}
 
@@ -34,9 +38,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare the host
-        run: |  # the newest main commit whose images CI built, with main's execution runtime
+        env:
+          ASKED: ${{ inputs.revision }}
+        run: |  # with main's execution runtime
           arch="$(dpkg --print-architecture)"
-          for REVISION in $(git rev-list --first-parent -40 origin/main); do
+          [ -z "$ASKED" ] || git fetch -q origin "$ASKED"
+          for REVISION in ${ASKED:-$(git rev-list --first-parent -40 origin/main)}; do
             docker manifest inspect "ghcr.io/qoeop/trade-entry:sha-$REVISION-$arch" > /dev/null 2>&1 && break
           done
           released="$(git tag -l 'v*' | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"

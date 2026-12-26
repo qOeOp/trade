@@ -14,29 +14,13 @@ import urllib.parse
 from deploy import generation
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
-from tests.deploy._fakes import version_image
-from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Docker, Refused, clean,
+from tests.deploy._fakes import Answers, version_image
+from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Refused, clean,
                            paper_busy, read_env, removable, stale_replays)
 
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=UTC)
 ADMITTED, OLD, AHEAD = "a" * 40, "b" * 40, "c" * 40
-
-
-class Fake(Docker):
-    """Answers by the first arguments; records every call."""
-
-    def __init__(self, answers: dict[tuple, str]):
-        super().__init__()
-        self.answers = answers
-        self.calls: list[tuple[str, ...]] = []
-
-    def __call__(self, *args: str, check: bool = True) -> str:
-        self.calls.append(args)
-        for prefix, answer in self.answers.items():
-            if args[:len(prefix)] == prefix:
-                return answer
-        return ""
 
 
 def replay(name: str, finished: datetime, **labels) -> dict:
@@ -46,12 +30,11 @@ def replay(name: str, finished: datetime, **labels) -> dict:
 
 class PaperTests(unittest.TestCase):
     def test_a_runner_or_a_comparison_is_busy(self):
-        idle = Fake({("ps", "-q"): "paper1\n", ("top",): "UID PID CMD\n1 1 python -m cli.main paper serve\n"})
-        self.assertEqual(paper_busy(idle), [])
-        runs = Fake({("ps", "--filter"): "trade-paper-x-runner\n"})
-        self.assertEqual(paper_busy(runs), ["Paper runner trade-paper-x-runner"])
-        comparing = Fake({("ps", "-q"): "paper1\n", ("top",): "1 2 python -m cli.main paper compare 7\n"})
-        self.assertEqual(paper_busy(comparing), ["a Paper comparison"])
+        for runner, top, busy in (("", "serve", []), ("trade-paper-x-runner\n", "serve", ["Paper runner trade-paper-x-runner"]),
+                                  ("", "compare 7", ["a Paper comparison"])):
+            with self.subTest(busy=busy):
+                self.assertEqual(paper_busy(Answers({("ps", "--filter"): runner, ("ps", "-q"): "paper1\n", (
+                    "top",): f"UID PID CMD\n1 1 python -m cli.main paper {top}\n"})), busy)
 
     def test_the_controller_lists_its_open_runs_and_stops_each_through_its_own_route(self):
         listing = {"runs": [{"paper_id": 7, "candidate": "c7", "state": "running"},
@@ -112,26 +95,40 @@ class CleanTests(unittest.TestCase):
                          "a nameless image may be another project's")
 
     def test_it_removes_a_stale_replay_its_own_volumes_and_null_named_images(self):
+        old, held = (f"ghcr.io/qoeop/trade-service@sha256:{digit}" for digit in "23")
         images = [{"Id": "sha256:dangling", "RepoTags": None, "RepoDigests": None},
-                  {"Id": "sha256:pr", "RepoTags": ["ghcr.io/qoeop/trade-runtime:pr-7"], "RepoDigests": None},
+                  {"Id": "sha256:pr", "RepoTags": ["ghcr.io/qoeop/trade-runtime:pr-7"],
+                   "RepoDigests": ["ghcr.io/qoeop/trade-runtime@sha256:7"]},
+                  {"Id": "sha256:old", "RepoTags": None, "RepoDigests": [old]},
+                  {"Id": "sha256:held", "RepoTags": None, "RepoDigests": [held]},
                   {"Id": "sha256:other", "RepoTags": None, "RepoDigests": ["redis@sha256:1"]}]
+        there = [image["Id"] for image in images]
+
+        def remove(*args):
+            """A tagged image goes at its tag, and its digest then fails the command; one a container took stays."""
+            image = next(image["Id"] for image in images if args[2] in (image["RepoDigests"] or []) + (image["RepoTags"] or []))
+            if image != "sha256:held":
+                there.remove(image)
+            return "Deleted" if image == "sha256:old" else ""
+
         stale = {**replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)), "Image": "sha256:runtime"}
-        docker = Fake({("image", "ls"): "sha256:dangling sha256:pr sha256:other",
-                       ("image", "inspect"): json.dumps(images), ("ps", "-aq"): "stale",
-                       ("container", "inspect"): json.dumps([stale]), ("rm",): "replay-temp-trial-4-native",
-                       ("volume", "ls"): "v1 foreign", ("volume", "rm"): "v1", ("image", "rm"): "Deleted"})
-        self.assertEqual(clean(docker, [], NOW, {"v1"}), ["container replay-temp-trial-4-native", "volume v1",
-                                                          "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7)"])
-        self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
-                         [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
-                          ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7")])
+        docker = Answers({("image", "ls"): lambda *_: " ".join(there), ("image", "inspect"): json.dumps(images),
+                          ("ps", "-aq"): "stale", ("container", "inspect"): json.dumps([stale]),
+                          ("rm",): "replay-temp-trial-4-native", ("volume", "ls"): "v1 foreign",
+                          ("volume", "rm"): "v1", ("image", "rm"): remove})
+        self.assertEqual(clean(docker, [], NOW, {"v1"}), [
+            "container replay-temp-trial-4-native", "volume v1",
+            "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7, ghcr.io/qoeop/trade-runtime@sha256:7)",
+            f"image sha256:old ({old})"])
+        self.assertEqual((docker.ran("rm", "-v"), docker.ran("volume", "rm")), (["replay-temp-trial-4-native"], ["v1"]))
+        self.assertEqual(there, ["sha256:dangling", "sha256:held", "sha256:other"])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
         containers = [replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)),
                       replay("replay-temp-trial-5-native", NOW - timedelta(minutes=5)),
                       replay("trade-paper-1-runner", NOW - timedelta(days=2), **{"trade.paper.role": "runner"}),
                       replay("replay-compose", NOW - timedelta(days=2), **{"com.docker.compose.project": "x"})]
-        docker = Fake({("ps",): "a b c d", ("container", "inspect"): json.dumps(containers)})
+        docker = Answers({("ps",): "a b c d", ("container", "inspect"): json.dumps(containers)})
         self.assertEqual(stale_replays(docker, NOW), ["replay-temp-trial-4-native"])
 
 
@@ -143,7 +140,7 @@ REFUSAL = '{"code": "SCHEMA_MISMATCH", "message": "research schema version 1, th
 PUBLISH = ("exec", LEDGER, "python", "-m", "cli.main", "ledger", "publish", "--ledger", "research")
 
 
-class Workstation(Fake):
+class Workstation(Answers):
     """Docker on a workstation whose ledger is of line v0.5 on main of the research repository, the version (v0.6
     unless a test says otherwise) being admitted: the version's checks, where the ledger publishes, its publish, the
     archive (run on the temporary data with the version's own code) and compose."""
