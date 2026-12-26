@@ -26,7 +26,9 @@ class DelistingTests(unittest.TestCase):
             statuses = lambda: re.findall(r"^probe status (.+)$", run.log(), re.MULTILINE)  # noqa: E731
             self.assertEqual(statuses(), [])
             run.venue.set_symbol(SYMBOL, delivery=(time.time_ns() // 1_000_000) + 7 * 86_400_000)
-            for count in (2, 3):  # two more entries, each read again: one PRE_CLOSE, and the entries are sent
+            # Within a poll (30 s), with no entry's read and long before the periodic account read (300 s).
+            run.wait(statuses, 50, what="the PRE_CLOSE of the scheduled delisting")
+            for count in (2, 3):  # two more entries, each read again: no second PRE_CLOSE, and the entries are sent
                 run.venue.bar(SYMBOL, TERMS["price"], volume=2)
                 run.wait(lambda count=count: len(run.venue.open_algos()) == count, what=f"stop {count} at the venue")
             self.assertEqual(statuses(), [f"{SYMBOL}-PERP.BINANCE PRE_CLOSE None"])

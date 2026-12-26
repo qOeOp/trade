@@ -13,7 +13,7 @@ position (engine.settlement), and this module hands the CLOSE too. The upgrade t
 with #5691 deletes all of this module but Poll and the two constants engine.settlement reads, or the source hears PRE_CLOSE twice.
 
 What differs from a replay, by construction: the replay stamps PRE_CLOSE at the first official notice's publication;
-here it comes when a read first shows the deliveryDate (Paper reads every POLL_SECONDS; Live at its account reads,
+here it comes when a read first shows the deliveryDate (every POLL_SECONDS; in Live also at its account reads,
 engine.live_connection.contract), and its stamp is that moment. A restarted process hands it again.
 """
 from __future__ import annotations
@@ -31,7 +31,9 @@ from engine import klines, strategy as strategy_runtime, warmup_venue
 # Binance's deliveryDate of a perpetual with no delivery scheduled is this instant or later (2100-12-25 08:00 UTC).
 UNSCHEDULED_MS = 4_133_404_800_000
 PERPETUALS = frozenset({"PERPETUAL", "TRADIFI_PERPETUAL"})
-POLL_SECONDS = 300  # Paper's exchangeInfo read, as often as Live's periodic account read (engine.live_connection)
+# Between two reads of exchangeInfo (weight 1 of an IP's 2 400 a minute): a contract falls fastest in the minutes after its
+# delisting notice (docs/plans/delisting-notice-lag-20261227.zh.md).
+POLL_SECONDS = 30
 
 
 def scheduled_ms(row: Any) -> int | None:
@@ -96,11 +98,11 @@ def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
 
 
 class Poll:
-    """Paper's exchangeInfo read, for announce and for engine.settlement, on the shared reader threads
-    (engine.warmup_venue.POOL); `tick` runs on the node's thread."""
+    """The exchangeInfo read of Paper and Live, for announce and Paper's engine.settlement, on the shared reader threads
+    (engine.warmup_venue.POOL); `tick` runs on the node's thread. `closes`: it hands the CLOSE too (Paper)."""
 
-    def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic):
-        self.read, self.clock = read, clock
+    def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic, *, closes: bool = True):
+        self.read, self.clock, self.closes = read, clock, closes
         self.future: Any = None
         self.last: float | None = None
 
@@ -117,7 +119,8 @@ class Poll:
                 return None
             row_of, now_ns = rows_by_instrument(rows), time.time_ns()
             announce(row_of, now_ns, deliver)
-            announce(row_of, now_ns, deliver, MarketStatusAction.CLOSE, lambda row: delisted_ms(row, now_ns))
+            if self.closes:
+                announce(row_of, now_ns, deliver, MarketStatusAction.CLOSE, lambda row: delisted_ms(row, now_ns))
             return rows
         now = self.clock()
         if self.last is None or now - self.last >= every:

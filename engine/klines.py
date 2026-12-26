@@ -10,6 +10,7 @@ included, and rates (probed on BTCUSDT 2025-10: all 93 equal), which the market 
 from __future__ import annotations
 
 import functools
+import gzip
 import json
 import time
 import urllib.error
@@ -49,8 +50,11 @@ def get_json(url: str, proxy_url: str | None, timeout: float = 10, paced: bool =
     if paced:
         rest_pace.take(url)
     try:
-        with _opener(proxy_url).open(url, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        # Compressed: exchangeInfo, read every engine.delisting.POLL_SECONDS, is 55 kB instead of 1.2 MB.
+        with _opener(proxy_url).open(urllib.request.Request(url, headers={"Accept-Encoding": "gzip"}),
+                                     timeout=timeout) as response:
+            body = response.read()
+        return json.loads(gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body)
     except urllib.error.HTTPError as exc:
         binance_ban.record(url, exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None)
         raise
@@ -157,12 +161,12 @@ def symbol(instrument_id) -> str:
     return str(instrument_id).split("-PERP.")[0]
 
 
-def contracts(proxy_url: str | None) -> list[dict]:
+def contracts(proxy_url: str | None, base: str | None = None) -> list[dict]:
     """Binance's public fapi/v1/exchangeInfo contract rows now, which Paper reads for its waiting entries, as Live
-    reads its contract for each entry (engine.paper_terms.entries)."""
+    reads its contract for each entry (engine.paper_terms.entries). `base`: as for rows."""
     for attempt in range(1, TERMS_READ_ATTEMPTS + 1):
         try:
-            answer = get_json(f"{REST_BASE}/fapi/v1/exchangeInfo", proxy_url)
+            answer = get_json(f"{base or REST_BASE}/fapi/v1/exchangeInfo", proxy_url)
             break
         except OSError as exc:
             status = getattr(exc, "code", None)  # an HTTP status (urllib.error.HTTPError), else a connection failure
