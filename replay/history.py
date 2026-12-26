@@ -40,7 +40,6 @@ from datetime import date, timedelta
 import fcntl
 import json
 import math
-import os
 import re
 import subprocess
 import sys
@@ -338,35 +337,26 @@ def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
     (HISTORY_RUNNING), since both would replay the same segments and stop each other's (#5538). An fcntl lock in the
     lock directory (replay.room.folder): it holds between the processes of one kernel and goes with the one that held it."""
     with open(room.folder(ledger) / f"history-{ledger.database}-{line_id}", "a") as handle:
-        if not _locks(handle):
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
             raise refuse("HISTORY_RUNNING", f"another line history of line {line_id} of {ledger.name} is running; "
-                                            "nothing was started")
-        yield
-
-
-def _locks(handle, keep: bool = True) -> bool:
-    """Whether no other call holds the line's lock file `handle`; this one then does, unless `keep` is false. The lock
-    directory's own flock makes a try one step, so none that keeps nothing (progress) gets a test refused."""
-    step = os.open(os.path.dirname(handle.name), os.O_RDONLY)
-    try:
-        fcntl.flock(step, fcntl.LOCK_EX)
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if not keep:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        return True
-    except BlockingIOError:
-        return False
-    finally:
-        os.close(step)
+                                            "nothing was started") from None
+        with open(f"{handle.name}-alive", "a") as alive:
+            fcntl.flock(alive.fileno(), fcntl.LOCK_EX)  # waits for no more than a look (_alive)
+            yield
 
 
 def _alive(ledger: db.LedgerProfile, line_id: int) -> bool:
-    """Whether a `line history` of the line holds its lock in this process's lock directory."""
+    """Whether a `line history` of the line runs, as this process's lock directory says; a look never refuses one (#6452)."""
     try:
-        with open(room.folder(ledger) / f"history-{ledger.database}-{line_id}") as handle:
-            return not _locks(handle, keep=False)
-    except FileNotFoundError:  # no test ever ran here
-        return False
+        with open(room.folder(ledger) / f"history-{ledger.database}-{line_id}-alive") as alive:
+            fcntl.flock(alive.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except (OSError, Refusal):  # none ever ran here, or none can
+        pass
+    return False
 
 
 def _outcome(future: Future) -> str:
@@ -598,7 +588,7 @@ def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
 
 def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     """How far `line`'s closing history test got, from any process at any time, read from the ledger, the running
-    replay containers and the line's lock (_alive) alone, at the line's own market day:
+    replay containers and the line's lock in this lock directory (_alive) alone, at the line's own market day:
 
     - `total`: the segments `line close` requires, without those `not_run` since their candidate's holdout failed. While
       `holdouts_left` (without a run) is not 0 nobody has failed yet, so total, left and the work left are the most it

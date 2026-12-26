@@ -274,7 +274,7 @@ COMMANDS = [
                 "refused while the others started with it run; any other failure of a segment stops the test: the segments already "
                 "running still seal and no other starts."),
     command(line_progress, "line", "progress", "how far the line's closing history test got", (
-        "nothing; reads the ledger's history trials and runs and the running replay containers, so it answers "
+        "nothing; reads the ledger's history trials and runs, the running replay containers and the line's lock, so it answers "
         "whoever started the test and whether its process still lives",
         "line, market_day, total (segments to replay at the line's own market day, without not_run), holdouts_left (the "
         "holdouts without a run: until 0, total, left and the time are the most it can take), not_run (segments no longer "
