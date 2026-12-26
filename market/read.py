@@ -13,9 +13,11 @@ knows the ledger or the strategy.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
+import functools
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
@@ -56,24 +58,38 @@ def returns_from(closes: dict[str, dict[str, int]], members: dict[str, set[str]]
     return {"days": list(days), "btc": btc, "basket": basket}
 
 
-def _day_closes(market: files.Market, market_day: str, symbols: list[str], start_ms: int,
+def _day_closes(market: files.Market, entries: Sequence[files.DataFile], symbols: Sequence[str], start_ms: int,
                 end_ms: int) -> Iterator[pa.RecordBatch]:
     """The symbol, price type, open time and close of the MARK bars opening at 23:59 UTC that files.scan would give for
-    the request. Only those columns are read (row groups are not pruned: each holds a month of many contracts, so the
-    closes of a basket fall in nearly all of them). The integer time filter, which keeps one row in 1440, runs before any
+    the request from the bar files `entries`. Only those columns are read (row groups are not pruned: each holds a month
+    of many contracts, so the closes of a basket fall in nearly all of them). The integer time filter, which keeps one row in 1440, runs before any
     string is compared, and the strings are read as dictionaries: comparing them row by row is most of a scan's cost."""
     layout = pa.schema([schema.BAR.schema.field(name) for name in CLOSE_COLUMNS])
     texts = [field.name for field in layout if field.type == schema.STRING]
-    end_ms = min(end_ms, files.day_end("bar", market_day))
     wanted = pa.array(symbols, schema.STRING)
-    for entry in files.entries(market, "bar", symbols, start_ms, end_ms):
+    for entry in entries:
         reader = pq.ParquetFile(files.file_source(market, entry), read_dictionary=texts)
-        for batch in reader.iter_batches(columns=list(CLOSE_COLUMNS)):
+        for batch in reader.iter_batches(batch_size=files.ROW_GROUP, columns=list(CLOSE_COLUMNS)):
             times = batch.column("ts_open").to_numpy()
             closing = (times % DAY_MS == CLOSE_OFFSET_MS) & (times >= start_ms) & (times < end_ms)
             found = batch.filter(pa.array(closing)).cast(layout)
             yield found.filter(pc.and_(pc.equal(found.column("price_type"), "MARK"),
                                        pc.is_in(found.column("symbol"), wanted)))
+
+
+@functools.lru_cache(maxsize=1)
+def _closes(root: Path, held: tuple[tuple[files.DataFile, tuple[int, int, int] | None], ...], symbols: tuple[str, ...],
+            start_ms: int, end_ms: int) -> dict[str, dict[str, int]]:
+    """Day closes by symbol and day from the bar files `held` (each with its files._stamp). Kept for the next call: a
+    line's runs name several market days over one window, whose bars are the same files, and reading them is most of
+    `research status` (#6458). The callers change nothing in it."""
+    closes: dict[str, dict[str, int]] = {}
+    market = files.Market(root=root, role="reader")
+    for found in _day_closes(market, [entry for entry, _ in held], symbols, start_ms, end_ms):
+        for symbol, ts_open, close in zip(*(found.column(name).to_pylist() for name in ("symbol", "ts_open", "close")),
+                                          strict=True):
+            closes.setdefault(symbol, {})[clock.ms_day(ts_open).isoformat()] = close
+    return closes
 
 
 def daily_returns(profile: dict, market_day: str, universe_rule: str | None, start: datetime,
@@ -100,11 +116,10 @@ def daily_returns(profile: dict, market_day: str, universe_rule: str | None, sta
             members.setdefault(month.strftime("%Y-%m"), set()).add(symbol)
     symbols = sorted({BTC, *(symbol for found in members.values() for symbol in found)})
     first_close = clock.day_ms(date.fromisoformat(days[0]) - DAY) + CLOSE_OFFSET_MS
-    closes: dict[str, dict[str, int]] = {}
-    for found in _day_closes(market, market_day, symbols, first_close, first_close + len(days) * DAY_MS + MINUTE):
-        for symbol, ts_open, close in zip(*(found.column(name).to_pylist() for name in ("symbol", "ts_open", "close")),
-                                          strict=True):
-            closes.setdefault(symbol, {})[clock.ms_day(ts_open).isoformat()] = close
+    end_ms = min(first_close + len(days) * DAY_MS + MINUTE, files.day_end("bar", market_day))
+    held = tuple((entry, files._stamp(market.root / entry.relative))
+                 for entry in files.entries(market, "bar", symbols, first_close, end_ms))
+    closes = _closes(market.root, held, tuple(symbols), first_close, end_ms)
     return {**returns_from(closes, members, days), "market_day": market_day, "universe_rule": universe_rule}
 
 

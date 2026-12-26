@@ -141,9 +141,10 @@ services:
   mcp:
     <<: *product
     profiles: [mcp]
-    # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS), six replay tasks and six other
-    # tasks (tasks.py RUNNING) at once, beside two temporary ledgers' Dolt servers (ledgers.py LIMIT); a replay's
-    # stages run in containers of their own. The cap keeps them from the memory of ledger and paper. Their exports,
+    # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS), six replay tasks, four market
+    # reads (tasks.py READING) and six other tasks (RUNNING) at once, beside two temporary ledgers' Dolt servers
+    # (ledgers.py LIMIT); a replay's stages run in containers of their own. The cap keeps them from the memory of
+    # ledger and paper. Their exports,
     # halts scans, report reads and large evidence writes to a temporary ledger hold room in it and wait for each
     # other (shared/pools.py room), so the cap sets how many run at once: a larger one runs more export workers. Over it the
     # kernel kills one process of the container, a command or a temporary ledger's Dolt server sooner than the

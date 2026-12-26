@@ -9,7 +9,7 @@ multiple-testing reading and the state's gap reading read.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 from ledger import db, sealed_runs
@@ -49,6 +49,19 @@ def assess_runs(conn: db.LedgerConnection, trial_ids: list[int], checker: Mappin
         assessed.update({trial_id: assess_listed(conn, trial_id, checker, records, loaded[trial_id])
                          for trial_id in chunk})
     return assessed
+
+
+type Assess = Callable[[list[int]], dict[int, dict]]
+
+
+def assessor(conn: db.LedgerConnection, checker: Mapping, records: list) -> Assess:
+    """assess_runs for one reading that asks in several places: each run is loaded and assessed once."""
+    assessed: dict[int, dict] = {}
+
+    def assess(trial_ids: list[int]) -> dict[int, dict]:
+        assessed.update(assess_runs(conn, [trial_id for trial_id in trial_ids if trial_id not in assessed], checker, records))
+        return {trial_id: assessed[trial_id] for trial_id in trial_ids}
+    return assess
 
 
 CANDIDATE_COLUMNS = ("c.strategy_id, c.revision, c.source_sha256, c.entry_class, c.description, "
@@ -91,10 +104,10 @@ def candidates(profile, at: str | None = None) -> dict:
     return {"ledger_commit": commit, "checker": checker, "candidates": listed}
 
 
-def passed_research_runs(conn: db.LedgerConnection, checker: Mapping, records: list,
+def passed_research_runs(conn: db.LedgerConnection, assess: Assess,
                          window: tuple[datetime, datetime] | None = None, universe_rule: object = None,
                          line_ids: Sequence[int] | None = None, from_trial: int = 0) -> tuple[list[dict], list[dict]]:
-    """(with, without) economic evidence: every passed research run in trial order, as {candidate, trial_id,
+    """(with, without) economic evidence by `assess` (assessor): every passed research run in trial order, as {candidate, trial_id,
     trade_start, trade_end, universe_rule} (`without` adds the reasons). With `window`, only runs of that trading
     window and `universe_rule`: a line's comparison table. With `line_ids`, only the runs of those lines; with
     `from_trial`, only trials from it on."""
@@ -108,7 +121,7 @@ def passed_research_runs(conn: db.LedgerConnection, checker: Mapping, records: l
                 f"WHERE t.purpose = 'research' AND r.status = 'passed'{on} ORDER BY r.trial_id", tuple(line_ids or ()))
             if row["trial_id"] >= from_trial and (window is None or ((row["trade_start"], row["trade_end"]) == window
                                                                      and row["universe_rule"] == universe_rule))]
-    assessments = assess_runs(conn, [row["trial_id"] for row in rows], checker, records)
+    assessments = assess([row["trial_id"] for row in rows])
     for row in rows:
         assessed = assessments[row["trial_id"]]
         item = {"candidate": f"{row['strategy_id']}@{row['revision']}", "trial_id": row["trial_id"],

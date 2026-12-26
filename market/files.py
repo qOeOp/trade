@@ -300,9 +300,11 @@ def pool_latest(market: Market, table: str) -> dict[str, date]:
     before; empty before the first import."""
     held = entries(market, table)
     since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1)) if held else 0
-    # a contract's files come in time order
-    return {str(entry.symbol): clock.ms_day(moment) for entry in held
-            if entry.start_ms >= since and (moment := last_time(market, entry)) is not None}
+    latest: dict[str, date] = {}
+    for entry in reversed(held):  # newest first: a contract's older file is opened only when its newer one holds no row
+        if entry.start_ms >= since and str(entry.symbol) not in latest and (moment := last_time(market, entry)) is not None:
+            latest[str(entry.symbol)] = clock.ms_day(moment)
+    return latest
 
 
 def _pool_day(market: Market, table: str, bars: date) -> date | None:
@@ -331,14 +333,19 @@ def _pool_day(market: Market, table: str, bars: date) -> date | None:
     return max(min([newest, *(late[symbol] for symbol in traded_after(market, late))]), bars - timedelta(days=SETTLE_DAYS))
 
 
-def latest_day(market: Market) -> date | None:
+def latest_day(market: Market, asked: date | None = None) -> date | None:
     """The newest market day the market can name: the earliest of the last complete days of the bars, the followed
     metrics, the premium index and the index price. A month's last day waits for the next month's members, which its market day reads: named
-    only once they stand, that market day's membership never changes. None with no bars."""
+    only once they stand, that market day's membership never changes. None with no bars. With `asked`, a day the bars and
+    metrics alone show to be held is the answer itself, without opening the SERIES tables' files, two or more per contract (#6458)."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
-    day = min(day for day in (bars, _metrics_day(market), *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
+    metrics = _metrics_day(market)
+    # No SERIES table holds the market back past SETTLE_DAYS before the bars (_pool_day), and a month's end only by one day.
+    if asked is not None and asked < min(bars - timedelta(days=SETTLE_DAYS), metrics or bars):
+        return asked
+    day = min(day for day in (bars, metrics, *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):
         return day - timedelta(days=1)
@@ -359,7 +366,7 @@ def resolve_day(market: Market, ref: str | None) -> str:
     day = parse_day(ref)
     if day is None:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{ref!r} is not head or a market day (YYYY-MM-DD)", missing=(ref,))
-    latest = latest_day(market)
+    latest = latest_day(market, day)
     if latest is None or day > latest:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{ref!r} is after the newest day this market holds, {latest}",
                      missing=(ref,))

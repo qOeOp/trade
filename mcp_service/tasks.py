@@ -1,12 +1,12 @@
-"""The long tools as tasks (docs/plans/product-distribution-20261208.zh.md §5.4, §5.7): a call of a LONG tool
-(tools.LONG) answers a task id at once, and task_status, task_result and task_cancel follow it.
+"""The long tools as tasks (docs/plans/product-distribution-20261208.zh.md §5.4, §5.7): a call of a long tool
+(tools.LONG, tools.LONG_READS) answers a task id at once, and task_status, task_result and task_cancel follow it.
 
 A task's state lives in this process only, never in the ledger: a restart forgets every task, and the commands it was
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which
 `stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, at
 most RUNNING commands at once, a bound on this service's own processes: what bounds the replays' memory in the
 Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, and a
-registration's identity probe wait in their command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM) and the
+registration's identity probe wait in their command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM), the market reads (tools.LONG_READS) and the
 others are each counted and ordered among their own, and a report read starts beside six replays (#6181). A task
 of in-process work instead of a command (market.py's watch) starts at once and holds no slot. The entry's `task_hold`
 holds `line history` for the services' upgrade, which waits for every task to end (shared.locks.hold, #5898).
@@ -33,12 +33,13 @@ from mcp_service import tools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
-# Commands of each kind (tools.ROOM, the others) running at once at most, each a process of this service, whose
-# memory is capped (compose's mcp): the replays' memory is the host's replay reservations' (replay.room). The width
-# the 98 GiB engine gave before #5920.
+# Commands of each kind (tools.ROOM, the others; READING for the market reads) running at once at most, each a
+# process of this service, whose memory is capped (compose's mcp): the replays' memory is the host's replay
+# reservations' (replay.room). The width the 98 GiB engine gave before #5920.
 RUNNING = 6
-WAITING = 16  # tasks queued or running at most; another is refused TASK_LIMIT
-KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten first
+WAITING = 16  # tasks queued or running at most, and as many market reads; another is refused TASK_LIMIT
+KEPT = 64  # tasks remembered at most, and as many market reads; the oldest finished one is forgotten first
+READING = 4  # market reads (tools.LONG_READS) running at once at most: as many as ran as calls (server.CALLS)
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
 GRACE_SECONDS = tools.GRACE_SECONDS  # a stop waits this long for the commands it sent SIGTERM
 
@@ -117,6 +118,12 @@ class Task:
         return []
 
 
+def _kind(tool: tools.Tool) -> str:
+    """The tasks counted and ordered among their own: those that wait for a replay's room, the market reads, the others."""
+    command = (tool.noun, tool.verb)
+    return "room" if command in tools.ROOM else "read" if command in tools.LONG_READS else "other"
+
+
 class Tasks:
     """The tasks of one service: `workspace` and `service` as tools.call takes them; at most `running` commands of
     each kind run at once."""
@@ -155,11 +162,13 @@ class Tasks:
                               missing=("--output",), expected="a path that does not exist yet").as_dict(), True
             if self._stopping:
                 return refuse("TASK_LIMIT", "the service is stopping").as_dict(), True
-            if sum(task.state != "finished" for task in self._tasks.values()) >= WAITING:
+            # The market reads are bounded among their own: queued replays refuse no read, and reads push out no replay.
+            alike = {key: task for key, task in self._tasks.items() if (_kind(task.tool) == "read") == (_kind(tool) == "read")}
+            if sum(task.state != "finished" for task in alike.values()) >= WAITING:
                 return refuse("TASK_LIMIT", f"{WAITING} tasks are queued or running").as_dict(), True
-            finished = [key for key, task in self._tasks.items() if task.state == "finished"]
-            while len(self._tasks) >= KEPT and finished:
-                del self._tasks[finished.pop(0)]
+            finished = [key for key, task in alike.items() if task.state == "finished"]
+            for key in finished[:max(0, len(alike) - KEPT + 1)]:
+                del self._tasks[key]
             task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=outputs, progress=progress)
             if work is not None:
                 try:
@@ -202,15 +211,15 @@ class Tasks:
     def _wait(self, task: Task) -> bool:
         """Whether `task` got a slot: of its kind it is first in the queue and fewer than `running` commands run."""
         def kind(other: Task) -> bool:
-            return other.work is None and ((other.tool.noun, other.tool.verb) in tools.ROOM) == (
-                (task.tool.noun, task.tool.verb) in tools.ROOM)
+            return other.work is None and _kind(other.tool) == _kind(task.tool)
+        width = min(self.running, READING) if _kind(task.tool) == "read" else self.running
 
         with self._lock:
             while True:
                 if task.cancelled:
                     return False
                 commands = sum(other.state == "running" and kind(other) for other in self._tasks.values())
-                if next(filter(kind, self._queue)) is task and commands < self.running:
+                if next(filter(kind, self._queue)) is task and commands < width:
                     self._queue.remove(task)
                     task.state, task.started, task.since = "running", _now(), time.monotonic()
                     self._lock.notify_all()

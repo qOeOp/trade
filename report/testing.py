@@ -85,7 +85,7 @@ def _stopped(conn: db.LedgerConnection) -> set[int]:
     return stopped
 
 
-def counted_trials(conn: db.LedgerConnection) -> dict:
+def counted_trials(conn: db.LedgerConnection, matches: Callable[[int, int], bool] | None = None) -> dict:
     """The trials that count as tests of a strategy, and the ones that do not (user decision
     2026-10-20): a reproduction (an explore trial replaying an earlier trial that has a run, with the
     same source, image digest, windows, instruments, export content and comparable configuration, or one
@@ -93,7 +93,7 @@ def counted_trials(conn: db.LedgerConnection) -> dict:
     invalid segment by `line history`, which looks at nothing its first trial did not)
     and a trial the product stopped before the strategy ran (stopped_before_strategy). Derived from the
     stored trial, instrument and capture rows; nothing is marked. Each counted trial carries its
-    `instruments` (a list of instrument IDs)."""
+    `instruments` (a list of instrument IDs). `matches` is the reading's reproduction.matcher, when it has one."""
     trials = conn.dicts(f"SELECT t.trial_id, t.purpose, t.source_sha256, {db.TRIAL_IMAGE_DIGEST}, t.export_sha256, "
                         "t.comparable_config_sha256, t.input_start, t.trade_start, t.trade_end, r.status FROM trial t LEFT JOIN run r "
                         "ON r.trial_id = t.trial_id ORDER BY t.trial_id")
@@ -102,7 +102,7 @@ def counted_trials(conn: db.LedgerConnection) -> dict:
                                       "ORDER BY trial_id, symbol"):
         instruments.setdefault(trial_id, []).append(symbol)
     stopped_ids = _stopped(conn)
-    matches = reproduction.matcher(conn)
+    matches = matches or reproduction.matcher(conn)
     # Earlier trials by identity, filled in trial-ID order, so each trial looks only at its own bucket.
     with_run: set[tuple] = set()
     history: set[tuple] = set()
@@ -307,8 +307,9 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
     with db.read_as_of(db.profile(ledger), at) as conn:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
-        testing = line_reading(conn, record["line_id"], counted_trials(conn)["counted"], checker, records)
-        passed, _ = report_candidates.passed_research_runs(conn, checker, records, line_ids=[record["line_id"]])
+        assess = report_candidates.assessor(conn, checker, records)
+        testing = multiple_testing(conn, record["line_id"], counted_trials(conn)["counted"], assess)
+        passed, _ = report_candidates.passed_research_runs(conn, assess, line_ids=[record["line_id"]])
         ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
         return {"ledger_commit": db.head_commit(conn), "multiple_testing": testing, "deflated_sharpe": ranges}
@@ -326,11 +327,10 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
         if overlap is None:
             return None
         record, _, found = overlap
-        checker, records = availability.check_identity(), precheck.review_records(conn)
-        reading = line_reading(conn, line_id, counted, checker, records)
+        assess = report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn))
+        reading = multiple_testing(conn, line_id, counted, assess)
         assert reading is not None  # the line has a research trial
-        passed, _ = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record),
-                                                           record["universe_rule"])
+        passed, _ = report_candidates.passed_research_runs(conn, assess, lines.dev_window(record), record["universe_rule"])
         own = set(lines.line_trials(conn, line_id)["trials"])  # before another line's run of the same candidate
         newest = {row["candidate"]: row["trial_id"] for row in sorted(passed, key=lambda row: row["trial_id"] in own)}
         named = [name for (name,) in conn.rows(

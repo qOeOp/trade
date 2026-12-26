@@ -9,7 +9,7 @@ stored records do not verify counts as diagnostic only, with its reason; it does
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, time
 import hashlib
 import itertools
@@ -41,7 +41,8 @@ def _key(row: Mapping) -> str:
     return hashlib.sha256(db.canonical_json(identity).encode("utf-8")).hexdigest()
 
 
-def _identities(conn: db.LedgerConnection, wanted: Iterable[int] | None = None) -> dict[int, dict]:
+def _identities(conn: db.LedgerConnection, wanted: Iterable[int] | None = None,
+                matches: Callable[[int, int], bool] | None = None) -> dict[int, dict]:
     """The execution identity of every trial, by trial ID: its execution and image digest,
     and `keys`: the hash of what registration.check_comparable compares (the trial row's comparable
     identity) and those of the trial's exact reproductions, looked for only among `wanted` trials when
@@ -55,7 +56,7 @@ def _identities(conn: db.LedgerConnection, wanted: Iterable[int] | None = None) 
     for row in rows:
         if row["purpose"] == "research" and (kept is None or row["trial_id"] in kept):
             by_source.setdefault(row["source_sha256"], []).append(row["trial_id"])
-    matches = reproduction.matcher(conn)
+    matches = matches or reproduction.matcher(conn)
     for row in rows:
         if row["purpose"] != "explore":
             continue
@@ -91,7 +92,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
         records = precheck.review_records(conn)
-        found = counted_trials(conn)
+        matches = reproduction.matcher(conn)
+        found = counted_trials(conn, matches)
         excluded = {"reproductions": found["reproductions"],
                     "stopped_before_strategy": found["stopped_before_strategy"]}
         opened = [item["name"] for item in lines.lines(conn, open_only=True)]
@@ -100,14 +102,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
                               "ON l.line_id = t.line_id LEFT JOIN run r ON r.trial_id = t.trial_id WHERE "
                               f"t.research_registration_id IS NOT NULL AND l.name IN ({db.marks(scope)}) "
                               "ORDER BY t.trial_id", tuple(scope)) if scope else []
-        assessed: dict[int, dict] = {}
-
-        def assess(trial_ids: list[int]) -> dict[int, dict]:
-            """Each passed run's economic-evidence assessment, each run loaded and assessed once."""
-            todo = [trial_id for trial_id in trial_ids if trial_id not in assessed]
-            assessed.update(report_candidates.assess_runs(conn, todo, checker, records))
-            return {trial_id: assessed[trial_id] for trial_id in trial_ids}
-
+        assess = report_candidates.assessor(conn, checker, records)
         counted = {"unfinished": 0, "invalid": 0, "passed": 0, "valid": 0, "diagnostic": 0}
         unverified = []
         passed = assess([row["trial_id"] for row in attempts if row["status"] not in (None, "invalid")])
@@ -124,7 +119,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
                 counted["valid" if reading["economic_evidence_available"] else "diagnostic"] += 1
         line = line or (opened[0] if len(opened) == 1 else None)
         testing = multiple_testing(conn, line, found["counted"], assess) if line is not None else None
-        table = comparison_table(conn, line, checker, records, testing) if line is not None else None
+        table = comparison_table(conn, line, assess, matches, testing) if line is not None else None
     return {"ledger_commit": commit, "trials": len(found["counted"]), "multiple_testing": testing,
             "excluded_trials": excluded, "lines": scope,
             "research_attempts": len(attempts), "audit_passed_research_runs": counted["passed"],
@@ -155,8 +150,8 @@ def _table_measure(measured: Mapping) -> dict:
     return {key: measured[key] for key in TABLE_KEYS if key in measured and (key != "null_reason" or measured[key])}
 
 
-def comparison_table(conn: db.LedgerConnection, line: str | int, checker: Mapping, records: list,
-                     testing: Mapping | None = None) -> dict:
+def comparison_table(conn: db.LedgerConnection, line: str | int, assess: report_candidates.Assess,
+                     matches: Callable[[int, int], bool], testing: Mapping | None = None) -> dict:
     """Every passed research run with economic evidence whose trading window is the line's development
     window and whose universe rule is the line's (older candidates and other lines included), with
     its execution identity (_identities), the table measures of its report (TABLE_KEYS of each) and whether another run of
@@ -168,10 +163,10 @@ def comparison_table(conn: db.LedgerConnection, line: str | int, checker: Mappin
     else null. Each run shows its sub-period and concentration columns (splits.table_columns).
     Nothing is ranked, scored or stored."""
     record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
-    identities = _identities(conn)
+    identities = _identities(conn, matches=matches)
     current = line_identity(conn, record["line_id"], identities)
     own = set(lines.line_trials(conn, record["line_id"])["trials"])
-    passed, without = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
+    passed, without = report_candidates.passed_research_runs(conn, assess, lines.dev_window(record), record["universe_rule"])
     candidates = sorted({row["candidate"] for row in passed if _same(identities[row["trial_id"]], current)
                          and (row["trial_id"] in own or row["candidate"] == record["start"])})
     read = {}
@@ -248,13 +243,13 @@ def research_runs(ledger, at: str | None = None, line: str | None = None, by: st
     checker = availability.check_identity()
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
-        records = precheck.review_records(conn)
+        assess = report_candidates.assessor(conn, checker, precheck.review_records(conn))
         if line is not None:
             record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
-            found, without = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
+            found, without = report_candidates.passed_research_runs(conn, assess, lines.dev_window(record), record["universe_rule"])
         else:  # L11: the open lines' runs
             opened = [item["line_id"] for item in lines.lines(conn, open_only=True)]
-            found, without = report_candidates.passed_research_runs(conn, checker, records, line_ids=opened)
+            found, without = report_candidates.passed_research_runs(conn, assess, line_ids=opened)
         identities = _identities(conn, {row["trial_id"] for row in found})
         groups = _identity_groups(found, identities)
         owners: dict[int, list[str]] = {}  # the line a research run was bound on (ledger.line_trials)

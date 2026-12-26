@@ -288,6 +288,16 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(all(names == ["symbol", "price_type", "ts_open", "close"] for names in decoded), decoded)
         self.assertEqual(found["days"], ["2025-03-02", "2025-03-03"])
         self.assertEqual(found["btc"], found["basket"])  # both members walk the same prices
+        # The same window at another market day reads no bar again (#6458); a replaced file is read again.
+        day = (date.fromisoformat(self.market_days[MAR]) - timedelta(days=1)).isoformat()
+        window = (datetime(2025, 3, 2, tzinfo=UTC), datetime(2025, 3, 4, tzinfo=UTC))
+        decoded.clear()
+        with patch.object(pq.ParquetFile, "iter_batches", spy):
+            again = read.daily_returns(self.profile, day, universe.RULE, *window)
+            self.assertEqual((again, decoded), ({**found, "market_day": day}, []))
+            os.utime(files.open_market(self.profile, "reader").root / "bar" / "2025-03.parquet")
+            self.assertEqual(read.daily_returns(self.profile, day, universe.RULE, *window), again)
+            self.assertTrue(decoded)
         assert_refused(self, "MARKET_RETURNS_WINDOW", read.daily_returns, self.profile, self.market_days[MAR],
                        universe.RULE, datetime(2025, 3, 2, 5, tzinfo=UTC), datetime(2025, 3, 2, 9, tzinfo=UTC))
         assert_refused(self, "RULE_VERSION_MISMATCH", read.daily_returns, self.profile, self.market_days[MAR],

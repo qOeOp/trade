@@ -95,7 +95,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
         "SELECT r.trial_id FROM run r JOIN trial t ON t.trial_id = r.trial_id JOIN candidate c ON c.source_sha256 = "
         "t.source_sha256 WHERE t.purpose = 'research' AND r.status = 'passed' AND t.line_id = %s AND c.strategy_id = %s "
         "AND c.revision = %s ORDER BY r.trial_id", (record["line_id"], strategy_id, int(revision)))]
-    passed, _ = (report_candidates.passed_research_runs(conn, availability.check_identity(), precheck.review_records(conn),
+    passed, _ = (report_candidates.passed_research_runs(conn, report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn)),
                                       lines.dev_window(record), record["universe_rule"], [record["line_id"]], own[0])
                  if own else ([], []))
     start = next((row for row in reversed(passed) if row["candidate"] == recommended), None)
