@@ -8,7 +8,7 @@ from unittest import mock
 
 from nautilus_trader.core import UUID4
 from nautilus_trader.model import (
-    BarType, ClientOrderId, InstrumentId, LimitOrder, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TrailingOffsetType, TriggerType,
+    BarType, ClientOrderId, DataType, InstrumentId, LimitOrder, OmsType, OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TimeInForce, TrailingOffsetType, TriggerType,
 )
 from nautilus_trader.trading import Strategy, StrategyConfig
 
@@ -437,6 +437,7 @@ class SubscriptionTests(unittest.TestCase):
             "native trades": lambda s: s.subscribe_trades(INSTRUMENT_ID),
             "instrument request": lambda s: s.request_instrument(INSTRUMENT_ID),  # #4917: not on a hand-kept list
             "signal": lambda s: s.subscribe_signal("signal"),
+            "quotes as custom data": lambda s: s.subscribe_data(DataType("QuoteTick")),
         }.items():
             with self.subTest(name=name):
                 breaches, _ = replay({"start": step})

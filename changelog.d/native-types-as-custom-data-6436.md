@@ -1,0 +1,1 @@
+- Fixed — Replay, Paper and Live: `subscribe_data` of a native type's name, such as `QuoteTick`, is refused with `SUBSCRIPTION_OUTSIDE_CONTRACT`; it was accepted and gave the source nothing (#6436).

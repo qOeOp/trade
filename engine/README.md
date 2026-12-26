@@ -224,7 +224,7 @@ the research-round skill's [trades and metrics](../.agents/skills/research-round
 
 | Kind (count in the receipt) | Asked by | `DataType`, payload | `ts_event`; `ts_init` | Paper and Live |
 |---|---|---|---|---|
-| `quote` | `--execution quotes` | none: the venue's alone, and `subscribe_quotes` is refused | the trade it is inferred from; the same | none |
+| `quote` | `--execution quotes` | none: the venue's alone, and `subscribe_quotes` and `subscribe_data` of a `QuoteTick` are refused | the trade it is inferred from; the same | none |
 | `trade` | `--trade-ticks`, an option of the entry that the runner never gets; needs `--execution quotes` (`TRADE_TICKS_NEED_QUOTES`) | `TradeTick`: native `TradeTick`, one per aggregate trade | the trade; the same | not served |
 | `metrics` | `--metrics` | `Metrics`: `engine.strategy.Metrics`, open interest and three ratios at the values REST shows (`metrics_rule` in the receipt) | the archive's `create_time`; 10 min later, or with `METRICS = "1-HOUR"` only minute 35's, 20 min later | `engine.metrics`, for at most 250 contracts, or 700 hourly (`METRICS_OVER_LIMIT`; a replay says so in its limitations) |
 | `kline_flow` | `--kline-flow` | `BinanceBar` of a declared kline longer than a minute, by its `bar_type`: trade count, quote volume, taker buys | the kline's, right after its bar; `on_historical_data` gets the warm-up's | rc7's client, after every kline (`engine.flow`, `engine.boundary`) |

@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from nautilus_trader import model
 from nautilus_trader.adapters import binance
 from nautilus_trader.model import CustomData, DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
@@ -106,6 +107,9 @@ def fed(data) -> str | None:
 # after that kline, in a replay with --kline-flow and in Paper and Live always.
 NOT_SERVED = {track.type_name: f"{track.code}_NOT_SERVED" for track in TRACKS.values() if track.name != "quote"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
+# Nautilus's own types with stamps (QuoteTick, Bar, OrderBookDeltas), which reach no source as custom data: subscribe_data
+# would accept one's name and give nothing (#6436).
+NATIVE = frozenset(name for name in dir(model) if hasattr(getattr(model, name), "ts_init")) - set(NOT_SERVED)
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar
 BREACHES: list[tuple[str, str]] = []  # (refusal code, what the source did)
@@ -194,7 +198,7 @@ class Subscriptions:
         if kind == flow.KIND:
             return self._runner_flow(str((data_type.metadata or {}).get("bar_type")))
         # The Binance client's own types (tickers, liquidations): Paper and Live only, never a replay.
-        if kind == MINUTE_LEVEL or hasattr(binance, kind):
+        if kind == MINUTE_LEVEL or kind in NATIVE or hasattr(binance, kind):
             return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
         if kind in NOT_SERVED:
             served = (data_type.metadata or {}).get("instrument_id")
