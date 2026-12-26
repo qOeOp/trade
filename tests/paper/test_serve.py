@@ -498,7 +498,7 @@ class JournalTests(unittest.TestCase):
         normal = journal_of([line("started", START, input_start_ns=START + MINUTE)])
         self.assertIsNone(serve.readings(ROW, normal)["input_start_ns"], "a minute-boundary start is not a daily warm-up")
         before = {**live, "input_start_ns": None, "exceptions": 0}
-        self.assertNotEqual(serve._changed(before), serve._changed({**before, "input_start_ns": START}),
+        self.assertNotEqual(stream._changed(before), stream._changed({**before, "input_start_ns": START}),
                             "the stream announces warm-up even before any bars arrive")
 
 
@@ -1030,14 +1030,14 @@ class CursorTests(unittest.TestCase):
                 self.assertEqual((serve.Cursor.read(str(at)), at.stands(path)), (at, at != paper_journal.START))
                 for iid, since in itertools.product(("BTCUSDT-PERP.BINANCE", "ETHUSDT-PERP.BINANCE", None), cursors[:at.count + 1]):
                     held = [item for item in whole[since.count:at.count] if item["kind"] == "bar"]
-                    lacks = serve.batch([*held, *whole[at.count:]], iid)
+                    lacks = paper_journal.batch([*held, *whole[at.count:]], iid)
                     offsets = [offset for offset in followed.bars_at.get(iid, ()) if since.offset <= offset < at.offset]
                     running = [*paper_journal.bars_between(path, since, at, iid, offsets),
                                *(lines for _, lines in paper_journal.sent_chunks(path, at, iid))]
-                    self.assertEqual(serve.batch(itertools.chain(*running), iid), lacks)
+                    self.assertEqual(paper_journal.batch(itertools.chain(*running), iid), lacks)
                     for journal in (None, serve.Journal()):
                         ends, parts = zip(*paper_journal.sealed_chunks(sealed, since, at, iid, journal), strict=True)
-                        self.assertEqual(serve.batch(itertools.chain(*parts), iid), lacks)
+                        self.assertEqual(paper_journal.batch(itertools.chain(*parts), iid), lacks)
                         self.assertEqual((ends[-1].count, ends[-1].wall_ns), (len(whole), whole[-1]["wall_ns"]))
                         self.assertEqual([end.count for end in ends if end], sorted(end.count for end in ends if end))
                         self.assertTrue(all(end.count >= at.count for end in ends if end), "no cursor before the page's")
@@ -1049,7 +1049,7 @@ class CursorTests(unittest.TestCase):
             at = serve.Cursor.read(cursor(journal(), 4))
             others = (serve.Cursor(at.offset, at.count, at.wall_ns + 1), serve.Cursor(at.offset, at.count + 99, at.wall_ns))
             for since, end in ((paper_journal.START, others[0]), (paper_journal.START, others[1]), (others[0], at)):
-                with self.assertRaises(serve.NotThePage):
+                with self.assertRaises(paper_journal.NotThePage):
                     list(paper_journal.sealed_chunks([path.read_bytes()], since, end, None, None))
             self.assertEqual([found.stands(path) for found in (at, others[0], serve.Cursor(10**9, 4, at.wall_ns))], [True, False, False])
             self.assertFalse(at.stands(none))
@@ -1057,7 +1057,7 @@ class CursorTests(unittest.TestCase):
             damaged = path.read_bytes() + b'{"kind": "bar", "wall_ns": 9, "instrument_id": "ETHUSDT-PERP.BINANCE" x}\n'
             counted = paper_journal.sent_lines(damaged, "BTCUSDT-PERP.BINANCE")[1]
             self.assertEqual(counted, len(journal()) + 1)
-            with self.assertRaises(serve.NotThePage):
+            with self.assertRaises(paper_journal.NotThePage):
                 list(paper_journal.sealed_chunks([damaged], paper_journal.START, serve.Cursor(9, counted, 9),
                                                  "BTCUSDT-PERP.BINANCE", None))
             end = serve.Cursor.read(cursor(journal(), len(journal())))
@@ -1089,8 +1089,8 @@ class CursorTests(unittest.TestCase):
             for instrument in ("BTCUSDT-PERP.BINANCE", eth, "SOLUSDT-PERP.BINANCE", None):
                 chunks = list(paper_journal.sent_chunks(path, paper_journal.START, instrument))
                 with self.subTest(instrument=instrument):
-                    self.assertEqual(serve.batch([item for _, chunk in chunks for item in chunk], instrument),
-                                     serve.batch(whole, instrument))
+                    self.assertEqual(paper_journal.batch([item for _, chunk in chunks for item in chunk], instrument),
+                                     paper_journal.batch(whole, instrument))
                     self.assertEqual((chunks[-1][0].count, chunks[-1][0].offset), (len(whole), read_lines(path, 0)[0]))
 
 
