@@ -304,13 +304,16 @@ test("readings are shown, never judged, and never hold back the start; another r
   assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "at most the product's brake (15%)");
 });
 
-test("the real account is held over every machine: another's run, and one that does not answer until the user excuses it", () => {
+test("the real account is held over every machine: another's run, and one that does not answer until the user excuses it", async () => {
   const other = { id: "osaka/web-9", environment: "live", running: true, hostState: "running" };
   const alone = (extra) => row(columns(view(), checked(), extra), "alone");
   assert.match(alone({ elsewhere: [other] }).reason, /web-9 on osaka still holds the account/);
   assert.equal(alone({ elsewhere: [{ ...other, environment: null }] }).mark, "fail", "a run whose account is not known counts");
   assert.equal(alone({ elsewhere: [{ ...other, environment: "demo" }] }).mark, "pass");
   assert.equal(alone({ elsewhere: [other], environment: "demo" }).mark, "pass", "a demo run needs only its own machine's slot");
+  const { slotHeld } = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
+  assert.match(slotHeld([{ ...other, environment: "demo" }], null), /web-9 holds its one Live slot\. Paper can still run there/, "one Live run a machine, whatever its key");
+  assert.equal(slotHeld([other], "osaka/web-9"), null, "the run this page prepared is no other");
   const silent = alone({ unread: ["osaka"] });
   assert.equal(silent.mark, "fail");
   assert.match(silent.reason, /osaka does not answer/);

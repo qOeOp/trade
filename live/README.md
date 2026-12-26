@@ -8,7 +8,8 @@ A run is prepared, started and reconciled only from the Live page, through the p
 ([Live on this host](../deploy/remote/README.md#live-on-this-host)), with a credential saved there; or from the workstation's
 Live page over SSH, on a registered machine whose control only executes
 ([Live that only executes](../deploy/remote/README.md#live-that-only-executes)); or, for Binance Demo Trading only, through a
-workstation's Demo-only control ([Demo on a workstation](#demo-on-a-workstation)). Every effect requires the release's own
+workstation's Demo-only control ([Demo on a workstation](#demo-on-a-workstation)). A workstation starts no run on the real
+account itself: its Live page offers the registered machines only, each with its state and whether its slot is free. Every effect requires the release's own
 control snapshot and current release authority, and all installed keys share one durable run/reconcile slot. Missing
 installation metadata does not enable standalone execution. `python -m cli.main live status|logs|stop` takes the canonical
 `--root` and a run ID: `status` and `logs` only observe, `stop` only requests STOP.

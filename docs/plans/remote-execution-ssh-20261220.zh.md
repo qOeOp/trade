@@ -28,7 +28,7 @@
 
 ## 4. 远程 Live 的准入拆分
 
-Live 控制的配置快照增加模式（`execution_only`）。只执行模式下没有 `research_ledger`、不读 `market_root`，不跑按钱包余额的回放。准备、预检、启动、停止、对账、日志的语义不变，拒绝码不变（9.3「检查项和拒绝码不变，变的只是在哪里执行」）。本地 Live 和 Demo 专用控制仍是现在的完整模式，读本地账本。
+Live 控制的配置快照增加模式（`execution_only`）。只执行模式下没有 `research_ledger`、不读 `market_root`，不跑按钱包余额的回放。准备、预检、启动、停止、对账、日志的语义不变，拒绝码不变（9.3「检查项和拒绝码不变，变的只是在哪里执行」）。Demo 专用控制仍是现在的完整模式，读本地账本；真实账户的 Live 不在本地跑（所有者 2026-12-27：「实盘只走远程」）。
 
 ### 4.2 准备：本地做研究类检查，远程收材料
 
@@ -132,7 +132,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | A6 | 启动不带 `paper` 或其源码哈希不符 | `LIVE_PAPER_UNRECONCILED` |
 | A7 | 本地完整模式与远程只执行模式对同一候选得出的材料 | 字节一致（同一个 `admission.dossier`） |
 | A8 | 只执行模式收到不带材料的准备 | `LIVE_CONFIG` |
-| A9 | 完整模式（本地 Live、Demo）收到带材料的准备 | `LIVE_CONFIG`：本地永远自己读账本 |
+| A9 | 完整模式（Demo 专用控制等）收到带材料的准备 | `LIVE_CONFIG`：本地永远自己读账本 |
 | P1 | 口令文件不存在 | `LIVE_PASSPHRASE_UNSET` |
 | P2 | 口令错 | `LIVE_PASSPHRASE_WRONG`，记一次失败 |
 | P3 | 15 分钟内第 6 次（含正确口令） | `LIVE_PASSPHRASE_LOCKED` |
@@ -140,7 +140,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | P5 | 自动恢复、停止、预检、对账 | 不要口令；保存密钥只在主机上（`live-key`），经 SSH 回 `LIVE_KEY_ON_HOST` |
 | P6 | 同一启动请求断线再发 | 已有 `launch_requested` 时不再核口令也不再启动（`sent_locked` 先于口令） |
 | P7 | 口令出现在日志、生命周期记录、错误信息、浏览器存储 | 都不出现（测试搜全部输出） |
-| P8 | 本地 Live（完整模式）启动 | 不要口令，行为不变 |
+| P8 | 本地的 Demo 专用控制（完整模式）启动 | 不要口令，行为不变。本地不启动真实账户的 Live（2026-12-27：「实盘只走远程」） |
 | R1 | 远程离线 | 页面显示最后一次读取时间与错误（9.4），不显示陈旧状态为当前 |
 | B1 | PR B 之后、D 之前经 SSH 发 Live 的 POST | `EXEC_LIVE_READ_ONLY`，不到 Live 控制 |
 | A10 | 页面请求体自带 `dossier` 或 `paper` | 本地 IDE 拒绝，不转发 |

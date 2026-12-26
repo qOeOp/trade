@@ -1,6 +1,6 @@
 // The launch page's rows that the serving Live control decides, each said as preparation or the start would refuse it:
 // the closing history test, the Paper reconciliation and the replay at the wallet.
-import { placedText } from "../lib/place";
+import { placedText, placeOf } from "../lib/place";
 import type { LaunchRow, LiveEnvironment, LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveTradingView, LiveWalletReplay } from "./liveTrading";
 import { percent } from "./liveLaunchText";
 
@@ -135,6 +135,12 @@ export const evidenceKey = (evidence: LiveEvidenceRead | null | undefined): stri
 /** Runs other than `self` that still hold the account or may: running, unresolved, or holding its slot. */
 export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
   runs.filter((run) => run.id !== self && (run.running || run.hostState === "unresolved" || run.accountOwned === true));
+
+/** The run that holds a machine's one Live slot, which all its keys share, demo ones too, in words; null while it is free. */
+export const slotHeld = (runs: readonly LiveRun[], self: string | null): string | null => {
+  const [run] = holding(runs, self);
+  return run ? `Not available for another Live run: ${placeOf(run.id).id} holds its one Live slot. Paper can still run there.` : null;
+};
 
 /** The other registered machines, which may trade the same Binance account: what they last listed (`elsewhere`), those that
  *  do not answer (`unread`) and those of them the user says trade nothing on it (`excused`). */
