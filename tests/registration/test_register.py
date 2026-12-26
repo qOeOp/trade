@@ -319,6 +319,9 @@ class RegisterTests(unittest.TestCase):
                          "LINEAGE_MISMATCH", "one registration tests one change")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], "rsi@1"])), "LINEAGE_MISMATCH",
                          "one registration has one parent")
+        grandchild = self.world.publish("the same change again", parent=self.child["candidate"])
+        self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], grandchild["candidate"]])),
+                         "LINEAGE_MISMATCH", "the same difference text from another parent is another change")
         with self.body_first():
             self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
             self.assertEqual(self.code(self.derived(prechecks={self.child["candidate"]: 999_999})),
@@ -931,6 +934,10 @@ class RetryTests(unittest.TestCase):
         first, trial_id = self.attempt(None, "passed")
         with RegisterTests.body_first():
             self.assertEqual(self.code(first), "RETRY_NOT_ALLOWED")
+        tuned = self.world.publish("tuned root", parent=None)
+        self.assertEqual(refused(self.world.register, self.world.body([tuned["candidate"]], {
+            tuned["candidate"]: self.world.prechecked(tuned["source"])}, retry_of=first)).code, "RETRY_NOT_ALLOWED",
+                         "another source of the same strategy repairs nothing: that run passed")
         self.world.qualification.unavailable.add(trial_id)
         self.world.register({**self.body, "retry_of": first})
         self.world.qualification.unavailable.clear()
