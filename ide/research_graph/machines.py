@@ -38,7 +38,7 @@ def _nothing() -> dict:
 class Fleet:
     def __init__(self, root: Path | None):
         self.root, self.lock = root, threading.Lock()
-        self.held: dict[tuple, dict] = {}  # (name, host key, address) -> {parts, tried, reading}
+        self.held: dict[tuple, dict] = {}  # a registration -> {parts, tried, reading}
 
     def _entry(self, key: tuple) -> dict:
         return self.held.setdefault(key, {"parts": _nothing(), "tried": None, "reading": threading.Lock()})
@@ -65,15 +65,21 @@ class Fleet:
             entry["tried"] = time.monotonic()
             entry["reading"].release()
 
+    @staticmethod
+    def _unusable(name: str, error: dict) -> dict:
+        return {"name": name, "host": None, "port": None, "fingerprint": None, "reading": False,
+                **{part: {"at": None, "value": None, "error": error} for part in PARTS}}
+
     def _shown(self, name: str, wait: bool) -> dict:
         try:
             remote = Remote.load(self.root, name)
+            made = remote.key.stat().st_mtime_ns  # each registration makes its own login key
+        except OSError:  # removed meanwhile
+            return self._unusable(name, _error("EXEC_REMOTE_UNCONFIGURED", f"{name} is not registered."))
         except RemoteRefusal as refused:
-            error = _error(refused.code, refused.message)
-            return {"name": name, "host": None, "port": None, "fingerprint": None, "reading": False,
-                    **{part: {"at": None, "value": None, "error": error} for part in PARTS}}
+            return self._unusable(name, _error(refused.code, refused.message))
         with self.lock:
-            entry = self._entry((name, remote.fingerprint, remote.host, remote.port))
+            entry = self._entry((name, made))
         if wait:
             entry["reading"].acquire()  # a read under way may have begun before what the user asks about
             self._read(remote, entry)

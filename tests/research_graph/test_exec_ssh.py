@@ -508,9 +508,11 @@ class RemoteLiveTests(Sockets):
         self.assertEqual((self.host, self.local), ([], []))
 
     def test_candidate_reads_stay_on_this_computer(self):
-        result = ask(self, self.server, "GET", "/api/exec/remote/box/live/candidates/s/2")
+        result = ask(self, self.server, "GET", "/api/exec/live/candidates/s/2")
         self.assertEqual((result.status, json.loads(result.read())["data"]), (200, {"candidate": "s@2"}))
         self.assertEqual((self.host, len(self.local)), ([], 1))
+        named = ask(self, self.server, "GET", "/api/exec/remote/box/live/candidates/s/2")
+        self.assertEqual((named.status, self.host), (404, []))
 
     def test_no_local_control_sends_nothing(self):
         for admission in (None, self.directory / "absent.sock"):
@@ -576,9 +578,12 @@ class RemoteLiveTests(Sockets):
                 RUN["config"], other["answer"] = config, answer
                 with self.subTest(answer=str(answer), more=more):
                     self.assertEqual(start(**more), code)
-            del asked[:]
-            RUN["config"] = demo
-            self.assertIsNone(start())
+            RUN["config"], other["answer"] = live, listing()
+            with exec_remote.STARTING:  # a start on the real account whose answer has not come
+                self.assertEqual(start(), "EXEC_ACCOUNT_BUSY")
+                RUN["config"] = demo
+                del asked[:]
+                self.assertIsNone(start(), "a demo start waits for none")
             RUN["config"], RUN["host"] = live, {"started": True, "account_owned": True}
             self.assertIsNone(start())
             self.assertEqual(asked, [])
@@ -632,7 +637,7 @@ class FleetTests(Sockets):
 
     def test_a_machine_registered_again_starts_empty_and_a_broken_one_is_shown(self):
         self.fleet.machine("box")
-        (self.root / "box" / "known_hosts").write_text(f"box.example ssh-ed25519 {OTHER_KEY[:-1]}B\n")
+        os.utime(self.root / "box" / "id_ed25519", ns=(1, 1))  # another login key, of the same machine
         with patch.object(threading.Thread, "start"):
             self.assertIsNone(self.fleet.listing()["machines"][1]["paper"]["value"])
         (self.root / "box" / "host.json").unlink()

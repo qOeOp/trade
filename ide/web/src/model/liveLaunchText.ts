@@ -17,6 +17,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
     LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
     LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
     EXEC_REMOTE_UNCONFIGURED: "No remote machine is registered on this computer (deploy/README.md, Remote machines).",
+    EXEC_MACHINE_CHOICE: "Several remote machines are registered and this page cannot choose between them yet. Keep one to use Live here.",
     EXEC_REMOTE_UNAVAILABLE: "The remote machine is not answering over SSH. Check that it is on, then refresh.",
     EXEC_REMOTE_HOST_KEY: "The remote host's key is not the one registered. Check the host before you register it again.",
   }[code] ?? "Live takes no new runs right now. You can check its service on the server.";

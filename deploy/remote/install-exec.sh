@@ -47,7 +47,7 @@ sshd -t
 effective=$(sshd -T -C user=trade-exec,host=workstation,addr=192.0.2.1,laddr=192.0.2.2,lport=22)
 for want in 'forcecommand /opt/trade-exec/exec-gateway /var/lib/trade-exec/run/api.sock' 'permittty no' \
             'disableforwarding yes' 'permituserrc no' 'authorizedkeysfile /etc/trade-exec/authorized_keys' \
-            'authenticationmethods publickey'; do
+            'authenticationmethods publickey' 'permituserenvironment no'; do
   printf '%s\n' "$effective" | grep -qx "$want" \
     || { echo "install-exec: sshd does not apply '$want' to trade-exec; check earlier Match blocks" >&2; exit 1; }
 done

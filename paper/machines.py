@@ -136,8 +136,11 @@ class Machines:
         with self.lock:
             if not exec_ssh.NAME.fullmatch(name) or not (root / name).is_dir():
                 raise Failure(404, "EXEC_REMOTE_UNCONFIGURED", f"No remote machine is registered as {name[:32]!r}.")
-            if body.get("unread") is not True:
+            try:
                 self._require_idle(name)
+            except Failure as found:  # `unread` excuses only not knowing: a machine that says it has runs is kept
+                if found.body["code"] != "EXEC_MACHINE_UNREAD" or body.get("unread") is not True:
+                    raise
             try:
                 public = (root / name / "id_ed25519.pub").read_text().strip()
                 line = withdraw_line(public)
@@ -155,15 +158,16 @@ class Machines:
             live_status, live = exec_ssh.send(remote, "GET", "/api/live", None, **READ)
         except exec_ssh.RemoteRefusal as exc:
             raise Failure(409, "EXEC_MACHINE_UNREAD", f"{exc.message} Whether it still has runs is not known.") from None
-        listed, data = paper.get("runs"), live.get("data")
+        listed, starting, data = paper.get("runs"), paper.get("starting"), live.get("data")
         no_live = live_status == 503 and (live.get("error") or {}).get("code") == "LIVE_NOT_CONFIGURED"
         retained = [] if no_live else data.get("runs") if live_status == 200 and isinstance(data, dict) else None
         if status != 200 or not isinstance(listed, list) or not isinstance(retained, list):
             raise Failure(409, "EXEC_MACHINE_UNREAD", f"{name} did not list its runs. Whether it still has any is not known.")
         held = [f"Paper run {run.get('paper_id')}" for run in listed if run.get("state") != "sealed"]
+        held += [f"a start of {one}" for one in starting or []]
         # A run whose hold on the account cannot be read counts as holding it.
         held += [f"Live run {run.get('run_id')}" for run in retained if (run.get("host") or {}).get("account_owned") is not False]
         if held:
             raise Failure(409, "EXEC_MACHINE_BUSY", f"{name} still has {', '.join(held[:3])}"
                           + (f" and {len(held) - 3} more" if len(held) > 3 else "")
-                          + ". Stop them first: removing a machine stops nothing on it, and this page could not reach them.")
+                          + ". Stop them first: removing a machine stops nothing on it, and this page can no longer reach them after that.")

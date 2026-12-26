@@ -138,6 +138,10 @@ class MachinesTests(unittest.TestCase):
             with self.subTest(paper=paper, live=live):
                 self.paper, self.live = (200, {"runs": paper}), (200, {"ok": True, "data": {"runs": live}})
                 self.refused(code, self.machines.remove, "box", {})
+                if code == "EXEC_MACHINE_BUSY":
+                    self.refused(code, self.machines.remove, "box", {"unread": True})
+        self.paper, self.live = (200, {"runs": [], "starting": ["s@1"]}), (200, {"ok": True, "data": {"runs": []}})
+        self.assertIn("s@1", self.refused("EXEC_MACHINE_BUSY", self.machines.remove, "box", {}))
         self.assertEqual(exec_ssh.names(self.root), ["box"])
         self.paper, self.live = (200, {"runs": [SEALED]}), (200, {"ok": True, "data": {"runs": [FREE]}})
         self.machines.remove("box", {})
