@@ -126,6 +126,12 @@ class ArgvTests(unittest.TestCase):
         self.assertIn("market_lifecycle", registry())
         self.assertTrue(registry()["market_lifecycle"].long)  # the pool's halts outlast one call's 50 s (#5929)
 
+    def test_a_read_of_a_lines_whole_market_window_is_a_task_and_no_write(self) -> None:
+        found = {name: (tool.long, tool.writes) for name, tool in registry().items()}
+        for name in ("research_status", "research_runs", "research_graph", "research_comparison", "hypothesis_compare"):
+            self.assertEqual(found[name], (True, False), name)  # they passed one call's 50 s on a busy machine (#6458)
+        self.assertEqual(found["research_state"], (False, False))
+
     def test_no_tool_takes_a_service_path(self) -> None:
         for name in ("replay_report", "market_coverage", "research_graph"):
             properties = registry()[name].schema["properties"]

@@ -300,9 +300,11 @@ def pool_latest(market: Market, table: str) -> dict[str, date]:
     before; empty before the first import."""
     held = entries(market, table)
     since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1)) if held else 0
-    # a contract's files come in time order
-    return {str(entry.symbol): clock.ms_day(moment) for entry in held
-            if entry.start_ms >= since and (moment := last_time(market, entry)) is not None}
+    latest: dict[str, date] = {}
+    for entry in reversed(held):  # newest first: a contract's older file is opened only when its newer one holds no row
+        if entry.start_ms >= since and str(entry.symbol) not in latest and (moment := last_time(market, entry)) is not None:
+            latest[str(entry.symbol)] = clock.ms_day(moment)
+    return latest
 
 
 def _pool_day(market: Market, table: str, bars: date) -> date | None:
@@ -359,6 +361,11 @@ def resolve_day(market: Market, ref: str | None) -> str:
     day = parse_day(ref)
     if day is None:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{ref!r} is not head or a market day (YYYY-MM-DD)", missing=(ref,))
+    # latest_day is never more than one day (a month's last) before the earliest of the metrics' day and SETTLE_DAYS before
+    # the bars' (_pool_day): a day before that is held, without opening the SERIES tables' files, one per contract (#6458).
+    bars = last_day(market, "bar")
+    if bars is not None and day < min(bars - timedelta(days=SETTLE_DAYS), _metrics_day(market) or bars):
+        return ref
     latest = latest_day(market)
     if latest is None or day > latest:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{ref!r} is after the newest day this market holds, {latest}",

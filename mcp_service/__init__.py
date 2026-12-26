@@ -3,4 +3,5 @@ one tool per product command (`tools`), served over Streamable HTTP inside the s
 
 Each tool runs its command line (`python -m cli.main <noun> <verb> ...`) and returns its JSON result, or its
 refusal as an error result, with the command's own inputs, outputs and refusal codes. A command that runs Docker
-(replays, history tests, registration, source review) runs as a task (`tasks`)."""
+(replays, history tests, registration, source review) or reads the market over a line's whole window runs as a task
+(`tasks`)."""

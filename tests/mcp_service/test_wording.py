@@ -142,7 +142,7 @@ class ServerTests(unittest.TestCase):
                    "--variants K, K >= 0", "missing": ["--variants"], "expected": None,
                    "next_actions": list(CATALOGUE["INTERPRETATION_REQUIRED"])}
         with self.printing(refusal, 1):
-            result = self.run_client(lambda client: client.call_tool("research_status", {}))
+            result = self.run_client(lambda client: client.call_tool("research_state", {}))
         answer = json.loads(result.content[0].text)
         self.assertTrue(result.is_error)
         self.assertEqual((answer["message"], answer["missing"]),
@@ -155,7 +155,7 @@ class ServerTests(unittest.TestCase):
                    "gates": [{"code": "INTERPRETATION_REQUIRED", "message": "see `research state --full`"}],
                    "next_actions": ["Add an interpretation with `judgment add --kind interpretation`."]}
         with self.printing(printed):
-            result = self.run_client(lambda client: client.call_tool("research_status", {}))
+            result = self.run_client(lambda client: client.call_tool("research_state", {}))
         answer = json.loads(result.content[0].text)
         self.assertEqual(answer["rows"], [{**printed["rows"][0], "next_actions": "line"}], "a record keeps its bytes")
         self.assertEqual(answer["problems"], printed["problems"], "a stored reason keeps its bytes")
@@ -173,7 +173,7 @@ class ServerTests(unittest.TestCase):
                 answer = json.loads((await client.call_tool("task_result", {
                     "task_id": answer["task_id"], "wait_seconds": 20})).content[0].text)
             return answer
-        for name, exit_code in itertools.product(("research_status", "line_history"), (0, 1)):  # a call and a task
+        for name, exit_code in itertools.product(("research_state", "line_history"), (0, 1)):  # a call and a task
             shown = []
             for limit in (tools.INLINE_BYTES, 10):
                 with self.printing(printed, exit_code), patch.object(tools, "INLINE_BYTES", limit):

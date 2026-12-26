@@ -4,8 +4,8 @@ A tool's input schema comes from its command's own options (argparse), so a tool
 under the option's name with - as _, and the command's parser refuses as it does on the command line. A call runs
 the command line in its own process and returns its JSON: the result on success, the refusal (code, message,
 missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
-tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context. A LONG tool's
-call runs as a task (tasks.py): the call answers a task id at once, and its command runs without a time limit.
+tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context. A long tool's
+(LONG, LONG_READS) call runs as a task (tasks.py): the call answers a task id at once, and its command runs without a time limit.
 
 The WRITES tools write the research ledger with the service's own profile. A file they read or a path they make is
 named by a PATHS option, which must lie in the workspace (a relative path is taken from it). A file a command reads is
@@ -63,6 +63,11 @@ LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("
 # engine (a registration for its identity probe's, #6254): the tasks count them apart from the others (tasks.py RUNNING).
 ROOM = (("registration", "add"), ("replay", "explore"), ("replay", "precheck"), ("replay", "run"), ("replay", "reproduce"), ("line", "history"),
         ("replay", "analyze"))
+# The reads that decode the market's minute bars over a line's window (market.daily_returns, some 15 s of CPU for three
+# years of the full pool), most of them growing with the ledger too: on a busy machine they passed TIMEOUT_SECONDS
+# (#6458). Each runs as a task, in no replay's room.
+LONG_READS = (("research", "status"), ("research", "runs"), ("research", "graph"), ("research", "comparison"),
+              ("hypothesis", "compare"))
 WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
@@ -83,7 +88,7 @@ PROFILES = ("--ledger", "--market")
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
-TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a LONG tool runs as a task, without a limit
+TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a long tool runs as a task, without a limit
 # A timed tool's command gives up on a ledger that does not answer in time to say so within TIMEOUT_SECONDS (#6301).
 LEDGER_PATIENCE = 35
 GRACE_SECONDS = 50  # a command sent SIGTERM is waited for this long (compose's stop_grace_period is 60 s)
@@ -126,7 +131,7 @@ class Tool:
     actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
     profiles: frozenset[str]  # the PROFILES options its command takes, which the service fills in
     writes: bool  # one of WRITES
-    long: bool = False  # one of LONG: a task
+    long: bool = False  # one of LONG or LONG_READS: a task
     runner: bool = False  # its command takes runner arguments after -- (the `runner` argument)
 
 
@@ -144,7 +149,7 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
                         and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
-        long = (command.noun, command.verb) in LONG
+        long = (command.noun, command.verb) in (*LONG, *LONG_READS)
         schema = _schema(actions, frozenset())
         if "--ledger" in profiles:  # a temporary ledger in place of the service's (ledgers.py)
             schema["properties"]["ledger"] = temporary.ARGUMENT

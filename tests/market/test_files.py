@@ -243,6 +243,13 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(market), date(2025, 2, 9), "the index price likewise")
         self.write([("bar", FEB_1, None, [bars([*traded("BTCUSDT", 19), *traded("ETHUSDT", 19)])])])  # the source stopped
         self.assertEqual(files.latest_day(market), date(2025, 2, 17))
+        with patch.object(files, "pool_latest", wraps=files.pool_latest) as read:  # #6458: an earlier day opens none of its files
+            self.assertEqual(files.resolve_day(market, "2025-02-16"), "2025-02-16")
+            read.assert_not_called()
+            self.assertEqual(files.resolve_day(market, "2025-02-17"), "2025-02-17")
+            read.assert_called()
+            with self.refusal("MARKET_DAY_UNRESOLVED"):
+                files.resolve_day(market, "2025-02-18")
 
     def test_a_contract_no_longer_a_member_holds_nothing_back_for_its_premium_index(self):
         self.write([("universe_month", JAN_1, None, [members(JAN_1, ["BTCUSDT", "OUTUSDT"])]),

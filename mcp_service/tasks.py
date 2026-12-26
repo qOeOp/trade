@@ -1,5 +1,5 @@
-"""The long tools as tasks (docs/plans/product-distribution-20261208.zh.md §5.4, §5.7): a call of a LONG tool
-(tools.LONG) answers a task id at once, and task_status, task_result and task_cancel follow it.
+"""The long tools as tasks (docs/plans/product-distribution-20261208.zh.md §5.4, §5.7): a call of a long tool
+(tools.LONG, tools.LONG_READS) answers a task id at once, and task_status, task_result and task_cancel follow it.
 
 A task's state lives in this process only, never in the ledger: a restart forgets every task, and the commands it was
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which

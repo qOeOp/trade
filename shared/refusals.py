@@ -358,8 +358,11 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RUNTIME_DIGEST_AMBIGUOUS": ("Pass the image by digest (`<image>@sha256:<digest>`).",),
     "RUNTIME_MISMATCH": ("Pull the image by digest again; report the image if the probe still disagrees.",),
     # The MCP service (mcp_service/)
-    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again; before repeating a write, read "
-                     "what it left with the matching read tool.",),
+    "TOOL_TIMEOUT": ("Before repeating a write, read what it left with the matching read tool.",
+                     "Call it again once: a busy machine is the usual cause, so when task_status lists running tasks, "
+                     "after one has finished. If it times out again, tell the user.",
+                     "Only these can be asked for less: `ledger sql` (a narrower query), `market bars` and `market coverage` "
+                     "(a shorter period, fewer contracts), source_search (a path).",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
                     "matching read tool (`research runs` for a replay).",),
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted, soon "
