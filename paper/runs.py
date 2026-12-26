@@ -89,18 +89,16 @@ def _checked(*argv: str, timeout: float = DOCKER_SECONDS) -> str:
 
 def _present(names_: list[str], *argv: str) -> str:
     """What `docker <argv>` prints of these containers, without those removed since they were listed: a run's end
-    removes its containers while a listing or another run's start reads them (#6384)."""
+    removes its containers while a listing or another run's start reads them (#6384), and Docker does not always name
+    them (`stats`: a bare EOF for each, #6426). With none gone the failure is Docker's."""
     while names_:
         try:
             return _checked(*argv, *names_)
-        except Refusal as exc:
-            left = [name for name in names_ if f"No such container: {name}\n" not in f"{exc.message}\n"]
-            if exc.message == "docker stats failed: EOF":  # one removed while it was read, which Docker does not name (#6426)
-                running = {item["Names"] for item, _ in _ps()}
-                left = [name for name in names_ if name in running]
-            if left == names_:
+        except Refusal:
+            there = {item["Names"] for item, _ in _ps("--all")}
+            if there.issuperset(names_):
                 raise
-            names_ = left
+            names_ = [name for name in names_ if name in there]
     return ""
 
 

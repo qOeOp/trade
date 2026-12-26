@@ -340,9 +340,9 @@ class AdmissionTests(unittest.TestCase):
 
         def answer(*argv, timeout=None):  # as docker: containers removed since they were listed fail the whole command
             gone = [name for name in argv if name in removed]
-            if argv[0] == "stats" and unnamed.intersection(argv):  # removed while it was read, or Docker failed
+            if argv[0] == "stats" and (ended := unnamed.intersection(argv)):  # removed while it was read, or Docker failed
                 removed.update(unnamed - {"trade-live-r-runner"})
-                return subprocess.CompletedProcess(argv, 1, b"", b"EOF\n")
+                return subprocess.CompletedProcess(argv, 1, b"", b"EOF\n" * len(ended))
             return subprocess.CompletedProcess(argv, int(bool(gone)), b"" if gone and argv[0] == "stats" else "".join(
                 line for line in answers[argv[0]].splitlines(True) if (
                     json.loads(line)["Names"] not in removed if argv[0] == "ps"
