@@ -26,7 +26,6 @@ GIVEN = {"candidate": "a@1", "source": RECOVERING, "source_sha256": hashlib.sha2
          "entry_class": "Fixture", "symbols": ["BTCUSDT"], "not_trading": {}, "market_day": "2026-12-25",
          "membership": {"universe_rule": "fixed", "membership": {"BTCUSDT": FOREVER}},
          "terms": {"BTCUSDT": {"price_increment": "0.1"}}, "leverage": "3", "scope": "symbols"}
-MONTHS = {"2027-01": b'{"market_day": "2026-12-25", "members": ["BTCUSDT"]}'}
 LISTED = {"start": {"format": remote_start.FORMAT, "runtime": IMAGE, "version": "0.9.7"}, "runs": [],
           "memory": {"free": 4096}}
 
@@ -58,8 +57,7 @@ class SendTests(unittest.TestCase):
             room.source(GIVEN["source_sha256"])
             room.memory(preparation.reservation(1))
             return {"image_ref": runtime}, copy.deepcopy(GIVEN)
-        with mock.patch.object(preparation, "prepare", side_effect=prepare or prepared), \
-                mock.patch.object(runs, "later_months", return_value=MONTHS):
+        with mock.patch.object(preparation, "prepare", side_effect=prepare or prepared):
             return remote_start.start(machine.send, "box", {}, None, "a@1", ["BTCUSDT"], OP, research=mock.Mock(),
                                       research_at=None, leverage="3", pool=False)
 
@@ -68,10 +66,8 @@ class SendTests(unittest.TestCase):
         self.assertEqual(self.start(machine), {"paper_id": 4, "write_status": "written", "machine": "box"})
         body, = machine.posts()
         self.assertEqual(body["op_id"], OP)
-        given, image_ref, months = remote_start.read(json.loads(json.dumps(body["prepared"])))
+        given, image_ref = remote_start.read(json.loads(json.dumps(body["prepared"])))
         self.assertEqual((given, image_ref), (GIVEN, IMAGE))
-        self.assertEqual({month: json.loads(data) for month, data in months.items()},
-                         {month: json.loads(data) for month, data in MONTHS.items()})
 
     def test_a_lost_answer_is_unknown_and_the_same_operation_is_never_sent_twice(self):
         lost = Machine(post=RemoteRefusal(502, "EXEC_RESPONSE_UNKNOWN", "box may have run it"))
@@ -114,18 +110,6 @@ class SendTests(unittest.TestCase):
         sealed = Machine({**LISTED, "runs": [{**unsealed, "state": "sealed"}]})
         self.assertEqual(self.start(sealed)["paper_id"], 4)
 
-    def test_only_a_running_run_prepared_elsewhere_gets_the_months_it_lacks(self):
-        run = {"state": "running", "symbols": ["BTCUSDT"], "created_at": "2026-12-03 00:00:00"}
-        machine = Machine({**LISTED, "runs": [{**run, "paper_id": 1, "months": None}, {**run, "paper_id": 2, "months": []},
-                                              {**run, "paper_id": 3, "months": ["2027-01"]},
-                                              {**run, "paper_id": 5, "months": [], "state": "sealed"}]})
-        machine.answers["POST", "/api/paper/runs/2/months"] = (200, {"paper_id": 2, "written": ["2027-01"]})
-        with mock.patch("market.universe.month_files", return_value=MONTHS) as read:
-            found = remote_start.months(machine.send, "box", {})
-        self.assertEqual(found, {"machine": "box", "written": {2: ["2027-01"]}})
-        self.assertEqual({call.args[2] for call in read.call_args_list}, {"2026-12"})
-        self.assertEqual(machine.posts(), [{"months": {"2027-01": json.loads(MONTHS["2027-01"])}}])
-
 
 class ReceiveTests(unittest.TestCase):
     """The machine's side: what it refuses of a prepared start, and what it starts."""
@@ -136,7 +120,7 @@ class ReceiveTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "4"
-        self.sent = remote_start.written(copy.deepcopy(GIVEN), IMAGE, MONTHS)
+        self.sent = remote_start.written(copy.deepcopy(GIVEN), IMAGE)
 
     def receive(self, value, *, runtime=IMAGE, present=()):
         row = {"paper_id": 4, "op_id": OP, "write_status": "written", "source_sha256": GIVEN["source_sha256"],
@@ -159,16 +143,9 @@ class ReceiveTests(unittest.TestCase):
         self.assertEqual((found["paper_id"], found["write_status"], found["symbols"]), (4, "written", ["BTCUSDT"]))
         self.assertEqual((self.root / "inputs/strategy.py").read_bytes(), RECOVERING)
         self.assertEqual(json.loads((self.root / "inputs/terms.json").read_bytes()), GIVEN["terms"])
-        self.assertEqual(runs.prepared_months(self.root), ["2027-01"])
         self.assertEqual(recovery.bound_terms(self.root),
                          hashlib.sha256((self.root / "inputs/terms.json").read_bytes()).hexdigest())
         self.assertEqual(self.opened.call_args.args[5]["scope"], "symbols")
-
-    def test_a_month_is_written_once(self):
-        self.receive(self.sent)
-        changed = {"2027-01": b"{}", "2027-02": b"{}"}
-        self.assertEqual(runs.put_months(self.root, changed), ["2027-02"])
-        self.assertEqual(json.loads((self.root / "inputs/membership/2027-01.json").read_bytes()), json.loads(MONTHS["2027-01"]))
 
     def test_nothing_is_declared_for_a_start_it_does_not_take(self):
         def but(**changed):
@@ -229,23 +206,6 @@ class DaemonTests(unittest.TestCase):
             self.assertRegex(body["operation_id"], serve.START_ID)
             self.assertEqual(body["write_status"], said)
 
-    def test_one_machines_bad_answer_does_not_keep_another_from_its_months(self):
-        running = {"state": "running", "created_at": "2026-12-03 00:00:00"}
-        answers = {"bad": {}, "worse": {"runs": [{**running, "months": [1]}]}, "current": {"runs": [{**running, "months": ["2027-01"]}]},
-                   "good": {"runs": [{**running, "months": []}]}}
-        daemon = self.daemon(mock.Mock())
-        daemon.active = lambda: True
-        said: dict[str, str] = {}
-        with mock.patch.object(serve, "machine_names", return_value=list(answers)), \
-                mock.patch.object(serve.Remote, "load",
-                                  side_effect=lambda _, name: SimpleNamespace(name=name, key=Path(f"/machines/{name}/id_ed25519"))), \
-                mock.patch.object(serve, "send_over_ssh", side_effect=lambda machine, *_, **__: (200, answers[machine.name])), \
-                mock.patch.object(serve.profiles, "market"), mock.patch.object(serve.runs, "held_months", return_value=["2027-01"]), \
-                mock.patch.object(serve, "print", create=True):
-            daemon.send_months_once(said)
-        self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--remote", "/machines/good")])
-        self.assertEqual(set(said), {"bad", "worse"})
-
     def test_a_prepared_start_is_given_to_the_child_with_this_machines_runtime(self):
         sent = {"candidate": "a@1", "format": remote_start.FORMAT}
 
@@ -257,8 +217,7 @@ class DaemonTests(unittest.TestCase):
         daemon = self.daemon(cli)
         self.assertEqual(daemon.start({"op_id": OP, "prepared": sent}), {"paper_id": 4})
         daemon.remote = Path("/machines")  # a computer that registers machines prepares its own starts
-        for take in (lambda: daemon.start({"op_id": OP, "prepared": sent}), lambda: daemon.take_months(4, {"months": {}})):
-            self.assertEqual(refused(take, error=serve.Failure).status, 400)
+        self.assertEqual(refused(daemon.start, {"op_id": OP, "prepared": sent}, error=serve.Failure).status, 400)
         daemon.remote = None
         for body in ({"prepared": sent}, {"op_id": "x", "prepared": sent}, {"op_id": OP, "prepared": []},
                      {"op_id": OP, "prepared": sent, "candidate": "a@1"}):

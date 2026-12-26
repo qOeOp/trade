@@ -95,7 +95,7 @@ class StartIdentityTests(unittest.TestCase):
                     mock.patch("paper.recovery.operation", side_effect=AssertionError("waited for the lifecycle lock")):
                 self.assertEqual(runs.request_stop(profile, 8)["state"], "stopping")
             self.assertEqual((output / "STOP").read_bytes(), b"")
-            replacement = new_daemon(profile=profile, stop=mock.Mock(), write_months=mock.Mock(),
+            replacement = new_daemon(profile=profile, stop=mock.Mock(),
                                      runs=mock.Mock(return_value={"runs": [{"paper_id": 8, "state": "running"}]}))
             replacement.seal_found()
             replacement.stop.assert_called_once_with(8)

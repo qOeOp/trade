@@ -94,15 +94,8 @@ def paper_list(args):
 
 
 def paper_months(args):
-    from paper import remote_start, runs
-    if args.remote is not None:
-        send, name = _machine(args.remote)
-        return remote_start.months(send, name, profiles.market(args.market))
-    if args.paper_id is None:
-        raise refuse("USAGE_ERROR", "paper months names a run, or with --remote a machine")
-    if args.prepared is not None:
-        return remote_start.take_months(_paper(args), args.paper_id, _given(args.prepared))
-    return runs.months(_paper(args), profiles.market(args.market), args.paper_id)
+    from paper import runs
+    return runs.months(_paper(args), args.paper_id)
 
 
 def paper_defaults(args):
@@ -210,15 +203,12 @@ COMMANDS = [
         "runs [{paper_id, op_id, candidate, source_sha256, symbols, state (running, ended, unsealed or sealed), "
         "containers, created_at, image_ref, market_day, config, status, reasons, total_return, max_drawdown, seal}], "
         "running, memory {budget, reserved, host_available, headroom, free, smallest, full (why not even the smallest run fits, or null)}"), PAPER),
-    command(paper_months, "paper", "months", "give a running paper run the month files the market now holds", (
-        "inputs/membership/<YYYY-MM>.json in the run directory for each month after the run's start month that the "
-        "market day holds and the directory lacks (a written file is never rewritten); the runner reads a month's "
-        "file once the month has begun. paper serve runs it once the market has a month the run lacks",
-        "paper_id, written (the months written); with --remote machine, written by run"),
-         PAPER, MARKET, option("--paper-id", type=int, help="paper run ID"),
-         option("--remote", help="give each running run this computer prepared on the machine registered in this "
-                                 "directory the months it lacks"),
-         option("--prepared", help="on a machine: the month files another computer sent, a JSON file (paper serve)")),
+    command(paper_months, "paper", "months", "give a running paper run its next month's membership file", (
+        "inputs/membership/<YYYY-MM>.json in the run directory for the month after the latest it holds, from 12 hours before "
+        "that month on, from Binance's public daily klines (a written file is never rewritten); the runner reads it once the "
+        "month has begun. paper serve runs it when a file is due",
+        "paper_id, written (the month written; none while it is not due or a contract has yet to trade that day)"),
+         PAPER, PAPER_ID),
     command(paper_defaults, "paper", "defaults", "the contracts a page's start of a candidate defaults to", (
         "nothing",
         "last: {trial_id, symbols (those the current month's universe holds and Binance trades), outside "

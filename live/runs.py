@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 import hashlib
-from datetime import UTC, datetime
 import os
 from pathlib import Path
 import re
@@ -130,24 +129,20 @@ def started(directory: Path) -> bool:
     return any(row.get("mode") == "run" for row in host_events(directory))
 
 
-def write_months_locked(root: Path, run_id: str, market_root: Path, now_ns: int) -> list[str]:
-    """inputs/membership/<YYYY-MM>.json for each month after the run's market day that the market holds, as Paper's
-    (market.universe.write_months): the runner reads a month's file once the month has begun and, until it is there,
-    denies entries on the contract. The market is read only once a month after the last written has begun; a
-    written file is never rewritten. Returns the months written."""
-    from engine.membership import MONTHS
-    from market import universe
+def month_due_locked(root: Path, run_id: str, now_ns: int) -> tuple[str, list[str]] | None:
+    """The month whose membership file the run is to get next, as Paper's (engine.membership.month_due), and its contracts."""
+    from engine.membership import month_due
     directory, manifest = read_manifest(root, run_id, "market.market_day", "symbols")
-    folder = directory / "inputs" / MONTHS
-    written = sorted(path.stem for path in folder.glob("*.json")) if folder.is_dir() else []
-    last = max([str(manifest["market"]["market_day"])[:7], *written])
-    year, month = map(int, last.split("-"))
-    due = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=UTC)
-    if now_ns < int(due.timestamp()) * 10**9:
-        return []
-    state.private_directory(folder)
-    return universe.write_months({"holds": "market", "root": str(market_root)}, folder, list(manifest["symbols"]),
-                                 last, state.replace)  # durable and whole, as the runner reads it
+    month = month_due(directory / "inputs", str(manifest["market"]["market_day"])[:7], now_ns)
+    return None if month is None else (month, list(manifest["symbols"]))
+
+
+def write_month_locked(root: Path, run_id: str, month: str, data: bytes) -> None:
+    """inputs/membership/<YYYY-MM>.json, durable and whole, as the runner reads it; the control's one maintenance pass is
+    its only writer, and month_due_locked never names a written month."""
+    from engine.membership import MONTHS
+    folder = state.private_directory(state.directory(root, run_id) / "inputs" / MONTHS)
+    state.replace(folder / f"{month}.json", data)
 
 
 def restarts_due(directory: Path, now_ns: int) -> bool:

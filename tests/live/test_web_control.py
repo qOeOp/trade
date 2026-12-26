@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from engine.membership import Tries
 from engine.live_errors import LiveRefusal
 from live import authority, configuration, control, dossier, runs, serve, state
 from shared.refusals import refuse
@@ -573,38 +574,28 @@ class LiveWebControlTests(unittest.TestCase):
                 serve.maintain_existing(self.config, binding=self.binding)
                 serve.maintain_existing(self.config, binding=self.binding)
             self.assertEqual(serve.refusal("logged-once"), "OSError", "what a notice of the run names")
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}):
                 serve.maintain_existing(self.config, binding=self.binding)
-            self.assertIsNone(serve.refusal("logged-once"))
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
-                serve.maintain_existing(self.config, binding=self.binding)
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
-                    patch.object(serve.runs, "write_months_locked"):
-                serve.maintain_existing(self.config, binding=self.binding)
+                for answer in (OSError("Binance silent"), OSError("Binance silent"), b"{}"):
+                    with patch.object(serve, "_MONTHS", Tries()), \
+                            patch.object(serve.runs, "month_due_locked", return_value=("2027-01", ["BTCUSDT"])), \
+                            patch.object(serve.universe, "month_file", side_effect=[answer]):
+                        serve.write_months(self.config, binding=self.binding)
         self.assertEqual([line for line in said.getvalue().splitlines() if "logged-once" in line], [
-            "live run logged-once: maintenance failed (OSError: disk gone); the next pass retries",
-            "live run logged-once: membership write failed (OSError: market unreadable); the next pass retries",
+            "live run logged-once: maintenance failed (OSError: disk gone); a later pass retries",
             "live run logged-once: maintenance passes again",
+            "live run logged-once: membership write failed (OSError: Binance silent); a later pass retries",
             "live run logged-once: membership write passes again"])
 
-    def test_maintenance_writes_the_next_months_membership_for_a_run_that_may_still_enter(self):
+    def test_only_a_run_that_may_still_enter_gets_its_next_month(self):
         with state.serialized(self.root):
             state.private_directory(self.root / "runs" / "retained")
-        cases = (({"state": "running", "mode": "run"}, 1), ({"state": "interrupted", "mode": "run"}, 1),
-                 ({"state": "running", "mode": "reconcile"}, 0), ({"state": "clean_stopped", "mode": "run"}, 0))
-        for observed, calls in cases:
-            with self.subTest(observed=observed), \
-                    patch.object(serve.runs, "observe_locked", return_value=observed), \
-                    patch.object(serve.control, "restart_interrupted_locked") as restart, \
-                    patch.object(serve.control, "check_key_locked"), \
-                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")) as months:
-                serve.maintain_existing(self.config, binding=self.binding)  # a failed write is retried next pass
-                self.assertEqual(months.call_count, calls)
-                if calls:
-                    self.assertEqual(months.call_args.args[:3], (self.root.resolve(), "retained", self.config.market_root))
-                self.assertEqual(restart.call_count, int(observed["state"] == "interrupted"))  # the pass goes on
+        for observed, due in (({"state": "running", "mode": "run"}, 1), ({"state": "interrupted", "mode": "run"}, 1),
+                              ({"state": "running", "mode": "reconcile"}, 0), ({"state": "clean_stopped", "mode": "run"}, 0)):
+            with self.subTest(observed=observed), patch.object(serve.runs, "observe_locked", return_value=observed), \
+                    patch.object(serve.runs, "month_due_locked", return_value=None) as asked:
+                serve.write_months(self.config, binding=self.binding)
+                self.assertEqual(asked.call_count, due)
 
     def test_second_listener_cannot_replace_the_existing_socket(self):
         inode = self.config.socket.stat().st_ino
