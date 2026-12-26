@@ -19,5 +19,4 @@ signal that never moved or from a stop that cut a move short. It is descriptive 
   Record the analysis as `search_exposure`.
 - A stop, target or threshold set or changed from these distributions is a fitted parameter: count
   it in that judgment's `--variants K`. Its development-window replay is conditional
-  evidence like any other development choice; out-of-sample testing follows research-round's
-  validation.
+  evidence like any other development choice.

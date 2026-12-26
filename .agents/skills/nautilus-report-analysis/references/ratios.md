@@ -2,8 +2,8 @@
 
 - Compute ratios with the pinned engine's statistic classes (`nautilus_trader.analysis`:
   `SharpeRatio`, `SortinoRatio`, `CalmarRatio`, ...) through
-  `calculate_from_returns` on `tables()` daily returns as `{ts_event_ns: return}`: UTC calendar
-  days of the trade window, no warm-up, annualized over 365 days (`SharpeRatio(365)`; the default is 252).
+  `calculate_from_returns` on the drill-down tables' (`replay_report` with `tables: true`) daily returns as
+  `{ts_event_ns: return}`: UTC calendar days of the trade window, no warm-up, annualized over 365 days (`SharpeRatio(365)`; the default is 252).
   Add no other analysis library.
   The whole-window Sharpe matches the report's `sharpe_365`; a difference means your computation
   is wrong, so find it. An HTML tearsheet, only when the user asks for one, is built with

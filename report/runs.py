@@ -528,7 +528,8 @@ def technical_directory_report(directory: Path) -> dict:
     _, sealed = _directory_sealed(directory)
     return {"directory": str(directory), "product_commit": availability.report_revision(),
             "populations": sealed["populations"], "activity": sealed["activity"],
-            "order_funnel": sealed["order_funnel"], "plans": plans(sealed), "limitations": [UNVERIFIED]}
+            "order_funnel": sealed["order_funnel"], "plans": plans(sealed),
+            "limitations": dedupe(sealed["limitations"], [UNVERIFIED])}
 
 
 @_holding_room

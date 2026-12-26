@@ -6,7 +6,9 @@ When the user ends a line:
    resumes; `line_progress` reports how far it got, from any session). Its first run fixes the
    candidates, and from then the line takes no research registration or run (`LINE_ENDED`). It
    replays every holdout first and the rest only of the candidates whose holdout did not fail:
-   what is `not_run` neither passed nor failed, and its control was not checked.
+   what is `not_run` neither passed nor failed, and its control was not checked. When the line has only
+   one candidate, tell the user before that first run: the holdout's deflated Sharpe needs a second
+   candidate's, so the test can falsify it but never pass it.
 2. Read `research_history` with `line` and `holdout`, and `research_state` with `line` and `full`.
 3. A candidate whose `control_reproduces` is false has no verdict (`next_actions` says why): stop,
    tell the user which one, why, and that a closing cannot be redone, and close only on their answer
@@ -25,7 +27,8 @@ When the user ends a line:
    The summary gives each line's number, or "not read" for one refused or older than the tool
    serves, never that none are known, and says the verdicts do not include them.
 5. Write the summary in the workspace as `line_close`'s `summary` argument describes, and call
-   `line_close`. The summary follows research-round's rule for ledger text (English, structured).
+   `line_close`, after any replay at the wallet for Live (research-round's live-candidate.md): a closed
+   line refuses it. The summary follows research-round's rule for ledger text (English, structured).
 6. When the user then picks a candidate, never offer one the closing history test falsified.
 
 This session then designs, offers and researches no line whose holdout starts before the closing

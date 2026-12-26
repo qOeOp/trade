@@ -69,7 +69,7 @@ export function combinedTip(s: HistorySummary, skipped = false): string {
   const lacks = missingWords(s.missing);
   if (s.passes === false) return `Fails the closing rule on ${judgedWords(s.judged_on)}${lacks.length ? `, which no reading of ${listed(lacks)} can change` : ""}`;
   if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a part already fails`;
-  return s.judged_on ? `On ${judgedWords(s.judged_on)}${s.veto.whole_years ? "" : ": no whole veto year counts"}` : "Nothing countable to judge";
+  return s.judged_on ? `On ${judgedWords(s.judged_on)}${s.veto.worst_annual_return != null ? "" : ": no whole veto year counts"}` : "Nothing countable to judge";
 }
 
 const EDGES = [0.02, 0.15, 0.4] as const, DRAWDOWN_EDGES = [0.05, 0.15, 0.3] as const, SHARPE_EDGES = [0.25, 1, 2] as const;
