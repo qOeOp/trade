@@ -1,0 +1,1 @@
+- Fixed — Paper: a comparison the page or a day's end starts is no longer cut off after an hour, which one of a run on several hundred contracts can need. It is stopped once it has shown no progress for an hour, and then removes its replay's container.

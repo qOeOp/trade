@@ -10,6 +10,7 @@ exchange's decimal strings here; `market.store` scales them exactly. Every marke
 from __future__ import annotations
 
 import atexit
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
@@ -377,6 +378,7 @@ def funding_rows(path: Path) -> list[tuple[int, str]]:
 # Public REST (market.rest_klines, market.rest_funding, market.rest_exchange_info)
 
 _THROTTLE = threading.Lock()
+answered: Callable[[], None] = lambda: None  # called after each answer: `paper compare`'s progress (paper.compare)
 _NEXT_REST: dict[str, float] = {}  # by Binance limit: time.monotonic() from which its next request may start
 # Seconds a request holds back the next one on the same Binance limit, whichever path asks, in one process (an import
 # divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, each of which may
@@ -398,7 +400,9 @@ def _rest(path: str, params: dict, patient: bool = True):
             time.sleep(wait)
         _NEXT_REST[limit] = time.monotonic() + interval
     try:
-        return json.loads(_get(f"{REST}{path}?{urllib.parse.urlencode(params)}", patient=patient))
+        body = _get(f"{REST}{path}?{urllib.parse.urlencode(params)}", patient=patient)
+        answered()
+        return json.loads(body)
     except _NotPublished as exc:
         raise refuse("SOURCE_UNREACHABLE", f"{path} answered 404", missing=(path,)) from exc
     except ValueError as exc:

@@ -14,12 +14,14 @@ there; paper.parity does this on run days 1, 2, 4, 8, … (Gate B).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 import gzip
 import json
+import math
 import os
 from pathlib import Path
+import sys
 import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
@@ -45,6 +47,19 @@ def in_run_stage_mib(contracts: int, fills: int, periods: int) -> int:
     (crosscheck.rerun.stage_memory). paper.parity waits for it with the fills the run has so far, never fewer than the
     comparison counts before its cut."""
     return -(-rerun.stage_memory(contracts, fills, periods) // 2**20)
+
+
+def minutely(line: str) -> Callable[[], None]:
+    """What says `line` on stderr, once a minute however often it is called: progress, which paper.comparisons.watched
+    waits for."""
+    last = -math.inf
+
+    def say() -> None:
+        nonlocal last
+        if (now := time.monotonic()) - last >= 60:
+            last = now
+            print(line, file=sys.stderr, flush=True)
+    return say
 
 
 def window(started: Mapping | None, seal: Mapping) -> tuple[int, int]:

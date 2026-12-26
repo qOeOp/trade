@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import tempfile
@@ -20,6 +21,7 @@ import numpy as np
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine.metrics import PUBLISHED_NS
 from market import export, files, index_klines, kline_flow, klines, read, series, sources
+from paper import comparisons
 from registration import seams as registration_seams
 from crosscheck import fed, preliminary, rerun
 from shared.errors import Refusal
@@ -285,7 +287,9 @@ class Limits(unittest.TestCase):
                           and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
         self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
         self.assertTrue(all({"metrics", "premium_index", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
-        self.assertLess(now[0] - begun, 55 * 60)  # with its replay inside paper.comparisons.COMPARE_SECONDS
+        self.assertLess(now[0] - begun, 55 * 60)
+        silence = max(later[0] - at[0] for at, later in itertools.pairwise(asked))
+        self.assertLess(silence, comparisons.SILENT_SECONDS / 2)  # paper.comparisons.watched does not stop it
 
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)

@@ -177,7 +177,7 @@ class Scheduling(unittest.TestCase):
         argv = self.calls[0]
         self.assertEqual(argv[argv.index("--until") + 1], "2025-12-08T00:10:00Z")
         self.assertIn("--preliminary", argv)
-        self.assertEqual(argv[argv.index("--timeout-seconds") + 1], "3540", "it ends itself before it is ended")
+        self.assertNotIn("--timeout-seconds", argv, "its silence is limited, not its time (#6416)")
         self.assertEqual(self.gate.of(3)["state"], "agrees")
         self.check(D + DAY - 1)
         self.assertEqual(len(self.calls), 1, "a judged boundary is not compared again")
