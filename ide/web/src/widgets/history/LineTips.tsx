@@ -15,7 +15,8 @@ const instrumentWords = (names: readonly string[]) => {
 };
 
 /** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
- *  with, counted by line and purpose and by instrument. The deflated Sharpe counts only this line's participants. */
+ *  with, counted by line and purpose and by instrument. The deflated Sharpe counts this line's participants, and those that lost their
+ *  evidence after their holdout ran. */
 export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
   const n = priorTrials(line), groups = priorGroups(line), p = line.holdout_prior_trials;
   return (
@@ -26,7 +27,7 @@ export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
         : <p>{n === 0 ? "No counted trial in this ledger overlapped the holdout" : `${plural(n, "counted trial")} on the line's instruments overlapped the holdout`}
             {p && p.instruments.length > 0 && ` (${instrumentWords(p.instruments)})`}; its own history trials are left out</p>}
       {groups.map((g) => <p key={g}>{g}</p>)}
-      <p>Searches outside this ledger are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to the participants as trials.</p>
+      <p>Searches outside this ledger are not counted, so none here does not mean the holdout is unseen. The holdout's gate reads its DSR with these searches added to this line's trials.</p>
     </div>
   );
 }

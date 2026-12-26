@@ -198,7 +198,7 @@ Dolt 为每张表自动维护的系统表：`dolt_diff_<table>` 给出两次提�
 
 引擎的撮合缺陷也会让回放被审计判为无效（[#5317](https://github.com/qOeOp/trade/issues/5317)）。这时由用户决定，用 `line history --runtime` 把整条线的检验换到修正后的镜像（用户 2026-12-17：「按方案做」）。每个候选的每一段都在新镜像上重跑，已通过的也不例外；只能换一次，不能换回，也不能再换别的镜像（`HISTORY_IMAGE_FIXED`）；没有一次回放因这个缺陷（`FILL_ABOVE_BAR_VOLUME`）判为无效时不能换（`HISTORY_IMAGE_UNNEEDED`），从未受它影响的检验因此不会再读一次。新镜像给出的配置只允许成交模型由 `DefaultFillModel` 变为 `MinuteFillModel`，其他不同照旧拒绝（`REPRODUCTION_CONFIG_DIFFERS`）；镜像必须由 main 上的提交构建（`RUNTIME_NOT_MAIN`）。这些都在写第一个试验之前对全部参加的源码查完（缺经济证据而暂时不算候选的也查），不会留下换到一半又不能退的线；两个命令同时换时，写试验的事务再查一次，只有一个镜像能进。之后判定只读新镜像上的运行，原来的列进 `superseded`。对照要过两次：在研究运行自己的镜像上逐项复现，在新镜像上通过审计。新镜像上的重跑按新试验计数，同一保留期的后续路线因此多记先前试验，只会更严。换没换由试验行的镜像读出，不另存字段。
 
-经济证据用的是 `research status` 的同一个读时判定（<Ref id="G.4">7.4</Ref>）：源码审查失败、或运行没有真实成交的源码不是候选，不回放、不占一行，也不计入 `participants`；但保留期已经跑过之后才失去经济证据的，只失去自己的这一行：那次查看已经发生，它仍计入其余候选两道紧缩夏普门槛的试验数和方差（`discount`、多重检验读数；所有者 2026-12-26：「三项都批准」，`docs/plans/lost-evidence-look-20261226.zh.md`）；`line history` 与 `research history` 都在 `without_economic_evidence` 里列出它和原因，不给读数。
+经济证据用的是 `research status` 的同一个读时判定（<Ref id="G.4">7.4</Ref>）：源码审查失败、或运行没有真实成交的源码不是候选，不回放、不占一行，也不计入 `participants`；但保留期已经跑过之后才失去经济证据的，只失去自己的这一行：那次查看已经发生，它仍计入其余候选保留期门槛的试验数和方差（`discount`）；只因源码审查失败而失去证据的，研究运行也仍进开发期门槛的方差（多重检验读数；所有者 2026-12-26：「三项都批准」，`docs/plans/lost-evidence-look-20261226.zh.md`）；`line history` 与 `research history` 都在 `without_economic_evidence` 里列出它和原因，不给读数。
 
 同一季度开的线共用保留期，所以 `research history` 默认只给否决段和对照的读数，`withheld` 写明略去了哪几段；一条线只要有因保留期没过而没跑的段，就整条不给各段读数和进度，否则缺哪几段就等于说出谁没过；收线时加 `--holdout` 才给保留期、前向段和合并判定。已关线的总结也只在 `research state --full` 和 `line list --full` 里给出（#5454）。
 

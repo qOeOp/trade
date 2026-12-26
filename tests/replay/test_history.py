@@ -1632,8 +1632,13 @@ class HistoryRunTests(unittest.TestCase):
                     [(item["candidate"], item["run"], item["reasons"][0].split(":")[0])
                      for item in found["without_economic_evidence"]])
 
+        def varying():
+            return testing.line_testing(world.profile, line)["multiple_testing"]["runs_with_returns"]
+
         self.assertEqual(read(), ([kept, early, late], 3, 3, []))
+        self.assertEqual(varying(), 3)
         fail_review(early)
+        self.assertEqual(varying(), 2, "its holdout never ran, so no look is kept")
         apart = status.research_status(world.profile, line=line)["comparison"]["without_economic_evidence"]
         self.assertEqual([item["candidate"] for item in apart], [early], "the judgment `research status` reads")
         ran = history.run_history(world.profile, world.market, MARKET_DAY, line)
@@ -1645,6 +1650,7 @@ class HistoryRunTests(unittest.TestCase):
         fail_review(late)  # after its history runs: judged on read, it loses its row and its readings, not its look
         self.assertEqual(read(), ([kept], 1, 2, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
                                                  (late, runs[late], "SOURCE_REVIEW_FAILED")]))
+        self.assertEqual(varying(), 2, "the look at its holdout stays in the development gate too")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
         locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
