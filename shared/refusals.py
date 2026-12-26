@@ -254,7 +254,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                         "--market-day), or at a later one whose bundle cites every notice of the run's.",
                         "With no earlier lifecycle bundle in this ledger, give as --notice-code the codes of the "
                         "binance-<code>.json files of an earlier line's newest one (`ledger sql --line v0.8` for v0.8), "
-                        "then each remaining contract's official Binance notice code.",),
+                        "then each remaining contract's official Binance notice code.",
+                        "A contract exchangeInfo shows delisted: give the code of the official Binance notice that states "
+                        "its delisting time (a spot delisting of its coin may).",),
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
@@ -438,7 +440,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_CONFLICT": ("Report the contract, price type and time named; the import stops rather than choose.",),
     "SOURCE_SHAPE": ("Rerun the import after the cache is refreshed; report the archive if it persists.",),
     "SOURCE_UNREACHABLE": ("Rerun the same import later; nothing was committed.",),
-    "NOTICE_PENDING": ("Run the same command again in a minute: market-import fetches the announcements named, "
+    "NOTICE_PENDING": ("Run the same command again in a minute: market-import fetches what is named, "
                        "3 s apart; nothing was written.",),
     "SOURCE_UNKNOWN_SYMBOL": ("Report the contract named; rerun the import once exchangeInfo and the endpoint "
                               "agree.",),
@@ -499,6 +501,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PAPER_RECOVERY_UNCHECKED": ("Read the problems: repair the source if the replay refused it, or the market or "
                                  "runtime it names, then start again.",),
     "PAPER_START_FAILED": ("Read the error, repair the runtime or Docker, then start a new run.",),
+    # Paper on a remote machine (paper/remote_start.py)
+    "EXEC_MACHINE_VERSION": ("Release the same version on this computer and on the machine, then start again.",),
     # Paper and Live comparison (paper/compare.py, live/compare.py)
     "PAPER_COMPARE_EMPTY": ("Compare a run that received at least one bar.",),
     "LIVE_COMPARE_EMPTY": ("Compare a run whose source started and received at least one minute.",),

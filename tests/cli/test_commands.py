@@ -173,7 +173,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reviewed["precheck_trial"], found["trial_id"])
         return reviewed["review_id"]
 
-    def lifecycle(self, market_day: str, codes: tuple[str, ...] = ("a" * 32,)) -> dict:
+    def lifecycle(self, market_day: str, codes: tuple[str, ...] = ("a" * 32,), delisted: str = "BTCUSDT") -> dict:
         """market lifecycle's function on the temporary ledger, with one notice and one halt standing in for Binance's
         CMS API and the stored trades (the fixture contract never halts)."""
         code = "a" * 32
@@ -181,11 +181,15 @@ class CommandTests(unittest.TestCase):
                           "Futures Will Delist BTCUSDT", "body": "<p>Binance Futures will settle BTCUSDT at "
                           "2026-01-31 23:55 (UTC).</p>"}}).encode()
 
+        listed = json.dumps({"symbols": [{"symbol": delisted, "contractType": "PERPETUAL",
+                                          "deliveryDate": END - 300_000}]}).encode()
+
         class Halted(seams.Market):
             def trade_halts(self, market_day):
-                return {"BTCUSDT": [(END, None)]}
+                return {symbol: [(END, None)] for symbol in {"BTCUSDT", delisted}}
         with mock.patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)}), seams.use(market=Halted), \
-                mock.patch.object(notices, "fetch_notice", lambda found: raw), mock.patch.object(notices.time, "sleep"):
+                mock.patch.object(notices, "fetch_notice", lambda found: raw), \
+                mock.patch.object(notices, "fetch_deliveries", lambda: listed), mock.patch.object(notices.time, "sleep"):
             return inputs.record_lifecycle(db.profile(self.ledger, holds="research"), profiles.market(None), market_day,
                                            list(codes))
 
@@ -291,6 +295,12 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(Refusal) as first:
             self.lifecycle(commit, codes=())
         self.assertEqual((first.exception.code, first.exception.missing), ("LIFECYCLE_INPUT", ("BTCUSDT",)))
+        # One Binance shows delisted that no notice covers stops the bundle; nothing of it is written.
+        with self.assertRaises(Refusal) as unnoticed:
+            self.lifecycle(commit, delisted="MOVRUSDT")
+        self.assertEqual((unnoticed.exception.code, unnoticed.exception.missing), ("LIFECYCLE_INPUT", ("MOVRUSDT",)))
+        self.refused("UNKNOWN_BUNDLE", "evidence", "export", *ledger, "--bundle", f"lifecycle-{commit}",
+                     "--output", str(self.tmp / "unwritten"))
         written = self.lifecycle(commit)
         self.assertEqual(self.lifecycle(commit)["write_status"], "replayed")
         self.assertEqual((written["bundle"], written["episodes"], written["uncovered"]),
@@ -396,6 +406,7 @@ class CommandTests(unittest.TestCase):
             told = self.ok("judgment", "add", *ledger, "--kind", kind, "--line", line["line"], "--based-on", head,
                            "--body", self.write(f"{kind}.md", kind), *(("--subject", subject) if subject else ()))
             self.assertEqual(told["next_actions"], [GO_ON])
+            self.assertEqual("deflated Sharpe of fixture@1 (trial " in told.get("tell_user", ""), kind == "recommendation")
 
         # The child, registered against the root run as its control
         child_file = self.write("child.py", SOURCE.replace("pass", "WIDER = True").replace("2%", "4%"))

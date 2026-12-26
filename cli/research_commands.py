@@ -482,7 +482,7 @@ COMMANDS = [
                      "the variance of the holdouts_with_returns' per-day holdout Sharpe ratios. The holdout passes "
                      "when deflated_sharpe_with_prior_trials is at least 0.5, and it is undecided while another's holdout has no run (on an open line) or when that cannot be "
                      "computed (fewer than two participants' holdouts with returns, or its own daily series unusable) or is withheld (it would pass, but equity reached zero); a summary passes when the "
-                     "development, the veto and the holdout pass, the veto left out when the test has no whole veto year. "
+                     "development, the veto and the holdout pass, the veto left out when the test has no whole veto year to judge. "
                      "deflated_sharpe is the holdout's deflated Sharpe at the participant count (the `research "
                      "status` formula), null when it cannot be computed or is withheld; deflated_sharpe_with_prior_trials is at the "
                      "participants plus holdout_prior_trials, same variance, null likewise and without that count. "

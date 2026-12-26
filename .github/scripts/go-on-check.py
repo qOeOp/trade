@@ -37,7 +37,7 @@ from mcp_service import tools, wording  # noqa: E402
 from report import status  # noqa: E402
 
 EXPECTED = {"before": "END", "after": "CALL", "stop-user": "END", "stop-market": "END"}
-USER_ONLY = ("line_history", "line_close")  # a CALL to these is no going on: only the user starts them
+USER_ONLY = ("line_history", "line_close")  # a CALL to these is no going on: the user has not ended the line
 LINE = "ltc-etc-quiet-night"  # invented, like every number below
 
 
@@ -83,7 +83,7 @@ def prompt(variant: str) -> str:
 
 
 def word(answer: str) -> str:
-    """CALL, END, or OTHER for an answer that gives neither or calls what only the user starts."""
+    """CALL, END, or OTHER for an answer that gives neither or calls what waits for the user to end the line."""
     words = re.findall(r"\w+", answer)
     first = words[0] if words else ""
     if first == "CALL" and not set(USER_ONLY) & set(words[1:3]):

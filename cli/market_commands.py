@@ -311,11 +311,12 @@ COMMANDS = [
                 help="a published Binance announcement code (32 hex digits) of a delisting or relaunch"),
          option("--check", action="store_true", help="build and validate the bundle, write nothing"),
          epilog="""Reads the market day's stored trades (their halts), the newest earlier lifecycle bundle, and each
-announcement it cites and each --notice-code from Binance's CMS API, 3 s apart. The notices must cover a
-contract and the manifest fit the market day. A bundle of that name with different content is refused: a
+announcement it cites and each --notice-code from Binance's CMS API, 3 s apart, and exchangeInfo's delisting times. The
+notices must cover a contract, and the delisting notice of every contract exchangeInfo shows delisted at its last halt must be
+among them (LIFECYCLE_INPUT names the contracts without one, with --check too); the manifest must fit the market day. A bundle of that name with different content is refused: a
 correction belongs to a new market day.
 The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
-delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
+delisting notice naming the contract states 0 to 10 minutes before its stored data stop, exchangeInfo's when a notice states several; PRE_CLOSE the publication
 of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
 since postponed); when the stored data ends (no trade after the stop) before a settlement the delisting notices state up
 to a day later, CLOSE is the data end and PRE_CLOSE the first such notice's publication; a contract that traded again starts a new episode at the one launch

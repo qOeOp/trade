@@ -17,7 +17,7 @@ from unittest import mock
 from deploy import release_host
 from runtime import container
 from ledger import db, strategies
-from paper import memory, recovery, runs
+from paper import memory, preparation, recovery, runs
 from registration import seams as registration_seams
 from replay import room
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
@@ -551,14 +551,14 @@ class StartFailureTests(unittest.TestCase):
         row = {"paper_id": 7, "write_status": "written", "source_sha256": "s" * 64, "ledger_commit": "l"}
         found = {"source_sha256": "s" * 64, "source": RECOVERING, "entry_class": "Fixture"}
         with mock.patch.object(runs.db, "connect"), mock.patch.object(runs.db, "read_as_of"), \
-                mock.patch.object(runs.strategies, "read_runnable", return_value=found), \
+                mock.patch.object(preparation.strategies, "read_runnable", return_value=found), \
                 mock.patch.object(runs.records, "copy_source", return_value=found), \
                 mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=[]), \
-                mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
-                mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch.object(preparation, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
+                mock.patch.object(preparation, "terms_of", return_value={}), mock.patch.object(runs, "admit"), \
                 mock.patch("engine.klines.contracts", return_value=[]), \
-                mock.patch.object(runs, "recovery_diverges"), \
+                mock.patch.object(preparation, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
@@ -618,7 +618,7 @@ class RecoveryCheckTests(unittest.TestCase):
                               "2026-12-07T00:00:00Z"), ({"1-DAY": 30, "FUNDING": 1}, "2026-12-08T16:00:00Z")):
             with self.subTest(warmup=warmup), declared(warmup), \
                     mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
-                runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
                 argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], first)
                 self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0, "1-DAY" in warmup))
@@ -630,7 +630,7 @@ class RecoveryCheckTests(unittest.TestCase):
                             ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
             with self.subTest(code=code), declared(), \
                     mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
-                check = (runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"],
+                check = (preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"],
                          "3")
                 if code is None:
                     check[0](*check[1:])
@@ -650,7 +650,7 @@ class RecoveryCheckTests(unittest.TestCase):
             with self.subTest(codes=codes), declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                     *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
                     {"status": "passed", "problems": []}]) as replay:
-                runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
             self.assertEqual(replay.call_args.args[0].argv[-len(codes):], [rerun.UNSERVED[code] for code in codes])
             self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
@@ -665,7 +665,7 @@ class RecoveryCheckTests(unittest.TestCase):
                 {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
         finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
         with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
-            caught = refused(runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
+            caught = refused(preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
                              ["BTCUSDT"], "3")
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
         self.assertIn(finding, caught.message)  # audit.json goes with the scratch, so the refusal names what it found
@@ -700,16 +700,16 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
               symbols=None, checked=None, rows=()):
         """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
-        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default.
+        `checked`: what the recovery check raises (preparation.recovery_diverges), nothing by default.
         `rows`: Binance's contract rows, or what reading them raises."""
         membership = membership or MEMBER
-        chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
+        chosen = mock.patch.object(preparation, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
             if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
         with mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=list(present)), chosen, \
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
-                mock.patch.object(runs, "_terms", return_value={}), \
-                mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
+                mock.patch.object(preparation, "terms_of", return_value={}), \
+                mock.patch.object(preparation, "recovery_diverges", side_effect=checked), \
                 mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,

@@ -115,7 +115,7 @@ export function cause(row: HistoryRow): Cause {
   const dev = row.development.measures?.annual_return ?? null, held = s.holdout.annual_return, years = s.veto.whole_years > 0,
         median = s.veto.median_annual_return;
   if (dev !== null && dev > 0 && ((held !== null && held < 0) || (years && median !== null && median < 0))) return "sign_flip";
-  if (held !== null && held > 0 && !vetoNotRun(row) && (!years || (median !== null && median > 0))) return "positive_outside";
+  if (held !== null && held > 0 && !vetoNotRun(row) && (years ? median !== null && median > 0 : !missingYears(s.missing).length)) return "positive_outside";
   return "other";
 }
 

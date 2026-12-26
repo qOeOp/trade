@@ -1,4 +1,4 @@
-"""A sealed Paper run's records read back from the remote execution host, so it is compared on this workstation
+"""A sealed Paper run's records read back from a remote machine, so it is compared on this workstation
 (docs/plans/remote-execution-ssh-20261220.zh.md §5): what `paper compare` reads of a run in the Paper database, and
 nothing else.
 
@@ -33,9 +33,9 @@ IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[0-9a-f]{64}\Z")
 MAX_TOTAL = 1024 * 1024 * 1024  # what one comparison holds in memory of a remote run, declared before any is read
 
 
-def host_key(host: str) -> str:
-    """A remote host's part of a lock, container or working-copy name: its names' characters are the host's own."""
-    return hashlib.sha256(host.encode()).hexdigest()[:12]
+def host_key(fingerprint: str) -> str:
+    """A machine's part of a lock, container or working-copy name, from its host key (shared.exec_ssh.fingerprint)."""
+    return hashlib.sha256(fingerprint.encode()).hexdigest()[:12]
 
 
 def _wanted(path: str) -> bool:
@@ -86,7 +86,8 @@ def chunk(profile: db.LedgerProfile, paper_id: int, index: int, part: int) -> di
 @dataclass(frozen=True)
 class Fetched:
     """A remote sealed run's records, as paper.compare reads a local one's."""
-    host: str
+    machine: str  # its registered name
+    key: str  # host_key of it
     paper_id: int
     row: dict
     seal: dict
@@ -102,20 +103,20 @@ class Fetched:
 Send = Callable[[str, str, dict | None], tuple[int, dict]]
 
 
-def _answer(send: Send, path: str) -> dict:
+def _answer(send: Send, machine: str, path: str) -> dict:
     status, body = send("GET", path, None)
     if status != 200:
         error = body.get("error") if isinstance(body.get("error"), dict) else body
         code = error.get("code") if isinstance(error, dict) and isinstance(error.get("code"), str) else "PAPER_UNAVAILABLE"
-        raise refuse("PAPER_REMOTE_UNREAD", f"the remote host answered {status} {code} for {path}")
+        raise refuse("PAPER_REMOTE_UNREAD", f"{machine} answered {status} {code} for {path}")
     return body
 
 
-def fetch(send: Send, host: str, paper_id: int) -> Fetched:
-    """The remote run's records, every part checked against the listing's size and hash; PAPER_REMOTE_UNREAD when
+def fetch(send: Send, machine: str, fingerprint: str, paper_id: int) -> Fetched:
+    """The run's records on `machine` (its host key's `fingerprint`), every part checked against the listing's size and hash; PAPER_REMOTE_UNREAD when
     any does not arrive whole or does not match."""
     base = f"/api/paper/runs/{paper_id}/records"
-    listed = _answer(send, base)
+    listed = _answer(send, machine, base)
     entries = listed.get("files")
     row, seal = listed.get("paper_run"), listed.get("seal")
     if (not isinstance(entries, list) or not entries or not isinstance(row, dict) or not isinstance(seal, dict)
@@ -130,12 +131,12 @@ def fetch(send: Send, host: str, paper_id: int) -> Fetched:
             or not isinstance(row.get("image_ref"), str) or not IMAGE.fullmatch(row["image_ref"])
             or not isinstance(row.get("symbols"), list) or not row["symbols"]
             or not all(isinstance(symbol, str) and SYMBOL.fullmatch(symbol) for symbol in row["symbols"])):
-        raise refuse("PAPER_REMOTE_UNREAD", f"the remote host's records of paper run {paper_id} are malformed")
+        raise refuse("PAPER_REMOTE_UNREAD", f"{machine}'s records of paper run {paper_id} are malformed")
     found: dict[str, bytes] = {}
     for index, item in enumerate(entries):
         parts = []
         for part in range(max(1, -(-item["size"] // CHUNK))):
-            body = _answer(send, f"{base}/{index}/{part}")
+            body = _answer(send, machine, f"{base}/{index}/{part}")
             try:
                 data = base64.b64decode(body["data"], validate=True)
             except (KeyError, TypeError, ValueError):
@@ -150,5 +151,5 @@ def fetch(send: Send, host: str, paper_id: int) -> Fetched:
     source = found.pop(SOURCE)
     if hashlib.sha256(source).hexdigest() != row.get("source_sha256"):
         raise refuse("PAPER_REMOTE_UNREAD", f"the source of paper run {paper_id} is not the one its run declares")
-    return Fetched(host, paper_id, row, seal, {"source_sha256": row["source_sha256"], "source": source,
+    return Fetched(machine, host_key(fingerprint), paper_id, row, seal, {"source_sha256": row["source_sha256"], "source": source,
                                                "entry_class": listed["entry_class"]}, found)

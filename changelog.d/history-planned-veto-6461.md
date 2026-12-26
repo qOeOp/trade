@@ -1,0 +1,1 @@
+- Fixed — IDE, History: a line whose veto years are planned and not replayed yet says so, no longer "no whole veto year"; a veto year under 90 days is said to be judged on nothing, not on its drawdown (#6461).

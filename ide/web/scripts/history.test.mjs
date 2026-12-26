@@ -125,6 +125,7 @@ test("the cause class: a development gain lost outside it, gains on both outside
   assert.equal(of(-0.1, 0.1, 0.05), "positive_outside", "whatever the development period did");
   assert.equal(of(-0.1, -0.1, -0.1), "other", "no gain to flip");
   assert.equal(of(0.2, null, 0.1, { whole_years: 0 }), "positive_outside", "with no whole veto year the holdout alone counts");
+  assert.equal(h.cause(row(1, [], { whole_years: 0, median_annual_return: null }, { annual_return: 0.1 }, { missing: ["veto 2022"] })), "other", "a planned year has not run");
   assert.equal(of(0.2, 0.1, 0), "other", "a flat holdout");
   assert.equal(h.cause({ ...row(1, []), summary: null }), "other", "no summary");
 });
@@ -326,6 +327,8 @@ test("a row with no whole veto year: not judged for that, and judged on the hold
   const r = row(1, [part], { whole_years: 0, median_annual_return: null, worst_annual_return: null, worst_mark_max_drawdown: null, passes: null }, {}, { judged_on: "holdout", missing: [] });
   assert.equal(hl.unjudged(r, "veto").word, "no whole veto year");
   assert.equal(hl.partReading(r, "veto").why, "no whole veto year");
+  r.summary.missing = ["veto 2021"];
+  assert.equal(hl.unjudged(r, "veto").word, "not replayed yet", "a whole year is planned and has no run yet");
 });
 
 test("the line opened first is the one whose leading participant is read on the most parts, else the first line", () => {

@@ -30,7 +30,7 @@ from crosscheck import comparison as shared, delistings, fed, rerun, run_journal
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
-from paper.remote import Fetched, host_key
+from paper.remote import Fetched
 
 
 # An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
@@ -186,9 +186,9 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     """paper compare: replay a sealed paper run's interval on the archive and write comparison.json. `preliminary`:
     on the market with the minutes it does not hold yet read from Binance's public REST (crosscheck.preliminary), in
     `output`/market; the result says so (`data_source` rest, `preliminary`). `until`: an unsealed run, compared while
-    it runs on its journal written before `until` (Cut), preliminary only. `remote`: a sealed run of the remote
-    execution host read back (paper.remote.fetch), compared here as a run of `profile` would be; its result names the
-    host (`remote`)."""
+    it runs on its journal written before `until` (Cut), preliminary only. `remote`: a sealed run of a remote
+    machine read back (paper.remote.fetch), compared here as a run of `profile` would be; its result names the
+    machine (`remote`)."""
     from market import files, instrument
     from paper import runs
     from paper.recovery import operation
@@ -196,7 +196,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     # One comparison of a run at a time, whichever process asks (serve, the CLI, Live): its stages have one name.
     if remote is not None and (until is not None or remote.paper_id != paper_id):
         raise refuse("USAGE_ERROR", "a remote run is compared sealed, to its stop, without --until")
-    key = f"remote-{host_key(remote.host)}-" if remote else ""
+    key = f"remote-{remote.key}-" if remote else ""
     with operation(profile, f"paper-compare-{key}{paper_id}"):
         name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
         for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
@@ -271,7 +271,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
                   "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
                   "until": None if until is None else utc_text(until),
-                  "replay": replayed, **({"remote": remote.host} if remote else {}), **compared}
+                  "replay": replayed, **({"remote": remote.machine} if remote else {}), **compared}
         atomic_write(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
         return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "until": result["until"],
                 "summary": result["summary"], "replay": result["replay"]}

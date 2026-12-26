@@ -75,9 +75,11 @@ class PrecheckCacheTests(unittest.TestCase):
         written = single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None,
                                 None, False, False, str(self.world.output("review")))
         directory = self.world.output("review")
-        self.assertEqual(written["files"], sorted(path.name for path in directory.iterdir()))
-        self.assertEqual(set(written["files"]), {"brief.md", "strategy.py", "parent.py", "source.diff", "report.json",
-                                                 "input-coverage.json"})
+        self.assertEqual({path.name for path in directory.iterdir()}, {
+            "brief.md", "strategy.py", "parent.py", "source.diff", "report.json", "input-coverage.json"})
+        # #4061: the answer is the message to send; given a directory and file names, authors wrote their own
+        self.assertEqual(set(written), {"source", "trial_id", "candidate", "send_to_reviewer", "ledger_commit"})
+        self.assertIn(str(directory / "brief.md"), written["send_to_reviewer"])
         self.assertEqual((directory / "strategy.py").read_bytes(), child["source"])
         self.assertIn("+G3 fixture duty: adopted | reviewed", (directory / "source.diff").read_text())
         held = db.profile(self.world.profile)

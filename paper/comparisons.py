@@ -1,6 +1,6 @@
 """The Paper controller's `paper compare` runs. `Keeper` runs each in the background and holds its state; two callers
-say when one runs and what its end means: `Requested` here (a sealed run, or one of the registered remote execution
-host's, when the page asks: POST /api/paper/runs/<id>/compare and /api/paper/remote/runs/<id>/compare) and Gate B
+say when one runs and what its end means: `Requested` here (a sealed run, or one of a registered remote
+machine's, when the page asks: POST /api/paper/runs/<id>/compare and /api/paper/remote/<machine>/runs/<id>/compare) and Gate B
 (paper.parity: a running run after its due day boundaries)."""
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class Failure(Exception):
 
 def compare_root(key: str) -> Path:
     """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: the requested ones here and
-    under remote/<host>, Gate B's under in-run (paper.parity.root). The temporary directory outlives the controller."""
+    under remote/<host key>, Gate B's under in-run (paper.parity.root). The temporary directory outlives the controller."""
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}"
 
 
@@ -147,40 +147,43 @@ class Requested:
     shows again."""
 
     def __init__(self, owner) -> None:
-        self.owner = owner  # the paper daemon: its profile, its comparisons and the remote host's registration
+        self.owner = owner  # the paper daemon: its profile, its comparisons and where remote machines are registered
         self.root = compare_root(runs.ledger_key(owner.profile))
 
-    def place(self, paper_id: int, remote: bool = False) -> Path:
-        """A run's place. A remote run's ID is its host's, so another host's of the same ID is apart."""
-        if not remote:
-            return self.root / str(paper_id)
-        from paper.remote import host_key
+    def _registered(self, machine: str):
         from shared import exec_ssh
         try:
-            host = exec_ssh.Remote.load(self.owner.remote).host
+            return exec_ssh.Remote.load(self.owner.remote, machine)
         except exec_ssh.RemoteRefusal as exc:
             raise Failure(exc.status, exc.code, exc.message) from None
-        return self.root / "remote" / host_key(host) / str(paper_id)
 
-    def compare(self, paper_id: int, preliminary: bool = False, remote: bool = False) -> dict:
+    def place(self, paper_id: int, machine: str | None = None) -> Path:
+        """A run's place. A remote run's ID is its machine's, so another machine's of the same ID is apart, and so is
+        one registered later under the same name."""
+        if machine is None:
+            return self.root / str(paper_id)
+        from paper.remote import host_key
+        return self.root / "remote" / host_key(self._registered(machine).fingerprint) / str(paper_id)
+
+    def compare(self, paper_id: int, preliminary: bool = False, machine: str | None = None) -> dict:
         """Start `paper compare` of a sealed run in the background (`preliminary`: --preliminary, on Binance's REST
-        where the market does not reach yet; `remote`: --remote, a sealed run of the registered remote execution
-        host, read back over SSH, paper.remote); its result is read with compared()."""
-        place = self.place(paper_id, remote)
-        if not remote:
+        where the market does not reach yet; `machine`: --remote, a sealed run of that registered machine, read back
+        over SSH, paper.remote); its result is read with compared()."""
+        place = self.place(paper_id, machine)
+        if machine is None:
             with db.connect(self.owner.profile, "reader") as conn:
                 records.read_paper_run(conn, paper_id)
                 if records.seal_of(conn, paper_id) is None:
                     raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed")
         self.owner.comparisons.start(
             place, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), {"started": time.time()},
-            [*(["--preliminary"] if preliminary else []), *(["--remote", str(self.owner.remote)] if remote else [])],
+            [*(["--preliminary"] if preliminary else []), *(["--remote", str(self.owner.remote / machine)] if machine else [])],
             lambda _, error: {"state": "failed", "error": error} if error else {"state": "done"})
         return {"paper_id": paper_id, "state": "comparing"}
 
-    def compared(self, paper_id: int, remote: bool = False) -> dict:
+    def compared(self, paper_id: int, machine: str | None = None) -> dict:
         """A run's latest comparison: {state: none, comparing, failed (with error) or done (with result)}."""
-        place = self.place(paper_id, remote)
+        place = self.place(paper_id, machine)
         found = self.owner.comparisons.of(place)
         if found and found["state"] in ("comparing", "failed"):
             return {"paper_id": paper_id, **found}

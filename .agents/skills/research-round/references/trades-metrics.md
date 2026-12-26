@@ -53,7 +53,8 @@ than the premium.
 - No warm-up: a source that averages 24 hours of it waits 24 hours in all three modes. Signal input only; Paper and
   Live serve the same rows.
 - These closes give a funding rate closely: with A the interval's average, the n-th close weighted n (each alike in a
-  1-hour interval), I = 0.0001, N the interval in hours and clamp to ±0.0005, before 2025-09-18
+  1-hour interval), I the contract's `interestRate` in Binance's public `fapi/v1/premiumIndex`
+  (0.0001 for most, 0 for BNBUSDT and many others), N the interval in hours and clamp to ±0.0005, before 2025-09-18
   `A + clamp(I * N / 8 - A)`, since then `(A + clamp(I - A)) / (8 / N)`, then the contract's cap and floor. N is 1, 4 or 8 and
   changes for a contract over time.
 

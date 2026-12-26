@@ -126,7 +126,7 @@ class SegmentTests(unittest.TestCase):
         self.assertTrue(year("2021-01-01", "2021-01-02"), "one warm-up day after the market's first day")
         self.assertTrue(year("2021-01-01", "2021-07-01"), "a half-year warm-up")
         self.assertFalse(year("2021-03-01", "2021-03-02"), "the market's first day cut the year")
-        self.assertTrue(year("2021-01-01", "2021-10-15"), "#3823: under SHORT_DAYS left, read on its drawdown alone")
+        self.assertTrue(year("2021-01-01", "2021-10-15"), "#3823: under SHORT_DAYS left, judged on nothing")
 
     def test_a_period_at_the_market_start_and_end_has_only_the_control(self):
         found = lines.history_segments(date(2026, 1, 1), date(2026, 4, 1), date(2026, 1, 1), date(2026, 4, 1))
@@ -244,7 +244,8 @@ class VerdictTests(unittest.TestCase):
                          "one losing whole year fails the veto, whatever the median")
         short = [self.summary(self.cell("veto", annual, dd, short=True), self.HOLDOUT)
                  for annual, dd in ((-0.5, 0.6), (None, None))]
-        self.assertEqual([(found["passes"], found["veto"]["passes"]) for found in short], [(True, True), (True, True)],
+        self.assertEqual([(found["passes"], found["veto"]["passes"], found["judged_on"]) for found in short],
+                         [(True, True, "development and holdout")] * 2,
                          "#3823: a short whole year is shown and judged on nothing")
         self.assertEqual(self.verdict(self.summary({**self.unread("2020"), "short": True}, self.HOLDOUT)),
                          (None, None, ["veto 2020"]), "#4096: a short whole year without a passed run is missing")
@@ -1461,13 +1462,13 @@ class HistoryRunTests(unittest.TestCase):
         found = row()["summary"]
         self.assertEqual((found["veto"]["whole_years"], found["veto"]["uncovered"], found["veto"]["passes"]),
                          (1, ["2024-01"], True), "2025 short, judged on nothing; 2024 read in no verdict, and named")
-        self.assertEqual(VerdictTests.verdict(found), (True, "development and veto and holdout", []))
+        self.assertEqual(VerdictTests.verdict(found), (True, "development and holdout", []))
         # #6351: with the market's data back to its start, 2023 is planned whole; a closed line keeps its part run.
         world.market = YearsMarket({MARKET_DAY: months_rows([f"2023-{month:02}" for month in range(1, 12)] + YEARS_MONTHS)})
         world.market.days = lambda market_day: (date(2023, 1, 1), date(2026, 7, 31))
         self.assertEqual(VerdictTests.verdict(row()["summary"]), (None, None, ["veto 2023-01"]))
         with patch.object(lines, "read_line", lambda *args, read=lines.read_line: {**read(*args), "closed": True}):
-            self.assertEqual(VerdictTests.verdict(row()["summary"]), (True, "development and veto and holdout", []))
+            self.assertEqual(VerdictTests.verdict(row()["summary"]), (True, "development and holdout", []))
 
     def test_a_run_requiring_data_the_line_start_did_not_names_the_years_it_cannot_cover(self):
         """A participant's --metrics run loses a whole veto year the line's start covered: the plan marks it
