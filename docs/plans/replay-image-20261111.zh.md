@@ -2,7 +2,7 @@
 
 状态：已实施（#2595；`engine/runtime/replay.Dockerfile`，闭包测试 `tests/runtime/test_replay_closure.py`）。[精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/replay-image-20261111.zh.md)。
 
-用户 11-11：「这次一起解决」；并授权第 4 节的收紧：「Authorize」。
+用户 11-11：「这次一起解决」；并授权下面“检查的变化”一节的收紧：「Authorize」。
 
 ## 问题
 

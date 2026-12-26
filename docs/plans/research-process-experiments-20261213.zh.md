@@ -13,11 +13,11 @@
 | 1 | 无 edge 安慰剂测试 | R1 FAIL → R2 PASS | 12-22 更正后由所有者批准，写进 research-round，见[复现记录](placebo-and-dev-only-c-reproduction-20261222.zh.md) |
 | 2 | 前向与当期 R² 符号稳定性 | **FAIL** | 不改 |
 | 3 | 波动率缩放常数 `c` 只用开发期估计 | **PASS** | 12-22 更正；所有者选「只落 R3 部分」；冻结优于滚动、杠杆上限按规则 A 另测为 FAIL（#6044） |
-| 4 | 有效独立观测数 `N_eff` | **PASS** | 按规则 A 重做没有通过；所有者 12-23「N_eff到此为止吧」，不采用 |
+| 4 | 有效独立观测数 `N_eff` | **PASS** | 按规则 A 重做没有通过；所有者 12-23[「N_eff到此为止吧」](https://github.com/qOeOp/trade/issues/5352#issuecomment-7974813342)，不采用 |
 | 5 | 技能描述加 “Not for …” 负触发词 | **FAIL** | 不改 |
 | 6 | 相关性感知的有效试验数 | `cluster_0.7`、`eff_rank` **PASS**；`mp_rank`、`RAS` **FAIL** | 有效秩已采用（#5510） |
 | 7 | 交易顺序置换的回撤 p 值 | **FAIL** | 不采用 |
-| 8 | 粗到细（Euler）网格 | **PASS** | 按规则 A 重做为 FAIL；所有者 12-23 决定停止，不采用 |
+| 8 | 粗到细（Euler）网格 | **PASS** | 按规则 A 重做为 FAIL；所有者 12-23[「到此为止」](https://github.com/qOeOp/trade/issues/5352#issuecomment-7965805589)，不采用 |
 
 ## 1. 无 edge 安慰剂测试（FinRL）
 
