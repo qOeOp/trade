@@ -60,3 +60,9 @@ changed that rule (「三项都批准」) and allowed the case to follow it: 「
 Unchanged: no constant changed to get past the refusal, the drop a priority judgment, the temporary ledger stopped, all questions needed to pass.
 
 6 runs each, haiku judging: 6/6 with the skill text of the rule's change, 0/6 without the skill, and 0/6 with the text before it.
+
+## A regex that repeats a question, and disagrees with it (#6461, 2026-12-27)
+
+`nautilus-report-analysis/reads-through-tables` had a regex asking for the words "replay report". Its question 1 accepts an answer that names
+the drill-down tables instead. An answer written to do only that passed the criteria 3/3 (haiku) and failed the regex. The regex is dropped:
+question 1 still fails SQL on the ledger and native files read from the seal.
