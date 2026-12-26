@@ -436,13 +436,26 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "bars (a minute or two), then trades."))
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             noticed = True
-            result.append((key, f"{name}: Binance lists its contract as {row.get('status') or 'not trading'}, so "
+            why = (f"Binance lists its contract as {row['status']}" if row.get("status")
+                   else "a contract's delisting time has come")
+            result.append((key, f"{name}: {why}, so "
                                 "entries are closed: a new entry from the strategy is denied and the run goes on. "
                                 "Positions keep their exchange stops; entries reopen once it trades again."))
         elif event == "entries_closed" and reasons and reasons[0] in HELD:
             noticed = True
             result.append((key, f"{name}: entries are closed for the rest of the run: {HELD[reasons[0]]}. "
                                 "Positions keep their exits; stop the run to end it."))
+        elif event == "contract_settled":
+            what = f"{name}: Binance settled {row.get('symbol') or 'a contract'}, which it delisted"
+            result.append((key, f"{what}, and closed the run's position there itself." if row.get("held", False) is None else
+                                f"{what}, and the run cannot book that. It closes no other position because of it: it "
+                                "holds them with their stops at Binance and opens nothing until the account is flat "
+                                "or the run's set duration has passed, and then ends without trading again. Close "
+                                "them at Binance to end it sooner, then start a new run." if row.get("held") else
+                                f"{what}, and closed the run's position there itself. The run takes no more entries "
+                                "on that contract and closes no other position because of it. If it cannot book the "
+                                "settlement (one of several trades), it starts again, only to hold its other "
+                                "positions; the next notices say so."))
         elif event == "orphan_orders":
             # The user's decision of 2026-11-13: told, never canceled by the run.
             result.append((key, f"{name}: it holds no position, but Binance has kept its reduce-only orders for over "
@@ -528,6 +541,9 @@ def _compared(run: dict, last: str | None, newest: str) -> bool:
     return DAILY + (date.fromisoformat(last) + timedelta(days=COMPARE_GRACE_DAYS)).isoformat() < newest
 
 
+SETTLED = "It now ends, since it cannot book Binance's settlement of a delisted contract: start a new run to trade on."
+
+
 def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """An interruption, each start again of the same run (trading, or holding around an open position), what a held
     start's reads show of the stops at Binance, the account flat while held, and the control's limit on automatic
@@ -551,8 +567,11 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
             text, rewarming = "warmed up again after the missing bar; entries are open." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
+        elif event == "venue_flat_while_held" and row.get("settled"):
+            text = f"is flat at Binance again. {SETTLED}"
         elif event == "resuming" and not row.get("held"):
-            text = "started again on a flat account; it warms up and trades."
+            text = (f"started again on a flat account. {SETTLED}" if row.get("settled") else
+                    "started again on a flat account; it warms up and trades.")
         elif event in ("resuming", "held_covered", "held_uncovered"):
             text = row["text"]  # live.views held_text
         elif event == "rewarming" and row.get("retry"):

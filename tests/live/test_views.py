@@ -296,14 +296,16 @@ class LiveViewTests(LiveViewFixture):
         self.native("comparison", agreed=True)
         self.native("connection_lost", socket="BINANCE wss://fstream.binance.com/ws", seconds=60)
         self.native("orphan_orders", orders=["O-7"], seconds=600)
-        self.native("entries_closed", reason="contract_status", status="SETTLING")
+        self.native("contract_settled", symbol="ETHUSDT", observation="settlement-account-1.json")
+        self.native("entries_closed", reason="contract_status", status="SETTLING", symbol="SECRET symbol")
         self.native("entries_closed", reason="contract_status", status="SECRET status")
         result = views.run_view(self.root, self.run_id)
         self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
                          [("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]), ("connection_lost", []),
-                          ("orphan_orders", []),
+                          ("orphan_orders", []), ("contract_settled", []),
                           ("entries_closed", ["contract_status"]), ("entries_closed", ["contract_status"])])
         self.assertEqual([row["status"] for row in result["gate"][-2:]], ["SETTLING", None])
+        self.assertEqual([row["symbol"] for row in result["gate"][-3:]], ["ETHUSDT", None, None])
         self.assertNotIn("SECRET", json.dumps(result))
 
     def test_the_brake_and_key_checks_show_known_values_only(self):
@@ -387,6 +389,34 @@ class LiveViewTests(LiveViewFixture):
             "? ? ? (stops ?). Nothing will close it: the run only observes while it holds. Close it or place a stop at "
             "Binance now. It also could NOT cancel 1 inherited entry order(s): they are still working at Binance. A "
             "fill has no stop: cancel them at Binance now."), views.HELD_COVERED])
+
+    def test_a_hold_beside_a_settlement_does_not_promise_to_trade_again(self):
+        def held():
+            self.native("resuming", held=True)
+            self.native("held_covered", holding=0)
+            result = views.run_view(self.root, self.run_id)
+            return [("trades again by itself" in row["text"], "the run ends" in row["text"], row["settled"])
+                    for row in result["restarts"][-2:]], [row["held"] for row in result["gate"]]
+
+        def position(symbol, kind, n=0):
+            self.native("position", native={"type": f"Position{kind}", "instrument_id": f"{symbol}-PERP.BINANCE",
+                                            "position_id": f"P-{symbol}-{n}"})
+
+        position("BTCUSDT", "Opened")
+        position("ETHUSDT", "Opened")
+        self.native("contract_settled", symbol="BTCUSDT")
+        self.native("contract_settled", symbol=["damaged"])
+        position("BTCUSDT", "Closed")  # booked
+        for n in range(views.MAX_ROWS):  # past the closed position's rows
+            position("SOLUSDT", "Closed", n)
+        self.assertEqual(held(), ([(True, False, False)] * 2, [False, False]))
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual(held(), ([(False, True, True)] * 2, [False, False, True]))
+        self.native("resuming", held=False)
+        self.native("stopping", reason="requested")
+        self.native("resuming", held=True)  # finishes that stop: it closes what is open
+        self.native("contract_settled", symbol="ETHUSDT")
+        self.assertEqual([row["held"] for row in views.run_view(self.root, self.run_id)["gate"]], [False, False, True, None])
 
     def test_missing_native_and_account_are_unknown_not_zero_or_flat(self):
         (self.directory / "out" / "events.jsonl").unlink()

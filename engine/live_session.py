@@ -20,6 +20,7 @@ from engine import live_connection
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
+from engine.live_settlement import Settlement
 from engine.live_observation import AccountObservation
 from engine.config import symbol_of
 from engine.live_records import owned, pending_orders, strategy_ids
@@ -111,6 +112,7 @@ class Session:
     connection_failed: bool = False  # the connected start could not be verified; a later disconnect only closes entries
     connection: Connection = field(default_factory=Connection)  # the entry gate (engine.live_connection)
     brake: Brake = field(default_factory=Brake)  # the drawdown brake and cash floor (engine.live_brake)
+    settlement: Settlement = field(default_factory=Settlement)  # delisted contracts (engine.live_settlement)
     cache_guard: Any = None
     canceled: dict[str, float] = field(default_factory=dict)
     exits: set[str] = field(default_factory=set)
@@ -255,6 +257,8 @@ class Session:
         try:
             uncovered = {}
             for position in owned(cache.positions_open, self.manifest):
+                if symbol_of(position.instrument_id) in self.settlement.unbooked:
+                    continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
                 orders = protection.of_position(cache, position, self.matching)
@@ -297,7 +301,8 @@ class Session:
     def check_mark(self, cache, now: float) -> bool:
         """Whether a position of the run is open; with one open on a contract and no mark price of that contract for
         MARK_SECONDS (a lost market stream) the run takes the STOP path, failed. The drawdown brake reads the venue
-        (engine.live_brake)."""
+        (engine.live_brake). A proven settlement's position has nothing left at Binance to
+        price (engine.live_settlement)."""
         try:
             exposed = {symbol_of(position.instrument_id) for position in owned(cache.positions_open, self.manifest)}
         except Exception as exc:
@@ -305,7 +310,8 @@ class Session:
             self.event("exposure_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("exposure_unverified")
             return True
-        self.exposed_since = {symbol: self.exposed_since.get(symbol, now) for symbol in exposed}
+        self.exposed_since = {symbol: self.exposed_since.get(symbol, now)
+                              for symbol in exposed - self.settlement.unbooked}
         late = {symbol: since for symbol, since in self.exposed_since.items() if now - since >= MARK_SECONDS
                 and not (symbol in self.marks and now - self.marks[symbol][0] < MARK_SECONDS)}
         if late:

@@ -169,6 +169,42 @@ liquidation that also removed its stop) takes the STOP path. The STOP path reads
 the stop-coverage paragraph below) and closes only what Binance still holds. The run does not go on trading by itself
 after any of these endings.
 
+One close Binance makes is not such an ending: the settlement of a delisted contract (`engine/live_settlement.py`,
+#6394). From five seconds before the contract's delisting time (exchangeInfo `deliveryDate`) entries on it stay closed
+(`contract_status`), and while its instance holds a position there the account is read every ten seconds. Once Binance
+holds no position on it, the read also takes Binance's orders on the contract and their trades. It is a settlement only
+when the contract is `SETTLING` and orders Binance names one (`settlement_autoclose-`, `delivery_autoclose-`) closed
+its positions whole. The run journals it (`contract_settled`) with that account read (`settlement-account-<ns>.json`,
+whose `settlements` holds Binance's orders and trades: their name, exact price and commission), and Telegram names the
+contract and the cause. Where each position was closed by one order of one trade, the instance then claims the
+contract's external orders natively, and native reconciliation books the trade within about 30 seconds at its fee and
+its price rounded to the contract's tick; no entry is sent in between, the contract takes no more, and the others go
+on. `live compare` gives the difference it makes the cause `settlement`.
+
+Nautilus 2.0.0rc7 cannot book the other settlements, and the run closes no other contract's position because of one:
+
+- one of several trades: rc7 books only the first trade of an order the run did not send (the trades after 32
+  delistings read on 2026-12-25 were of about 800 USDT each, so a larger position is likely to be split);
+- one made while the run was down, or before the adapter's hourly reload of its contracts had it booked: rc7 loads no
+  contract that is not `TRADING`; and a claimed one not booked within 60 seconds.
+
+Its position, which Binance no longer holds, needs no stop and no mark price from the read that proves the settlement. The start that
+finds one ends as an interruption does, once every other position has its stop (the 90-second rule still judges them):
+nothing is closed and every stop stays at Binance. The control
+starts the run again, and it holds around the other positions (a held start, below): no source, no entries, their stops
+at Binance read every 30 seconds, the strategy's own exits no longer managed. Once the account is flat the run ends
+`venue_flat` instead of trading again. A hold can last long: until each of those positions is closed by its stop, or by
+the user at Binance, which ends it sooner; then start a new run. STOP, or the run's set duration passing, ends it too
+but closes nothing: the positions and their stops stay at Binance.
+
+The rest is no settlement to the run and ends it as before: a liquidation, an ADL or a close by hand; a settlement's
+name on a contract that is not `SETTLING`; an entry Binance rejects because the contract stopped trading; and a
+settlement not proven within 90 seconds of its stop's cancel, or within 60 of the contract's last mark price (one of
+the 32 first traded 697 seconds after its delisting time).
+
+No settlement has been observed on a real account. The client ID's prefix is the one Nautilus expects; whether Binance
+cancels the contract's stops, and in how many trades it closes a position, are not known.
+
 Any other failure of the Observer sends the same one cancel per working entry and ends the run unresolved, closing
 nothing. A source that leaves
 the running state by itself (`stop`, `fault`, `degrade`) enters the normal STOP path, marked failed.

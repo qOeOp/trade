@@ -6,7 +6,7 @@ import time
 
 from nautilus_trader.trading import Strategy
 
-from engine import live_observation, protection
+from engine import live_observation, live_settlement, protection
 from engine.live_connection import venue_legs
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import keep, owned, pending_orders
@@ -113,6 +113,7 @@ def held_tick(session, cache, now: float) -> None:
     cache (a stop's fill rc7's reconciliation dropped), or with an inherited order still SUBMITTED (an entry Binance
     filled while no process heard it, #5248), first queries the run's open orders natively (#4025)."""
     state = session.connection
+    live_settlement.follow(session, cache)
     if state.observation is None:
         if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
             state.last_compare = now
@@ -126,6 +127,7 @@ def held_tick(session, cache, now: float) -> None:
     if snapshot is None:
         return
     state.observation = None
+    live_settlement.prove(session, cache, snapshot)
     try:
         require_flat(snapshot)
     except Refusal as exc:

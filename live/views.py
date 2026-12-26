@@ -432,7 +432,7 @@ def _minute_results(rows):
 
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
 # entry (entry_held and the like) is live.compare's.
-GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders"}
+GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "contract_settled"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
 GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}
@@ -443,12 +443,16 @@ def _gate(rows, sample: _Sample):
     if rows is None:
         return None
     result = []
-    for line, row in zip(sample.lines, rows, strict=True):
+    held: bool | None = False  # whether the start holds; None: it finishes a begun stop
+    for index, (line, row) in enumerate(zip(sample.lines, rows, strict=True)):
+        if row.get("event") == "resuming":
+            held = row.get("held") is True if begun_stop(rows[:index]) is None else None
         if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
+                              "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
                               "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))}))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
@@ -456,16 +460,18 @@ def _gate(rows, sample: _Sample):
 # What a start that holds around what it inherited (engine.live held) tells the user, after the run's name, on the Live
 # page and in Telegram alike. The user's decision of 2026-11-13 (docs/plans/live-continuous-step4-resume-20261113.zh.md):
 # say at once that the strategy no longer manages the inherited position, so it can be closed by hand.
-HELD_END = (" The run trades again by itself once the account is flat; close the position at Binance if you want to end "
-            "it sooner.")
+TRADES_AGAIN = "The run trades again by itself once the account is flat"
+HELD_END = f" {TRADES_AGAIN}; close the position at Binance if you want to end it sooner."
+# Instead, beside a settlement the run could not book (engine.live_settlement).
+ENDS_FLAT = "Once the account is flat the run ends, since it cannot book Binance's settlement of a delisted contract"
 HELD_TEXT = ("started again and found a position or open orders it inherited. The strategy no longer manages its exits "
              "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "
              "Binance is being checked, now and every 30 seconds, and what the check finds is said here next." + HELD_END)
 HELD_COVERED = ("holds only positions that have their stop at Binance (stops of at least each position's size, read "
                 "every 30 seconds), and no entry order is working. Nothing else protects them: the strategy does not "
                 "manage their exits." + HELD_END)
-HELD_ORDERS = ("holds no position, but orders are still open at Binance. The run trades again by itself once the account "
-               "is flat; cancel them at Binance if nothing needs them.")
+HELD_ORDERS = (f"holds no position, but orders are still open at Binance. {TRADES_AGAIN}; cancel them at Binance if "
+               "nothing needs them.")
 HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance's answer could not be read. The run only "
                    "observes while it holds: check the position and its stop at Binance now.")
 
@@ -503,6 +509,25 @@ def _held_verdict(row) -> dict:
     return {**found, "text": held_text(found)}
 
 
+def _unbooked(native) -> int | None:
+    """When the start began that proved a settlement the run has not booked (engine.live_settlement): from then on the
+    run ends once the account is flat. Not booked while the native position is open: its rows are kept whatever their
+    age (_standing), and the contract takes no other."""
+    began = 0  # when the latest start did
+    proven: dict[str | None, int] = {}  # contract -> when the start that proved its settlement began
+    held: dict[str, str | None] = {}  # position -> its contract, None once closed
+    for row in native:
+        event = row.get("event")
+        if event == "resuming" and type(row.get("observed_ns")) is int:
+            began = row["observed_ns"]
+        elif event == "contract_settled":
+            proven.setdefault(_text(row.get("symbol"), SYMBOL), began)
+        elif event == "position" and isinstance(row.get("native"), dict):
+            held[str(row["native"].get("position_id"))] = None if row["native"].get("type") == "PositionClosed" else \
+                str(row["native"].get("instrument_id")).removesuffix("-PERP.BINANCE")
+    return min((start for symbol, start in proven.items() if symbol and symbol in held.values()), default=None)
+
+
 def _restarts(native, lifecycle):
     """Interruptions and starts again of the same run (engine.live), and the control's restart_limited. A start
     again after a terminal stop was begun (engine.live_stop) only finishes it: its `resuming` reads `finishing`."""
@@ -510,6 +535,7 @@ def _restarts(native, lifecycle):
         return None
     begun = next((index for index in range(len(native)) if native[index].get("event") == "stopping"
                   and begun_stop(native[:index + 1]) is not None), len(native))
+    ended = _unbooked(native)
     rows = [{"event": "finishing" if row["event"] == "resuming" and index > begun else row["event"], "observed_ns": str(row["observed_ns"]),
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
              **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
@@ -517,6 +543,10 @@ def _restarts(native, lifecycle):
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]
     rows += [{"event": "restart_limited", "observed_ns": str(row["observed_ns"]), "held": None, "retry": False}
              for row in lifecycle if row.get("event") == "restart_limited" and type(row.get("observed_ns")) is int]
+    for row in rows:
+        row["settled"] = ended is not None and int(row["observed_ns"]) >= ended
+        if row["settled"] and "text" in row:
+            row["text"] = row["text"].replace(TRADES_AGAIN, ENDS_FLAT)
     return sorted(rows, key=lambda row: int(row["observed_ns"]))[-MAX_ROWS:]
 
 

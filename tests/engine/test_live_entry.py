@@ -449,6 +449,13 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.failed)
         self.assertEqual(self.read_events("stopping")[0]["reason"], "mark_missing")
 
+    def test_a_proven_settlement_needs_no_mark(self):
+        self.owned_position()
+        self.session.settlement.unbooked.add("BTCUSDT")
+        self.session.check_mark(self.engine.cache, 100.0)
+        self.assertTrue(self.session.check_mark(self.engine.cache, 300.0))
+        self.assertFalse(self.session.stopping)
+
     def test_only_a_mark_of_the_positions_own_contract_prices_it(self):
         self.owned_position()
         self.session.marks["ETHUSDT"] = (100.0, Price.from_str("2500.00"))  # another contract of the run
