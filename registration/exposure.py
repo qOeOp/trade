@@ -102,6 +102,7 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
                 days = (trade_end - trade_start).total_seconds() / 86_400
                 detail += (f"; {days:g} trading days and a sealed result; of prechecks of at most "
                            f"{precheck.PRECHECK_MAX_DAYS} days with matching execution identity, only the cited one and "
-                           "a first one whose review had failed on activity alone are not counted")
+                           "a first one whose review had failed on activity alone are not counted, the latter only when "
+                           "the source had no other traded precheck, on any contract")
             raise refuse("SOURCE_ALREADY_EXPOSED", f"grid source of {point['candidate']} already ran in trial "
                                                    f"{trial_id} ({detail})", missing=(point["candidate"],))

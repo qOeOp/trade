@@ -304,13 +304,19 @@ class ContinuityTests(unittest.TestCase):
                 self.assertEqual(outcome, code)
             if label == "once more, then both on the new image":
                 with self.subTest(label="a later precheck on another contract"), self.on_new_runtime():
-                    stored = self.world.body([ref], {ref: cited})
-                    first = self.world.register(stored)["registration_id"]
+                    stored, bound = self.world.body([ref], {ref: cited}), []
+                    first = self.register(stored)
                     seal(data, *at(new, 5, identity_overrides=outside)[:2])
-                    self.world.seal_run(self.world.research_trial(first, data, runtime=OTHER_RUNTIME), "invalid")
-                    self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": first}])
-                    again = self.register({**stored, "retry_of": first})
-                    self.world.research_trial(again, data, runtime=OTHER_RUNTIME)
+                    try:
+                        bound.append(self.world.research_trial(first, data, runtime=OTHER_RUNTIME))
+                        self.world.seal_run(bound[0], "invalid")
+                        self.world.judge("interpretation", subjects=[{"role": "about", "registration_id": first}])
+                        again = self.register({**stored, "retry_of": first})
+                        bound.append(self.world.research_trial(again, data, runtime=OTHER_RUNTIME))
+                    except Refusal as exc:
+                        bound.append(exc.code)
+                    self.assertNotIn("SOURCE_ALREADY_EXPOSED", bound)
+                    self.assertEqual(len(bound), 2)
 
     def test_a_run_whose_move_to_the_new_image_changed_its_result_is_rebuilt_there(self):
         """#6446: the trial the move wrote repeats the run it moved; a second one counts."""
