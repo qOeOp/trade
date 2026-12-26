@@ -125,6 +125,7 @@ test("the cause class: a development gain lost outside it, gains on both outside
   assert.equal(of(-0.1, 0.1, 0.05), "positive_outside", "whatever the development period did");
   assert.equal(of(-0.1, -0.1, -0.1), "other", "no gain to flip");
   assert.equal(of(0.2, null, 0.1, { whole_years: 0 }), "positive_outside", "with no whole veto year the holdout alone counts");
+  assert.equal(h.cause(row(1, [], { whole_years: 0, median_annual_return: null }, { annual_return: 0.1 }, { missing: ["veto 2022"] })), "other", "a planned year has not run");
   assert.equal(of(0.2, 0.1, 0), "other", "a flat holdout");
   assert.equal(h.cause({ ...row(1, []), summary: null }), "other", "no summary");
 });
@@ -183,9 +184,9 @@ test("the veto tip names the years read in no verdict; a cell names its segment'
 });
 
 test("a decided verdict keeps its tips; a failing part decides whatever is missing", () => {
-  assert.equal(h.combinedTip(summary({ veto: { whole_years: 1, worst_annual_return: null }, passes: true, judged_on: "development and holdout" })),
-    "On the development gate and the holdout: no whole veto year counts", "none, or none long enough to judge");
-  assert.equal(h.combinedTip(summary({ veto: { worst_annual_return: 0.1 }, passes: true, judged_on: "development and veto and holdout" })), "On the development gate, the veto years and the holdout");
+  assert.equal(h.combinedTip(summary({ veto: { whole_years: 0 }, passes: true, judged_on: "development and holdout" })),
+    "On the development gate and the holdout: no whole veto year counts");
+  assert.equal(h.combinedTip(summary({ passes: true, judged_on: "development and veto and holdout" })), "On the development gate, the veto years and the holdout");
   assert.equal(h.combinedTip(summary({ passes: false, judged_on: "development" })), "Fails the closing rule on the development gate");
   assert.equal(h.combinedTip(summary()), "Nothing countable to judge");
   // #3895: a failing part decides, whatever is missing.
