@@ -1,2 +1,0 @@
-- Added — market: `market follow` with `--metrics-pool` and `--metrics-from` now fills the open interest and long/short ratios of every month's universe members from that day, newest month first, for at most an hour a round after everything else (`metrics_history` in the status). A deployment that already gives both starts this after the upgrade: about 6 GB of downloads and 540,000 contract-days from 2021-12.
-- Changed — market: a long/short ratio the archive gives with more than 16 decimals (some of 2021-12 to mid-2023) is rounded half-up to 16, not refused.
