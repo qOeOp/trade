@@ -327,6 +327,9 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(refused(self.world.register, body).code, "SOURCE_ALREADY_EXPOSED")
         with patch.object(precheck, "tried_sources", lambda conn, since=None: set()):
             stored = self.register(body)
+            second = data + b"# registered later\n"
+            other = strategies.publish_candidate(self.world.profile, second, "rsi", "Fixture", "another")["candidate"]
+            self.register(self.world.body([other], {other: self.review_on(second, RUNTIME)}, comparison=None))
         self.assertTrue(self.world.register(body)["replayed"])
         capture(self.world.conn, self.world.open_precheck(self.data, days=4), self.data, fingerprint={
             name: {"rows": 0, "sha256": "0" * 64} for name in ("fills", "positions")})  # it showed nothing

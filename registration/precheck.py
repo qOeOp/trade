@@ -135,9 +135,9 @@ _DIGESTS: dict[str, str] = {}  # source_sha256: the digest of its syntax tree (a
 
 def code_digests(conn: db.LedgerConnection, shas: Iterable[str]) -> dict[str, str]:
     """The digest of the syntax tree (ast.dump, docstrings included) of each stored source named, by source hash: two
-    sources have the same code when their digests are equal; bytes that do not parse, or nest too deep to, are only equal to themselves. An
-    exploration's unpublished source is read from its start bundle's content. Each source is read and parsed once per
-    process, the missing ones in one read."""
+    sources have the same code when their digests are equal; bytes that do not parse, or nest too deep to, are only
+    equal to themselves. An exploration's unpublished source is read from its start bundle's content. Each source is
+    read and parsed once per process, the missing ones in one read."""
     named = set(shas)
     missing = sorted(named - _DIGESTS.keys())
     if missing:

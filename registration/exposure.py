@@ -51,18 +51,19 @@ def _prechecked_again(conn: db.LedgerConnection, execution: Mapping, sources: tu
 
 def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], chain: list[dict],
           exclude: int | None, transitions: list[dict]) -> None:
-    """A grid source has already run, and cannot be registered as new, when a trial sealed an economic
-    result of it, or of a copy with the same code (precheck.same_code: a changed comment is no new source), the
-    researcher could read on a contract this registration trades (a trial with no recorded contract counts on every
-    one). For a source registered already, when its run is bound or retried, a copy's trial counts only when it is
-    unregistered and was opened after that registration: an earlier one could stand then. Not counted: (1) the earlier trials of the registration being
-    bound and of its retry chain; (2) a precheck that sealed no result (precheck.sealed_no_result); (3) the
-    cited short precheck matching the registration's identity, and the one a linked runtime rebuild cited,
-    matched against that rebuild's identity; (4) a verified reproduction (reproduction.matches, of its own bytes: a copy's run is none) of a trial not
-    counted by (1) to (3), on any image: it rereads bytes already accounted for; (5) an unregistered trial that ran
-    on another image what a passed run of (1) or a precheck of (3) ran (REPEATED: contracts, window, market day,
-    configuration), unless its own image ran that too in another trial: a second run on one image stays an exposure
-    (#6446); (6) the precheck whose failed review the source was prechecked once more for (_prechecked_again)."""
+    """A grid source has already run, and cannot be registered as new, when a trial sealed an economic result of it, or
+    of a copy with the same code (precheck.same_code: a changed comment is no new source), the researcher could read on
+    a contract this registration trades (a trial with no recorded contract counts on every one). For a source
+    registered already, when its run is bound or retried, a copy's trial counts only when it was opened after that
+    registration and is no registration's run or cited precheck: those could stand then. Not counted: (1) the earlier
+    trials of the registration being bound and of its retry chain; (2) a precheck that sealed no result
+    (precheck.sealed_no_result); (3) the cited short precheck matching the registration's identity, and the one a
+    linked runtime rebuild cited, matched against that rebuild's identity; (4) a verified reproduction
+    (reproduction.matches; a copy's run is none) of a trial not counted by (1) to (3), on any image: it rereads bytes
+    already accounted for; (5) an unregistered trial that ran on another image what a passed run of (1) or a precheck
+    of (3) ran (REPEATED: contracts, window, market day, configuration), unless its own image ran that too in another
+    trial: a second run on one image stays an exposure (#6446); (6) the precheck whose failed review the source was
+    prechecked once more for (_prechecked_again)."""
     retried = {item["registration_id"] for item in chain} | ({exclude} if exclude is not None else set())
     for point in points:
         source = point["source_sha256"]
@@ -85,7 +86,9 @@ def check(conn: db.LedgerConnection, execution: Mapping, points: list[dict], cha
         for trial_id, registration, purpose, trade_start, trade_end in conn.rows(
                 "SELECT t.trial_id, t.research_registration_id, t.purpose, t.trade_start, t.trade_end FROM trial t "
                 "WHERE t.source_sha256 IN (" + db.marks(sources) + ") AND (t.source_sha256 = %s OR %s IS NULL OR "
-                "t.research_registration_id IS NULL AND t.created_at > %s)" + on_contracts + " ORDER BY t.trial_id",
+                "t.research_registration_id IS NULL AND t.created_at > %s AND NOT EXISTS (SELECT 1 FROM source_review r "
+                "JOIN registration_grid_point g ON g.source_review_id = r.review_id WHERE r.trial_id = t.trial_id))"
+                + on_contracts + " ORDER BY t.trial_id",
                 (*sources, source, since, since, *symbols)):
             ran[trial_id] = {**precheck.trial_identity(conn, trial_id), "registration": registration}
             if registration in retried or any(precheck.exposure_exempt(conn, trial_id, source, identity)
