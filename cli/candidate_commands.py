@@ -193,7 +193,7 @@ def _subject(text: str) -> dict:
 
 def judgment_add(args):
     """One judgment (body from a UTF-8 file) and its subjects."""
-    from report import status
+    from report import status, testing
     profile = research_profile(args)
     data = _regular_file(args.body, "JUDGMENT_BODY_UNREADABLE")
     try:
@@ -206,6 +206,9 @@ def judgment_add(args):
     if args.kind in ("recommendation", "priority"):
         with contextlib.suppress(Refusal), db.connect(profile, "reader") as conn:  # the judgment is written either way
             added["next_actions"] = status.line_gates(conn, lines.read_line(conn, args.line))[1]
+    if args.kind == "recommendation":
+        with contextlib.suppress(Refusal):
+            added["tell_user"] = testing.recommendation_line(profile, added["judgment_id"], added["ledger_commit"])
     return added
 
 
@@ -266,7 +269,10 @@ COMMANDS = [
          option("--bundle", required=True, help="bundle name, product namespaces included"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "one judgment row and its subject rows; the same content again is a replay",
-        "judgment_id, ledger_commit, replayed; next_actions after a recommendation or a priority (as `research state` answers them)"), LEDGER,
+        "judgment_id, ledger_commit, replayed; next_actions after a recommendation or a priority (as `research state` answers them); "
+        "tell_user after a recommendation: the line its message to the user carries (the trials behind it, both ends of "
+        "the recommended run's deflated Sharpe, its development gate and the other lines whose windows overlap; null "
+        "before the line's first research trial)"), LEDGER,
          option("--kind", required=True, help="recommendation, priority, interpretation or search_exposure"),
          option("--line", required=True, help="research line name (its slug)"),
          option("--based-on", required=True,

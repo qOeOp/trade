@@ -179,16 +179,20 @@ def _overlapping_line(conn: db.LedgerConnection, line: str | int, counted: Itera
     return record, instruments, overlapping_trials(counted, instruments, start, end)
 
 
+def _owners(conn: db.LedgerConnection, line_id: int, found: Iterable[Mapping]) -> list[int]:
+    """The IDs of the lines behind `found`: the line itself and those of its overlapping trials."""
+    return sorted({line_id} | {owner for (owner,) in conn.rows_in(
+        "SELECT DISTINCT line_id FROM trial WHERE line_id IS NOT NULL AND trial_id IN ()",
+        sorted({trial["trial_id"] for trial in found}))})
+
+
 def sweeps(conn: db.LedgerConnection, line_id: int, found: Sequence[Mapping]) -> int:
     """The variants assessed without a replay on the lines behind `found` (the line itself and the lines of
     its overlapping trials): the sum over their current search_exposure judgments of the largest
     `variants` along each one's supersession chain, so a supersession never lowers it."""
-    ids = sorted({trial["trial_id"] for trial in found})
-    owners = {line_id}
-    owners |= {owner for (owner,) in conn.rows_in("SELECT DISTINCT line_id FROM trial WHERE line_id IS NOT NULL AND "
-                                                  "trial_id IN ()", ids)}
+    owners = _owners(conn, line_id, found)
     rows = conn.dicts("SELECT judgment_id, supersedes, variants FROM judgment WHERE kind = 'search_exposure' AND line_id IN "
-                      f"({db.marks(owners)}) ORDER BY judgment_id", tuple(sorted(owners)))
+                      f"({db.marks(owners)}) ORDER BY judgment_id", tuple(owners))
     by_id = {row["judgment_id"]: row for row in rows}
     superseded = {row["supersedes"] for row in rows if row["supersedes"] is not None}
     total = 0
@@ -308,3 +312,50 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
         ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
         return {"ledger_commit": db.head_commit(conn), "multiple_testing": testing, "deflated_sharpe": ranges}
+
+
+def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str | None:
+    """What the message with a recommendation says of its search (#6450), in one line: the trials behind it, each
+    recommended candidate's newest run on the line's development window with both ends of its deflated Sharpe
+    (deflated_range) and its development gate, and the other lines whose windows overlap. None before the line's first
+    research trial."""
+    with db.read_as_of(db.profile(ledger), at) as conn:
+        (line_id,), = conn.rows("SELECT line_id FROM judgment WHERE judgment_id = %s", (judgment_id,))
+        counted = counted_trials(conn)["counted"]
+        overlap = _overlapping_line(conn, line_id, counted)
+        if overlap is None:
+            return None
+        record, _, found = overlap
+        checker, records = availability.check_identity(), precheck.review_records(conn)
+        reading = line_reading(conn, line_id, counted, checker, records)
+        assert reading is not None  # the line has a research trial
+        passed, _ = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record),
+                                                           record["universe_rule"])
+        newest = {row["candidate"]: row["trial_id"] for row in passed}
+        named = [name for (name,) in conn.rows(
+            "SELECT CONCAT(c.strategy_id, '@', c.revision) FROM judgment_subject s JOIN candidate c ON "
+            "c.source_sha256 = s.source_sha256 WHERE s.judgment_id = %s AND s.role = 'recommended' ORDER BY s.seq",
+            (judgment_id,))]
+        ranges = {trial_id: deflated_range(measures.window_returns(facts), reading) for trial_id, facts in
+                  measures.runs_facts(conn, [newest[name] for name in named if name in newest])}
+        owners = set(_owners(conn, line_id, found)) - {line_id}
+        others = [f"{item['name']} ({'closed' if item['closed'] else 'open'})" for item in lines.lines(conn)
+                  if item["line_id"] in owners]
+        commit = db.head_commit(conn)
+    few, many = _figure(reading["effective_trials"], 1), reading["trials_with_sweeps"]
+    said = [f"Trials behind it: {few} effective to {many} with sweeps"]
+    for name in named:
+        ends = ranges[newest[name]] if name in newest else None
+        if ends is None:
+            said.append(f"{name} has no run with economic evidence on the development window, so no deflated Sharpe")
+            continue
+        gate = {True: "passed", False: "not passed", None: "undecided"}[ends["development_passes"]]
+        said.append(f"deflated Sharpe of {name} (trial {newest[name]}): {_figure(ends['effective_trials'], 3)} at "
+                    f"{few} trials, {_figure(ends['trials_with_sweeps'], 3)} at {many}; development gate, read on "
+                    f"the first alone: {gate}")
+    said.append(f"other lines whose windows overlap: {', '.join(others) or 'none'}")
+    return "; ".join(said) + f" (ledger commit {commit})."
+
+
+def _figure(value: float | None, digits: int) -> str:
+    return "not computable" if value is None else f"{value:.{digits}f}"
