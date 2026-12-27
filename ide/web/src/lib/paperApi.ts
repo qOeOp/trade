@@ -108,10 +108,10 @@ export const streamUrl = (key: string, symbol: string | null, at = "", barsAt = 
 };
 
 /** What a page start of a version takes: its last research replay's contracts the current month's universe holds
- *  and Binance trades (null when it has no replay), the replay's others (`outside` that month, `stopped` at Binance; a
+ *  (or that universe whole when it replayed the pool, `pool`) and Binance trades (null when it has no replay), the replay's others (`outside` that month, `stopped` at Binance; a
  *  start is refused either), and the account every page start runs with, as the controller states it. */
-export type StartDefaults = { symbols: string[] | null; outside: string[]; stopped: string[]; account: { starting_balance_usdt: string; leverage: string } };
+export type StartDefaults = { symbols: string[] | null; pool: boolean; outside: string[]; stopped: string[]; account: { starting_balance_usdt: string; leverage: string } };
 export async function startDefaults(candidate: string): Promise<StartDefaults> {
-  const found = await paperApi<{ last: { symbols: string[]; outside: string[]; not_trading: Record<string, string> | null } | null; account: StartDefaults["account"] }>(`/defaults?candidate=${encodeURIComponent(candidate)}`);
-  return { symbols: found.last?.symbols ?? null, outside: found.last?.outside ?? [], stopped: Object.keys(found.last?.not_trading ?? {}), account: found.account };
+  const found = await paperApi<{ last: { symbols: string[]; pool: boolean; outside: string[]; not_trading: Record<string, string> | null } | null; account: StartDefaults["account"] }>(`/defaults?candidate=${encodeURIComponent(candidate)}`);
+  return { symbols: found.last?.symbols ?? null, pool: found.last?.pool ?? false, outside: found.last?.outside ?? [], stopped: Object.keys(found.last?.not_trading ?? {}), account: found.account };
 }

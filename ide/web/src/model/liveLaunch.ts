@@ -30,10 +30,14 @@ export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"])
  *  and Binance trades (as Paper offers them); null while there are none. */
 const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) =>
   edits.contracts ?? (source?.lastSymbols?.length ? source.lastSymbols.join(", ") : null);
-/** The last research replay's contracts this page does not offer, and why; "" without any. */
-const leftOutText = (found: LiveSource | null) => !found ? "" : [
+/** Whether the offered contracts are this month's pool; without the month's universe (`outside` null) they are the replay's own. */
+const offersPool = (found: LiveSource | null) => !!found?.pool && found.outside !== null;
+/** What the offered contracts are when the last research replay ran on the pool, then the contracts this page does not
+ *  offer, and why; "" without either. */
+const leftOutText = (found: LiveSource | null) => !found ? "" : [found.pool ? offersPool(found) ? "Its last research replay ran on the pool: this is the pool of this month."
+  : "Its last research replay ran on the pool, but the market directory does not hold this month's yet: these are that replay's own contracts." : "", ...[
   [found.outside, "not in the current month's universe"] as const, [found.stopped, "not trading on Binance now"] as const,
-].flatMap(([symbols, why]) => symbols?.length ? [`${symbols.length} of its last research replay's contracts are ${why}: ${someOf(symbols)}.`] : []).join(" ");
+].flatMap(([symbols, why]) => symbols?.length ? [`${symbols.length} of ${offersPool(found) ? "the pool's" : "its last research replay's"} contracts are ${why}: ${someOf(symbols)}.`] : [])].filter(Boolean).join(" ");
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
 /** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */
@@ -61,7 +65,7 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
     // Found with the candidate, so shown only: the Candidate row holds the gate and says why.
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
-    { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? "Last research replay of this candidate" : "",
+    { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? offersPool(found) ? "The pool of this month" : "Last research replay of this candidate" : "",
       editable: true, required: true, mark: symbols ? "pass" : "fail",
       reason: contracts !== null && !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
         : closed ?? (!symbols ? found ? leftOutText(found) ? `${leftOutText(found)} Type others here, such as BTCUSDT, ETHUSDT.`
