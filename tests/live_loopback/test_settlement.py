@@ -9,7 +9,7 @@ import unittest
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 
 OTHER = "ETHUSDT"
-LEAD_SECONDS = 200  # start to delisting time: the warm-up and the entry take up to three minutes
+LEAD_SECONDS = 45  # notice to delisting time: the run reads it within a poll (30 s) and sends no entry from then on
 
 
 def settlement(run: Loopback) -> dict:
@@ -22,14 +22,14 @@ def settlement(run: Loopback) -> dict:
 def held(case, *symbols: str) -> Loopback:
     """A run holding a protected position in each of `symbols`, SYMBOL's delisting time just come."""
     run = case.enterContext(Loopback(wallet="1000", symbols=symbols))
-    at = time.time() + LEAD_SECONDS
-    run.venue.set_symbol(SYMBOL, delivery=int(at * 1000))
     run.start()
     run.ready()
     for symbol in symbols:
         run.venue.bar(symbol, TERMS["price"], volume=2)
     run.wait(lambda: len(run.venue.open_algos()) == len(symbols), what="each position's stop at the venue")
-    case.assertLess(time.time(), at, "the run held its positions before the delisting time")
+    at = time.time() + LEAD_SECONDS
+    run.venue.set_symbol(SYMBOL, delivery=int(at * 1000))
+    run.wait_event("delisting_scheduled", timeout=LEAD_SECONDS)
     run.wait(lambda: time.time() >= at, what="the delisting time")
     return run
 

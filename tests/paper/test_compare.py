@@ -104,6 +104,13 @@ class Compare(unittest.TestCase):
                  {**line, "action": "PRE_CLOSE", "ts_event": 9}, {**line, "action": "CLOSE", "ts_event": 11}]
         self.assertEqual([compare.parts(given, Reading.of(given), [])["noticed"] for given in (lines, lines[:1])],
                          [{"BTCUSDT": 7}, {}])
+        # A source that follows no status is not told: the contract left the pool at the read. A withdrawal is no notice.
+        left = {"kind": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": 5, "scheduled_ms": 9}
+        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6}
+        for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
+            found = compare.parts(given, Reading.of(given), [])
+            self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
+                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else []}))
 
     def test_after_a_held_resume_a_difference_is_the_holds_not_unexplained(self):
         """A source without the recovery protocol is held after an interruption (engine.paper_session): it sends no

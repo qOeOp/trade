@@ -83,6 +83,32 @@ class MembershipTests(Clocked):
                                                           "sha256": hashlib.sha256(data).hexdigest()})
                                           for symbol, member in (("AAAUSDT", True), ("BBBUSDT", False))])
 
+    def test_a_scheduled_delisting_ends_membership_until_a_read_shows_it_withdrawn(self):
+        """As a replay's lifecycle ends it at the notice; a month file that still names the contract does not bring it back."""
+        held = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
+        self.month(["AAAUSDT"])
+        row = {"status": "TRADING", "contractType": "PERPETUAL", "deliveryDate": 4_133_404_800_000}
+        def read(at, found):
+            self.now = at
+            held.listed(found)
+            return list(held)
+        self.assertEqual(read(JAN + 1, row), [(JAN, FEB)])
+        at = JAN + MINUTE
+        self.assertEqual(read(at, {**row, "deliveryDate": 9}), [(JAN, at)])
+        self.assertFalse(held.member_at(at))
+        self.assertTrue(held.scheduled and held.member_at(at - 1))
+        for found in ({**row, "deliveryDate": 10}, {**row, "status": "SETTLING"}, {**row, "status": "BREAK"}, None,
+                      {"status": "TRADING", "contractType": "PERPETUAL"}):  # postponed, not trading, not read
+            self.assertEqual(read(at + 1, found), [(JAN, at)])
+        self.assertEqual(read(FEB + MINUTE, {**row, "deliveryDate": 10}), [(JAN, at)])
+        back = FEB + 2 * MINUTE
+        self.assertEqual((read(back, row), held.scheduled), ([(JAN, at), (back, MAR)], False))
+        again = back + MINUTE
+        self.assertEqual((read(again, {**row, "deliveryDate": 11}), held[-1], len(held)),
+                         ([(JAN, at), (back, again)], (back, again), 2))
+        self.assertEqual([(fields["ts_event"], fields["scheduled_ms"]) for kind, fields in self.lines
+                          if kind == "delisting_scheduled"], [(at, 9), (back, None), (again, 11)])
+
     def test_a_malformed_month_file_is_refused(self):
         stays = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
         (self.months / "2026-02.json").write_text('{"members": "AAAUSDT"}')

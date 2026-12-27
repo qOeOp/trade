@@ -43,8 +43,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
 - `universe_membership` is a sequence of `(start_ns, end_ns)` UTC intervals in which the instrument is
   in the monthly universe (empty when the replay names contracts the universe never held), cut at
   its listing and at its first PRE_CLOSE or termination when a lifecycle bundle is given. In Paper
-  it grows by each month the instrument stays a member, so read it when deciding: a copy keeps
-  only the months it held. A
+  and Live it grows by each month the instrument stays a member and ends when Binance schedules the
+  instrument's delisting, so read it when deciding: a copy keeps only what it held. A
   contract outside these intervals takes no new positions. Use native `reduce_only=True` for every
   exit and protective order there, including an order intended only to close. End all non-reduce-only
   entry orders and their partially filled remainders by the cutoff. The

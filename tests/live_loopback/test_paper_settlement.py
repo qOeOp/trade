@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 import hashlib
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -57,7 +58,7 @@ class Exchange(Venue):
 
 
 class PaperRun:
-    def __init__(self):
+    def __init__(self, source: str = RECOVERABLE):
         self.temp = tempfile.TemporaryDirectory(prefix="paper-loopback-")
         self.root = Path(self.temp.name)
         self.output, inputs = self.root / "out", self.root / "inputs"
@@ -65,7 +66,7 @@ class PaperRun:
         inputs.mkdir()
         symbols = {symbol: dict(TERMS) for symbol in (HELD, OTHER)}
         self.venue = Exchange(api_key="-", api_secret="-", symbols=symbols)
-        self.source = RECOVERABLE.encode()
+        self.source = source.encode()
         (inputs / "strategy.py").write_bytes(self.source)
         (inputs / "recovery.json").write_text(json.dumps({"identity": "a" * 64}))
         day = datetime.now(UTC).date().isoformat()
@@ -98,7 +99,9 @@ class PaperRun:
         self.temp.cleanup()
 
     def start(self) -> None:
-        self.process = subprocess.Popen(self.command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT)
+        clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG")}
+        self.process = subprocess.Popen(self.command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT,
+                                        env=clean)  # the runner refuses a caller's exchange credentials
 
     def lines(self, kind: str | None = None, **fields) -> list[dict]:
         path = self.output / "events.jsonl"
@@ -149,6 +152,43 @@ class PaperRun:
         self.wait(lambda: len(self.lines("resumed")) > before, "resumed")
         bars = len(self.lines("bar", instrument_id=OTHER_IID))
         self.wait(lambda: len(self.lines("bar", instrument_id=OTHER_IID)) > bars, "a bar after the resume")
+
+
+@needs_redis
+class PaperNoticeTests(unittest.TestCase):
+    """Binance schedules a delisting a week ahead: no entry goes out on that contract from the read on. The source follows no
+    status, so nothing but the pool's end stops it."""
+
+    def not_sent(self, run: PaperRun, count: int) -> None:
+        run.venue.bar(HELD, TERMS["price"], volume=2)
+        run.wait(lambda: len(run.lines("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=IID)) == count, f"unsent entry {count}")
+
+    def noticed(self, run: PaperRun) -> None:
+        run.start()
+        run.hold()
+        run.venue.set_symbol(HELD, delivery=now_ms() + 7 * 86_400_000)
+        run.wait(lambda: run.lines("delisting_scheduled", symbol=HELD), "the scheduled delisting", 60)
+        self.not_sent(run, 1)
+
+    def test_no_entry_goes_out_and_exits_and_other_contracts_go_on(self):
+        with PaperRun(SOURCE) as run:
+            self.noticed(run)
+            run.venue.bar(OTHER, TERMS["price"], volume=2)
+            run.wait(lambda: len(run.lines("position", type="PositionOpened", instrument_id=OTHER_IID)) == 2, "another entry")
+            run.venue.bar(HELD, TERMS["price"], volume=3)
+            run.wait(lambda: run.lines("position", type="PositionClosed", instrument_id=IID), "the exit")
+            self.assertEqual(len(run.lines("position", type="PositionOpened", instrument_id=IID)), 1)
+            self.assertEqual((run.lines("refusal"), run.lines("instrument_status")), ([], []))
+            (run.output / "STOP").touch()
+            run.end()
+
+    def test_a_resumed_run_sends_none_either(self):
+        with PaperRun(RECOVERABLE) as run:
+            self.noticed(run)
+            run.pause()
+            run.resume()
+            self.not_sent(run, 2)
+            self.assertEqual(len(run.lines("position", type="PositionOpened", instrument_id=IID)), 1)
 
 
 @needs_redis

@@ -399,7 +399,7 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     evidence pack; other rows are passed over), its bars, kline events and fed rows (crosscheck.fed) as Contracts, and `run`'s own parts as given:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate and
-    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE}) is the replay's (crosscheck.rerun)."""
+    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE or, never given, ended its membership for the delisting}) is the replay's (crosscheck.rerun)."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
                   "late_aggregates": [], **{name: Contracts(keys) for name, keys in fed.KEYS.items()}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
@@ -522,17 +522,18 @@ def _within(closes: Sequence[int], since: int, until: int) -> Sequence[int]:
 
 
 def _gated(group: Mapping, gate: Mapping) -> bool:
-    """Live's entry gate (engine.live_connection) changed this group: its run entry was sent after a hold, withdrawn
+    """An entry gate, Live's (engine.live_connection) or Paper's of the pool, changed this group: its run entry was sent after a hold, withdrawn
     or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
-    refused after holding it (gate: {released, withdrawn, denied: run client order IDs; refused: the decision times of
-    those entries})."""
+    refused after holding it or Paper did not send (gate: {released, withdrawn, denied: run client order IDs; refused: the
+    decision times of those entries; unsent: (instrument ID, decision time) of Paper's})."""
     gated = {*gate.get("released", ()), *gate.get("withdrawn", ()), *gate.get("denied", ())}
     entry = next((row for row in group["orders"] if row["run"] and row["run"]["order"] in gated), None)
     if entry is not None:
         return entry["stage"] == "fill"  # decided as the replay did, filled otherwise; what follows is its consequence
     return group["class"] == "replay_only" and any(
         abs(decided - row["replay"]["init_ns"]) <= ON_TIME_NS
-        for row in group["orders"] if row["replay"] for decided in gate.get("refused", ()))
+        for row in group["orders"] if row["replay"] for decided in (
+            *gate.get("refused", ()), *(at for instrument, at in gate.get("unsent", ()) if instrument == group["instrument"])))
 
 
 def _settled(group: Mapping, delisted: Mapping[str, int]) -> bool:

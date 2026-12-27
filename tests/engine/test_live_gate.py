@@ -15,6 +15,7 @@ from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus,
 
 from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
+from engine.membership import Membership
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
 from tests.engine.helpers import native_cache_mock, order_indexes, subscribe
@@ -1044,6 +1045,28 @@ class GateTests(unittest.TestCase):
         observation.result.cancel.assert_called_once()
         start.assert_called_once_with(self.session, "entry")
         self.assertEqual(self.session.pending_entries, [btc])
+
+    def test_a_scheduled_delisting_denies_the_waiting_entry_and_names_the_pool(self):
+        pending = self.pending(time.time_ns())
+        self.session.pending_entries[:] = [pending]
+        self.session.entry_gate = gate = mock.Mock()
+        membership = Membership(SYMBOL, [(0, 2**63 - 1)], 2**63 - 1, None, now=time.time_ns, record=mock.Mock(), stale_code="-")
+        source = SimpleNamespace(_runner_membership=membership)
+        snapshot = json.loads(json.dumps(self.snapshot))
+        snapshot["symbols"][SYMBOL]["instrument"] |= {"status": "TRADING", "contractType": "PERPETUAL",
+                                                      "deliveryDate": time.time_ns() // 10**6 + 86_400_000}
+        with mock.patch.dict(live_connection.delisting.strategy_runtime.STRATEGIES,
+                             {str(pending.order.instrument_id): source}, clear=True):
+            live_connection.contract(self.session, snapshot)
+        gate.deny_order.assert_called_once_with(pending.order, "not_a_member")
+        self.assertEqual((self.session.pending_entries, live_connection.entries_open(self.session, SYMBOL)), ([], True))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_the_run_learns_the_delisting_time_from_the_poll(self):
+        self.session.delisting = SimpleNamespace(tick=lambda deliver: [
+            {"symbol": SYMBOL, "deliveryDate": 7}, {"symbol": "OTHERUSDT", "deliveryDate": 7}, "not a row"])
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 0.0)
+        self.assertEqual(self.session.settlement.delivery, {SYMBOL: 7})
 
     def test_another_contract_back_at_trading_holds_the_waiting_entries_until_the_check_passes(self):
         self.session.manifest["symbols"] = [SYMBOL, "ETHUSDT"]

@@ -507,6 +507,7 @@ class Reading:
         # contract -> (settlement_ns, rate, mark) as the stream gave them right after each settlement
         self.streamed: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
         self.delisted: dict[str, int] = {}  # contract -> when Binance delisted it
+        self.scheduled: dict[str, int] = {}  # contract -> when the run read its delisting scheduled, unless withdrawn since
         self.noticed: dict[str, int] = {}  # contract -> when the run first gave its source the PRE_CLOSE
         self.settlements: dict[str, dict] = {}  # contract -> its latest settlement line (engine.settlement)
         self.positions = Positions()
@@ -592,6 +593,10 @@ class Reading:
             self.delisted[line["instrument_id"]] = line["termination_ns"]
         elif kind == "instrument_status" and line.get("action") == "PRE_CLOSE":
             self.noticed.setdefault(line["instrument_id"], line["ts_event"])
+        elif kind == "delisting_scheduled" and line["scheduled_ms"] is None:
+            self.scheduled.pop(line["symbol"], None)
+        elif kind == "delisting_scheduled":
+            self.scheduled.setdefault(line["symbol"], line["ts_event"])
         elif kind == "settlement":
             self.settlements[line["instrument_id"]] = line
         elif kind == "snapshot":
