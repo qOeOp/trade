@@ -1,0 +1,1 @@
+- Fixed — live: two account comparisons in a row that disagree for a moment on different contracts no longer close entries, which could end the run; a second one on the same contract, or a third in a row, still does. The journal's `comparison` rows name `in_flight` and `native_only` orders by contract.

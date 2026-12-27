@@ -95,14 +95,14 @@ class GateTests(unittest.TestCase):
                                             self.session.manifest)
         self.assertEqual(found["unknown_orders"], {SYMBOL: [["5"]]})  # by contract: each is canceled on its own
         self.assertIn("positions", found)
-        self.assertEqual(found["in_flight"], ["O-None"])
+        self.assertEqual(found["in_flight"], {SYMBOL: ["O-None"]})
         self.assertNotIn("native_only", found)
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
             gone = live_connection.compare(dict(snapshot, algo_orders=[]), Cache([position], [stop]), self.session.manifest)
             foreign = live_connection.compare(dict(snapshot, positions=[
                 *snapshot["positions"], {"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]),
                 Cache([position], [stop]), self.session.manifest)
-        self.assertEqual(gone, {"native_only": ["71"]})
+        self.assertEqual(gone, {"native_only": {SYMBOL: ["71"]}})
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"] + 31 * 10**9):
             slow = live_connection.compare(snapshot, Cache([position], [stop]), self.session.manifest)
         self.assertEqual(slow, {"observation": ["LIVE_OBSERVATION_STALE"]})  # read again; not a held reason
@@ -114,19 +114,19 @@ class GateTests(unittest.TestCase):
         entry = order(None, OrderStatus.SUBMITTED, self.strategy)
         entry.client_order_id = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
         row = {"symbol": SYMBOL, "orderId": 9}
-        flying = {"in_flight": ["O-9"]}
+        flying = {"in_flight": {SYMBOL: ["O-9"]}}
         for name, held, at_venue, found in (
                 ("canceled", order("9", OrderStatus.CANCELED, closed=True), row, {"stale_orders": {SYMBOL: [["9"]]}}),
                 ("filled", order("9", OrderStatus.FILLED, closed=True), row, {"stale_orders": {SYMBOL: [["9"]]}}),
                 ("filled under its triggered ID", order("12", OrderStatus.FILLED, closed=True, former=["9"]),
                  {"symbol": SYMBOL, "algoId": 9}, {"stale_orders": {SYMBOL: [["9"]]}}),
                 ("working under a new ID", order("12", former=["9"], strategy=self.strategy), row,
-                 {"stale_orders": {SYMBOL: [["9"]]}, "native_only": ["12"]}),
+                 {"stale_orders": {SYMBOL: [["9"]]}, "native_only": {SYMBOL: ["12"]}}),
                 ("being canceled", order("9", OrderStatus.PENDING_CANCEL), row, flying),
                 ("being updated", order("9", OrderStatus.PENDING_UPDATE), row, flying),
                 ("submitted, not yet acknowledged", entry,
                  dict(row, clientOrderId=ENCODED),
-                 {"in_flight": [entry.client_order_id]})):
+                 {"in_flight": {SYMBOL: [entry.client_order_id]}})):
             with self.subTest(name), mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
                     mock.patch("engine.live_venue.time.time_ns", return_value=self.snapshot["observed_ns"]):
                 self.session.connection = live_connection.Connection()
@@ -415,7 +415,7 @@ class GateTests(unittest.TestCase):
 
     def test_a_periodic_disagreement_closes_entries_only_when_it_repeats(self):
         self.session.connection.last_compare = 0
-        with mock.patch.object(live_connection, "compare", return_value={"in_flight": ["O-1"]}):
+        with mock.patch.object(live_connection, "compare", return_value={"in_flight": {SYMBOL: ["O-1"]}}):
             live_connection.judge(self.session, Cache(), dict(self.snapshot))
             self.assertTrue(live_connection.entries_open(self.session))
             self.assertTrue(self.session.connection.suspect)
@@ -426,6 +426,29 @@ class GateTests(unittest.TestCase):
             observe.assert_not_called()
             live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 10)
             observe.assert_called_once()
+
+    def test_momentary_disagreements_on_different_contracts_do_not_add_up(self):
+        """#6538: BTC's stop ended during one read and ETH's was placed during the next; entries closed and the run ended."""
+        btc, eth = {"stale_orders": {SYMBOL: [["14"]]}}, {"native_only": {"ETHUSDT": ["19"]}}
+        flying, held = {"in_flight": {SYMBOL: ["O-1"]}}, {"positions": [{"symbol": SYMBOL}]}
+        late, clock = {"observation": ["LIVE_OBSERVATION_STALE"]}, {"clock": ["LIVE_CLOCK"]}
+        for name, reads, closing in (("different contracts", [btc, eth], None),
+                                     ("an agreement between", [btc, eth, {}, btc, eth], None),
+                                     ("a third in a row", [btc, eth, {"native_only": {"SOLUSDT": ["20"]}}], 3),
+                                     ("one contract, two kinds", [flying, held], 2),
+                                     ("one contract of several", [btc | eth, held], 2),
+                                     ("the read itself, then a contract", [late, eth], 2),
+                                     ("a contract, then the clock too", [btc, eth | clock], 2)):
+            with self.subTest(name):
+                self.session.connection = live_connection.Connection()
+                closed = None
+                for number, found in enumerate(reads, 1):
+                    with mock.patch.object(live_connection, "compare", return_value=dict(found)):
+                        live_connection.judge(self.session, Cache(), dict(self.snapshot))
+                    self.assertEqual(self.session.connection.suspect, bool(found))  # read again soon
+                    if closed is None and not live_connection.entries_open(self.session):
+                        closed = number
+                self.assertEqual(closed, closing)
 
     def test_a_held_start_reads_the_account_every_30_seconds_and_ends_once_it_is_flat(self):
         self.session.mode = "held"
