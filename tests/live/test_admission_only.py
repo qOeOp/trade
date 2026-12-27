@@ -44,8 +44,11 @@ class AdmissionOnlyTests(unittest.TestCase):
         self.assertFalse(self.config.execution_only)
         for name in ("root", "tmp"):
             self.assertEqual(stat.S_IMODE((self.directory / name).stat().st_mode), 0o700, name)
-        serve.admission_root(self.file)  # again at every start: the lock it made stays
+        (self.directory / "exports/market-export-x").mkdir(parents=True)  # left when the service ended (#6550)
+        with patch.dict(os.environ, TRADE_EXPORTS=str(self.directory / "exports")):
+            serve.admission_root(self.file)  # again at every start: the lock it made stays
         self.assertTrue((self.directory / "root/account.lock").is_file())
+        self.assertFalse((self.directory / "exports").exists())
         for changes in ({"research_ledger": str(self.directory / "other.json")}, {"extra": 1},
                         {"runtime": "ghcr.io/qoeop/trade-runtime:latest"},
                         {"root": str(installed.RELEASE_STATE / "live-root")}, {"socket": "relative.sock"}):

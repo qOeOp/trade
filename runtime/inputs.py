@@ -95,7 +95,7 @@ def mounted(identity: Mapping, root: Path, stage: str, run: Callable = subproces
         kept = ["container", "inspect", container.keeper(volume)]
         try:
             lock = _lock_of(volume.name)
-        except Refusal as exc:  # LOCK_UNSAFE: a service without TRADE_LOCKS (live, whose docker-api admits no volume)
+        except Refusal as exc:  # LOCK_UNSAFE: a service without TRADE_LOCKS
             print(f"the stages read {root} through its bind mount: {exc}", file=sys.stderr)
             _held[key] = (Path(root), None)
             return Path(root)

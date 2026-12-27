@@ -209,10 +209,10 @@ class Pass(unittest.TestCase):
         self.assertEqual(seen["market"]["root"], "/market")
         self.assertEqual(seen["market"].get("name"), "live")  # the replay's export reads its name (#5026)
         seams.Market(seen["market"])
-        self.assertEqual(Path(seen["temporary"]), Path(seen["output"]))
+        self.assertEqual(Path(seen["temporary"]), Path(seen["output"]).parent, "one root names its inputs volumes (#6550)")
         self.assertEqual(Path(seen["output"]).parent, (self.root / daily.TMP).resolve())
         self.assertFalse(seen["leftover"])
-        self.assertFalse(Path(seen["output"]).exists())
+        self.assertEqual(list((self.root / daily.TMP).iterdir()), [])
         removed = [call.args[0] for call in docker.call_args_list if call.args[0][:2] == ["docker", "rm"]]
         self.assertEqual(removed, [["docker", "rm", own]])
         (self.root / daily.HELD / "run-a" / "1").mkdir(parents=True)

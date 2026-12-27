@@ -57,6 +57,17 @@ def compare_root(key: str) -> Path:
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}"
 
 
+def sweep(root: Path) -> None:
+    """Remove the market copies comparisons left in their outputs under `root` (compare_root): an earlier version kept
+    each, a killed one leaves it where TRADE_LOCKS is unset (rerun.market_place). None younger than a day: another
+    controller may still run its comparison. The outputs and their results stay."""
+    for pattern in ("*/market", "in-run/*/market", "remote/*/*/market"):
+        for copy in root.glob(pattern):
+            with suppress(OSError):
+                if time.time() - copy.stat().st_mtime > 86_400:
+                    shutil.rmtree(copy)
+
+
 def watched(command: list[str], *, timeout: float, cwd: Path, **_) -> subprocess.CompletedProcess:
     """subprocess.run of a comparison, its output captured, whose `timeout` counts from the last it said on stderr."""
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:

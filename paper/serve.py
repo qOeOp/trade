@@ -49,7 +49,7 @@ from shared.failures import FAILURES, read_failures
 from shared.refusals import refuse
 from shared.version import product_version
 from paper import machines, parity, remote_start, runs
-from paper.comparisons import Failure, Keeper, Requested
+from paper.comparisons import Failure, Keeper, Requested, sweep
 from paper.stream import Stream
 from paper.journal import Cursor, Journal, readings
 
@@ -635,5 +635,6 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
     threading.Thread(target=daemon.keep_months, daemon=True).start()
+    threading.Thread(target=sweep, args=(daemon.requested.root,), daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()

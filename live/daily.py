@@ -250,26 +250,29 @@ def _clean(root: Path) -> None:
 
 @contextmanager
 def working(root: Path, name: str, prefix: str):
-    """A new directory under <root>/<name>, made the process's TMPDIR and removed after, once what a stopped
-    comparison left there is removed; the caller holds its comparison's lock. <root>/<name> is a host directory
+    """A new directory under <root>/<name>, the process's TMPDIR meanwhile; what lies there goes before, left by a stopped
+    comparison, and after. The caller holds its comparison's lock. <root>/<name> is a host directory
     mounted at its own path, so the stage containers the host's Docker creates can mount what the comparison writes
-    there (as Paper's TMPDIR, paper.serve.shared_tmpdir)."""
+    there (as Paper's TMPDIR, paper.serve.shared_tmpdir); one name for every comparison, since docker-api admits the
+    inputs volumes of the temporary roots it is given (deploy/compose.yaml docker-api-live)."""
     scratch = root / name
     if scratch.is_symlink():
         raise state.fail("LIVE_DIRECTORY", "the comparison's working directory is a symbolic link")
     scratch.mkdir(mode=0o700, exist_ok=True)
-    for path in scratch.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
-    attempt = Path(tempfile.mkdtemp(prefix=prefix, dir=scratch))
+
+    def clear() -> None:
+        for path in scratch.iterdir():
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+    clear()
     try:
-        os.environ["TMPDIR"] = str(attempt)
+        os.environ["TMPDIR"] = str(scratch)
         tempfile.tempdir = None
-        if Path(tempfile.gettempdir()).resolve() != attempt.resolve():
+        if Path(tempfile.gettempdir()).resolve() != scratch.resolve():
             raise state.fail("LIVE_DIRECTORY", "the comparison's temporary directory is not its own")
-        yield attempt
+        yield Path(tempfile.mkdtemp(prefix=prefix))
     finally:
-        shutil.rmtree(attempt, ignore_errors=True)
+        clear()
 
 
 def needed(root: Path, today: int) -> dict[str, int | None]:

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Any
 import re
+import shutil
 import signal
 import socket
 import socketserver
@@ -392,6 +393,8 @@ def admission_root(config_file: Path) -> None:
         os.close(os.open(root / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     if tmp := os.environ.get("TMPDIR"):  # beside the root, under the mount root its docker-api admits
         state.private_directory(Path(tmp))
+    if own := os.environ.get("TRADE_EXPORTS"):  # an export left when the service ended (registration.inputs)
+        shutil.rmtree(own, ignore_errors=True)
 
 
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:

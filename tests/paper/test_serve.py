@@ -985,6 +985,27 @@ class CompareOutputTests(unittest.TestCase):
                         self.assertEqual(seen, [None])
             self.assertTrue((root / "removed").exists())
 
+    def test_the_market_copies_earlier_comparisons_left_go_and_nothing_else(self):
+        """#6550: the comparisons of sealed runs, which no later one replaces, kept about 65,000 links each."""
+        with tempfile.TemporaryDirectory() as name:
+            root, market = Path(name) / "root", Path(name) / "held"
+            (market / "bar").mkdir(parents=True)
+            (market / "bar/2026-11.parquet").write_text("bars")
+            outputs = [root / "3-20261108T000000Z", root / "in-run/3-1", root / "remote/key/3-20261108T000000Z", root / "4-now"]
+            for output in outputs:
+                (output / "market/bar").mkdir(parents=True)
+                (output / "market/bar/2026-11.parquet").symlink_to(market / "bar/2026-11.parquet")
+                (output / "replay/market").mkdir(parents=True)
+                (output / "comparison.json").write_text("{}")
+                if output is not outputs[-1]:  # the last may be another controller's, running
+                    os.utime(output / "market", (0, 0))
+            (root / "in-run/3-unjudged.json").write_text("{}")
+            before = {path for path in Path(name).rglob("*")}
+            comparisons.sweep(root)
+            self.assertEqual(before - set(Path(name).rglob("*")), {output / "market" / rest for output in outputs[:-1]
+                                                                   for rest in ("", "bar", "bar/2026-11.parquet")})
+            comparisons.sweep(Path(name) / "none")
+
     def test_a_comparison_keeps_only_the_latest_output_and_a_delete_removes_it(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

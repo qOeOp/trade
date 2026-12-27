@@ -240,8 +240,11 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     if lifecycle_bundle is not None:
         episodes, lifecycle_files = load_lifecycle(research, lifecycle_bundle, market_day, market=adapter)
     assert symbols is not None  # the selection check above refused a selection without universe or symbols
+    # On Docker Desktop a service that sets TRADE_EXPORTS exports there, in its own file system: in a shared directory each
+    # file holds a host file open (#6550). Its stages read the export from an inputs volume all the same.
+    own = os.environ.get("TRADE_EXPORTS") if fresh and runtime_inputs.wanted() else None
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
-                                       lifecycle_files, fresh, tracks=tracks,
+                                       lifecycle_files, fresh, root=Path(own) if own else None, tracks=tracks,
                                        split_halts=membership_end is None, terms_day=terms_day, settlements=settlements,
                                        notices=notices)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}

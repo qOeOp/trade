@@ -365,6 +365,10 @@ services:
       DOCKER_HOST: tcp://docker-api-live:2375
       HOME: /tmp
       TMPDIR: ${TRADE_DATA}/live-admission/tmp
+      # On Docker Desktop its replays' market exports and the locks of the inputs volumes they are copied into lie in its
+      # own volume: in a directory shared with the computer each file holds a host file open (#6550), and a lock is refused.
+      TRADE_EXPORTS: /tmp/trade-exports
+      TRADE_LOCKS: /tmp/trade-locks
     volumes:
       - trade-ledger-readers:/run/trade/ledger-readers:ro
       - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
@@ -394,6 +398,9 @@ services:
       - --image=ghcr.io/qoeop/trade-runtime
       - --user=${TRADE_UID}:${TRADE_GID}
       - --mount-root=${TRADE_DATA}/live-admission
+      # The temporary roots of live's replays (live/daily.py working), which name their inputs volumes.
+      - --mount-root=${TRADE_DATA}/live-admission/root/wallet-replay-tmp
+      - --mount-root=${TRADE_DATA}/live-admission/root/paper-compare-tmp
     volumes:
       - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - ${TRADE_DATA}/live-admission:${TRADE_DATA}/live-admission:ro
