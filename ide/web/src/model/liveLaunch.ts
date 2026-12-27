@@ -78,7 +78,7 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
         unit: evidence.state === "found" ? `at ${replays} USDT` : null,
         mark: evidence.state === "found" ? "pass" : evidence.state === "missing" ? "fail" : "wait",
         reason: evidence.state === "found" ? `Passed replays of this source on these contracts at ${leverage}×, on the execution image's replay code.`
-          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. Check account reads the wallet; Live then replays the candidate's sealed run from it (Account: Replay at wallet).`
+          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. Check account reads the wallet; Live then replays the candidate's newest sealed run on these contracts from it (Account: Replay at wallet).`
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
     // Paper reconciles source and contracts only (live/control.py paper_view): the leverage does not hold it back.

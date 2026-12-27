@@ -72,6 +72,7 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
+    Noticed,
     catalog_files, declared_text, episode_membership, file_bounds,
     months_missing, rows_absent,
     fee_model, listed,
@@ -85,7 +86,6 @@ from engine.load import (
     with_margins,
 )
 from engine import flow, held as held_replay, history, index_klines, recovery, settle_at, warmup
-from engine.membership import Noticed
 from engine.strategy import metrics_events, metrics_held
 from engine.tracks import TRACKS
 
@@ -105,7 +105,7 @@ class StrategyInputs:
     strategy_id: str
     universe_membership: list
     funding_history: list = field(default_factory=list)  # [settled_ns, rate text]: the declared settlements by T
-    noticed_ns: int | None = None  # a comparison's: when its run gave the source the PRE_CLOSE (engine.membership.Noticed)
+    noticed_ns: int | None = None  # a comparison's: when its run gave the source the PRE_CLOSE (engine.load.Noticed)
 
 
 class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
@@ -139,7 +139,8 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
                                 warmup.funding_update(args[0], int(at), rate) for at, rate in config.funding_history])
         super().__init__(*args, **kwargs)
         if config.noticed_ns is not None:
-            kwargs["universe_membership"].now = lambda: strategy_ns(self)
+            kwargs["universe_membership"].now = lambda: strategy_ns(  # a recovery's rebuilt instance too
+                strategy_runtime.STRATEGIES[config.instrument_id])
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = config.trade_start_ns
         # self is a combined Strategy subclass

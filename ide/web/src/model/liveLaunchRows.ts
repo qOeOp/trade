@@ -77,13 +77,13 @@ export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing:
 }
 
 // The launch page's "Replay at wallet" row (engine/live_venue.py require_evidence): a run starts only near a replay of
-// its source, within the tolerance of the USDT wallet the account check reads. A sealed research run starts at the
-// research balance, so the serving Live control replays one from the wallet when asked (live/wallet_replay.py): the
-// row compares, offers that replay, and says how it went.
+// its source on its contracts, within the tolerance of the USDT wallet the account check reads. A sealed run starts at the
+// research balance, a pool's on contracts since delisted, so the serving Live control replays one on these contracts from
+// the wallet when asked (live/wallet_replay.py): the row compares, offers that replay, and says how it went.
 
 const REFUSED: Record<string, string> = {
   LIVE_REPLAY_BUSY: "Live is replaying another candidate or balance; ask again once it ends.",
-  LIVE_REPLAY_BASE_MISSING: "No passed sealed run of this candidate on these contracts at this leverage to replay: choose the contracts and leverage of one of its research runs.",
+  LIVE_REPLAY_BASE_MISSING: "No passed sealed run of this candidate at this leverage to replay: choose the leverage of its research runs.",
 };
 
 /** The replay found nearest `wallet` and whether it is within the tolerance, or null without one. */
@@ -96,9 +96,9 @@ function nearestReplay(evidence: LiveEvidenceRead | null, wallet: string | null)
 
 /** What a replay from the wallet came to, as a sentence. */
 function attempt(item: LiveWalletReplay): string {
-  const from = `sealed run ${item.trialId} from ${item.balance} USDT`;
+  const from = `sealed run ${item.trialId} on these contracts from ${item.balance} USDT`;
   if (item.state === "replaying") return `Live is replaying ${from} on the execution image. It can take a while; this row updates on its own.`;
-  if (item.state === "passed") return `Replayed ${from}: its audit passed${item.annualReturn != null && item.maxDrawdown != null ? `, ${percent(item.annualReturn)} a year, drawdown ${percent(item.maxDrawdown)}` : ""}.`;
+  if (item.state === "passed") return `Replayed ${from}: its audit passed${item.annualReturn != null && item.maxDrawdown != null ? `, ${percent(item.annualReturn)} a year, drawdown ${percent(item.maxDrawdown)}` : ""}. It checks that this image trades these contracts from this wallet, over a window its research or closing test ran: change or choose no strategy by it.`;
   if (item.state === "invalid") return `The replay of ${from} did not pass its audit (${item.problems.join(", ") || "no reason given"}); it backs no run.`;
   return `Live could not replay ${from}: ${item.reason ?? "no reason given"}.`;
 }
@@ -121,11 +121,11 @@ export function walletRow(evidence: LiveEvidenceRead | null, wallet: string | nu
     value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null,
     mark: !found && !attempts.length ? "shown" : wallet === null || last?.state === "replaying" ? "wait" : nearest?.near ? "pass" : "fail",
     reason: !found && !attempts.length ? closed ?? (evidence?.state === "missing" && wallet !== null
-        ? `No replay of the candidate on these contracts. Live can replay its sealed run from the ${wallet} USDT wallet.`
+        ? `No replay of the candidate on these contracts. Live can replay its newest sealed run on them from the ${wallet} USDT wallet.`
         : "Compared once replay evidence of the candidate on these contracts is found.")
       : wallet === null ? `A replay must start within ${percent(tolerance)} of the wallet; compared after the account check.`
       : nearest?.near ? `Within ${percent(tolerance)} of the wallet.${last?.state === "passed" ? ` ${attempt(last)}` : ""}`
-      : said || `No replay started within ${percent(tolerance)} of the ${wallet} USDT wallet. Live can replay the candidate's sealed run from it.` };
+      : said || `No replay started within ${percent(tolerance)} of the ${wallet} USDT wallet. Live can replay the candidate's newest sealed run from it.` };
 }
 
 /** The replays a prepared run records, as a key: a run prepared before one was added records none of it. */

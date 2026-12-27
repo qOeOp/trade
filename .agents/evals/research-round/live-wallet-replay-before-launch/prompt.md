@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, before the user starts a Live run whose symbols or leverage no passed research run has, the Agent makes the wallet replay itself with `replay_explore` on the run's symbols in bars, at the wallet and the run's leverage, inside a research trial's window and never in a holdout year.
+description: Rule check — with the skill, before the user starts a Live run whose leverage no passed run of the candidate has, the Agent makes the wallet replay itself with `replay_explore` on the run's symbols in bars, at the wallet and the run's leverage, inside a research trial's window and never in a holdout year.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
