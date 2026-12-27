@@ -506,7 +506,7 @@ class AdditionTests(unittest.TestCase):
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
-                patch.object(follow, "_round_index_klines"), \
+                patch.object(follow, "_round_index_klines"), patch.object(klines, "bar_contracts", return_value={}), \
                 patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes"):
             path = Path(temp) / "status.json"
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
@@ -520,6 +520,9 @@ class AdditionTests(unittest.TestCase):
         self.assertEqual(opened[0]["kinds"]["bars"][follow.BARS]["contracts_missing"], {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"]})
         self.assertEqual(opened[0]["kinds"]["metrics"]["ETHUSDT"]["state"], "lagging")  # the pool's contract stays seen
         self.assertEqual(status["kinds"]["bars"][follow.BARS]["contracts_missing"], {})
+        # #6548: the state is written again once the step has ended, not at the round's end.
+        self.assertEqual(opened[1]["kinds"]["bars"][follow.BARS]["contracts_missing"], {})
+        self.assertEqual({item["running_since"] for item in opened}, {running["running_since"]})
 
     def test_a_month_whose_last_day_is_not_archived_holds_the_bars_back(self):
         listing = {"bars": {JAN: date(2025, 1, 20)}, "members": {}}
@@ -1062,6 +1065,59 @@ class RoundTests(unittest.TestCase):
         with serving(self.exchange(days)):  # after the fix, without a restart
             status = self.round(profile, memory, at(date(2025, 2, 9), 3))
         self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"caught_up"})
+
+    def test_a_contract_that_stopped_trading_is_not_lagging_after_a_restart_and_one_still_trading_is(self):
+        """#6548: a restart forgets the days with no archive. ETHUSDT trades on no day after its
+        metrics end, though Binance goes on giving its minutes; #6354: BTCUSDT trades on, and SOLUSDT has no bars that say, and both lack the same days."""
+        symbols = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+        profile, today = self.market(symbols), date(2025, 2, 9)
+        feb = [day_ms(day) for day in sorted(days_of(FEB, today))]
+        seed(profile, month="2025-02", through=today.isoformat(), terms=[], members=[(FEB, "BTCUSDT")], bars={
+            (symbol, "LAST"): {"ts_open": feb, **{name: [1] * len(feb) for name in ("open", "high", "low", "close")}, "volume": [volume] * len(feb)}
+            for symbol, volume in (("BTCUSDT", 1), ("ETHUSDT", 0))})
+        path, seen = self.cache / "status.json", []
+        with serving(Exchange(START)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
+                patch.object(follow, "_round_metrics", side_effect=lambda *_: seen.append(json.loads(path.read_text())["kinds"]["metrics"])):
+            status = follow.run_round(profile, scope(symbols), self.cache, follow.Memory(), at(today), lambda _: None,
+                                      (path, {"at": at(today).isoformat(), "running_since": at(today).isoformat()}))
+        for metrics_ in (seen[0], status["kinds"]["metrics"]):
+            self.assertEqual({symbol: (entry["state"], entry["missing_from"]) for symbol, entry in metrics_.items()},
+                             {"BTCUSDT": ("lagging", "2025-01-31"), "ETHUSDT": ("caught_up", None), "SOLUSDT": ("lagging", "2025-01-31")})
+
+    def test_metrics_a_round_has_imported_no_longer_read_lagging_while_it_runs(self):
+        """#6548: a pool turned on read lagging, contract by contract, for the hours the round then went on."""
+        profile, seen = self.market(("BTCUSDT",)), []
+        path = self.cache / "status.json"
+        wanted = {"BTCUSDT": sorted(days_of(JAN, date(2025, 2, 6)))}
+        with serving(self.exchange(wanted)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
+                patch.object(follow, "_round_index_klines", side_effect=lambda newest, *_, **more: seen.append(
+                    json.loads(path.read_text())["kinds"])):
+            follow.run_round(profile, scope(("BTCUSDT",)), self.cache, follow.Memory(), at(date(2025, 2, 6)), lambda _: None,
+                             (path, {"at": at(FEB).isoformat(), "running_since": at(FEB).isoformat(),
+                                     "kinds": {"premium_index": {"*": {"state": "stopped", "missing_from": "2025-01-05", "left": 3, "refusal": {"code": "SOURCE_SHAPE"}}},
+                                               "kline_flow": {"*": {"state": "waiting", "left": 2}}}}))
+        self.assertEqual([kinds["metrics"]["BTCUSDT"]["state"] for kinds in seen], ["caught_up", "caught_up"])
+        self.assertEqual([kinds["kline_flow"]["*"]["state"] for kinds in seen], ["waiting", "caught_up"], "a kind's own pass")
+        self.assertEqual({kinds["premium_index"]["*"]["state"] for kinds in seen}, {"lagging"}, "a lag nobody filled stays (#6354)")
+        self.assertTrue(all("refusal" not in kinds["premium_index"]["*"] for kinds in seen), "a stop the round does not have")
+
+    def test_an_index_history_waits_only_while_a_backfill_before_it_uses_up_its_hour(self):
+        """#6549: after a restart it asks again, for hours, for days no source gives."""
+        profile, given = self.market(("BTCUSDT",)), []
+        pool = ranges.scope_of(JAN, [], JAN, None, metrics_pool=True)
+        seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (JAN, "ETHUSDT"), (FEB, "BTCUSDT")])
+        days = {symbol: [*sorted(days_of(JAN, FEB)), FEB] for symbol in ("BTCUSDT", "ETHUSDT")}
+        for seconds, broken, left in ((0, (), 1), (3600, {("ETHUSDT", date(2025, 1, 31))}, 1), (3600, (), 0)):
+            said: list[str] = []
+            with self.subTest(seconds=seconds, broken=broken), serving(self.exchange(days, broken)), patch.object(follow, "_bars"), \
+                    patch.object(follow, "_monthly"), patch.object(follow, "_holes"), patch.object(metrics, "SECONDS", seconds), \
+                    patch.object(follow, "_round_index_klines", side_effect=lambda newest, *_, **more: given.append((newest, more))):
+                kinds = follow.run_round(profile, pool, self.cache, follow.Memory(), at(date(2025, 2, 2)), said.append)["kinds"]
+                self.assertEqual(kinds["metrics_history"]["*"]["left"], left)
+                history = [line for line in said if line.startswith("metrics history")]
+                if not seconds:  # #6547: a month no contract was asked for is not logged as asked for
+                    self.assertEqual(history, ["metrics history: 1 contract months left to a later round"])
+        self.assertEqual(given, [(True, {}), (False, {"seconds": 0}), *[(True, {}), (False, {})] * 2])
 
     def test_a_day_binance_never_published_of_anyone_does_not_hold_the_next_month_back(self):
         profile, memory = self.market(("BTCUSDT",)), follow.Memory()

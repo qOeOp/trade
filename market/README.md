@@ -248,7 +248,7 @@ Each round, in this order:
 | premium index, index price | the newest month's closed days, before the aggTrades, since they hold the newest day back |
 | aggTrades | the named contracts' closed months after their latest (from `--trades-from`), once every daily archive is out. A month closed 40 days ago and still not out, or one whose next month is wholly out, is passed over (`skipped`) and stays a hole |
 | holes, in a month's first round | aggTrades months not held, when their archives are new or republished and hold no gap |
-| older history | what stored klines lack in `kline_flow`, then the metrics pool's earlier months, then the index series', each newest month first and for at most an hour a round (`left`) |
+| older history | what stored klines lack in `kline_flow`, then the metrics pool's earlier months, then the index series', each newest month first and for at most an hour a round (`left`). The index series' wait for a later round while either of the others uses up its hour |
 
 After each import and round the archive cache drops what the market holds and no later import reads (`market/archives.py`). A
 member's metrics month without a usable archive, while another contract holds rows of it, is a file without rows: a replay
@@ -257,7 +257,7 @@ contract has a usable archive of, or of any later day, stays missing (`lagging`)
 the cause is then Binance's format or this import.
 
 It writes a status file (default `market-import/status.json` under the temporary directory), marked running at the start of a
-round and naming its range (`scope`), and prints the same status as one JSON line. The first round starts 5 minutes after
+round, with the states written again as each step begins, and naming its range (`scope`), and prints the same status as one JSON line. The first round starts 5 minutes after
 start. The next comes an hour later while anything waits for an archive, otherwise daily at 00:30 UTC. Each round runs in a
 process of its own, so its memory goes back to the host.
 
@@ -269,7 +269,8 @@ process of its own, so its memory goes back to the host.
 | any refusal of bars | bars stop until the process restarts |
 | a refusal about the whole directory | everything stops |
 
-Anything still missing `LAG_DAYS` (3) days after it closed is `lagging` and polled daily; bars and the index series are polled
+Anything still missing `LAG_DAYS` (3) days after it closed is `lagging` and polled daily, but not a contract's metrics after
+its last trade, of which none come; bars and the index series are polled
 hourly however far behind. `market.health.check()` is the healthcheck: unhealthy while anything is stopped, lagging or
 unknown, or while the status is older than 26 hours; skipped months are not.
 

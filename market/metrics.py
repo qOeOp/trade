@@ -28,7 +28,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, importers, schema, sources, store, writers
+from market import files, importers, klines, schema, sources, store, writers
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -338,6 +338,31 @@ def _passed(gone: list[date], today: date, newest: date | None) -> list[date]:
     return [day for day in gone if (today - day).days > sources.SETTLE_DAYS and newest is not None and day <= newest]
 
 
+# What is due (market.follow)
+
+def missing(held: set[date], first: date, today: date, unpublished=()) -> dict[date, list[date]]:
+    """The days from `first` before `today` not held and not known to have no archive, by month."""
+    found: dict[date, list[date]] = {}
+    for count in range((today - first).days):
+        day = first + timedelta(days=count)
+        if day not in held and day not in unpublished:
+            found.setdefault(day.replace(day=1), []).append(day)
+    return found
+
+
+def ended(profile: dict, held: dict[str, date], bars: dict[date, date]) -> set[str]:
+    """The contracts of `held` ({contract: the day before the first one it lacks}) that trade no more after it: no metrics
+    come (files.followed_metrics). `bars`: {month: its first day not held}. A contract's own stored minutes say so, reaching
+    more than SETTLE_DAYS past that day: one the bars lack may trade on."""
+    past = {symbol: day + timedelta(days=sources.SETTLE_DAYS + 1) for symbol, day in held.items()}
+    if not (past := {symbol: day for symbol, day in past.items() if bars and day < max(bars.values())}):
+        return set()
+    market = files.open_market(profile, "reader")
+    ends = klines.bar_contracts(market, max(bars))
+    held = {symbol: held[symbol] for symbol, day in past.items() if ends.get(symbol, 0) > clock.day_ms(day)}
+    return set(held) - files.traded_after(market, held)
+
+
 # The metrics pool's history (market.follow)
 
 SECONDS = 3600  # the longest one round starts a group of contracts for: a round is stuck after follow.STALE
@@ -386,7 +411,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
         return action in ("retry", "contract")
 
     for month in sorted((at for at in members if first < clock.next_month(at) and at != latest), reverse=True):
-        whole, due = clock.month_days(month), {}
+        whole, due, asked = clock.month_days(month), {}, 0
         others = any(months.get(month) for months in stored.values())
         for symbol in sorted(members[month]):
             held = stored.get(symbol, {}).get(month, set())
@@ -398,6 +423,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             if time.monotonic() >= until or superseded():
                 entry["left"] += len(wanted)
                 continue
+            asked += len(wanted)
             found, ready = _download(cache, wanted, log), {}
             newest = max([day for (_, day), usable in found.items() if usable is True] + ([newest] if newest else []), default=None)
             for symbol, days in wanted.items():
@@ -432,8 +458,10 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
                     unpublished.difference_update((symbol, day) for day in whole)
                     if not refused(symbol, exc):
                         return
-        if due:
-            log(f"metrics history {month:%Y-%m}: {len(due)} contracts asked for, {entry['rows']} rows this round")
+        if asked:
+            log(f"metrics history {month:%Y-%m}: {asked} of {len(due)} contracts asked for, {entry['rows']} rows this round")
+    if entry["left"]:
+        log(f"metrics history: {entry['left']} contract months left to a later round")
 
 
 def _import_group(profile: dict, month: date, cache: Path, ready: dict[str, set[date]], first: date, entry: dict,

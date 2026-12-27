@@ -160,8 +160,9 @@ def due(profile: dict, members: dict[date, list[str]], today: date, newest: bool
 
 def keep(profile: dict, table: str, members: dict[date, list[str]], today: date, cache: Path, absent: set[tuple[str, str, date]],
          skipped: dict[tuple[str, str], list[date]], log, entry: dict, failed: Callable[[Exception], str],
-         superseded: Callable[[], bool]) -> None:
-    """The closed days the `members` of each month lack, the months in the order given, for SECONDS. `failed(failure)`: "retry" (a later
+         superseded: Callable[[], bool], seconds: float | None = None) -> None:
+    """The closed days the `members` of each month lack, the months in the order given, for `seconds` (default SECONDS; 0
+    asks for nothing and counts what is left). `failed(failure)`: "retry" (a later
     round asks the contract again), "contract" (`skipped` in that month until the service restarts) or else this ends.
     `entry`'s left counts the contract months a later round goes on with, all of them once the round is `superseded` or the
     source cannot be reached.
@@ -171,7 +172,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     Then they are stored, and a day of the run still younger than that fills in if it comes: the one late day a named market
     day can gain. A day older than that is `absent` once others hold rows of the month: not asked for again until the service
     restarts."""
-    until = time.monotonic() + SECONDS
+    until = time.monotonic() + (SECONDS if seconds is None else seconds)
     entry.setdefault("left", 0)
     if not members:
         return
@@ -212,12 +213,13 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 del due[symbol]
                 entry["left"] += 1
             others = any(months.get(month) for months in stored.values())
-            nothing = {}
+            nothing, asked = {}, 0
             for at in range(0, len(due), GROUP):
                 group = dict(list(due.items())[at:at + GROUP])
                 if down or time.monotonic() >= until or superseded():
                     entry["left"] += len(group)
                     continue
+                asked += len(group)
 
                 def fetch(item: tuple[str, list[date]], month: date = month) -> tuple[Rows, set[date]] | Exception:
                     if down:
@@ -269,4 +271,4 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 _write(profile, table, month, {symbol: empty for symbol in nothing if month not in stored.get(symbol, {})}, refused)
             except Exception as exc:
                 refused("*", exc)
-            log(f"{table} {month:%Y-%m}: {len(due)} contracts asked for, {entry['rows']} rows this round")
+            log(f"{table} {month:%Y-%m}: {asked} of {len(due)} contracts asked for, {entry['rows']} rows this round")
