@@ -178,6 +178,9 @@ class Overlay(unittest.TestCase):
             self.assertEqual(files.pool_latest(opened, "premium_index"), {"BTCUSDT": date(2026, 11, 1)})
             market_day, archived = rerun.archive(profile, None, ["BTCUSDT"], DAY_MS * 10**6, end * 10**6)
             self.assertEqual((market_day, len(archived["BTCUSDT"])), ("2026-11-02", 24 * 60 + 9))
+            # A month's last day waits for the next month's members, and a market that holds later days names them.
+            for through, named in (("2026-11-30", "2026-11-30"), ("2026-10-31", "2026-11-01")):
+                self.assertEqual(files.latest_market_day(files.open_market({**profile, "through": through}, "reader")), named)
 
     def test_a_contract_the_market_holds_through_the_window_asks_rest_for_nothing(self):
         with tempfile.TemporaryDirectory() as temporary, \

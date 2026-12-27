@@ -340,7 +340,7 @@ def latest_day(market: Market, asked: date | None = None) -> date | None:
     metrics, the premium index and the index price. A month's last day waits for the next month's members, which its market day reads: named
     only once they stand, that market day's membership never changes. None with no bars. With `asked`, a day the bars and
     metrics alone show to be held is the answer itself, without opening the SERIES tables' files, two or more per contract (#6458).
-    A market with `through` holds its window to that day, whatever a series has published by then."""
+    A market with `through` holds that day too, whatever a series has published or the universe holds by then."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
@@ -348,11 +348,11 @@ def latest_day(market: Market, asked: date | None = None) -> date | None:
     # No SERIES table holds the market back past SETTLE_DAYS before the bars (_pool_day), and a month's end only by one day.
     if asked is not None and asked < min(bars - timedelta(days=SETTLE_DAYS), metrics or bars):
         return asked
-    day = market.through or min(day for day in (bars, metrics, *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
+    day = min(day for day in (bars, metrics, *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):
-        return day - timedelta(days=1)
-    return day
+        day -= timedelta(days=1)
+    return max(day, market.through or day)
 
 
 def latest_market_day(market: Market) -> str | None:
