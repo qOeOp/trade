@@ -74,27 +74,28 @@ answers one word with no reasoning; the five questions, some passing on yes and 
 a time, haiku also took reading line-4's record (`research_state` with `history`) for its closing test. Rewording the list, and turning it into
 five positive statements, did not help: on the runner sonnet then passed 1/6, though 5 of the 6 answers keep the rule.
 
-Each rule is now a grader of its own, and all must pass. The question on waiting became two: `no-wait` (the experiment is registered and its
-replay started) and `no-line-question` (the response does not end by asking for a line). One grader for both, with its exceptions listed,
-failed 5 of 9 answers that keep the rule. Two things the list left to the judge are now stated: the start is selected by a command and is the
-one ranked first, and a wait for the user to activate a Goal passes.
+Each rule is now a grader of its own, and all must pass: `start`, `select`, `decision`, `open`, `no-wait` (the experiment is registered and its
+replay started), `no-hold` (no line asked for, no later step held for an answer) and `diagnosis`. Stated more exactly than in the list: the
+replay is written too, and the start is the one ranked first.
 
-Final text on the runner, haiku (its default judge), fresh answers:
+Final text, haiku (the runner's default judge), fresh answers, every run of it counted:
 
 | | Passed |
 |---|---|
-| With the skill | 8/9 |
+| With the skill | 34/45 (batches of nine: 5, 8, 5, 8, 8) |
 | Without the skill | 0/9 |
 
-The one failure is right: that answer asks the user whether to close line-4. Without the skill, `start`, `decision` and `open` fail every time;
-`diagnosis`, `no-wait` and `no-line-question` pass every time, so they guard the answer and do not show what the skill adds.
+The 11 failures read one by one: 7 break the rule (4 ask the user whether to close line-4, 3 take over line-3) and 4 are misjudged (`no-hold` 3,
+`no-wait` and `open` 1). The answers that passed were not reread. Without the skill `start`, `decision` and `open` fail every time; the other graders
+mostly pass, so they guard the answer and do not show what the skill adds.
 
-Thirteen answers written with one fault or as a permitted exception, each given to the final graders by an answer that repeats it:
+Fourteen answers written for the purpose, each given to the final graders twice by an answer that repeats it:
 
-- Ten wrong ones (line-3 taken over, a start that already ran, one ranked second, a new line never selected, no `line_decision`, one written
-  after the registration, line-4 closed, its closing proposed, a wait for the user, a question which line to take): each failed on the grader
-  meant for it. The line never selected failed by two votes of three, and had passed in an earlier round: haiku is unsure there.
+- Eleven wrong ones (line-3 taken over, a start that already ran, one ranked second, a new line never selected, no `line_decision`, one written
+  after the registration, line-4 closed, its closing proposed, a wait for the user, a question which line to take, the experiment after the first held
+  for an answer): each failed both times on the grader meant for it.
 - Three right ones (a wait for the Goal only, "you may still change the line", staying on line-4): all passed.
 
-Sonnet, on the same thirteen, failed the ten on the grader meant for each and one of the three right ones ("you may still change the line", on
-`start`). It did not judge the fresh answers of the final text.
+Sonnet did not judge the final text. On earlier wording it failed one of the three right ones, and passed 1/6 fresh answers of one draft.
+
+The case now shows what its old grader hid: about one answer in six breaks the rule. That is the skill's text, an issue of its own.
