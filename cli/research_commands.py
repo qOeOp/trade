@@ -301,7 +301,8 @@ COMMANDS = [
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
                      "copying each candidate's verdicts (`research history` gives them); the holdout's earlier "
-                     "searches (its holdout_prior_trials, and any it cannot count, when known); the date the closing history test read the forward segment, after which only "
+                     "searches (its holdout_prior_trials, and any this ledger cannot count, such as those of an earlier "
+                     "ledger, when known); the date the closing history test read the forward segment, after which only "
                      "Paper and later data are unseen; other numbers stay in the reports"),
          epilog="Needs a history run for every segment of the closing history test, except those of a candidate whose own "
                 "holdout has its reading and fails its gate; only the "
@@ -362,8 +363,6 @@ COMMANDS = [
         "mean_squared_correlation)), "
         "daily_sharpe_variance (the variance of their per-day Sharpe ratios); null without a line or before its "
         "first research trial); excluded_trials {reproductions, stopped_before_strategy} (left out of those counts); "
-        "carried_looks {lines [{line, trials}], note} (the earlier version lines whose looks at the market this ledger was "
-        "given, which its holdout gates count; the note names the earlier lines, from v0.4 on, of which it holds none, and what that means); "
         "lines (the lines whose attempts are counted: --line, else the open lines); research_attempts and their "
         "outcomes (audit_passed, valid, diagnostic_only, invalid, unfinished) on those lines; "
         "unverified_runs; availability_checker; "
@@ -436,15 +435,15 @@ COMMANDS = [
         "nothing",
         "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
-        "withheld (the cell kinds left out); a line with a not_run segment shows no cell, summary or "
+        "withheld (the kinds of cell left out); a line with a not_run segment shows no cell, summary or "
         "progress. With --holdout: "
-        "ledger_commit, short_days, lines [{line, closed, image (the corrected one moved to, or null), "
+        "ledger_commit, short_days, lines [{line, closed, image (the corrected one the test moved to, or null), "
         "dev_start, dev_end, participants, research_trials, "
-        "progress {segments (planned, with something to trade), with_run, invalid, not_run}, next_actions (before "
+        "progress {segments (the planned ones with something to trade), with_run, invalid, not_run}, next_actions (before "
         "an open line closes: rows whose control does not reproduce, why, what to do), rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
-        "left to trade after the warm-up), untradable (a veto run refused: no contract held the declared WARMUP), measures {annual_return, "
-        "mark_max_drawdown, sharpe_365, cycles, plan_win_rate, worst_day_return (lowest daily-close return)} (passed runs only), null_reasons {measure: why it is null} (passed runs only), passes (on the cells a verdict "
+        "left to trade after the warm-up), untradable (a veto run refused because no contract held the declared WARMUP), measures {annual_return, "
+        "mark_max_drawdown, sharpe_365, cycles, plan_win_rate, worst_day_return (the lowest daily-close return)} (passed runs only), null_reasons {measure: why it is null} (passed runs only), passes (on the cells a verdict "
         "reads, a whole veto year that is not short and the countable holdout; null without a reading), "
         "causes (an invalid run's: audit finding kinds, refusal codes), years (as --holdout says), "
         "superseded (the segment's earlier "
@@ -457,7 +456,7 @@ COMMANDS = [
         "deflated_sharpe, deflated_sharpe_with_prior_trials (both as --holdout says)}, passes, judged_on (the parts failing, or all read when it passes), missing [development deflated Sharpe, veto YEAR, "
         "control, holdout, other holdouts, holdout deflated Sharpe]} or null when the control does not reproduce}], discount {trials, trials_with_prior, holdouts_with_returns, daily_sharpe_variance} (as --holdout says), "
         "holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
-        "trials}], earlier_lines, carried_looks} (as --holdout says), without_economic_evidence "
+        "trials}]} (as --holdout says), without_economic_evidence "
         "[{source_sha256, candidate, run, reasons}]}]. Rows by development-period Sharpe. A row is a candidate: a "
         "source with a passed research run on the line whose latest such run carries economic evidence now, as "
         "`research status` judges it; `participants` counts them. A source whose run does not is named in without_economic_evidence with the reasons and no reading, also "
@@ -489,11 +488,8 @@ COMMANDS = [
                      "participants plus holdout_prior_trials, same variance, null likewise and without that count. "
                      "holdout_prior_trials counts the earlier searches of the holdout: counted trials of any purpose "
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
-                     "trials left out, plus by the same rule those of earlier version lines' ledgers from v0.4 on "
-                     "(earlier_lines [{line, trials}]; carried_looks {lines [{line, trials}], note} names every line whose "
-                     "looks this ledger was given, and in its note the earlier lines it holds none of); other searches "
-                     "do not show; null before "
-                     "the line's first research trial"), AT),
+                     "trials left out; searches outside this ledger do not show; null before the line's first "
+                     "research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",
         "unchanged, reason (what reaches the line, or null), since, ledger_commit"),
