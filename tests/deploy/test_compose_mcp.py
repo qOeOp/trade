@@ -102,7 +102,7 @@ class McpServiceTests(unittest.TestCase):
         services = self.config("mcp")["services"]
         for name, variable in (("mcp", "TRADE_LOCKS"), ("market-import", "TRADE_LOCKS"), ("ledger", "TRADE_LOCKS"),
                                ("paper", "TRADE_LOCKS"), ("live", "TRADE_LOCKS"), ("live", "TRADE_EXPORTS"),
-                               ("paper", "TRADE_EXPORTS")):
+                               ("paper", "TRADE_EXPORTS"), ("mcp", "TRADE_EXPORTS")):
             place = Path(services[name]["environment"][variable])
             self.assertEqual([volume["type"] for volume in services[name]["volumes"]
                               if place.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], (name, variable))
@@ -112,7 +112,8 @@ class McpServiceTests(unittest.TestCase):
         root = json.loads(self.config("mcp")["configs"]["live-configuration"]["content"])["root"]
         for name in (wallet_replay.TMP, reconcile.TMP):
             self.assertIn(f"--mount-root={root}/{name}", services["docker-api-live"]["command"])
-        self.assertIn(f"--mount-root={services['paper']['environment']['TMPDIR']}", services["docker-api"]["command"])
+        for name, api in (("paper", "docker-api"), ("mcp", "docker-api-mcp")):
+            self.assertIn(f"--mount-root={services[name]['environment']['TMPDIR']}", services[api]["command"])
 
     def test_what_a_service_is_given_reaches_the_commands_it_runs(self) -> None:
         """#6427: `paper serve` handed its commands the variables of a list that lacked TRADE_LOCKS, so every comparison

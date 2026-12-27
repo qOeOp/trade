@@ -168,6 +168,9 @@ services:
       # service directory is mounted read-only, and a flock on a Docker Desktop bind mount does not exclude another
       # process (#5882).
       TRADE_LOCKS: /tmp/trade-locks
+      # On Docker Desktop its market exports and their cache, in its own file system: in a directory shared with the
+      # computer each file and directory holds a host file open (#6550). The stages read them from inputs volumes.
+      TRADE_EXPORTS: /tmp/trade-exports
       DOCKER_HOST: tcp://docker-api-mcp:2375
       # market lifecycle reads Binance's announcements and exchangeInfo through market-import (market/notices.py): it asks for them in
       # notice-requests and reads market-import's copies from notices, read-only here.
