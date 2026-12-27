@@ -6,7 +6,7 @@ klines and what it gives with them (market.kline_flow), funding and, for a sourc
 months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement, metrics or index kline row, the REST rows up to the window's end (market.sources:
 klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). Nothing reaches the market directory: every file written lies under the
-new directory, and a link is replaced, never written through. A comparison on it is labelled preliminary
+new directory, and a link is replaced, never written through. `working` places that directory and removes it. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
 The requests are paced to leave open runs on the same IP their room (market.sources, _hourly_reads_left), and the first
@@ -15,10 +15,12 @@ refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends the comparison inst
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import date
 import os
 from pathlib import Path
+import shutil
 import time
 
 import pyarrow as pa
@@ -28,11 +30,25 @@ from engine.config import METRICS_RHYTHMS, MINUTE_NS, utc_text
 from engine.index_klines import STEP_NS, VISIBLE_NS
 from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
-from shared import clock
+from shared import clock, locks
 
 MS = 1_000_000
 LINKED = ("instrument", "universe_month", "bar", "kline", "funding")
 SEARCH_MS = 32 * DAY  # how far before the window a contract's last settlement, metrics or index kline row is looked for
+
+
+@contextmanager
+def working(name: str, output: Path) -> Iterator[Path]:
+    """The path of the comparison `name`'s market, removed when it ends, and before it when a killed one of that name
+    left it. It lies where the process's locks do (shared.locks.directory), else in `output`: a pool's holds about
+    87,000 links, and on Docker Desktop's shared directory, which that place never is, the VM kept a host file open for
+    each until the open-file limit ended other Paper runs (#6550)."""
+    root = locks.directory(output) / f"{name}-market"
+    shutil.rmtree(root, ignore_errors=True)
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def _link(real: files.Market, root: Path, table: str, symbols: list[str] | None) -> None:

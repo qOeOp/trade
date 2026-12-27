@@ -258,8 +258,9 @@ services:
       TRADE_LEDGER_HOME: /run/trade/paper-profiles
       TMPDIR: ${TRADE_DATA}/paper-tmp
       HOME: ${TRADE_DATA}/paper-tmp
-      # The import lock of a preliminary compare's market copy in TMPDIR (crosscheck/preliminary.py), in its own file
-      # system: a lock on TMPDIR, a Docker Desktop bind mount, is refused (shared/locks.py, #5884).
+      # A preliminary compare's market copy and its import lock (crosscheck/preliminary.py), in its own file system: on
+      # TMPDIR, a Docker Desktop bind mount, the lock is refused (shared/locks.py, #5884) and each link of the copy
+      # holds a host file open (#6550).
       TRADE_LOCKS: /tmp/trade-locks
       MALLOC_ARENA_MAX: "2"  # deploy/paper_host.py MALLOC_ARENAS
       # An optional cap on Paper runs' memory; unset or empty: derived from the host (paper/memory.py).

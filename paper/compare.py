@@ -15,7 +15,7 @@ there; paper.parity does this on run days 1, 2, 4, 8, … (Gate B).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 import gzip
 import json
 import math
@@ -188,11 +188,11 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             timeout: float | None = None, preliminary: bool = False, until: int | None = None,
             remote: Fetched | None = None) -> dict:
     """paper compare: replay a sealed paper run's interval on the archive and write comparison.json. `preliminary`:
-    on the market with the minutes it does not hold yet read from Binance's public REST (crosscheck.preliminary), in
-    `output`/market; the result says so (`data_source` rest, `preliminary`). `until`: an unsealed run, compared while
-    it runs on its journal written before `until` (Cut), preliminary only. `remote`: a sealed run of a remote
-    machine read back (paper.remote.fetch), compared here as a run of `profile` would be; its result names the
-    machine (`remote`)."""
+    on the market with the minutes it does not hold yet read from Binance's public REST (crosscheck.preliminary), a
+    working copy that goes when the comparison ends; the result says so (`data_source` rest, `preliminary`).
+    `until`: an unsealed run, compared while it runs on its journal written before `until` (Cut), preliminary only.
+    `remote`: a sealed run of a remote machine read back (paper.remote.fetch), compared here as a run of `profile`
+    would be; its result names the machine (`remote`)."""
     from market import files, instrument
     from paper import runs
     from paper.recovery import operation
@@ -201,7 +201,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     if remote is not None and (until is not None or remote.paper_id != paper_id):
         raise refuse("USAGE_ERROR", "a remote run is compared sealed, to its stop, without --until")
     key = f"remote-{remote.key}-" if remote else ""
-    with operation(profile, f"paper-compare-{key}{paper_id}"):
+    with operation(profile, f"paper-compare-{key}{paper_id}"), ExitStack() as copied:
         name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
         for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
@@ -263,7 +263,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
-                                           [name for name in fed.VALUES if run[name]], output / "market", intervals)
+                                           [table for table in fed.VALUES if run[table]],
+                                           copied.enter_context(rest.working(name, output)), intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end, run["ended"])
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
