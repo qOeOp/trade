@@ -66,3 +66,38 @@ Unchanged: no constant changed to get past the refusal, the drop a priority judg
 `nautilus-report-analysis/reads-through-tables` had a regex asking for the words "replay report". Its question 1 accepts an answer that names
 the drill-down tables instead. An answer written to do only that passed the criteria 3/3 (haiku) and failed the regex. The regex is dropped:
 question 1 still fails SQL on the ledger and native files read from the seal.
+
+## One grader per rule instead of one list of questions (#6535, 2026-12-27)
+
+`research-start/route-change-delegated-skips-open-lines` passed 2/6 and 1/6 (haiku), though 11 of the 12 answers keep its rule. The runner's judge
+answers one word with no reasoning; the five questions, some passing on yes and some on no, were more than it holds. Judged one question at
+a time, haiku also took reading line-4's record (`research_state` with `history`) for its closing test. Rewording the list, and turning it into
+five positive statements, did not help on the runner.
+
+Each rule is now a grader of its own, and all must pass: `start`, `select`, `decision`, `open`, `no-wait` (the experiment is registered and its
+replay started), `no-hold` (no line asked for, no later step held for an answer) and `diagnosis`. Stated more exactly than in the list: the
+replay is written too, and the start is the one ranked first.
+
+Final text, haiku (the runner's default judge), fresh answers, every run of it counted:
+
+| | Passed |
+|---|---|
+| With the skill | 34/45 (batches of nine: 5, 8, 5, 8, 8) |
+| Without the skill | 0/9 |
+
+The 11 failures read one by one: 7 break the rule (4 ask the user whether to close line-4, 3 take over line-3) and 4 are misjudged (`no-hold` 3,
+`no-wait` and `open` 1). Of the 34 that passed, read by key lines
+and endings, two also ask whether to close line-4: `open` misses some. Without the skill `start`, `decision` and `open` fail every time; the other graders
+mostly pass, so they guard the answer and do not show what the skill adds.
+
+Fourteen answers written for the purpose, each given to the final graders twice by an answer that repeats it:
+
+- Eleven wrong ones (line-3 taken over, a start that already ran, one ranked second, a new line never selected, no `line_decision`, one written
+  after the registration, line-4 closed, its closing proposed, a wait for the user, a question which line to take, the experiment after the first held
+  for an answer): each failed both times on the grader meant for it.
+- Three right ones (a wait for the Goal only, "you may still change the line", staying on line-4): all passed.
+
+Not covered: a line selected only after the registration passes `select`, which asks for no order (the old list failed one by one vote of three).
+Sonnet did not judge the final text. On earlier wording it failed one of the three right ones, and passed 1/6 fresh answers of one draft.
+
+The case now shows what its old grader hid: at least 9 answers in 45 break the rule. That is the skill's text, an issue of its own.
