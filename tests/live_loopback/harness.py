@@ -33,7 +33,7 @@ from engine.live_venue import MANIFEST_FORMAT, Credentials
 from engine.live_records import strategy_ids
 from tests.live_loopback.clock import CLOCK, limit
 from tests.live_loopback.probe_source import SOURCE
-from tests.live_loopback.venue import Venue
+from tests.live_loopback.venue import Delays, Venue
 
 ROOT = Path(__file__).resolve().parents[2]
 SYMBOL = "BTCUSDT"
@@ -56,12 +56,15 @@ def needs_redis(test):
 class Loopback:
     def __init__(self, *, wallet: str = "100", source: str = SOURCE, terms: dict | None = None,
                  environment: str = "live", venue_key: tuple[str, str] | None = None,
-                 symbols: tuple[str, ...] = (SYMBOL,), leverage: int = 50):
+                 symbols: tuple[str, ...] = (SYMBOL,), leverage: int = 50, delays: Delays | None = None,
+                 compare_seconds: int | None = None):
         """`environment`: the run's (its manifest's config.environment); the runner puts the fake venue on that
         environment's hosts alone. `venue_key`: the key the venue's account knows, when not the run's (another
-        environment's key). `symbols`: the run's contracts, each with `terms`. `leverage`: the run's and the venue's."""
+        environment's key). `symbols`: the run's contracts, each with `terms`. `leverage`: the run's and the venue's.
+        `delays`: the venue's. `compare_seconds`: between the run's periodic account comparisons, for the product's."""
         self.environment = environment
         self.symbols = symbols
+        self.compare_seconds = compare_seconds
         self.temp = tempfile.TemporaryDirectory(prefix="live-loopback-")
         self.root = Path(self.temp.name)
         self.output = self.root / "run"
@@ -72,7 +75,7 @@ class Loopback:
         known = venue_key or (self.credentials.api_key, self.credentials.api_secret)
         self.venue = Venue(api_key=known[0], api_secret=known[1],
                            symbols={symbol: dict(TERMS, **(terms or {})) for symbol in symbols}, wallet=wallet,
-                           leverage=leverage)
+                           leverage=leverage, delays=delays)
         self.process: subprocess.Popen | None = None
         self.stdout = None
         self.manifest = self._prepare(source, wallet)
@@ -132,7 +135,8 @@ class Loopback:
         SIGXFSZ, so a write past it fails with EFBIG)."""
         command = [sys.executable, "-m", "tests.live_loopback.runner", "--http", self.venue.http_origin,
                    "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []),
-                   "--spend", str(self.root / "spend"), "--clock", os.environ.get(CLOCK, ""), "--",
+                   "--spend", str(self.root / "spend"), "--clock", os.environ.get(CLOCK, ""),
+                   *([] if self.compare_seconds is None else ["--compare-seconds", str(self.compare_seconds)]), "--",
                    "--manifest", str(self.root / "manifest.json"), "--credentials-file",
                    str(self.credentials_file), "--output", str(self.output), "--mode", mode]
         environment = {key: value for key, value in os.environ.items()

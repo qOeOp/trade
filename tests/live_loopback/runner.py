@@ -123,6 +123,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--memory-cache", action="store_true")
     parser.add_argument("--spend", type=Path)
     parser.add_argument("--clock", default="")
+    parser.add_argument("--compare-seconds", type=int, help="between the periodic account comparisons; the product's if left out")
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     socket.setdefaulttimeout(None)
@@ -131,6 +132,8 @@ def main(argv: list[str]) -> int:
     applied = patches(args.http, args.ws, args.environment, args.memory_cache)
     if args.spend is not None:
         threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
+    if args.compare_seconds is not None:
+        applied.append(mock.patch("engine.live_connection.PERIODIC_SECONDS", args.compare_seconds))
     for patch in applied:
         patch.start()
     execute = live.execute

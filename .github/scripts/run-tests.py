@@ -59,6 +59,8 @@ SKIPPED_ELSEWHERE = {
 # real clock, which CI keeps: it alone shows races on this machine and real-time deadlines. Set it for a quick local run. At 30, twelve contracts beside other tests
 # overran the runner's own real-time deadlines; 10 held.
 RATE = os.environ.get("LOOPBACK_RATE", "")
+# Always at 10: its races come from the fake venue's seeded delays, on the test's clock, and three seeds take 40 minutes.
+DELAYED = "tests.live_loopback.test_delays"
 
 
 def loopback(module: str) -> bool:
@@ -76,7 +78,8 @@ def modules(root: Path) -> list[str]:
 
 def run(module: str) -> tuple[str, int, float, str]:
     start = time.monotonic()
-    faster = ["-m", "tests.live_loopback.clock", "--rate", RATE, "--", "python"] if RATE and loopback(module) else []
+    rate = RATE or ("10" if module == DELAYED else "")
+    faster = ["-m", "tests.live_loopback.clock", "--rate", rate, "--", "python"] if rate and loopback(module) else []
     done = subprocess.run([sys.executable, *faster, "-m", "unittest", module], capture_output=True, text=True, check=False)
     return module, done.returncode, time.monotonic() - start, done.stdout + done.stderr
 
