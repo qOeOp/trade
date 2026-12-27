@@ -1,0 +1,1 @@
+- Fixed — Skills: in an app where only the user can start a Goal (`/goal`, such as the Gemini desktop app), research-start ends its offer with the exact command of every option as the way to choose, and starts no work after a bare option number until the Goal is active (#6530).
