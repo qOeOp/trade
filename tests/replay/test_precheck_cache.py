@@ -16,7 +16,8 @@ from shared.errors import Refusal
 from registration import precheck
 from replay import entry, reproduce
 from report import single, status
-from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP
+from tests.ledger.dolt import BINARY, DAY, IDENTITY, JAN, MARKET_DAY, SKIP
+from tests.registration.world import DEC31, FEB, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld
 from tests.helpers import refused
 
@@ -31,12 +32,12 @@ class PrecheckCacheTests(unittest.TestCase):
         self.world = ReplayWorld("pre-cache")
         self.addCleanup(self.world.close)
 
-    def checked(self, name="original", candidate="rsi@1", trade_start=6, end=8, symbols=("AAAUSDT",)):
+    def checked(self, name="original", candidate="rsi@1", trade_start=6, end=8, selection=("--symbols", "AAAUSDT")):
         world = self.world
         with contextlib.redirect_stderr(io.StringIO()):
             return entry.precheck(world.profile, world.market, MARKET_DAY, candidate, IDENTITY["image_ref"],
                                   [*ARGV[:3], f"2026-01-{trade_start:02}T00:00:00Z", ARGV[4], f"2026-01-{end:02}T00:00:00Z",
-                                   "--symbols", *symbols], world.output(name))
+                                   *selection], world.output(name))
 
     def report(self, trial_id, directory=None, regenerated=None, reproduction_trial=None):
         return single.report(self.world.profile, trial_id, str(directory) if directory else None, None, True,
@@ -116,9 +117,9 @@ class PrecheckCacheTests(unittest.TestCase):
         failed = self.world.review_body(first, "failed", activity={"status": "unresolved", "note": "the exit never ran"})
         precheck.record_review(self.world.profile, failed, "first-reader")
         self.world.fingerprint = {"fills": {"rows": 0, "sha256": "0" * 64}, "positions": {"rows": 0, "sha256": "0" * 64}}
-        self.checked("idle", trade_start=7, end=9)  # it sealed no result, so it is not the first
+        idle = self.checked("idle", trade_start=7, end=9)["trial_id"]  # it sealed no result, so it is not the first
         self.world.fingerprint = DEFAULT_FINGERPRINT
-        second = self.checked("second", trade_start=10, end=12, symbols=("AAAUSDT", "BBBUSDT"))["trial_id"]
+        second = self.checked("second", trade_start=10, end=12, selection=("--symbols", "AAAUSDT", "BBBUSDT"))["trial_id"]
         written = self.second_review(second, "second", "first", "both")
         directory = self.world.output("both")
         self.assertEqual({path.name for path in directory.iterdir()}, {
@@ -137,7 +138,8 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertEqual(written["trial_id"], second)
         for name in ("idle", "second"):  # another trial's directory is not the first precheck's
             self.assertEqual(refused(self.second_review, second, "second", name, "other").code, "REPRODUCTION_MISMATCH")
-        self.assertEqual(refused(self.second_review, first, "first", "first", "other").code, "USAGE_ERROR")
+        for trial_id, name in ((first, "first"), (idle, "idle")):  # no earlier one; no result of its own
+            self.assertEqual(refused(self.second_review, trial_id, name, "first", "other").code, "USAGE_ERROR")
         self.assertEqual(refused(single.report, self.world.profile, second, str(self.world.output("second")),
                                  first_precheck=str(self.world.output("first"))).code, "USAGE_ERROR")
         third = self.checked("third", trade_start=13, end=15)["trial_id"]
@@ -145,6 +147,25 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertEqual(caught.code, "USAGE_ERROR")
         self.assertIn(f"{first}, {second}", caught.message)
         self.assertFalse(self.world.output("other").exists())
+
+    def test_two_pool_prechecks_whose_members_differ_count_together_when_the_registration_trades_all(self):
+        leaves = JAN + 8 * DAY
+        members = {"AAAUSDT": [[DEC31, FEB]], "BBBUSDT": [[DEC31, leaves]], "CCCUSDT": [[leaves, FEB]]}
+        path = {"universe_rule": "usdt-perp-listed30d-v1", "membership": members}
+        with mock.patch.object(self.world.market, "membership_path", lambda *_: path):
+            first = self.checked("first", selection=("--universe", "pool"))["trial_id"]
+            precheck.record_review(self.world.profile, self.world.review_body(first, "failed", activity={
+                "status": "unresolved", "note": "the exit never ran"}), "first-reader")
+            second = self.checked("second", trade_start=10, end=12, selection=("--universe", "pool"))["trial_id"]
+            self.assertEqual([precheck.trial_identity(self.world.conn, trial_id)["symbols"] for trial_id in (first, second)],
+                             [["AAAUSDT", "BBBUSDT"], ["AAAUSDT", "CCCUSDT"]])
+            self.second_review(second, "second", "first", "both")
+            self.assertTrue((self.world.output("both") / "first-report.json").exists())
+            body = self.body(self.review(second))
+            for selection, code in ((("--symbols", "AAAUSDT", "CCCUSDT"), "SOURCE_ALREADY_EXPOSED"),
+                                    (("--symbols", "BBBUSDT"), "SOURCE_PRECHECK_REQUIRED")):
+                self.assertEqual(refused(self.world.register, body, runner_argv=[*RUNNER_WINDOW, *selection]).code, code)
+            self.world.register(body)
 
     def test_a_first_precheck_unlike_the_second_or_not_completed_is_refused(self):
         # what a trial row of the first one holds that the second one's does not; the last one changes the precheck itself
