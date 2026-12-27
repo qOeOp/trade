@@ -12,6 +12,7 @@ it starts stops the server it launched. Throwaway services only, never the activ
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import json
 import os
 import random
@@ -28,13 +29,18 @@ from unittest.mock import patch
 
 import pymysql
 
+from deploy import generation
 from ledger import admin, db, publish, server, service, strategies
-from report import review
+from report import review, status, testing
 from shared import profiles
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
 from tests.helpers import bind_mounted, refused, scratch, tempdir
 
+
+# What an earlier line's ledger counted of its looks at the market (deploy/generation.py looks).
+LOOK = {"line": "v0.0", "trade_start": "2024-10-01T00:00:00", "trade_end": "2026-10-01T00:00:00",
+        "symbols": ["BTCUSDT", "ETHUSDT"], "trials": 7}
 
 # A first start of line v9 in its own process, which kills itself at one point: argv is that point, then
 # service.start's. Its Dolt server is in the same process group, killed by the test (a container takes it along).
@@ -456,8 +462,14 @@ class RunTests(unittest.TestCase):
                     "SELECT name, hash FROM dolt_remote_branches").items()},
                 "tags": rows("SELECT tag_name, tag_hash FROM dolt_tags")}
 
+    def tell(self, line: str) -> None:
+        """What a cutover leaves for the new line's first start: how often the old ledger looked at the market."""
+        self.backups.mkdir(exist_ok=True)
+        (self.backups / generation.EARLIER_LOOKS).write_text(json.dumps({"line": line, "looks": [LOOK]}), encoding="utf-8")
+
     def later(self, line: str = "v9"):
         """This code as a version of `line`: the ledgers it makes carry that line's tag."""
+        self.tell(line)
         patches = [patch.object(publish, "LINE", line), patch.object(publish, "TAG", f"line/{line}"),
                    patch.object(db, "line_tag", return_value=f"line/{line}")]
         for each in patches:
@@ -506,6 +518,51 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.remote(origin)["branches"], {
             "main": head, "v0.0": self.other, publish.line(publish.product_version()): self.published})
         server.stop(process)
+
+    def test_a_new_line_s_ledger_holds_the_looks_it_was_told(self):
+        """#6378: a line's ledger starts empty while its holdout does not change, so the count comes with it."""
+        for origin in (self.copy("told").as_uri(), service.LOCAL):
+            with self.subTest(origin=origin):
+                self.later()
+                process, _ = self.start(origin=origin)
+                with db.connect(db.load_profile("research"), "reader") as conn:
+                    self.assertEqual(testing.looks(conn), [{**LOOK, **{at: datetime.fromisoformat(LOOK[at]) for at in (
+                        "trade_start", "trade_end")}}], "written with the schema, and told on to the next line")
+                    self.assertEqual(conn.rows("SELECT COUNT(*) FROM dolt_status"), [(0,)])
+                server.stop(process)
+                self.reset()  # which leaves what was told
+                process, _ = self.start(origin=service.LOCAL)
+                with db.connect(db.load_profile("research"), "reader") as conn:
+                    self.assertEqual(sum(look["trials"] for look in testing.looks(conn)), LOOK["trials"])
+                server.stop(process)
+                self.reset()
+
+    def test_a_new_line_told_nothing_or_nonsense_is_refused_before_main_changes(self):
+        origin = self.copy("untold")
+        before = self.remote(origin)["branches"]
+        self.later()
+        told = self.backups / generation.EARLIER_LOOKS
+        own = {**LOOK, "line": "v9"}
+        stale = json.dumps({"line": "v8", "looks": [LOOK]})  # left by the cutover to an earlier line
+        for text, code in ((None, "BOOTSTRAP_FAILED"), ("{", "BOOTSTRAP_REFUSED"), ('{"line": "v9"}', "BOOTSTRAP_REFUSED"),
+                           (json.dumps({"line": "v9", "looks": [own]}), "BOOTSTRAP_REFUSED"), (stale, "BOOTSTRAP_REFUSED")):
+            with self.subTest(text=text):
+                told.unlink() if text is None else told.write_text(text, encoding="utf-8")
+                self.assertEqual(refused(self.start, origin=origin.as_uri()).code, code)
+                self.assertEqual(self.remote(origin)["branches"], before)
+                self.assertEqual(list(self.data.iterdir()) if self.data.exists() else [], [])
+        told.write_text(stale, encoding="utf-8")
+        empty = self.remotes / f"empty-{self.port}"
+        empty.mkdir()
+        self.addCleanup(shutil.rmtree, empty, True)
+        for where in (service.LOCAL, empty.as_uri()):
+            self.assertIn("for line v8, not v9", refused(self.start, origin=where).message)
+        self.assertFalse((empty / "manifest").exists(), "nothing was pushed, only read")
+        told.unlink()  # not told apart from a first installation, so every reading of the ledger says it
+        self.start(origin=service.LOCAL)
+        with db.connect(db.load_profile("research"), "reader") as conn:
+            self.assertEqual(testing.carried_looks(conn)["lines"], [])
+        self.assertIn("no looks at the market of every v0 line, v1, v2", status.research_status("research")["carried_looks"]["note"])
 
     def test_a_later_line_killed_midway_is_never_served_and_comes_up_once_emptied(self):
         """Killed around its push, a first start left service.json and a profile: later starts then served a ledger
@@ -629,6 +686,7 @@ class RunTests(unittest.TestCase):
         origin = self.copy("guard")
         before = self.remote(origin)["branches"]
         self.later("v0.0")  # main holds a later line than this code's
+        (self.backups / generation.EARLIER_LOOKS).unlink()
         self.assertEqual(refused(self.start, origin=origin.as_uri()).code, "BOOTSTRAP_FAILED")
         self.assertEqual(self.remote(origin)["branches"], before)
         self.assertEqual(list(self.data.iterdir()), [], "nothing is kept")

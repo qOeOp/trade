@@ -409,7 +409,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LEDGER_NOT_INITIALIZED": ("Initialize it with `ledger init` (or `ledger temp` for a test ledger).",),
     "SERVICE_START_FAILED": ("Inspect the service log (in the service directory, or `docker compose -p trade-ide logs ledger`), "
                              "then rerun `ledger service start`.",),
-    "BOOTSTRAP_REFUSED": ("Report it to the user: TRADE_DATA may name the wrong directory, or service.json was lost.",),
+    "BOOTSTRAP_REFUSED": ("Report it to the user with the named file or directory: TRADE_DATA may name the wrong one, "
+                          "service.json was lost, or earlier-looks.json is another line's (deploy/README.md, First start).",),
     "BOOTSTRAP_FAILED": ("Inspect `docker compose -p trade-ide logs ledger`; the repository must exist (Dolt reports a missing one as "
                          "permission denied) and be empty for a new ledger or hold a research ledger; the next start "
                          "bootstraps again.",),
