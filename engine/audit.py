@@ -589,32 +589,18 @@ class _OrderState(TypedDict):
     pending: bool
 
 
-def _listed_after(receipt, end_ns: int) -> bool:
-    """Whether a contract's whole stored history (market.coverage_facts) starts at or after the window's end, and the
-    export holds no bar of it. A derived episode states no listing time, so the history does."""
-    try:
-        first = receipt["coverage"]["listing_delisting"]["data_bounds_proxy"]["last"]["first_open_ms"]
-        return (type(first) is int and first * 1_000_000 >= end_ns
-                and all(piece["last_bar_ns"] is None for piece in receipt["pieces"]))
-    except (KeyError, TypeError):
-        return False
-
-
 def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], events: list[dict],
                        coverage: dict) -> list[str]:
     """engine.lifecycle_findings: no order is created at or after a contract's termination (the engine's own EXPIRATION
     orders at a settlement excepted); before a termination without a settlement price every native position of the
     contract is flat and every order filled or ended, and no order has events at or after it. A settlement price is the
     engine's own settlement and reconciles like any fill. One finding per order. A contract whose bars stop before the
-    window's end without a termination there is DATA_ENDS_WITHOUT_TERMINATION: held unvalued and untradeable unsaid.
-    One whose first stored bar opens at or after the window's end was not listed yet and has no bar to check."""
+    window's end without a termination there is DATA_ENDS_WITHOUT_TERMINATION: held unvalued and untradeable unsaid."""
     config = coverage["effective_config"] if isinstance(coverage.get("effective_config"), dict) else {}
     # Unvalidated JSON: a value that is not a string fails parse_window, which generic_audit records.
     window = parse_window(config.get("start"), None, config.get("end"))  # type: ignore[arg-type]
     found = []
     for symbol, receipt in sorted((coverage.get("export_receipts") or {}).items()):
-        if _listed_after(receipt, window.end_ns):
-            continue
         pieces = receipt.get("pieces") if isinstance(receipt, dict) else None
         for piece in pieces if isinstance(pieces, list) and pieces else [{}]:
             episode = piece.get("episode") if isinstance(piece, dict) else None

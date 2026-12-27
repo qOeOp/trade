@@ -623,7 +623,7 @@ class LifecycleAuditTests(unittest.TestCase):
                 "trading_event": None, "is_trading": None, "is_quoting": None, "is_short_sell_restricted": None}
 
     def run_audit(self, events, counts=None, bundle="lifecycle-x", values=None, receipt_counts=None, last_bar=None,
-                  sources=("notice.txt",), first_open_ms=None, **coverage):
+                  sources=("notice.txt",), **coverage):
         values = values or reports()
         counted = {"instrument_status": sum(item["type"] == "InstrumentStatus" for item in events),
                    "instrument_close": sum(item["type"] == "InstrumentClose" for item in events)}
@@ -633,8 +633,7 @@ class LifecycleAuditTests(unittest.TestCase):
         ends = [item["ts_event"] for item in events if item.get("action") == "CLOSE" or item["type"] == "InstrumentClose"]
         last = (None if last_bar == "none" else pd.Timestamp(last_bar).value if last_bar
                 else min(ends, default=pd.Timestamp("2026-01-02").value) - 1_000_000)
-        receipt = {"assumed": RATES, "coverage": {"listing_delisting": {"data_bounds_proxy": {
-            "last": None if first_open_ms is None else {"first_open_ms": first_open_ms}}}}, "pieces": [{"index": None, "instrument_id": SCOPE["instrument_id"], "catalog_dir": "",
+        receipt = {"assumed": RATES, "pieces": [{"index": None, "instrument_id": SCOPE["instrument_id"], "catalog_dir": "",
                                "counts": receipt_counts or counted, "last_bar_ns": last,
                                "episode": ({"symbol": "BTCUSDT", "instrument_id": SCOPE["instrument_id"], "start_ns": 0,
                                             "events": events, "sources": list(sources)} if bundle or events else None)}]}
@@ -717,13 +716,6 @@ class LifecycleAuditTests(unittest.TestCase):
         empty = self.run_audit([], bundle=None, last_bar="none")  # a contract with no bar in the input window
         self.assertEqual(codes(empty), {"DATA_ENDS_WITHOUT_TERMINATION"})
         self.assertIn("the input holds no bar of it, the window end is", empty["findings"][0])
-        # listed after the window: its whole stored history starts at or after the window's end (#6508)
-        end = pd.Timestamp("2026-01-02").value // 1_000_000
-        for first, last_bar, passes in ((end, "none", True), (end - 60_000, "none", False), (None, "none", False),
-                                        (end, "2026-01-01 18:00:00+00:00", False)):
-            with self.subTest(first=first, last_bar=last_bar):
-                later = self.run_audit([], bundle=None, last_bar=last_bar, first_open_ms=first)
-                self.assertEqual(codes(later), set() if passes else {"DATA_ENDS_WITHOUT_TERMINATION"})
         # a trailing hole within the MARK carry limit is a hole, not an end
         self.assertTrue(self.run_audit([], bundle=None, last_bar="2026-01-01 23:30:00+00:00")["passed"])
         terminated = [self.status("CLOSE", "2026-01-01 18:20:00+00:00")]

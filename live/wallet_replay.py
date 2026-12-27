@@ -6,8 +6,8 @@ USDT wallet), and a sealed run starts at the research balance, a pool's on contr
 delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the source, in the
 bars environment, at Live's leverage (`base`), over its own window with its own warm-up and tracks
 (replay.reproduce.stored_runner_argv), on Live's contracts at the market's latest day, whose terms Live trades on, from
-the wallet an account check read, on Live's execution image. A contract listed after the window trades nothing there;
-where the run read a track such a contract has none of (metrics), the replay fails and says so. Only a candidate its line's closing test judged passing
+the wallet an account check read, on Live's execution image. A contract that only listed after the window has
+no bar there, which the audit refuses (DATA_ENDS_WITHOUT_TERMINATION, #6517). Only a candidate its line's closing test judged passing
 is replayed, so the window is one its own research or closing test ran, and no other (owner, 2026-12-27, #6508); a closed
 line stays closed and its trial counts as they were, since no trial is written. The replay says that this image trades
 these contracts from this wallet; it is no reading to change the strategy or choose another one by. It runs in a child
