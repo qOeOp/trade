@@ -12,13 +12,14 @@ trigger and fills at the trigger; an Algo STOP (a stop with a limit) then rests 
 comes from `bar()` (or repeats the last close) and is pushed just after the minute closes, by the wall clock, as
 Binance does.
 
-Faults are injected through the public methods: `fail` (an HTTP answer for the next matching requests), `hang`,
+`delays` puts every request, answer and user-stream message on its way for a seeded time. Faults are injected through the public methods: `fail` (an HTTP answer for the next matching requests), `hang`,
 `drop_user_streams`, `expire_listen_key`, `external_fill`, `set_symbol`, `repeat_next_kline`, `silence_market`.
 """
 
 from __future__ import annotations
 
 import base64
+from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -27,6 +28,8 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import itertools
 import json
+import queue
+import random
 import socket
 import struct
 import threading
@@ -104,11 +107,29 @@ class Position:
     realized: Decimal = Decimal(0)
 
 
+class Delays:
+    """How long each message is on its way, drawn from a seed: mostly tenths of a second, at times seconds, seldom
+    many. An account read is several requests in a row and must end within 30 s, so their usual sum stays well below. A request is late to the venue, or its answer late to the runner; a stream's messages stay
+    in their order, as on one connection, but not in order with the answers. That is what makes two events race."""
+
+    def __init__(self, seed: int):
+        self.seed, self.lock = seed, threading.Lock()
+        self.counts: Counter[str] = Counter()
+
+    def draw(self, channel: str) -> float:
+        with self.lock:
+            self.counts[channel] += 1
+            rng = random.Random(f"{self.seed} {channel} {self.counts[channel]}")
+        kind = rng.random()
+        return rng.uniform(0, 0.3) if kind < 0.9 else rng.uniform(0.3, 3) if kind < 0.99 else rng.uniform(3, 10)
+
+
 class Venue:
     """One fake account and its market. `start()` serves it; `close()` ends every thread and socket."""
 
     def __init__(self, *, api_key: str, api_secret: str, symbols: dict[str, dict], wallet: str = "100",
-                 leverage: int = 50):
+                 leverage: int = 50, delays: Delays | None = None):
+        self.delays = delays
         self.api_key, self.api_secret = api_key, api_secret.encode()
         self.terms = {symbol: dict(spec) for symbol, spec in symbols.items()}
         self.status = {symbol: "TRADING" for symbol in symbols}
@@ -379,7 +400,7 @@ class Venue:
         if self.user_muted:
             return
         for found in list(self.user_sockets):
-            found.send(message)
+            found.send(message) if self.delays is None else found.later(message, self.delays.draw("user stream"))
 
     def _order_update(self, order: Order, execution: str, *, last_qty=Decimal(0), last_price=Decimal(0),
                       fee=Decimal(0), trade_id=0, maker=False, realized=Decimal(0)) -> None:
@@ -803,6 +824,8 @@ class Venue:
                 body = self.rfile.read(length).decode() if length else ""
                 params = dict(urllib.parse.parse_qsl(parts.query)) | dict(urllib.parse.parse_qsl(body))
                 public = not ("signature" in params or parts.path == "/fapi/v1/listenKey")
+                if venue.delays is not None:
+                    time.sleep(venue.delays.draw(f"to {method} {parts.path}"))
                 fault = venue._fault(method, parts.path)
                 if fault is not None and "hang" in fault:
                     held = fault["hang"]
@@ -828,6 +851,8 @@ class Venue:
                     venue.requests.append((method, parts.path, status))
                     if method == "POST" and parts.path in ("/fapi/v1/order", "/fapi/v1/algoOrder"):
                         venue.submitted.append(str(params.get("newClientOrderId") or params.get("clientAlgoId")))
+                if venue.delays is not None:
+                    time.sleep(venue.delays.draw(f"from {method} {parts.path}"))
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -892,6 +917,20 @@ class Socket:
         self.streams: set[str] = set()
         self.write_lock = threading.Lock()
         self.closed = False
+        self.waiting: queue.Queue | None = None
+
+    def later(self, message: dict, delay: float) -> None:
+        """Send `message` after `delay`, never before one given earlier."""
+        if self.waiting is None:
+            self.waiting = queue.Queue()
+            threading.Thread(target=self._deliver, args=(self.waiting,), name="fake-venue-stream", daemon=True).start()
+        self.waiting.put((time.monotonic() + delay, message))
+
+    def _deliver(self, waiting: queue.Queue) -> None:
+        while not self.closed:
+            due, message = waiting.get()
+            time.sleep(max(0.0, due - time.monotonic()))
+            self.send(message)
 
     def send(self, message: dict) -> None:
         self._frame(0x1, json.dumps(message).encode())
