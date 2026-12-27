@@ -173,9 +173,9 @@ def untraded(row: dict, month: str) -> bool:
     import numpy as np
     stored, end = row["receipt"]["coverage"], row["receipt"]["end_ns"]
     bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
-    if f"{month}-01" in stored["member_months"] or bounds is None or bounds["last_open_ms"] * MILLISECOND_NS >= end:
-        return False
     low, high = (int((np.datetime64(month) + step).astype("datetime64[ns]").astype(np.int64)) for step in (0, 1))
+    if f"{month}-01" in stored["member_months"] or bounds is None or high > end <= bounds["last_open_ms"] * MILLISECOND_NS:
+        return False
     stamps, volumes, _ = bar_volumes(row, "1-MINUTE")
     inside = (stamps >= low) & (stamps < high)
     return int(inside.sum()) * MINUTE_NS == min(high, end) - low and not volumes[inside].any()
