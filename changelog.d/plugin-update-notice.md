@@ -1,0 +1,2 @@
+- Added — Distribution: `status` says when the installed atelier plugin is older than the newest release (`plugin_notice`): both versions and how to update. Research goes on as before. A plugin older than this version cannot say it of itself (#6566).
+- Fixed — Distribution: the update steps `status` gives for Claude Code refresh the marketplace first; `/plugin update` alone answered that an old plugin was the latest version (#6566).
