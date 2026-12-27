@@ -573,6 +573,8 @@ class ReadRetryTest(unittest.TestCase):
         ends = patch.dict(binance_ban._ends, clear=True)
         ends.start()
         self.addCleanup(ends.stop)
+        rest_pace.clear()  # what earlier tests of the process read
+        self.addCleanup(rest_pace.clear)
 
     def read(self, *answers):
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))
