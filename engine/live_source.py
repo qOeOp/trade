@@ -123,6 +123,10 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 # A replay denies it too; queued, its read's timing would decide whether a real order is sent.
                 live_connection.deny(self._live, order, "entry_during_market_exit", reason=MARKET_EXIT_DENIAL)
                 return None
+            if live_connection.waiting(self._live, order):
+                # Its source, which cannot see that one in the native cache, is told as of any denial; the run goes on.
+                live_connection.deny(self._live, order, "entry_while_another_waits", reason="another entry waits")
+                return None
             if closed:
                 live_connection.hold(self._live, pending)
             else:

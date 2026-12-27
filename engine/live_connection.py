@@ -62,6 +62,7 @@ DENIABLE = frozenset({"bars_missing", "contract_status"})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
 ORPHAN_NS = 600 * 10**9  # flat after a missing bar, reduce-only orders still at Binance this long: a notice
 ORPHAN_SLACK_NS = COMPARE_RETRY_SECONDS * 10**9  # reads PERIODIC_SECONDS apart land a little early or late
+DECISION_NS = 30 * 10**9  # half the shortest bar: entries this far apart come from two decisions (waiting)
 HOLD_NS = 60_000_000_000  # an entry is held unsent at most this long after its decision
 # Native order states whose venue state may still be changing; a comparison seeing one is not yet consistent.
 IN_FLIGHT = frozenset({OrderStatus.SUBMITTED, OrderStatus.PENDING_UPDATE, OrderStatus.PENDING_CANCEL})
@@ -278,6 +279,14 @@ def held_bar(session, bar) -> bool:
         deny_queued(session, gate_reason(session), "entry_hold_bar")
         return True
     return False
+
+
+def waiting(session, order) -> bool:
+    """An entry of an earlier decision on `order`'s contract still waits to be sent (#6597; the owner, 2026-12-28): a
+    source that asks the native cache whether it is flat does not see it, and would enter twice. Entries decided within
+    DECISION_NS of each other are one decision (a ladder); a cancelled one waits no more."""
+    return any(pending.order.instrument_id == order.instrument_id and order.ts_init - pending.order.ts_init >= DECISION_NS
+               for pending in session.pending_entries)
 
 
 def gate_reason(session, symbol: str | None = None) -> str:
