@@ -406,15 +406,14 @@ def entry_differences(session, snapshot: dict) -> dict:
     return {name: found[name] for name in ("positions", "stale_orders", "unknown_orders") if name in found}
 
 
-def same_difference(before: dict, now: dict) -> bool:
-    """Whether two reads in a row found one difference (entry_differences): the same sizes on a leg, or the same order. A
-    contract still filling moves on between them."""
+def lasting(before: dict, now: dict) -> bool:
+    """Whether what two reads in a row found (entry_differences) is more than orders still filling, which move on between
+    them: the same sizes on a leg, the same stale order, or in the second an order the cache does not know at all."""
     def parts(found):
-        rows = [(row["symbol"], side, row["venue"][side], row["native"][side])
-                for row in found.get("positions", ()) for side in ("LONG", "SHORT") if row["venue"][side] != row["native"][side]]
-        return {*rows, *((kind, symbol, *ids) for kind in ("stale_orders", "unknown_orders")
-                         for symbol, orders in found.get(kind, {}).items() for ids in orders)}
-    return bool(parts(before) & parts(now))
+        return {(row["symbol"], side, row["venue"][side], row["native"][side]) for row in found.get("positions", ())
+                for side in ("LONG", "SHORT") if row["venue"][side] != row["native"][side]} | {
+                    (symbol, one) for symbol, orders in found.get("stale_orders", {}).items() for ids in orders for one in ids}
+    return bool(before) and ("unknown_orders" in now or bool(parts(before) & parts(now)))
 
 
 def phantom(session, cache, snapshot: dict) -> bool:

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 # The account reads an entry takes at most while they keep finding something else. A read weighs about 120, so five are a third
-# of the 1 800 a minute the account reads have (engine.rest_pace.ACCOUNT_WEIGHT_PER_MINUTE), and last some seconds.
+# of the 1 800 a minute the account reads have (engine.rest_pace.ACCOUNT_WEIGHT_PER_MINUTE); each waits for its room there.
 ENTRY_READS = 5
 
 
@@ -179,11 +179,11 @@ def dispatch_entry(session: Session) -> None:
         if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
             # between the read and now disagrees for a moment, so this entry reads again while each read finds something
-            # else (#6599; the owner, 2026-12-28). A difference two reads in a row find is a lasting one, and so is
-            # any in the ENTRY_READS-th: nothing is sent. Empty positions here mean the orders differ; the read is the
+            # else (#6599; the owner, 2026-12-28). A lasting difference (live_connection.lasting), or any in the
+            # ENTRY_READS-th read, sends nothing. Empty positions here mean the orders differ; the read is the
             # observation.
             pending.disagreed += 1
-            lasting = live_connection.same_difference(pending.differed, differences)
+            lasting = live_connection.lasting(pending.differed, differences)
             pending.differed = differences
             if not lasting and pending.disagreed < ENTRY_READS:
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),

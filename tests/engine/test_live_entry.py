@@ -780,6 +780,20 @@ class NativeEntryTests(unittest.TestCase):
                 self.session.pending_entries.clear()
                 self.session.account_observation = None
 
+    def test_only_what_a_filling_order_leaves_behind_is_read_again(self):
+        def leg(venue, native):
+            return {"positions": [{"symbol": "BTCUSDT", "venue": {"LONG": venue, "SHORT": "0"}, "native": {"LONG": native, "SHORT": "0"}}]}
+        stale, unknown = ({kind: {"BTCUSDT": [ids]}} for kind, ids in (("stale_orders", ["9"]), ("unknown_orders", ["5"])))
+        for name, before, now, lasts in (
+                ("first read", {}, unknown, False), ("moved", leg("1", "2"), leg("2", "3"), False),
+                ("stayed", leg("1", "2"), leg("1", "2") | stale, True), ("the same order", stale, stale, True),
+                ("the same order, triggered", stale, {"stale_orders": {"BTCUSDT": [["77", "9"]]}}, True),
+                ("another order", stale, {"stale_orders": {"BTCUSDT": [["10"]]}}, False),
+                ("an unknown order", leg("1", "2"), unknown, True),
+                ("two unknown orders", {"unknown_orders": {"BTCUSDT": [["4"]]}}, unknown, True)):
+            with self.subTest(name):
+                self.assertIs(live_connection.lasting(before, now), lasts)
+
     def test_an_entry_is_not_sent_while_binance_still_works_an_order_the_cache_holds_canceled(self):
         """20261114-29: rc7 judged the stop's cancel done on its own while Binance still works the stop, which would act
         on the entry's position: the entry reads once more, is refused, and the run takes the STOP path."""

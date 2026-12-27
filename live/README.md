@@ -95,8 +95,9 @@ state and the cash budget before the native submit:
 - the status, terms and minimum size of the entry's own contract, and no position or order on a symbol outside the run;
 - Binance's positions and working orders equal to the native cache's, contract by contract and side by side. A difference is
   read again (`entry_reread`; with empty `positions`, working orders caused it, in its `observation`), since an order that is
-  filling differs for a moment. One that two reads in a row find, the same sizes on a leg or the same order, lasts and refuses
-  the entry (`LIVE_CONNECTION_UNVERIFIED`), as does any difference in its fifth read (`ENTRY_READS`).
+  filling differs for a moment. One that two reads in a row find, the same sizes on a leg or the same order, refuses the
+  entry (`LIVE_CONNECTION_UNVERIFIED`), as do an order the cache does not know in a later read than the first and any
+  difference in the fifth read (`ENTRY_READS`).
 
 An entry refused at any of these steps, a failed or late account read included, ends the run: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
