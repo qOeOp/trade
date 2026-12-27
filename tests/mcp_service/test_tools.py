@@ -495,6 +495,41 @@ class WorkspacePathTests(unittest.TestCase):
         with patch.object(tools, "INPUT_BYTES", 10), self.assertRaises(tools.Refusal):
             self.stage("big.md")
 
+    def test_only_the_directories_a_report_reads_hold_a_file_over_the_input_limit(self) -> None:
+        # a pool run's account report alone is over INPUT_BYTES, and replay_report reads the directory replay_run kept
+        # or replay_reproduce wrote (#6514)
+        (self.workspace / "run" / "reports").mkdir(parents=True)
+        (self.workspace / "run" / "reports" / "account.csv").write_bytes(b"x" * 11)
+        read = ("import json, pathlib, sys; given = [a.split('=', 1) for a in sys.argv[2:] if a.startswith('--')]; "
+                "print(json.dumps({option: [pathlib.Path(value, 'reports', 'account.csv').stat().st_size, "
+                "value.startswith(sys.argv[1])] for option, value in given "
+                "if option in ('--directory', '--reproduction')}))")
+        report = registry()["replay_report"]
+        both = {"trial_id": 7, "directory": "run", "reproduction": "run", "reproduction_trial": 8}
+        with patch.object(tools, "INPUT_BYTES", 10), \
+                patch.object(tools, "command", lambda line: [sys.executable, "-c", read, str(self.workspace), *line]):
+            self.assertEqual(tools.call(report, both, self.workspace),
+                             ({"--directory": [11, False], "--reproduction": [11, False]}, False))  # each its copy
+            for tool, arguments in (("evidence_add", {"bundle": "x", "file": ["run"]}),
+                                    ("judgment_add", {"kind": "x", "line": "a", "based_on": "b",
+                                                      "body": "run/reports/account.csv"})):
+                answer, error = tools.call(registry()[tool], arguments, self.workspace)
+                self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), tool)
+                self.assertIn("account.csv is over 10 bytes", answer["message"])
+            with patch.object(tools, "TASK_BYTES", 10):  # all a task copies
+                answer, error = tools.call(report, {"trial_id": 7, "directory": "run"}, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+            (self.workspace / "linked" / "reports").mkdir(parents=True)
+            (self.workspace / "linked" / "reports" / "fills.csv").symlink_to(self.root / "outside.csv")
+            (self.workspace / "out").symlink_to(self.root)
+            for name in ("directory", "reproduction"):
+                answer, error = tools.call(report, {**both, name: "linked"}, self.workspace)
+                self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), name)
+                self.assertIn("a link is refused", answer["message"])
+                answer, error = tools.call(report, {**both, name: "out"}, self.workspace)
+                self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), name)
+                self.assertIn("is not in the workspace", answer["message"])
+
     def test_a_call_removes_its_copies(self) -> None:
         (self.workspace / "s.md").write_text("summary")
         script = ("import json, os, sys; read = next(a for a in sys.argv[1:] if a.startswith('--summary='))[10:]; "
