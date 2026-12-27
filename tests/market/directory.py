@@ -73,6 +73,16 @@ def seed(profile: dict, *, month: str, through: str, terms: list[tuple[str, dict
     return (date.fromordinal(date.fromisoformat(through).toordinal() - 1)).isoformat()
 
 
+def seed_klines(profile: dict, symbol: str, days: list[date], volume: int = 1) -> None:
+    """The contract's daily klines of `days`, each of `volume`, added to what its files hold."""
+    market, price = files.open_market(profile, "import"), [100 * 10**8] * len(days)
+    batch = pa.RecordBatch.from_pydict(
+        {"symbol": [symbol] * len(days), "interval": ["1d"] * len(days), "ts_open": [clock.day_ms(day) for day in days],
+         **dict.fromkeys(("open", "high", "low", "close"), price), "volume": [volume] * len(days)}, schema=schema.KLINE.schema)
+    with files.lock(market):
+        files.place(market, [merged(market, "kline", month, symbol, part) for month, part in _months(batch, "kline")])
+
+
 def forged(profile: dict, table: str, month: date | None = None, symbol: str | None = None,
            rows: dict | None = None) -> Path:
     """A file of `rows` (columns by name) in `table`, in place of the one there, that no import wrote and no check

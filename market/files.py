@@ -294,9 +294,18 @@ def traded_after(market: Market, days: dict[str, date]) -> set[str]:
 
 def _metrics_day(market: Market) -> date | None:
     """The last complete day of the followed metrics: the earliest of their contracts' last days, but of one more than
-    SETTLE_DAYS behind the newest, whose archives have not come: it holds the market back no longer."""
-    days = followed_metrics(market).values()
-    return min((day for day in days if day >= max(days) - timedelta(days=SETTLE_DAYS)), default=None)
+    SETTLE_DAYS behind the newest, whose archives have not come: it holds the market back no longer. Nor does a contract hold
+    back a day before the eve of its first month as a member, the first market day whose members it is among (day_end),
+    unless none followed is ever one."""
+    followed = followed_metrics(market)
+    since: dict[str, date] = {}
+    for batch in read_table(market, None, "universe_month") if len(set(followed.values())) > 1 else ():
+        for month, symbol in zip(batch.column("month").to_pylist(), batch.column("symbol").to_pylist(), strict=True):
+            since.setdefault(symbol, month)  # in month order
+    followed = {symbol: day for symbol, day in followed.items() if symbol in since} or followed
+    newest = max(followed.values(), default=None)
+    return newest and min(newest, *(late for symbol, day in followed.items() if (
+        late := max(day, since.get(symbol, day) - timedelta(days=2))) >= newest - timedelta(days=SETTLE_DAYS)))
 
 
 def pool_latest(market: Market, table: str) -> dict[str, date]:

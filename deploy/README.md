@@ -31,7 +31,7 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, their premium index and index price daily and for every stored month,
   open interest and long/short ratios daily and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
   the open interest and ratios of any other contract a manual import added, from its last day (with
-  `--metrics-pool`, also of each month's universe members, from `--metrics-from`). The
+  `--metrics-pool`, also of each month's universe members and the contracts not yet members, from `--metrics-from`). The
   range is the one mcp's `market_follow` tool last wrote to `$TRADE_DATA/market-scope/scope.json` (mounted read-only;
   each change starts a round within a minute), else `TRADE_MARKET_ARGS` in `.env` (below); with neither the service
   waits, healthy, and the rest of the deployment runs. Same image. It is the only
@@ -150,9 +150,10 @@ and ETHUSDT for 2026-11 downloaded 81 MB in 36 seconds on 2026-12-22, where ever
 
 Add `--symbols BTCUSDT --metrics-from YYYY-MM-DD --trades-from YYYY-MM` only when a strategy needs
 aggTrades, quotes (a quote-execution export infers them from the aggTrades) or open interest. Add `--metrics-pool` for the open interest and long/short ratios of the monthly
-pool: each member of the newest month is kept from that month's first day. With `--metrics-from` too, every earlier
-month's members are filled from that day, newest month first, for at most an hour a round: from 2021-12, about 17,700
-contract-months, 6 GB downloaded and 5.5 GB stored. Measured on one deployment of 30 bar contracts and 3 `--symbols`
+pool: each member of the newest month is kept from that month's first day, and a contract that trades before it is a member
+from its first traded day. With `--metrics-from` too, every earlier
+month's are filled from that day, newest month first, for at most an hour a round: from 2021-12, about 19,300
+contract-months, 6.4 GB downloaded and 5.9 GB stored. Measured on one deployment of 30 bar contracts and 3 `--symbols`
 contracts, 2026-11-07:
 
 | Part | Stored | Note |
