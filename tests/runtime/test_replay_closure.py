@@ -13,10 +13,9 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 
-from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS
+from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS, runtime_lock
 from replay.analysis import LIBRARIES
 from tests.helpers import load_script
 
@@ -122,14 +121,9 @@ for module in modules:
 
 def not_installed() -> set[str]:
     """The top-level names of this environment's packages that the image, installed --no-dev from uv.lock, lacks."""
-    locked = {package["name"]: package for package in tomllib.loads((ROOT / "uv.lock").read_text())["package"]}
-    seen, pending = set(), ["trade-research"]
-    while pending:
-        if (name := pending.pop()) not in seen:
-            seen.add(name)
-            pending.extend(needed["name"] for needed in locked[name].get("dependencies", ()))
+    installed = {package["name"] for package in runtime_lock((ROOT / "uv.lock").read_bytes())["package"]}
     return {top for top, owners in metadata.packages_distributions().items()
-            if not seen & {re.sub(r"[-_.]+", "-", owner).lower() for owner in owners}}
+            if not installed & {re.sub(r"[-_.]+", "-", owner).lower() for owner in owners}}
 
 
 REPLAY_CHANGED, CI_PATHS = (load_script(f".github/scripts/{name}.py") for name in ("replay-changed", "ci-paths"))
