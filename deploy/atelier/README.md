@@ -31,8 +31,23 @@ Live, confirming a new version line) at <http://127.0.0.1:8765/> (another port: 
 ## Updates
 
 Every Atelier release publishes a new version of this plugin. You need not install each one: the research services
-move to new versions of their line by themselves, whichever plugin version runs. Update the plugin when the status tool
-asks for it (`PLUGIN_UPDATE`).
+move to new versions of their line by themselves, whichever plugin version runs. The status tool says when a newer plugin
+of their line is out (`plugin_notice`), and asks for the update when the services need it (`PLUGIN_UPDATE`).
+
+In Claude Code, then restart it:
+
+```text
+/plugin marketplace update atelier
+/plugin update atelier@atelier
+```
+
+In Antigravity CLI, from your clone of this repository, then restart Antigravity (this replaces the installed files, an
+edited `mcp_config.json` included):
+
+```text
+git pull
+agy plugin install plugins/atelier
+```
 
 ## What is here
 

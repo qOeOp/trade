@@ -314,6 +314,31 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "waiting"))
         self.assertEqual(newer["upgrade_refusal"], self.call(built, "registration_add")[1], "one answer for both")
 
+    def test_status_names_a_plugin_older_than_the_newest_release_and_holds_nothing_up(self):
+        def unreadable():
+            raise OSError("no network")
+        newest = [R("0.9.1"), R("0.9.8"), R("0.9.9", withdrawn=True), R("0.10.0")]
+        for own, released, told in (("0.9.1", lambda: newest, True), ("0.9.8", lambda: newest, False),
+                                    ("0.10.0", lambda: newest, False), ("0.9.1", unreadable, False)):
+            with self.subTest(own=own, told=told):
+                status = self.call(self.entry("0.9.8", own=own, released=released), "status")[1]
+                self.assertEqual("plugin_notice" in status, told, status)
+                self.assertNotIn("plugin_refusal", status)
+                self.assertEqual(status["research"], "waiting" if released is unreadable else "ready")
+        for case in ({"join": down}, {"services_version": "dev"}):  # whether they accept this plugin is unknown
+            with self.subTest(case):
+                self.assertNotIn("plugin_notice", self.call(
+                    self.entry(own="0.9.1", released=lambda: newest, **case), "status")[1])
+        lost = self.entry("0.9.8", own="0.9.1", released=lambda: time.sleep(0.5) or setattr(lost, "known", None) or newest)
+        status = self.call(lost, "status")[1]  # a later read lost them, and with them the oldest plugin they accept
+        self.assertEqual((status["research"], "plugin_notice" in status), ("ready", False))
+        built = self.entry("0.9.8", own="0.9.1", released=lambda: newest)
+        notice = self.call(built, "status")[1]["plugin_notice"]
+        self.assertRegex(notice["message"], r"0\.9\.1.*0\.9\.8")
+        self.assertIn(entry.PLUGIN_STEPS, notice["next_actions"][0])
+        self.assertFalse(self.call(built, "registration_add")[0])
+        self.assertEqual(self.calls, [("registration_add", {})])
+
     def test_the_services_move_to_their_lines_newest_release_once_no_task_runs(self):
         tasks: list = [{"task_id": "t-1", "state": "running"}]
         started: list = []
@@ -873,6 +898,7 @@ class SkillsTests(unittest.TestCase):
                 self.assertEqual("plugin_refusal" in status, asked, status)
                 if asked:
                     self.assertEqual(status["plugin_refusal"]["code"], "PLUGIN_UPDATE")
+                self.assertEqual("plugin_notice" in status, not asked, "one of the two, never both")
                 self.assertFalse(error)
                 self.assertEqual(calls, [("research_status", {})])
 

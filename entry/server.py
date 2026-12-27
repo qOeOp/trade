@@ -16,7 +16,8 @@ not be its own.
   unreadable list moves nothing. A move that was refused, failed or did not start is said by `status` and the release
   check, and tried again at the next read of the list.
 - The services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`, `minEntryVersion`):
-  an older entry still forwards, and `status` asks for the plugin's update.
+  an older entry still forwards, and `status` asks for the plugin's update. One they do speak to that is older than the
+  newest release of their line gets a notice there (`plugin_notice`), which holds nothing up.
 """
 
 from __future__ import annotations
@@ -63,6 +64,10 @@ WATCH_SECONDS = 15  # how often a session reads the services' version and tools,
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 SET_UP = ("Call `check_environment`, first with no arguments, for what setting up or starting the services would do "
           "here, show it to the user, and on their yes call `prepare` until it says `done`; then call `status`.")
+# How a user updates the plugin; Claude Code reads its own copy of the marketplace, which only the first command renews.
+PLUGIN_STEPS = ("in Claude Code, `/plugin marketplace update atelier`, then `/plugin update atelier@atelier`; in "
+                "Antigravity, `git pull` in their clone of qOeOp/atelier, then `agy plugin install plugins/atelier` "
+                "there (it replaces an edited `mcp_config.json`); then restart the Agent")
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 
 
@@ -382,9 +387,13 @@ async def _status(entry: Entry) -> dict:
             answer["plugin_refusal"] = refusal(
                 "PLUGIN_UPDATE", f"this plugin's entry {entry.version} is older than the {oldest} the services "
                                  f"{answer['services']} speak to: research still runs, some tools may refuse",
-                "Ask the user to update the atelier plugin in their Agent (Claude Code: `/plugin update "
-                "atelier@atelier`; Antigravity: `agy plugin install plugins/atelier` from an updated clone of "
-                "qOeOp/atelier), then start a new session.")
+                f"Ask the user to update the atelier plugin: {PLUGIN_STEPS}.")
+        elif entry.known and answer["research"] == "ready" and in_line and parse(entry.version) < in_line.version:
+            answer["plugin_notice"] = {
+                "message": f"this plugin is {entry.version}, older than {in_line.text}, the newest of the services' "
+                           "line; it holds nothing up, and the update can wait until the user's work here is done",
+                "next_actions": ["Go on with what the user asked, without waiting for an answer about this. Say it "
+                                 f"once in this session, in passing: {PLUGIN_STEPS}."]}
     refused = None
     if answer["services"] and unknown is None and answer["newest_in_line"] and \
             parse(answer["newest_in_line"]) > parse(answer["services"]):
