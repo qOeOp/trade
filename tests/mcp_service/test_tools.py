@@ -503,13 +503,14 @@ class WorkspacePathTests(unittest.TestCase):
         read = ("import json, pathlib, sys; given = [a.split('=', 1) for a in sys.argv[2:] if a.startswith('--')]; "
                 "print(json.dumps({option: [pathlib.Path(value, 'reports', 'account.csv').stat().st_size, "
                 "value.startswith(sys.argv[1])] for option, value in given "
-                "if option in ('--directory', '--reproduction')}))")
+                "if option in ('--directory', '--reproduction', '--first-precheck')}))")
         report = registry()["replay_report"]
-        both = {"trial_id": 7, "directory": "run", "reproduction": "run", "reproduction_trial": 8}
+        given = {"trial_id": 7, "directory": "run", "reproduction": "run", "reproduction_trial": 8, "first_precheck": "run"}
         with patch.object(tools, "INPUT_BYTES", 10), \
                 patch.object(tools, "command", lambda line: [sys.executable, "-c", read, str(self.workspace), *line]):
-            self.assertEqual(tools.call(report, both, self.workspace),
-                             ({"--directory": [11, False], "--reproduction": [11, False]}, False))  # each its copy
+            self.assertEqual(tools.call(report, given, self.workspace),
+                             ({"--directory": [11, False], "--reproduction": [11, False],
+                               "--first-precheck": [11, False]}, False))  # each its copy
             for tool, arguments in (("evidence_add", {"bundle": "x", "file": ["run"]}),
                                     ("judgment_add", {"kind": "x", "line": "a", "based_on": "b",
                                                       "body": "run/reports/account.csv"})):
@@ -523,10 +524,10 @@ class WorkspacePathTests(unittest.TestCase):
             (self.workspace / "linked" / "reports" / "fills.csv").symlink_to(self.root / "outside.csv")
             (self.workspace / "out").symlink_to(self.root)
             for name in ("directory", "reproduction"):
-                answer, error = tools.call(report, {**both, name: "linked"}, self.workspace)
+                answer, error = tools.call(report, {**given, name: "linked"}, self.workspace)
                 self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), name)
                 self.assertIn("a link is refused", answer["message"])
-                answer, error = tools.call(report, {**both, name: "out"}, self.workspace)
+                answer, error = tools.call(report, {**given, name: "out"}, self.workspace)
                 self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), name)
                 self.assertIn("is not in the workspace", answer["message"])
 

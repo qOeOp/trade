@@ -15,7 +15,7 @@ Read before a candidate's precheck and its independent `source_review`.
    numeric constants may share one reviewer, which records one four-item review per candidate on
    its own precheck.
 
-Api, causal and readiness are source properties, activity this precheck's; each guards one risk.
+Api, causal and readiness are source properties, activity its precheck's; each guards one risk.
 
 - **Api:** every native call in the source, not only the diff's, against the pinned image, whether
   or not the precheck ran it; it fails a container that grows without bound or work per input that
@@ -32,14 +32,19 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   review `failed`.
   1. The active ledger admits one precheck of a source that sealed a fill or a position on a contract
      the registration trades, plus the one of item 2. Before each, find the window where every other
-     such path runs by publishing and prechecking the source on a `ledger_temp` ledger, reading which
-     paths ran, never returns. Stop it (`ledger_temp_stop`) once the probe is done.
+     such path runs, or two windows that together run them all, by publishing and prechecking the
+     source on a `ledger_temp` ledger, reading which paths ran, never returns. Stop it
+     (`ledger_temp_stop`) once the probe is done.
   2. When only activity is `unresolved` in the first one's review, precheck the same source once more
-     where the paths run: at most 7 trading days, contracts the registration trades, the same
-     configuration and market day; cite its passed review. When it fails too, no such window runs them,
-     or the source already had a second traded precheck, on any contract, drop the revision with a
-     priority judgment (a root before its line: tell the user). Neither precheck it a third time nor
-     change a rule or constant to get a new source past the refusal.
+     where the paths the first left out run: at most 7 trading days, contracts the registration
+     trades, the same configuration and market day. Give its `replay_report` the first one's `output`
+     as `first_precheck`: its review counts a path as run when either precheck filled orders on it
+     (`report.json` or `first-report.json`), while one that ran in neither leaves activity
+     `unresolved`; the first one's own review counts the first alone. Cite the second's passed
+     review. When it fails too, no such window runs them, or the source already had a second traded
+     precheck, on any contract, drop the revision with a priority judgment (a root before its line:
+     tell the user). Neither precheck it a third time nor change a rule or constant to get a new
+     source past the refusal.
   3. Only after a completed precheck that sealed no fill and no position does a later one, where
      the paths run and whose review passes, lift the failure.
 - **Readiness:** no decision before each indicator has converged on its warm-up history, not

@@ -63,7 +63,8 @@ def replay_report(args):
     # --directory alone reads no ledger, so it needs none to be found.
     profile = None if args.directory is not None and args.trial_id is None else research_profile(args)
     return single.report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
-                         args.reproduction_trial, args.account, args.exposures, args.review, (args.exposures_from, args.exposures_to))
+                         args.reproduction_trial, args.account, args.exposures, args.review, (args.exposures_from, args.exposures_to),
+                         args.first_precheck)
 
 
 def replay_reproduce(args):
@@ -203,6 +204,8 @@ COMMANDS = [
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
                                  "input-coverage.json; no return, fee or PnL) to this new temporary path and "
                                  "return the message to send that reviewer"),
+         option("--first-precheck", help="with --review of a source's second precheck: the original cache of its first "
+                                         "one, added as first-report.json and first-input-coverage.json"),
          epilog="For a precheck, --directory verifies its original cache; for a run, the directory `replay run` "
                 "kept at its --output. When the cache is lost, run replay reproduce and pass its --reproduction "
                 "directory and --reproduction-trial; a reproduction never replaces the original's failures. With "

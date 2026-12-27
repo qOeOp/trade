@@ -73,7 +73,7 @@ WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candida
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
 # else. A read-only tool takes none of them, so it changes no file either.
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
-                    "--reproduction", "--script", "--inputs"})
+                    "--reproduction", "--first-precheck", "--script", "--inputs"})
 PATHS = INPUTS | {"--output", "--review"}
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file; one of WHOLE may be larger
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
@@ -82,7 +82,7 @@ TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native report
 # `replay reproduce` wrote, which `replay report` reads back. Its account report alone passes INPUT_BYTES on an
 # ordinary pool run (#6514), and the service copied all of it out under the same limit. It is still copied: the report
 # checks the directory against the sealed capture and then reads its files again, so they must not change in between.
-WHOLE = {("replay", "report"): frozenset({"--directory", "--reproduction"})}
+WHOLE = {("replay", "report"): frozenset({"--directory", "--reproduction", "--first-precheck"})}
 CALL_FILES = 10_000
 CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
 # Options no tool takes: the service reads its own ledger and market profiles, and --workers would let one call start
