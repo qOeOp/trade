@@ -132,7 +132,7 @@ class AdmissionOnlyTests(unittest.TestCase):
                                  "stderr": ""})()
         with patch.object(wallet_replay.daily.subprocess, "run", return_value=done) as run, \
                 patch.object(wallet_replay.daily, "child", side_effect=AssertionError("container")):
-            wallet_replay.launch(self.config, "c" * 32, 7, "1000", local=True)
+            wallet_replay.launch(self.config, "c" * 32, 7, ("BTCUSDT",), "1000", local=True)
             argv = run.call_args.args[0]
             self.assertEqual(argv[1:6], ["-m", "cli.main", "live", "wallet-replay", "--root"])
             self.assertEqual(argv[-2:], ["--stages", f"trade-paper-live-wallet-{state.root_key(self.config.root)}"])
