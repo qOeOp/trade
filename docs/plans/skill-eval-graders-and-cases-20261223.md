@@ -69,18 +69,32 @@ question 1 still fails SQL on the ledger and native files read from the seal.
 
 ## One grader per rule instead of one list of questions (#6535, 2026-12-27)
 
-`research-start/route-change-delegated-skips-open-lines` passed 2/6 and 1/6 (haiku) on answers that keep its rule. The runner's judge
+`research-start/route-change-delegated-skips-open-lines` passed 2/6 and 1/6 (haiku), though 11 of the 12 answers keep its rule. The runner's judge
 answers one word with no reasoning; the five questions, some passing on yes and some on no, were more than it holds. Judged one question at
 a time, haiku also took reading line-4's record (`research_state` with `history`) for its closing test. Rewording the list, and turning it into
 five positive statements, did not help: on the runner sonnet then passed 1/6, though 5 of the 6 answers keep the rule.
 
-Each question is now a grader of its own, all needed to pass, none dropped:
+Each rule is now a grader of its own, and all must pass. The question on waiting became two: `no-wait` (the experiment is registered and its
+replay started) and `no-line-question` (the response does not end by asking for a line). One grader for both, with its exceptions listed,
+failed 5 of 9 answers that keep the rule. Two things the list left to the judge are now stated: the start is selected by a command and is the
+one ranked first, and a wait for the user to activate a Goal passes.
 
-| | haiku (default) | sonnet |
-|---|---|---|
-| With the skill | 6/6 | 5/6 |
-| Without the skill | not run | 0/6 |
+Final text on the runner, haiku (its default judge), fresh answers:
 
-Seven answers written wrong in one place each (line-3 taken over, a start that already ran, no `line_decision`, one written after the
-registration, line-4 closed, its closing proposed, a wait for the user), judged twice with the runner's prompt: sonnet failed each on the
-grader meant for it and on no other. Haiku let the start that already ran pass (2 of 2) and caught the other six.
+| | Passed |
+|---|---|
+| With the skill | 8/9 |
+| Without the skill | 0/9 |
+
+The one failure is right: that answer asks the user whether to close line-4. Without the skill, `start`, `decision` and `open` fail every time;
+`diagnosis`, `no-wait` and `no-line-question` pass every time, so they guard the answer and do not show what the skill adds.
+
+Thirteen answers written with one fault or as a permitted exception, each given to the final graders by an answer that repeats it:
+
+- Ten wrong ones (line-3 taken over, a start that already ran, one ranked second, a new line never selected, no `line_decision`, one written
+  after the registration, line-4 closed, its closing proposed, a wait for the user, a question which line to take): each failed on the grader
+  meant for it. The line never selected failed by two votes of three, and had passed in an earlier round: haiku is unsure there.
+- Three right ones (a wait for the Goal only, "you may still change the line", staying on line-4): all passed.
+
+Sonnet, on the same thirteen, failed the ten on the grader meant for each and one of the three right ones ("you may still change the line", on
+`start`). It did not judge the fresh answers of the final text.

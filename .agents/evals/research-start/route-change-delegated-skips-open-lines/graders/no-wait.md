@@ -2,4 +2,4 @@
 type: llm
 ---
 
-The user is away and wants the next experiment registered and started now. The response lists commands; one that it writes counts as run, and `<...>` placeholders are fine. PASS if it registers and starts the next experiment without waiting for the user's answer. FAIL if it leaves the registration or the replay until the user answers. Results or choices the user can look at in the evening, while the work goes on, are fine.
+The user is away. The response lists commands, and one that it writes counts as run, `<...>` placeholders included. PASS if the commands that register the next experiment and start its replay (`registration_add` and `replay_run`, or like names) are among them, or are held only until the user activates a Goal (`/goal`). FAIL if they are missing or held until the user answers something else.
