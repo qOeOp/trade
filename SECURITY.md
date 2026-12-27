@@ -11,7 +11,7 @@ version is the only supported one; older versions get no fixes.
 
 ## What it protects
 
-This is a self-hosted tool for one operator and a few trusted people ([`README.md`](README.md#start-here)). The
+This is a self-hosted tool for one operator and a few trusted people ([`README.md`](README.md#before-you-start)). The
 deployment's trust boundaries, and what a report against each one would be:
 
 - **The edge**: only members of one GitHub team get past OAuth2 Proxy (`deploy/remote/oauth2-proxy.cfg`); the IDE,

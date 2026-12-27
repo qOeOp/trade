@@ -36,10 +36,10 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 |---|---|
 | `LEDGER_UNAVAILABLE` | The service is down or busy. A command already retries a running service that does not answer or accept for about 90 s, and the message then says how often it tried; otherwise retry after a minute. Then `docker compose -p trade-ide restart ledger` (a write under way is rolled back and rerun as it was). |
 | `DOLT_SQL_ERROR` with "no space left on device" | Free disk space, then `docker compose -p trade-ide restart ledger`, in that order: after one failed write Dolt refuses every later one until it restarts, while reads and health go on. |
-| `PUBLISH_FAILED` | The change is stored locally; only the DoltHub copy is behind. Check the network and the key; the service retries on its publish round ([how often](../../README.md#the-ledger-and-the-market)), or run `ledger publish`. A key added while the service ran needs `restart ledger`. |
+| `PUBLISH_FAILED` | The change is stored locally; only the DoltHub copy is behind. Check the network and the key; the service retries on its publish round ([how often](../../ledger/README.md#publishing)), or run `ledger publish`. A key added while the service ran needs `restart ledger`. |
 | `PUBLISH_REJECTED` | The DoltHub copy changed elsewhere. Nothing is forced; find out who wrote it before anything else. |
 | `REMOTE_MISMATCH` | The ledger already publishes to another repository. Changing it is a decision, not a repair. |
-| `SCHEMA_MISMATCH` | The code and the ledger are different schema generations. Use the checkout and images of the ledger's generation ([The ledger and the market](../../README.md#the-ledger-and-the-market)). |
+| `SCHEMA_MISMATCH` | The code and the ledger are different schema generations. Use the checkout and images of the ledger's generation ([Another generation](../../ledger/README.md#another-generation)). |
 | `BACKUP_DIVERGED`, `LEDGER_CORRUPT` | Stop writing and keep everything as it is. DoltHub is the copy a ledger is started from again; a local backup is what `ledger review` checks the ledger against, and no product command restores from it. Keep it: it may hold records DoltHub lacks, and Paper runs have no other copy. `BACKUP_DIVERGED` on `paper` after a reset: the old Paper backup was not moved aside ([First start](../../deploy/README.md#first-start)). |
 
 ## Market

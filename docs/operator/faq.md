@@ -5,7 +5,7 @@ Back to the [operator manual](README.md).
 **Is my research private?**
 Only while the ledger has no DoltHub repository. A deployment's first start can keep it on this computer only; it is then
 published nowhere, and backed up on the same disk. Once you connect a DoltHub repository, the ledger publishes complete
-strategy source, results and judgments there soon after every change ([how soon](../../README.md#the-ledger-and-the-market)),
+strategy source, results and judgments there soon after every change ([how soon](../../ledger/README.md#publishing)),
 its whole earlier history included, and that history cannot be withdrawn.
 
 **Can several people use one deployment?**
@@ -16,8 +16,8 @@ GitHub team ([`deploy/remote/README.md`](../../deploy/remote/README.md)), and th
 Not for research or Paper: both use Binance's public data. Only Live uses an account, and only you connect it.
 
 **Which Agent can I use?**
-Claude Code, Codex or Antigravity, opened at the repository root. The rules it follows are in [`AGENTS.md`](../../AGENTS.md) and
-`.agents/skills/`; it asks before anything that file reserves for you.
+Claude Code or Antigravity, with the [Atelier plugin](https://github.com/qOeOp/atelier). Its rules and research skills come from
+the services; it asks before anything they reserve for you.
 
 **What do I decide, and what does the Agent decide?**
 You choose the research line and approve each candidate from its report; the product sets the closing rule's
