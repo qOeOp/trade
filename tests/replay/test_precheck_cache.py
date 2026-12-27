@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+from datetime import datetime
 import io
 import json
 import shutil
@@ -16,7 +17,7 @@ from registration import precheck
 from replay import entry, reproduce
 from report import single, status
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP
-from tests.replay.world import ReplayWorld
+from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld
 from tests.helpers import refused
 
 
@@ -30,11 +31,12 @@ class PrecheckCacheTests(unittest.TestCase):
         self.world = ReplayWorld("pre-cache")
         self.addCleanup(self.world.close)
 
-    def checked(self, name="original", candidate="rsi@1"):
+    def checked(self, name="original", candidate="rsi@1", trade_start=6, end=8, symbols=("AAAUSDT",)):
         world = self.world
         with contextlib.redirect_stderr(io.StringIO()):
             return entry.precheck(world.profile, world.market, MARKET_DAY, candidate, IDENTITY["image_ref"],
-                                  ARGV, world.output(name))
+                                  [*ARGV[:3], f"2026-01-{trade_start:02}T00:00:00Z", ARGV[4], f"2026-01-{end:02}T00:00:00Z",
+                                   "--symbols", *symbols], world.output(name))
 
     def report(self, trial_id, directory=None, regenerated=None, reproduction_trial=None):
         return single.report(self.world.profile, trial_id, str(directory) if directory else None, None, True,
@@ -104,6 +106,64 @@ class PrecheckCacheTests(unittest.TestCase):
                                  False, str(self.world.output("again"))).code, "USAGE_ERROR")
         self.assertEqual(refused(single.report, self.world.profile, trial_id, str(self.world.output("original")), None,
                                  False, None, None, False, False, str(directory)).code, "PATH_EXISTS")
+
+    def second_review(self, trial_id, directory, first, output):
+        return single.report(self.world.profile, trial_id, str(self.world.output(directory)), None,
+                             review=str(self.world.output(output)), first_precheck=str(self.world.output(first)))
+
+    def test_a_second_precheck_s_reviewer_gets_the_first_one_s_technical_facts_too(self):
+        first = self.checked("first")["trial_id"]
+        failed = self.world.review_body(first, "failed", activity={"status": "unresolved", "note": "the exit never ran"})
+        precheck.record_review(self.world.profile, failed, "first-reader")
+        self.world.fingerprint = {"fills": {"rows": 0, "sha256": "0" * 64}, "positions": {"rows": 0, "sha256": "0" * 64}}
+        self.checked("idle", trade_start=7, end=9)  # it sealed no result, so it is not the first
+        self.world.fingerprint = DEFAULT_FINGERPRINT
+        second = self.checked("second", trade_start=10, end=12, symbols=("AAAUSDT", "BBBUSDT"))["trial_id"]
+        written = self.second_review(second, "second", "first", "both")
+        directory = self.world.output("both")
+        self.assertEqual({path.name for path in directory.iterdir()}, {
+            "brief.md", "strategy.py", "report.json", "input-coverage.json", "first-report.json",
+            "first-input-coverage.json"})
+        reports = [json.loads((directory / name).read_text()) for name in ("first-report.json", "report.json")]
+        self.assertEqual([report["trial_id"] for report in reports], [first, second])
+        self.assertLess(reports[0]["orders"][0]["ts_last"], reports[1]["orders"][0]["ts_last"])
+        self.assertEqual(json.loads((directory / "first-input-coverage.json").read_text()),
+                         json.loads(execution.read_capture(self.world.conn, first)["input_coverage_bytes"]))
+        brief = (directory / "brief.md").read_text()
+        self.assertIn(f"trial {first}, the source's first precheck", brief)
+        handed = "".join(path.read_text() for path in directory.iterdir())
+        for unread in ("realized_pnl", "native_economics", "commission", "final_equity", "the exit never ran", "unresolved"):
+            self.assertNotIn(unread, handed)
+        self.assertEqual(written["trial_id"], second)
+        for name in ("idle", "second"):  # another trial's directory is not the first precheck's
+            self.assertEqual(refused(self.second_review, second, "second", name, "other").code, "REPRODUCTION_MISMATCH")
+        self.assertEqual(refused(self.second_review, first, "first", "first", "other").code, "USAGE_ERROR")
+        self.assertEqual(refused(single.report, self.world.profile, second, str(self.world.output("second")),
+                                 first_precheck=str(self.world.output("first"))).code, "USAGE_ERROR")
+        third = self.checked("third", trade_start=13, end=15)["trial_id"]
+        caught = refused(self.second_review, third, "third", "first", "other")
+        self.assertEqual(caught.code, "USAGE_ERROR")
+        self.assertIn(f"{first}, {second}", caught.message)
+        self.assertFalse(self.world.output("other").exists())
+
+    def test_a_first_precheck_unlike_the_second_or_not_completed_is_refused(self):
+        # what a trial row of the first one holds that the second one's does not; the last one changes the precheck itself
+        cases = {"configuration": {"comparable_config_sha256": "e" * 64}, "image": {"image_digest": "sha256:" + "e" * 64},
+                 "contract": {"symbols": ["BBBUSDT"]}, "window": {"trade_start": datetime(2025, 12, 1)}, "unclean": {}}
+        trial = precheck.trial_identity
+        for case, differs in cases.items():
+            with self.subTest(case=case):
+                world = self.world = ReplayWorld("pre-first")
+                self.addCleanup(world.close)
+                world.scenario = {"audit_exit": 1, "audit_passed": False} if case == "unclean" else {}
+                first = self.checked("first")["trial_id"]
+                world.scenario = {}
+                second = self.checked("second", trade_start=10, end=12)["trial_id"]
+                with mock.patch.object(precheck, "trial_identity", lambda conn, trial_id: {
+                        **trial(conn, trial_id), **(differs if trial_id == first else {})}):
+                    caught = refused(self.second_review, second, "second", "first", "both")
+                self.assertEqual(caught.code, "USAGE_ERROR")
+                self.assertIn(f"with a result: {first})", caught.message)
 
     def test_original_cache_rejects_modified_missing_extra_and_linked_reports(self):
         original = self.checked()

@@ -27,7 +27,7 @@ from ledger import db, execution, metrics, native_reports, problems, strategies
 from shared import clock, paths, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import availability, duties, reproduction as reproduced_identity
+from registration import availability, duties, precheck, reproduction as reproduced_identity
 from report import measures, splits
 
 
@@ -222,25 +222,19 @@ verified cache:
 - report.json: the precheck's stages, outcome, runtime failures, trading start, audit and orders and order events,
   with no return, fee or PnL.
 - input-coverage.json: the precheck's inputs and effective configuration.
-
+{first}
 Check only those four items, bound to this precheck, and record them with `source review --candidate {candidate}
 --runtime {image_ref} --trial-id {trial_id}{ledger}` (its --help gives the items file).
 """
+FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of trial {first}, the source's first precheck, on the
+  same image, configuration and market day and no other contract.
+"""
 
 
-def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: str | None = None) -> dict:
-    """Write the directory a fresh reviewer of a precheck receives into `output` (new, under the temporary root):
-    its brief, source, parent and diff, input coverage and the technical part of its verified report cache, none
-    holding a return, fee or PnL (the review items read none). Returns `send_to_reviewer`, the whole message to it."""
-    output = paths.temporary_path(output)
-    report = precheck_report(ledger, trial_id, at, directory=directory)
-    with db.read_as_of(db.profile(ledger), report["ledger_commit"]) as conn:
-        candidate = strategies.candidate_by_sha(conn, report["source_sha256"])
-        parent = (strategies.candidate_by_sha(conn, candidate["parent_source_sha256"])
-                  if candidate["parent_source_sha256"] is not None else None)
-        coverage = execution.read_capture(conn, trial_id)["input_coverage_bytes"]
+def _technical(report: Mapping) -> str:
+    """The technical part of a precheck_report as a review file: no return, fee or PnL."""
     audit, reports = report["audit"], report["reports"]
-    technical = {"trial_id": trial_id, "stages": report["stages"], "outcome": report["outcome"],
+    technical = {"trial_id": report["trial_id"], "stages": report["stages"], "outcome": report["outcome"],
                  "runtime_failures": report["runtime_failures"],
                  "trade_start": (report["summary"] or {}).get("trade_start_by_strategy"),
                  "audit": {key: value for key, value in audit.items() if key != "native_economics"} if audit else audit,
@@ -248,16 +242,38 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
                             for row in reports["orders"]],
                  "order_events": [{key: value for key, value in row.items() if key != "commission"}
                                   for row in reports["order_events"]]}
+    return json.dumps(technical, indent=2, sort_keys=True, default=str) + "\n"
+
+
+def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: str | None = None,
+                     first: Path | None = None) -> dict:
+    """Write the directory a fresh reviewer of a precheck receives into `output` (new, under the temporary root):
+    its brief, source, parent and diff, input coverage and the technical part of its verified report cache, none
+    holding a return, fee or PnL (the review items read none); with `first`, the directory of the source's first
+    precheck, that one's (precheck.first_precheck) too. Returns `send_to_reviewer`, the whole message to it."""
+    output = paths.temporary_path(output)
+    report = precheck_report(ledger, trial_id, at, directory=directory)
+    with db.read_as_of(db.profile(ledger), report["ledger_commit"]) as conn:
+        candidate = strategies.candidate_by_sha(conn, report["source_sha256"])
+        parent = (strategies.candidate_by_sha(conn, candidate["parent_source_sha256"])
+                  if candidate["parent_source_sha256"] is not None else None)
+        coverage = execution.read_capture(conn, trial_id)["input_coverage_bytes"]
+        first_id = precheck.first_precheck(conn, trial_id) if first is not None else None
+        first_coverage = execution.read_capture(conn, first_id)["input_coverage_bytes"] if first_id is not None else None
     held = db.profile(ledger)  # the review is recorded where the precheck is: named when that is not the research
     # ledger (the active profile, or the services' own, whose kind is null), by its profile file when the profile
     # directory does not hold it (`ledger temp`'s, beside its service)
     named = held.name if held.name in db.profiles() else str(held.service_root.parent / f"{held.name}.json")
     files = {"brief.md": REVIEW_BRIEF.format(trial_id=trial_id, candidate=strategies.name(candidate),
                                              source_sha256=report["source_sha256"], image_ref=report["image_ref"],
-                                             ledger=f" --ledger {named}" if held.kind in ("temporary", "isolated") else ""),
+                                             ledger=f" --ledger {named}" if held.kind in ("temporary", "isolated") else "",
+                                             first=FIRST_BRIEF.format(first=first_id) if first_id is not None else ""),
              "strategy.py": candidate["source"],
-             "report.json": json.dumps(technical, indent=2, sort_keys=True, default=str) + "\n",
+             "report.json": _technical(report),
              "input-coverage.json": coverage}
+    if first_id is not None:
+        files["first-report.json"] = _technical(precheck_report(ledger, first_id, report["ledger_commit"], directory=first))
+        files["first-input-coverage.json"] = first_coverage
     if parent is not None:
         files["parent.py"] = parent["source"]
         files["source.diff"] = "".join(difflib.unified_diff(

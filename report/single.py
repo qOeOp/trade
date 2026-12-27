@@ -16,11 +16,13 @@ from shared.refusals import refuse
 def report(ledger, trial_id: int | None, directory: str | None = None, at: str | None = None, tables: bool = False,
            reproduction: str | None = None, reproduction_trial: int | None = None, account: bool = False,
            exposures: bool = False, review: str | None = None,
-           window: tuple[int | None, int | None] = (None, None)) -> dict:
+           window: tuple[int | None, int | None] = (None, None), first_precheck: str | None = None) -> dict:
     """`replay report`: a sealed run's report (with `tables` its drill-down tables, native ones from the run's kept
     directory or a verified reproduction), a precheck's technical report or reviewer directory, or an unsealed
     directory's report marked unverified. A sealed run's report, interval and tables read one pinned version."""
     since, until = window
+    if first_precheck is not None and review is None:
+        raise refuse("USAGE_ERROR", "--first-precheck adds the first precheck to a second one's --review: give it too")
     if directory is not None and trial_id is None:
         given = [flag for flag, value in (("--review", review), ("--reproduction", reproduction),
                                           ("--reproduction-trial", reproduction_trial), ("--at", at)) if value is not None]
@@ -57,7 +59,8 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
                 read = runs.table_facts(conn, trial_id)
     if review is not None:
         assert directory is not None  # refused above
-        return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at)}
+        return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at,
+                                                            Path(first_precheck) if first_precheck is not None else None)}
     if found is None:
         return {"source": "precheck", **runs.precheck_report(
             profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
