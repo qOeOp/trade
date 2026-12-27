@@ -20,17 +20,21 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
     """`replay report`: a sealed run's report (with `tables` its drill-down tables, native ones from the run's kept
     directory or a verified reproduction), a precheck's technical report or reviewer directory, or an unsealed
     directory's report marked unverified. A sealed run's report, interval and tables read one pinned version."""
-    if window != (None, None) and not exposures:
-        raise refuse("USAGE_ERROR", "--exposures-from and --exposures-to bound the rows of --exposures: give it too")
+    since, until = window
     if directory is not None and trial_id is None:
         given = [flag for flag, value in (("--review", review), ("--reproduction", reproduction),
                                           ("--reproduction-trial", reproduction_trial), ("--at", at)) if value is not None]
         given += [flag for flag, value in (("--tables", tables), ("--exposures", exposures)) if value]
+        given += [flag for flag, value in (("--exposures-from", since), ("--exposures-to", until)) if value is not None]
         if given:
             raise refuse("USAGE_ERROR", f"{', '.join(given)} read a sealed run: give its --trial-id with --directory")
         return {"source": "directory", **runs.directory_report(Path(directory), account=account)}
     if trial_id is None:
         raise refuse("USAGE_ERROR", "give --trial-id or --directory")
+    if window != (None, None) and not exposures:
+        raise refuse("USAGE_ERROR", "--exposures-from and --exposures-to bound the rows of --exposures: give it too")
+    if since is not None and until is not None and since >= until:  # no row, which would read as bars that ended flat
+        raise refuse("USAGE_ERROR", "--exposures-from must be before --exposures-to")
     profile = db.profile(ledger)
     cache_directory = directory or reproduction
     found, read = None, None
