@@ -325,6 +325,10 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual("plugin_notice" in status, told, status)
                 self.assertNotIn("plugin_refusal", status)
                 self.assertEqual(status["research"], "waiting" if released is unreadable else "ready")
+        for case in ({"join": down}, {"services_version": "dev"}):  # whether they accept this plugin is unknown
+            with self.subTest(case):
+                self.assertNotIn("plugin_notice", self.call(
+                    self.entry(own="0.9.1", released=lambda: newest, **case), "status")[1])
         built = self.entry("0.9.8", own="0.9.1", released=lambda: newest)
         notice = self.call(built, "status")[1]["plugin_notice"]
         self.assertRegex(notice["message"], r"0\.9\.1.*0\.9\.8")

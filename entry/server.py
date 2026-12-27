@@ -67,7 +67,7 @@ SET_UP = ("Call `check_environment`, first with no arguments, for what setting u
 # How a user updates the plugin; Claude Code reads its own copy of the marketplace, which only the first command renews.
 PLUGIN_STEPS = ("in Claude Code, `/plugin marketplace update atelier`, then `/plugin update atelier@atelier`; in "
                 "Antigravity, `git pull` in their clone of qOeOp/atelier, then `agy plugin install plugins/atelier` "
-                "there; then restart the Agent")
+                "there (it replaces an edited `mcp_config.json`); then restart the Agent")
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 
 
@@ -388,10 +388,10 @@ async def _status(entry: Entry) -> dict:
                 "PLUGIN_UPDATE", f"this plugin's entry {entry.version} is older than the {oldest} the services "
                                  f"{answer['services']} speak to: research still runs, some tools may refuse",
                 f"Ask the user to update the atelier plugin: {PLUGIN_STEPS}.")
-        elif in_line and parse(entry.version) < in_line.version:  # the services upgrade themselves, the plugin does not
+        elif answer["research"] == "ready" and in_line and parse(entry.version) < in_line.version:
             answer["plugin_notice"] = {
-                "message": f"this plugin is {entry.version}, older than the newest release {in_line.text}; it holds "
-                           "nothing up, and the update can wait until the user's work here is done",
+                "message": f"this plugin is {entry.version}, older than {in_line.text}, the newest of the services' "
+                           "line; it holds nothing up, and the update can wait until the user's work here is done",
                 "next_actions": ["Go on with what the user asked, without waiting for an answer about this. Say it "
                                  f"once in this session, in passing: {PLUGIN_STEPS}."]}
     refused = None
