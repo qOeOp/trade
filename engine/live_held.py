@@ -115,7 +115,8 @@ def held_tick(session, cache, now: float) -> None:
     state = session.connection
     live_settlement.follow(session, cache)
     if state.observation is None:
-        if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
+        interval = live_settlement.pace(session) if session.settlement.awaited else HELD_READ_SECONDS
+        if state.last_compare is None or now - state.last_compare >= interval:
             state.last_compare = now
             state.observation = live_observation.observe_account(session, "held")
         return

@@ -37,7 +37,14 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     builder.with_load_state(False).with_save_state(False)
     builder.with_exec_engine_config(LiveExecutionEngineConfig(
         load_cache=True, reconciliation=True, reconciliation_instrument_ids=instrument_ids,
-        filter_unclaimed_external_orders=True, open_check_interval_secs=10.0, position_check_interval_secs=30.0,
+        filter_unclaimed_external_orders=True, open_check_interval_secs=10.0,
+        # While a source trades, a position difference no trade explains stays one, for engine.live_connection to find:
+        # rc7 would else invent a fill, which opens an opposite position in hedge mode (#6558). A start around positions
+        # has no source, and without the invented fill rc7 refuses to start on such a difference.
+        generate_missing_orders=session.mode != "run",
+        # After a fill report position checks wait the threshold, in which a settlement is claimed
+        # (engine.live_settlement); with the interval it is 35 seconds, as with rc7's 5 and a check every 30.
+        position_check_interval_secs=20.0, position_check_threshold_ms=15_000,
         # Account states in memory only (rc7 never trims Redis); orders and positions stay whole for the reports.
         purge_account_events_interval_mins=ACCOUNT_PURGE_MINUTES,
         purge_account_events_lookback_mins=ACCOUNT_LOOKBACK_MINUTES,

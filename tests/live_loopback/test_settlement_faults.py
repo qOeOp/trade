@@ -5,12 +5,13 @@ import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
-from tests.live_loopback.test_settlement import OTHER, ends_clean, held, settled
+from tests.live_loopback.test_settlement import OTHER, checked, ends_clean, held, settled
 
 
 class SettlementFaultTests(unittest.TestCase):
     def test_the_user_stream_lost_it_and_the_stop_is_left_in_place(self):
         run = held(self, SYMBOL)
+        checked(run)  # the next one comes after the claim
         run.venue.mute_user_streams()
         run.venue.settle(SYMBOL, "75900.123", cancel_stops=False)
         run.wait_event("contract_settled", timeout=60)
@@ -22,7 +23,7 @@ class SettlementFaultTests(unittest.TestCase):
     def test_an_order_in_flight_at_the_settlement(self):
         """Binance refuses it. The refused order ends the run, as any does, before the settlement is booked:
         a settlement counts from 5 seconds of age, and the refusal comes at once after it. A later one would race the
-        engine's position check, every 30 seconds, which books a proven settlement (#6428)."""
+        engine's position check, every 20 seconds, which books a proven settlement (#6428)."""
         run = self.enterContext(Loopback(wallet="1000", symbols=(SYMBOL, OTHER)))
         run.start()
         run.ready()

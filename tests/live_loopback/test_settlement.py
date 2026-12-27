@@ -19,6 +19,19 @@ def settlement(run: Loopback) -> dict:
     return order
 
 
+CHECK = "/fapi/v2/positionRisk"  # the engine's position check; the run's own account reads use v3
+
+
+def checked(run: Loopback) -> float:
+    """Wait for a position check of the engine to begin; the seconds since the one before."""
+    begun = []
+    for _ in range(3):  # the first may be under way
+        seen = run.venue.requested("GET", CHECK)
+        run.wait(lambda: run.venue.requested("GET", CHECK) > seen, 60, "a position check")
+        begun.append(time.monotonic())
+    return begun[2] - begun[1]
+
+
 def held(case, *symbols: str) -> Loopback:
     """A run holding a protected position in each of `symbols`, SYMBOL's delisting time just come."""
     run = case.enterContext(Loopback(wallet="1000", symbols=symbols))

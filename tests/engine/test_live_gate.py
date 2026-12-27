@@ -472,6 +472,29 @@ class GateTests(unittest.TestCase):
         flat_event = next(row for row in self.events() if row["event"] == "venue_flat_while_held")
         self.assertTrue((self.session.output / flat_event["observation"]).exists())
 
+    def test_an_awaited_settlement_is_read_soon_whatever_else_sets_the_pace(self):
+        """#6558: the engine cannot book one its position check meets before the claim."""
+        self.session.settlement.awaited = {SYMBOL}
+        state, observer = self.session.connection, SimpleNamespace(cache=Cache())
+        state.closed, state.agreed = {"unverified": 0.0}, 1  # a check between its two reads, 31 seconds apart
+        for tick in (live_connection.tick, lambda session, observer, now: live_held.held_tick(session, observer.cache, now)):
+            for young, seconds in ((False, 10.0), (True, 2.0)):  # one too new to count is read again soon
+                state.last_compare, self.session.settlement.young = 0.0, young
+                with self.subTest(tick=tick, young=young), mock.patch.object(live_settlement, "follow"), \
+                        mock.patch.object(live_observation, "observe_account", return_value=None) as observe:
+                    for now in (seconds - 1, seconds):
+                        tick(self.session, observer, now)
+                        self.assertEqual(observe.call_count, now == seconds)
+
+    def test_a_settlement_too_new_to_count_is_no_disagreement(self):
+        cache, compared = Cache([self.phantom_position()]), []
+        with mock.patch.object(live_settlement, "prove"), mock.patch.object(live_connection, "require_clock"), \
+                mock.patch.object(live_connection, "compare", side_effect=lambda *_: compared.append(1) or {}):
+            for young, count in ((True, 0), (False, 1)):
+                self.session.settlement.young = young
+                live_connection.judge(self.session, cache, dict(self.snapshot))
+                self.assertEqual(len(compared), count)
+
     def test_a_held_start_flat_at_binance_asks_for_the_orders_of_a_position_its_cache_still_holds_once(self):
         """#4025: a stop's fill no process heard reaches the cache by the order's query; a close that was not the
         run's ends the hold on the next read all the same."""
