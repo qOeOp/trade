@@ -172,6 +172,8 @@ class GateTests(unittest.TestCase):
                         live_connection.judge(self.session, Cache([], [stop, order("72", strategy=self.strategy)]),
                                               dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
+                # Coverage stops counting it even where its fill may be on the way.
+                self.assertEqual(self.session.missing, {SYMBOL: {"71"}} if asked or "way" in name else {})
 
     def test_a_stale_order_must_show_in_two_reads_running_and_a_rejected_one_is_unknown_at_once(self):
         self.session.sources = {SYMBOL: mock.Mock()}

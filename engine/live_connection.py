@@ -628,22 +628,22 @@ def settle_stale(state: Connection, found: dict) -> None:
             found.setdefault(name, {}).setdefault(symbol, []).append(row)
 
 
-def ask_missing(session, cache, found: dict) -> None:
-    """Ask Binance natively for each working order that two complete reads in a row did not list while the contract's
-    position agreed: an order that ended while the user stream was down stays accepted in the cache, as rc7's open-order
-    check passes over what it misses, and a stop would go on counting as coverage (#6603). Asked again at each read
-    until the answer ends it. With a position that differs, rc7's position check brings the fill."""
+def missing_orders(session, cache, found: dict) -> None:
+    """The run's working orders that two complete reads in a row did not list (#6603): an order that ended while the user
+    stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
+    longer counts as coverage (Session.check_protection), until a read lists it again. Binance is asked for each natively,
+    again at each read until the answer ends it in the cache; not on a contract whose position differs, where a fill may
+    be on its way that rc7's position check books from its trades."""
     if "response" in found:
         return  # says nothing about orders
     state = session.connection
     previous, state.native_only = state.native_only, found.get("native_only", {})
-    differing = {row["symbol"] for row in found.get("positions", ())}
-    for symbol in state.native_only.keys() - differing:
-        if not (missing := set(state.native_only[symbol]).intersection(previous.get(symbol, ()))):
-            continue
+    session.missing = {symbol: both for symbol, ids in state.native_only.items()
+                       if (both := set(ids).intersection(previous.get(symbol, ())))}
+    for symbol in session.missing.keys() - {row["symbol"] for row in found.get("positions", ())}:
         strategy_id = strategy_ids(session.manifest)[symbol]
         for order in unclosed(cache, {"instrument_id": contract_id(symbol)}):
-            if order.strategy_id == strategy_id and str(order.venue_order_id) in missing:
+            if order.strategy_id == strategy_id and str(order.venue_order_id) in session.missing[symbol]:
                 Strategy.query_order(session.owner(strategy_id), order)
 
 
@@ -657,7 +657,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
-    ask_missing(session, cache, found)
+    missing_orders(session, cache, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
     rewarming = rewarm_pending(session, cache)

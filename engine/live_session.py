@@ -128,6 +128,8 @@ class Session:
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
+    # Contract -> the working orders the last two comparisons did not list (engine.live_connection.missing_orders).
+    missing: dict[str, set[str]] = field(default_factory=dict)
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
@@ -265,7 +267,11 @@ class Session:
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
                 orders = protection.of_position(cache, position, self.matching)
-                if not protection.covered(held, orders):
+                gone = self.missing.get(symbol_of(position.instrument_id), ())
+                listed = [protection.native(order, self.matching) for order in protection.orders_of(cache, position.id)
+                          if order.instrument_id == position.instrument_id and str(order.venue_order_id) not in gone] \
+                    if gone else orders
+                if not protection.covered(held, listed):
                     uncovered[str(position.id)] = protection.filling(held, orders)
         except Exception as exc:
             self.failed = True

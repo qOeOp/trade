@@ -24,17 +24,24 @@ class UserStreamTests(unittest.TestCase):
 
 
     def test_a_stop_canceled_while_the_user_stream_was_down_is_missed_and_the_run_closes_its_position(self):
-        """#6603: the native cache kept the stop as accepted, so the position went on without one."""
-        with Loopback() as run:
-            run.start()
-            run.enter()
-            with run.venue.lock:
-                run.venue.drop_user_streams()
-                [stop] = run.venue.open_algos()
-                stop.status = "CANCELED"  # its ALGO_UPDATE goes to nobody
-            run.wait_event("stopping", 240, reason="protection_missing")
-            run.wait_exit(120)
-            self.assertEqual(run.venue.position(SYMBOL, "LONG"), 0)
+        """#6603: the native cache kept the stop as accepted, so the position went on without one; also when Binance no
+        longer knows the order, and when a part of the leg was closed outside the run meanwhile."""
+        for name in ("heard when asked", "no longer known", "a part closed outside"):
+            with self.subTest(name), Loopback() as run:
+                run.start()
+                run.enter()
+                with run.venue.lock:
+                    run.venue.drop_user_streams()
+                    [stop] = run.venue.open_algos()
+                    stop.status = "CANCELED"  # its ALGO_UPDATE goes to nobody
+                    if name == "no longer known":
+                        run.venue.fail("GET", "/fapi/v1/algoOrder", 400, {"code": -2013, "msg": "Order does not exist."},
+                                       times=1000)
+                    elif name == "a part closed outside":
+                        run.venue.external_fill(SYMBOL, "SELL", "LONG", "0.001")
+                run.wait_event("stopping", 240, reason="protection_missing")
+                run.wait_exit(120)
+                self.assertEqual(run.venue.position(SYMBOL, "LONG"), 0)
 
 
 class DuplicateKlineTests(unittest.TestCase):
