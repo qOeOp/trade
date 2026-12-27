@@ -418,6 +418,20 @@ class RegisterTests(unittest.TestCase):
                 else:
                     self.world.register(body)
 
+    def test_a_cited_precheck_ran_on_a_contract_of_the_registration(self):
+        """One on none of them is no evidence, and exposure.check does not read it (#6604)."""
+        elsewhere = self.world.publish("prechecked on CCCUSDT")
+        trial_id = self.world.open_precheck(elsewhere["source"], {"symbols": ["CCCUSDT"]})
+        capture(self.world.conn, trial_id, elsewhere["source"])
+        review = precheck.record_review(self.world.profile, self.world.review_body(trial_id), "reviewer-b")["review_id"]
+        body = self.derived(grid=[elsewhere["candidate"]], prechecks={elsewhere["candidate"]: review})
+        exc = refused(self.world.register, body)
+        self.assertEqual((exc.code, exc.missing), ("SOURCE_PRECHECK_REQUIRED", ("symbols",)))
+        identity = precheck.trial_identity
+        with patch.object(precheck, "trial_identity", lambda *args: {**identity(*args), "symbols": []}):
+            stored = self.world.register(body)["registration_id"]  # as one of an earlier version is
+        self.world.research_trial(stored, elsewhere["source"])  # and its run still binds
+
     def test_only_the_cited_precheck_of_at_most_seven_days_leaves_the_source_unexposed(self):
         """Condition (3): the cited precheck of at most PRECHECK_MAX_DAYS that matches the identity."""
         long = self.world.publish("prechecked for eight days")
