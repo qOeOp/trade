@@ -165,10 +165,11 @@ class Loopback:
         self.process.terminate()
 
     def events(self) -> list[dict]:
+        """The journal's complete lines: the runner may still be writing the last one (#6555)."""
         path = self.output / "events.jsonl"
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1]]
 
     def log(self) -> str:
         path = self.root / "runner-run.out"
