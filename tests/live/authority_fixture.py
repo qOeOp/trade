@@ -51,6 +51,8 @@ def install(test, root, *, mock_inventory=True, kind=CONTROL):
 
     initial = snapshot()
     test.enterContext(patch.object(authority, "STATE", home))
+    # The test host's own memory is not judged; tests/live/test_runs.py covers the check.
+    test.enterContext(patch.object(host_runtime.container, "host_memory", return_value=None))
     if mock_inventory:
         test.enterContext(patch.object(inventory, "require_clear", lambda root: None))
     return SimpleNamespace(**vars(initial), state=home, snapshot=snapshot)

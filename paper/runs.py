@@ -44,8 +44,7 @@ from runtime import container, image
 from engine import paper_checkpoint as checkpoint, signals
 from runtime.container import host_memory as _meminfo
 from paper import preparation
-from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
-                          shortfall)
+from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, shortfall)
 from paper.recovery import bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
 
 
@@ -185,7 +184,7 @@ def memory_state(present: list[dict], paused: Collection[int] = (), fresh: bool 
         room = free + reserved  # with every run of this ledger stopped: their use and growth come back
         if cap is not None:
             free, room = min(free, cap - reserved), min(room, cap)
-    smallest = mib(runner_memory(1)) + mib(EGRESS_MEMORY)
+    smallest = container.runner_mib(1) + mib(EGRESS_MEMORY)
     state |= {"reserved": reserved, "free": max(free, 0), "room": max(room, 0), "smallest": smallest}
     return state | {"full": shortfall(smallest, state)}
 
@@ -444,7 +443,7 @@ def _launch(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str |
     from market.instrument import ASSUMED
     require_held(profile)
     records.copy_source(profile, given)
-    chosen, market_day, memory = given["symbols"], given["market_day"], runner_memory(len(given["symbols"]))
+    chosen, market_day, memory = given["symbols"], given["market_day"], f"{container.runner_mib(len(given['symbols']))}m"
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": given["membership"]["universe_rule"], "memory": memory,
               "duration_seconds": duration_seconds,

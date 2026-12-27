@@ -544,6 +544,8 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     if mode == "reconcile" and not os.path.lexists(directory / "out" / "armed.json"):
         # Checked here too: a released run must not take the slot back only to be refused by its runner.
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")
+    if mode == "preflight" or mode == "run" and not started(directory):  # a started run, which may hold a position, goes on
+        host_runtime.require_room(root, run_id, manifest)
     if mode != "reconcile":
         key.require_limits(credentials, manifest["config"]["environment"])
     if latest:

@@ -20,7 +20,7 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, compare, configuration, dossier, inventory, release, runs, state
+from live import authority, compare, configuration, control, dossier, inventory, release, runs, state
 from tests.live.authority_fixture import (EVIDENCE, IDENTITY, docker_shows, fake_host, fake_image, install, launch,
                                           maintain, prepare, prepare_locked, runner, write_run)
 from tests.live.durable import assert_durable_replace
@@ -960,6 +960,63 @@ class LiveCustodyTests(LiveFixture):
                                             error=LiveRefusal).code, "LIVE_ACCOUNT_OWNED")
             self.assertIsNone(runs.active_run(self.root))
             (self.root / "account.jsonl").write_bytes(rows)
+
+    def test_a_first_start_needs_room_for_its_contracts_beside_what_other_runs_may_still_take(self):
+        """#6510: refused before the account slot, the key and any container; a started run, which may hold a
+        position, is started again whatever the host has."""
+        write_run(self.root, "probe-pool", config={**self.manifest["config"], "memory": "4672m"})
+        own = host_runtime.resource_names(self.root, "probe-pool")["egress"]
+        answers = {"ps": f"trade-paper-1-runner|runner|\n{own}|egress|probe-pool\nelsewhere||\n",
+                   "container": "/trade-paper-1-runner 734003200\n", "stats": "trade-paper-1-runner 100MiB / 700MiB\n"}
+        asked = []
+        def docker(*argv):
+            if argv[0] not in answers:
+                raise Reached
+            asked.append(argv)
+            if isinstance(answer := answers[argv[0]], list):
+                answer = answer.pop(0)
+            return subprocess.CompletedProcess(argv, int(answer is None), answer or "", "No such container")
+        need = 4672 + 256 + 600  # the runner, its egress and what the Paper runner may still take
+        def start(available, mode="run"):
+            with patch.object(host_runtime, "docker", docker), patch.object(
+                    host_runtime.container, "host_memory", return_value={"MemTotal": 9000, "MemAvailable": available}):
+                launch(self.root, "probe-pool", self.credentials, mode, scope=self.scope)
+        for mode in ("preflight", "run"):
+            caught = refused(start, need - 1, mode, error=LiveRefusal)
+            self.assertEqual(caught.code, "LIVE_MEMORY")
+            self.assertIn(f"needs 4928 MiB of memory and the host has 4927 MiB for it: {need - 1} MiB available", caught.message)
+        self.assertEqual({argv[-1] for argv in asked if argv[0] != "ps"}, {"trade-paper-1-runner"})
+        self.assertIsNone(runs.active_run(self.root))
+        self.key_limits.assert_not_called()
+        self.assertRaises(Reached, start, need)
+        with self.subTest("another run whose name begins with this one's is counted"):
+            answers["ps"] += host_runtime.resource_names(self.root, "probe-pool-2")["network"] + "-preflight-1|runner|probe-pool-2\n"
+            self.assertRaises(Reached, start, need)
+            self.assertEqual(asked[-1][-1].partition("-probe-")[2], "pool-2-preflight-1")
+        with self.subTest("a container that ends while it is read refuses nothing"):
+            answers["container"] = [None, answers["container"], answers["container"]]
+            answers["stats"] = ["trade-paper-1-runner -- / --\n", answers["stats"]]
+            self.assertRaises(Reached, start, need)
+            answers["container"] = [None] * 3
+            self.assertEqual(refused(start, need, error=LiveRefusal).code, "LIVE_DOCKER_UNAVAILABLE")
+        with self.subTest("a run prepared with less than its contracts take"):
+            write_run(self.root, "probe-old", config={**self.manifest["config"], "memory": "2g"},
+                      symbols=[f"A{n}USDT" for n in range(513)])
+            with patch.object(host_runtime.container, "host_memory", return_value=None):
+                caught = refused(launch, self.root, "probe-old", self.credentials, "preflight", scope=self.scope, error=LiveRefusal)
+            self.assertIn("prepared with 2048 MiB of memory, and its 513 contracts take 4672 MiB", caught.message)
+            self.assertEqual(control.error(caught.code, None, caught)["error"]["message"], caught.message)
+        asked.clear()
+        state.append(self.root / "runs" / "probe-pool" / "lifecycle.jsonl", "launch_requested", "probe-pool", mode="run",
+                     container="runner", credentials_path=str(self.credentials))
+        with patch.object(runs, "inspect_runner", return_value={"State": {"Running": False}}), \
+                patch.object(runs, "_interrupted", return_value=True):
+            self.assertRaises(Reached, start, 0)
+        self.assertEqual(asked, [])
+
+    def test_a_runners_limit_follows_its_contracts_and_is_never_under_2_gib(self):
+        self.assertEqual([configuration.runner_memory(count) for count in (1, 192, 193, 513)],
+                         ["2048m", "2048m", "2112m", "4672m"])
 
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()
