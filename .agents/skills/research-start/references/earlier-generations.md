@@ -4,7 +4,8 @@ Each earlier version line (`v0.<minor>`, from 1.0 `v<major>`) left its ledger as
 next one began. Read each with SELECTs only, through `ledger_sql` with
 `line` the version line's name (its own schema); `LINE_NOT_FETCHED` means the ledger has no archive of it,
 so name it unread in the judgment below. Besides the notice codes [lifecycle.md](lifecycle.md) takes, it informs hypotheses and is never a record, figure or source of this ledger. Read
-no more than below, and replay, recompute or `research_history` nothing of it.
+no more than below, and replay, recompute or `research_history` nothing of it. One exception: once a
+line's closing test has read its holdout, its summary takes a bare count of trials, nothing else.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line_select`'s description gives. Read an
   old research line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only

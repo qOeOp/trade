@@ -351,8 +351,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
 
     def agreed() -> bool:  # the user's confirmation, which alone lets a cutover end Paper's runs; read as it stands
         return confirmed(data, release, stands)
-    cutover = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"], agreed=agreed,
-                      note=lambda text: progress.step("looks", note=text))  # its other lines stay in the container's log
+    cutover = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"], agreed=agreed)
     if (journal is not None and journal["line"] != release["line"]
             and not (data / generation.ARCHIVE / journal["archive"]).exists()):
         journal = None  # nothing is archived yet: a release of another line moves as if that cutover had not begun
