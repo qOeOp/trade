@@ -16,14 +16,14 @@ const SETTLE_MS = 500;
 /** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). The
  *  phone's sheet also says where a new run starts; the desktop is where it starts, so it does not. */
 export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
-  const over = `It cannot be resumed${phone ? "; a new run starts from the desktop" : ""}.`;
   // A run that holds after a restart ends without an order (live/README.md, Restarts).
   if (holds) return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
-      <li>Closes nothing and cancels nothing: this run only watches what it inherited.</li>
+      <li>Closes nothing: the run holds what it inherited after a restart, and Stop only ends it.</li>
       {heldUnknown && <li>What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}. To be out of it, close it at Binance.</li>)}
-      <li>The run ends now, and nothing watches what is still open at Binance. {over}</li>
+      {entries.length > 0 && <li>{entries.length} entry {entries.length === 1 ? "order" : "orders"} may still be open and fill: cancel {entries.length === 1 ? "it" : "them"} at Binance.</li>}
+      <li>While anything is open at Binance the run is left unresolved and holds its place on the account: close and cancel it there, then reconcile the run. It cannot be resumed.</li>
     </ul>
   );
   return (
@@ -32,7 +32,7 @@ export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersU
       {heldUnknown && <li>Closes any position it holds at market, one attempt. What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>Closes {h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} at market{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}, one attempt.</li>)}
       {stops.map((o) => <li key={o.key}>Keeps the protective stop at {fixed(o.trigger)} until the position is flat.</li>)}
-      <li>The run ends once Binance shows the account flat. {over}
+      <li>The run ends once Binance shows the account flat. It cannot be resumed{phone ? "; a new run starts from the desktop" : ""}.
         If the close is refused, the run is left unresolved and Telegram tells you.</li>
     </ul>
   );
