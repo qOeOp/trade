@@ -11,7 +11,7 @@ import uuid
 
 from engine.config import Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, strategies
-from market.universe import outside, selection
+from market.universe import offered, outside, selection
 from paper.memory import EGRESS_MEMORY, mib
 from runtime import container, image
 from shared.refusals import refuse
@@ -40,16 +40,15 @@ def reservation(contracts: int) -> int:
 
 
 def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
-    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds and Binance
-    trades, and the rest: `outside` the universe, and `not_trading` with Binance's status (null: Binance did not answer);
-    `last` None without a research replay."""
+    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds, or
+    the pool as it is now when it replayed the pool (`pool`; market.universe.offered), that Binance trades, and the rest:
+    `outside` the universe, and `not_trading` with Binance's status (null: Binance did not answer); `last` None without
+    a research replay."""
     with db.read_as_of(research) as conn:
         last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
     if last is None:
         return {"last": None}
-    now = time.time_ns()
-    absent = outside(selection(market, None, last["symbols"], now)[1]["membership"], last["symbols"], now)
-    held = [symbol for symbol in last["symbols"] if symbol not in absent]
+    held, absent = offered(market, last, time.time_ns())
     stopped = _stopped(held)
     return {"last": last | {"symbols": [symbol for symbol in held if symbol not in (stopped or {})], "outside": absent,
                             "not_trading": stopped}}
@@ -144,7 +143,7 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
     """What a start needs of the research ledger and the market, on this computer whichever machine runs it
     (paper.remote_start): the runtime's identity, and the candidate's source, its contracts with their membership and
     terms, and what the start declares. The contracts are `symbols`, else the pool (`pool`), else those of its last
-    research replay; one that does not trade on Binance is refused when `symbols` names it, as Live refuses it, and
+    research replay, which are the pool as it is now when that replayed the pool; one that does not trade on Binance is refused when `symbols` names it, as Live refuses it, and
     left out of the others, as a replay gives none an instance that terminated before its window (`not_trading`, with
     Binance's status; null: Binance did not answer). Refused if a replay of the market's last two days recovered as
     Paper recovers it changes its decisions, or if `room` (paper.runs.Room, or another machine's) does not take the run."""
@@ -153,7 +152,7 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
         if symbols is None and not pool:
             if (last := records.last_research_symbols(source, runnable["source_sha256"])) is None:
                 raise refuse("NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
-            chosen_from = last["symbols"]
+            chosen_from = None if last["pool"] else last["symbols"]
         else:
             chosen_from = symbols
     require_recovery(candidate, runnable["source"])

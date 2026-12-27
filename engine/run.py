@@ -72,15 +72,10 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
-    Noticed,
-    catalog_files, declared_text, episode_membership, file_bounds,
-    months_missing, rows_absent,
-    fee_model, listed,
-    load_strategy,
-    read_market,
-    require_flow,
-    strategy_metadata,
-    termination,
+    catalog_files, declared_text, file_bounds, given_membership,
+    months_missing, noticed, rows_absent, source_membership,
+    fee_model, listed, load_strategy, read_market, require_flow,
+    strategy_metadata, termination,
     terms_approximations,
     trading_end, volume_short,
     with_margins,
@@ -124,8 +119,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
             trade_start_ns=config.trade_start_ns,
             execution_bar_minutes=EXECUTION_BAR_MINUTES,
             strategy_id=strategy_id,
-            universe_membership=tuple(tuple(interval) for interval in config.universe_membership)
-            if config.noticed_ns is None else Noticed(config.universe_membership, config.noticed_ns),
+            universe_membership=given_membership(config.universe_membership, config.noticed_ns),
         )
         return strategy_runtime.allocate_strategy(cls, strategy_id, args, kwargs)
 
@@ -139,8 +133,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
                                 warmup.funding_update(args[0], int(at), rate) for at, rate in config.funding_history])
         super().__init__(*args, **kwargs)
         if config.noticed_ns is not None:
-            kwargs["universe_membership"].now = lambda: strategy_ns(  # a recovery's rebuilt instance too
-                strategy_runtime.STRATEGIES[config.instrument_id])
+            kwargs["universe_membership"].now = lambda: strategy_ns(strategy_runtime.STRATEGIES[config.instrument_id])
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = config.trade_start_ns
         # self is a combined Strategy subclass
@@ -646,16 +639,13 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
                                                    f"trading window: {'; '.join(missing)}")
     limitations += volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
-    noticed = {row["symbol"]: event["ts_event"] for row, _ in planned if (row["episode"] or {}).get("sources") == []
-               for event in row["episode"]["events"] if event.get("action") == "PRE_CLOSE"}
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
         strategy_id=row["strategy_id"],
         universe_membership=[[max(low, trade_start), high] for low, high in
-                             episode_membership(pool[row["symbol"]], None if row["symbol"] in noticed else row["episode"])
-                             if high > trade_start],
-        noticed_ns=noticed.get(row["symbol"]),
+                             source_membership(pool[row["symbol"]], row["episode"]) if high > trade_start],
+        noticed_ns=noticed(row["episode"]),
         funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
             settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
     )) for row, trade_start in planned]

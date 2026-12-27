@@ -232,6 +232,16 @@ def outside(membership: dict, symbols: list[str], *instants: int) -> list[str]:
             if not all(any(low <= at < high for low, high in membership.get(symbol, [])) for at in instants)]
 
 
+def offered(market: dict, last: dict, now_ns: int) -> tuple[list[str], list[str]]:
+    """(the contracts Paper and Live offer for a candidate whose last research replay is `last`
+    (ledger.paper.last_research_symbols), that replay's the current month's universe does not hold). A replay of the pool
+    offers the pool as it is now: its own contracts were the pool of its window, without any listed since (#6509). One on named contracts offers those the universe still holds."""
+    if last["pool"]:
+        return selection(market, None, None, now_ns)[2], []
+    absent = outside(selection(market, None, last["symbols"], now_ns)[1]["membership"], last["symbols"], now_ns)
+    return [symbol for symbol in last["symbols"] if symbol not in absent], absent
+
+
 def months_of(market, market_day: str | None) -> list[tuple[date, str]]:
     """(month, symbol) rows at the market day, in (month, symbol) order."""
     from market import files

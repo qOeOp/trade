@@ -173,8 +173,8 @@ export function liveHomePresentation(home: LiveHomeDto, reviews: ReadonlyMap<str
  *  control refused it as no runnable candidate), with its evidence on the chosen contracts once asked. */
 export function liveSourcePresentation(candidate: string, read: LiveCandidateDto | "reading" | "absent" | "unknown",
   evidence: LiveEvidenceRead | null): LiveSource {
-  return typeof read === "string" ? { candidate, read, sourceHash: null, entryClass: null, lastSymbols: null, outside: null, stopped: null, evidence: null }
-    : { candidate, read: "found", sourceHash: read.source_sha256, entryClass: read.entry_class, lastSymbols: read.last_symbols, outside: read.outside, stopped: read.not_trading && Object.keys(read.not_trading), evidence };
+  return typeof read === "string" ? { candidate, read, sourceHash: null, entryClass: null, lastSymbols: null, pool: false, outside: null, stopped: null, evidence: null }
+    : { candidate, read: "found", sourceHash: read.source_sha256, entryClass: read.entry_class, lastSymbols: read.last_symbols, pool: read.pool, outside: read.outside, stopped: read.not_trading && Object.keys(read.not_trading), evidence };
 }
 
 export const liveEvidencePresentation = (found: LiveEvidenceReadDto, walletRefusal: string | null = null): LiveEvidenceRead => ({ state: found.state, tolerance: found.tolerance,
