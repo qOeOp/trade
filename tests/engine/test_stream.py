@@ -478,7 +478,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
             strategy_path=f"engine.run:{run._runner_class(loaded).__name__}", config_path="engine.run:StrategyInputs",
             config={"instrument_id": str(row["instrument_id"]), "trade_start_ns": trade_start,
                     "strategy_id": row["strategy_id"],
-                    "universe_membership": [list(item) for item in run.episode_membership(universe[row["symbol"]],
+                    "universe_membership": [list(item) for item in load.episode_membership(universe[row["symbol"]],
                                                                                            row["episode"])]}))
     node.add_actor_from_config(config.id, ImportableActorConfig(
         actor_path="engine.run:CapitalObserver", config_path="engine.run:CapitalObserverConfig",

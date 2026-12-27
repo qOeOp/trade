@@ -11,7 +11,7 @@ import inspect
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -194,6 +194,44 @@ def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | N
     return tuple(found)
 
 
+def noticed(episode: Mapping | None) -> int | None:
+    """When the Paper or Live run a comparison replays gave its source the PRE_CLOSE: the one a derived episode holds."""
+    if not episode or episode.get("sources") != []:
+        return None
+    return next((event["ts_event"] for event in episode["events"] if event.get("action") == "PRE_CLOSE"), None)
+
+
+def source_membership(intervals, episode) -> tuple[tuple[int, int], ...]:
+    """What a source is given of episode_membership: with a run's notice the pool's own, which Noticed cuts when it comes."""
+    return episode_membership(intervals, episode if noticed(episode) is None else None)
+
+
+class Noticed(Sequence):
+    """A contract's `universe_membership` in the replay of a Paper or Live run that gave its source a PRE_CLOSE at `at_ns`
+    (derived_instruments): `intervals` until then, as the run knew no better, and cut there from then on. `now`:
+    the source's clock, None while the source is built. A research replay's is cut from the start."""
+
+    def __init__(self, intervals, at_ns: int):
+        self._intervals, self._at_ns = tuple(tuple(interval) for interval in intervals), at_ns
+        self.now: Callable[[], int] | None = None
+
+    def _held(self) -> tuple[tuple[int, int], ...]:
+        if self.now is None or self.now() < self._at_ns:
+            return self._intervals
+        return tuple((low, min(high, self._at_ns)) for low, high in self._intervals if low < self._at_ns)
+
+    def __getitem__(self, index):
+        return self._held()[index]
+
+    def __len__(self) -> int:
+        return len(self._held())
+
+
+def given_membership(intervals, noticed_ns: int | None) -> Sequence:
+    """The `universe_membership` a source is built with."""
+    return tuple(tuple(interval) for interval in intervals) if noticed_ns is None else Noticed(intervals, noticed_ns)
+
+
 def run_end(coverage: Mapping, symbol: str, end: int) -> int:
     """When the Paper run of a coverage receipt saw the contract delisted (its run_settlements, {symbol: [when (ns),
     price or None]}), else `end`."""
@@ -208,6 +246,22 @@ def _settled_span(piece, episode, settled: Mapping) -> bool:
     return (isinstance(given, list | tuple) and kinds == ["InstrumentStatus", "InstrumentClose"]
             and [event.get("ts_event") for event in episode["events"]] == [given[0]] * 2
             and Decimal(episode["events"][1]["close_price"]) == Decimal(given[1]))
+
+
+def _unnoticed(piece, noticed: Mapping):
+    """The piece without the PRE_CLOSE at its episode's start that the comparison's run gave its source (`noticed`, the
+    coverage receipt's run_notices: {symbol: when (ns)}); any other stays, and _derived_span refuses it."""
+    episode = piece.get("episode") if isinstance(piece, dict) else None
+    if not noticed or not isinstance(episode, dict):
+        return piece
+    events = episode.get("events")
+    if not isinstance(events, list) or not events or not isinstance(events[0], dict):
+        return piece
+    given = {"type": "InstrumentStatus", "action": "PRE_CLOSE", "instrument_id": piece.get("instrument_id"),
+             "ts_event": noticed.get(episode.get("symbol"))}
+    if given["ts_event"] is None or any(events[0].get(key) != value for key, value in given.items()):
+        return piece
+    return {**piece, "episode": {**episode, "events": events[1:]}}
 
 
 def _derived_span(piece, settled: Mapping) -> bool:
@@ -234,12 +288,14 @@ def _derived_span(piece, settled: Mapping) -> bool:
             and type(event.get("ts_event")) is int and (last is None or event["ts_event"] == last + 1_000_000))
 
 
-def derived_instruments(pieces, settled: Mapping | None = None) -> set[str]:
+def derived_instruments(pieces, settled: Mapping | None = None, noticed: Mapping | None = None) -> set[str]:
     """engine.derived_instruments: the instruments of a contract's exported pieces whose episodes the exporter derived
     from where its stored trades end and resume: the contract's one piece, which then stops or resumes in the window,
     or numbered pieces in time order, each but the last stopped before the next starts. Empty otherwise.
-    `settled`: the settlements of the Paper run a comparison replays, the one source of a derived price."""
-    if not isinstance(pieces, list) or not pieces or not all(_derived_span(piece, settled or {}) for piece in pieces):
+    `settled`: the settlements of the Paper run a comparison replays, the one source of a derived price;
+    `noticed`: when a Paper or Live run gave each contract's PRE_CLOSE, the one source of a derived one."""
+    if not isinstance(pieces, list) or not pieces or not all(
+            _derived_span(_unnoticed(piece, noticed or {}), settled or {}) for piece in pieces):
         return set()
     if len(pieces) == 1:
         episode = pieces[0]["episode"]
@@ -279,7 +335,8 @@ def entry_windows(coverage: dict, summary: dict) -> dict[str, tuple[tuple[int, i
         pieces = receipt["pieces"]
         if not isinstance(pieces, list) or not pieces:
             raise ValueError(f"{symbol}: no exported instances")
-        derived = derived_instruments(pieces, coverage["input_identity"].get("run_settlements"))
+        identity = coverage["input_identity"]
+        derived = derived_instruments(pieces, identity.get("run_settlements"), identity.get("run_notices"))
         for piece in pieces:
             instrument, episode = piece["instrument_id"], piece.get("episode")
             if not isinstance(instrument, str) or not instrument or instrument in allowed:
@@ -421,9 +478,10 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
     bundle = isinstance(identity, dict) and bool(identity.get("lifecycle_bundle"))
     receipts = coverage["export_receipts"] if isinstance(coverage, dict) and isinstance(
         coverage.get("export_receipts"), dict) else {}
+    given = identity if isinstance(identity, dict) else {}
     derived = {instrument for receipt in receipts.values() if isinstance(receipt, dict)
-               for instrument in derived_instruments(receipt.get("pieces"), identity.get("run_settlements")
-                                                     if isinstance(identity, dict) else None)}
+               for instrument in derived_instruments(receipt.get("pieces"), given.get("run_settlements"),
+                                                     given.get("run_notices"))}
     if not bundle:
         nonzero = sorted(instrument for instrument, values in native.items()
                          if any(values.values()) and instrument not in derived)

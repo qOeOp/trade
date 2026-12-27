@@ -77,6 +77,18 @@ def derived_episode(symbol: str, instrument_id: str, stop_ns: int | None, start_
          "is_short_sell_restricted": None}, *settled]}
 
 
+def noticed_episode(episode: Mapping, at_ns: int) -> dict:
+    """A derived episode (market.derived_episode) with the PRE_CLOSE a Paper or Live run gave its source at `at_ns`
+    (engine.delisting), for the comparison's replay; none from its termination on."""
+    stop = termination(episode)
+    if stop is not None and at_ns >= stop:
+        return dict(episode)
+    notice = {"type": "InstrumentStatus", "instrument_id": episode["instrument_id"], "action": "PRE_CLOSE", "ts_event": at_ns,
+              "ts_init": at_ns, "reason": "run-notice", "trading_event": None, "is_trading": None, "is_quoting": None,
+              "is_short_sell_restricted": None}
+    return {**episode, "events": [notice, *episode["events"]]}
+
+
 def termination(episode: Mapping) -> int | None:
     """The clock of the episode's first InstrumentClose or InstrumentStatus CLOSE; None while it trades."""
     for event in episode["events"]:
@@ -220,9 +232,9 @@ def split_episodes(symbol: str, episodes: list[dict] | None, series_: dict, star
     if len(episodes) == 1 and episodes[0].get("sources") == []:  # derived (market.derived_episode): the contract itself
         episode, stop = episodes[0], termination(episodes[0])
         low = episode["start_ns"] // 1_000_000
-        if (stop is None and not low) or episode["instrument_id"] != native_symbol(symbol):
-            raise refuse("EPISODE_SHAPE", f"the derived episode of {symbol} is {episode['instrument_id']} without a stop "
-                                          "or a resumption", missing=(symbol,))
+        if not (episode["events"] or low) or episode["instrument_id"] != native_symbol(symbol):
+            raise refuse("EPISODE_SHAPE", f"the derived episode of {symbol} is {episode['instrument_id']} without an "
+                                          "event or a resumption", missing=(symbol,))
         cut = None if stop is None else stop // 1_000_000
         return [{"index": None, "instrument_id": episode["instrument_id"], "episode": episode,
                  "low_ns": max(start_ns, episode["start_ns"]), "high_ns": end_ns if stop is None else stop,
