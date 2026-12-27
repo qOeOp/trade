@@ -198,7 +198,8 @@ class RegisterTests(unittest.TestCase):
             return found
         with in_image():  # it pairs another runtime than the one the registration, not run yet, is on
             self.assertTrue(self.world.register(body)["replayed"], "the same registration again pins nothing new")
-            with patch.object(self.world.market, "export_catalogs", changed):
+            with patch.object(self.world.market, "export_catalogs", changed), \
+                    seams.use(planned=lambda *args: [("METRICS_MISSING", "METRICS_MISSING: x")]):
                 self.assertEqual(self.code(body), "RUNTIME_NOT_PAIRED", "#6447: a changed export registers anew")
         other = self.world.publish("other-image")
         trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)

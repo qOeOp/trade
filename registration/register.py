@@ -624,6 +624,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                 payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
                 # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
                 if not conn.rows("SELECT 1 FROM research_registration WHERE op_id = %s", (db.derive_op_id("register", payload),)):
+                    pairing.check(identity)  # before the plan: an unpaired image's answer is not asked for
                     _require_planned(identity, list(runner_argv), exported,
                                      {ref: (source, entries[ref]) for ref, source in grid_sources.items()}, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
