@@ -159,6 +159,8 @@ class GateTests(unittest.TestCase):
         self.session.sources = {SYMBOL: mock.Mock()}
         self.session.cancel_entries = mock.Mock()
         stop = order("71", strategy=self.strategy)
+        self.snapshot["positions"] = [{"symbol": SYMBOL, "positionSide": "LONG", "positionAmt": "0.002"},
+                                      {"symbol": SYMBOL, "positionSide": "SHORT", "positionAmt": "0"}]
         gone, moved = {"native_only": {SYMBOL: ["71"]}}, {"positions": [{"symbol": SYMBOL}]}
         for name, reads, asked in (("one read", [gone], 0), ("two", [gone, gone], 1), ("until it is settled", [gone] * 4, 3),
                                    ("listed between", [gone, {}, gone], 0),
@@ -172,8 +174,8 @@ class GateTests(unittest.TestCase):
                         live_connection.judge(self.session, Cache([], [stop, order("72", strategy=self.strategy)]),
                                               dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
-                # Coverage stops counting it even where its fill may be on the way.
-                self.assertEqual(self.session.missing, {SYMBOL: {"71"}} if asked or "way" in name else {})
+                # Coverage of the leg Binance holds stops counting it even where its fill may be on the way.
+                self.assertEqual(self.session.missing, {(SYMBOL, "LONG"): {"71"}} if asked or "way" in name else {})
 
     def test_a_stale_order_must_show_in_two_reads_running_and_a_rejected_one_is_unknown_at_once(self):
         self.session.sources = {SYMBOL: mock.Mock()}
