@@ -259,7 +259,7 @@ Each round, in this order:
 
 After each import and round the archive cache drops what the market holds and no later import reads (`market/archives.py`). A
 due contract's metrics month without a usable archive, while another contract holds rows of it, is a file without rows: a replay
-runs through it and counts those days in its limitations, while a month with no file refuses it (`METRICS_MISSING`). A day no
+runs through it and counts those days in its limitations, while a month with no file refuses it (`METRICS_MISSING`), unless the contract did not trade in it (#6601). A day no
 contract has a usable archive of, or of any later day, stays missing (`lagging`) and the newest market day stays before it:
 the cause is then Binance's format or this import.
 

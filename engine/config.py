@@ -263,7 +263,8 @@ REFUSALS: dict[str, str] = {
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
     "METRICS_MISSING": "--metrics is given but some UTC month of an active contract's trading window is not imported. Days "
-                       "without rows in an imported month are a limitation of the result.",
+                       "without rows in an imported month are a limitation of the result. So are those of a month in which the contract, "
+                       "no member, did not trade by its stored minutes.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
     "PREMIUM_INDEX_MISSING": "--premium-index is given but some UTC month of an active contract's trading window is not "
