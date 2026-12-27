@@ -314,6 +314,20 @@ def delisted(pack: Mapping) -> dict[str, int]:
     return found
 
 
+def noticed(events: list[dict]) -> dict[str, int]:
+    """{symbol: when (ns) the process first gave its source the contract's PRE_CLOSE (engine.live_connection.hand) or, never
+    given, the contract left the pool for its delisting (engine.membership.Membership.listed), unless Binance withdrew it:
+    the entries denied meanwhile are the gate's."""
+    left: dict[str, int] = {}
+    for row in events:
+        if row.get("event") == "delisting_scheduled" and row.get("scheduled_ms") is None:
+            left.pop(row["symbol"], None)
+        elif row.get("event") == "delisting_scheduled":
+            left.setdefault(row["symbol"], row["ts_event"])
+    return left | {row["symbol"]: row["ts_event"] for row in reversed(events)
+                   if row.get("event") == "instrument_status" and row.get("action") == "PRE_CLOSE"}
+
+
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its evidence pack's market rows:
     its native order events, the entries its gate changed, its process's start, its equity path from `balance` with
@@ -326,7 +340,7 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
     # One process (segment): its side connection is down from its first journal line to its first up.
     return {"side_starts": [row["observed_ns"] for row in pack["events"][:1] if isinstance(row.get("observed_ns"), int)],
             "events": pack["orders"], "gate": gate(pack["events"]),
-            "delisted": delisted(pack),
+            "delisted": delisted(pack), "noticed": noticed(pack["events"]),
             "settlements": settled, "equity": equity,
             "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),
             "fees": _fees(snapshot, list(pack["manifest"]["symbols"]))}

@@ -17,7 +17,7 @@ const KIND: Record<string, Category> = {
   data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data", index_price_unsubscribed: "data",
   order: "order", release_late: "order", position: "position", funding_settlement: "account",
   protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
-  instrument_status: "lifecycle", delisted: "lifecycle", settlement: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
+  instrument_status: "lifecycle", delisted: "lifecycle", settlement: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle", delisting_scheduled: "lifecycle",
 };
 /** A funding settlement no position was held at: the journal keeps one per contract and funding hour. */
 export const flatSettlement = (line: JournalLine) =>
@@ -88,6 +88,7 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "entry_not_sent": return `${f.client_order_id ? `Entry ${f.client_order_id}` : "Close"} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
     case "membership": return `${f.member ? "In" : "Out of"} the ${f.month} universe`;
     case "membership_stale": return `The ${f.month} universe is not there yet`;
+    case "delisting_scheduled": return f.scheduled_ms == null ? "Binance withdrew its delisting: back in the universe" : "Binance scheduled its delisting: out of the universe";
     case "resumed": return "Resumed from its checkpoint";
     case "reports_failed": return `Native reports not written: ${f.error}`;
     case "kline_socket": return f.state === "up" ? "Binance send-time stream connected" : `Binance send-time stream ${f.reason === "error" ? "failed" : String(f.reason ?? "down")}`;

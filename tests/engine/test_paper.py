@@ -243,6 +243,7 @@ class HoldTests(unittest.TestCase):
         self.assertEqual((call.args[0], call.kwargs["instrument_id"], call.kwargs["source"]),
                          ("instrument_status", str(IID), "delisting"))
         self.assertIn("PRE_CLOSE", call.kwargs["status"])
+        self.assertEqual((call.kwargs["action"], call.kwargs["ts_event"]), ("PRE_CLOSE", due))  # `paper compare` reads them
 
 
 class MetricsJournalTests(unittest.TestCase):
@@ -592,6 +593,7 @@ class PauseTests(unittest.TestCase):
         self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
         self.recorder.handle = mock.Mock()
         self.source = mock.Mock(_paper_held=[])
+        self.source._runner_membership.scheduled = False
         self.orders: list = []
         self.positions: list = []
         self.cancel = mock.Mock()
@@ -707,7 +709,7 @@ class PauseTests(unittest.TestCase):
 
     def test_an_order_a_back_filled_bar_cannot_wait_for_is_not_sent(self):
         """engine.paper_session.Session.submitted refused the recovery: the order never reaches the venue."""
-        source = SimpleNamespace(_paper_ended=lambda *_, **__: False, _paper_membership=SimpleNamespace(member_at=lambda _: True))
+        source = SimpleNamespace(_paper_ended=lambda *_, **__: False, _runner_membership=SimpleNamespace(member_at=lambda _: True))
         session = SimpleNamespace(submitted=mock.Mock(return_value="O-1 is a MARKET order"))
         found = SimpleNamespace(is_reduce_only=False)
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_source, "violation", return_value=None):
@@ -1478,7 +1480,7 @@ class EntryTermsTests(unittest.TestCase):
             self.enterContext(patcher)
 
     @staticmethod
-    def exchange(tick: str, **contract: str) -> dict:
+    def exchange(tick: str, **contract: str | int) -> dict:
         """fapi/v1/exchangeInfo as Binance answers it, the contract's filters and `contract` fields among others."""
         return {"symbols": [
             {"symbol": "ETHUSDT", "filters": []},
@@ -1490,7 +1492,7 @@ class EntryTermsTests(unittest.TestCase):
 
     def source(self):
         source = object.__new__(paper_source._PaperConfigured)
-        source._paper_membership = SimpleNamespace(member_at=lambda _: True)
+        source._runner_membership = SimpleNamespace(member_at=lambda _: True)
         source._paper_instrument_id = str(IID)
         source._paper_entry_terms = functools.partial(paper.paper_terms.entries, {"BTCUSDT": self.MARKET}, proxy_url=None)
         return source
@@ -1504,7 +1506,7 @@ class EntryTermsTests(unittest.TestCase):
         paper.paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=paper_journal.STOP.is_set() or final, final=final)
 
     def submit(self, answer, *, reduce_only: bool = False, name: str = "O-1"):
-        order = SimpleNamespace(is_reduce_only=reduce_only, client_order_id=name)
+        order = SimpleNamespace(is_reduce_only=reduce_only, client_order_id=name, ts_init=7)
         get = mock.Mock(side_effect=answer if isinstance(answer, Exception) else None, return_value=answer)
         with mock.patch.object(klines, "get_json", get):
             paper_source._PaperConfigured.submit_order(self.source(), order)  # type: ignore[arg-type]
@@ -1548,6 +1550,18 @@ class EntryTermsTests(unittest.TestCase):
                 self.assertEqual(call.args, ("entry_not_sent",))
                 self.assertEqual((call.kwargs["code"], call.kwargs["client_order_id"]), ("PAPER_INSTRUMENT", "O-1"))
                 self.assertIn(f"{field} {value}", call.kwargs["reason"])
+        self.journal.reset_mock()  # a scheduled delisting: out of the pool, as in a replay from the notice on
+        self.submit(self.exchange("0.10", deliveryDate=1))
+        self.sent.assert_not_called()
+        self.journal.assert_called_once_with("entry_not_sent", code="PAPER_NOT_A_MEMBER", reason=paper.paper_terms.SCHEDULED,
+                                             ts_ns=7, instrument_id=str(IID), client_order_id="O-1")
+        # The entry's own read began before the notice and ended after the runner's read showed it.
+        self.journal.reset_mock()
+        left = SimpleNamespace(_runner_membership=SimpleNamespace(scheduled=True))
+        with mock.patch.dict(paper_source.strategy_runtime.STRATEGIES, {str(IID): left}):
+            self.submit(self.exchange("0.10"))
+        self.sent.assert_not_called()
+        self.assertEqual(self.journal.call_args.kwargs["code"], "PAPER_NOT_A_MEMBER")
         order, get = self.submit(self.exchange("0.10", status="SETTLING"), reduce_only=True)
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)

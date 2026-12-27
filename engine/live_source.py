@@ -57,7 +57,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         self._live_symbol = symbol  # the instance's own contract: it orders on nothing else (engine.order_rules)
         args, kwargs = self._source_constructor_args
         del self._source_constructor_args
-        self._live_membership = kwargs["universe_membership"]
+        self._runner_membership = kwargs["universe_membership"]
         strategy_runtime.declare(self, loaded.warmup)
         self._warming_setup(kwargs["strategy_id"], args[0], kwargs["trade_start_ns"], loaded.warmup, loaded.funding,
                             functools.partial(warmup_read.fetch, catalog=session.catalog(),
@@ -109,7 +109,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                               "cache agree again")
             self._runner_orders_allowed(order, position_id, client_id, params)  # raises on a breach (_live_breach)
             commands.require_entry(self._live, order)
-            if not self._live_membership.member_at(self._warming_clock().timestamp_ns()):
+            if not self._runner_membership.member_at(self._warming_clock().timestamp_ns()):
                 # Outside its contract's membership at the native clock, where Paper does not send it: denied
                 # natively, the run goes on and the contract only reduces (engine.membership).
                 live_connection.deny(self._live, order, "entry_outside_membership", reason="not_a_member")

@@ -520,6 +520,9 @@ class Attribution(unittest.TestCase):
         group = self.replay_only(gate={"refused": [close_of(5) + 2 * 10**9]})
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("entry_gate", False))
         self.assertEqual(self.replay_only(gate={"refused": [close_of(9)]})["cause"], "unexplained")
+        # Paper names the contract: another's entry it did not send at that moment explains nothing here.
+        for contract, cause in ((BTC, "entry_gate"), ("ETHUSDT-PERP.BINANCE", "unexplained")):
+            self.assertEqual(self.replay_only(gate={"unsent": [(contract, close_of(5))]})["cause"], cause)
 
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger
@@ -682,15 +685,15 @@ class Replay(unittest.TestCase):
         terms changed replays on the run's (terms_day), so the comparison holds no terms difference to explain."""
         days = {"2026-12-09": {"price_increment": "0.0001", "max_quantity": "5"},
                 "2026-12-19": {"price_increment": "0.00001", "max_quantity": "7"}}
-        run = {"terms": {"BTCUSDT": days["2026-12-09"]}}
+        run = {"terms": {"BTCUSDT": days["2026-12-09"]}, "noticed": {"BTCUSDT": START + 5}}
         passed = {}
 
         def compared(run, events, archived, reports, start, end, **given):
             passed.update(given)
             return {}
 
-        def replayed(*args, held=None, settlements=None):
-            passed["terms_day"] = args[-1]
+        def replayed(*args, held=None, settlements=None, notices=None):
+            passed["terms_day"], passed["notices"] = args[-1], notices
             return {"status": "passed"}, [], None
 
         for terms_day, differs in (("2026-12-19", True), ("2026-12-09", False)):
@@ -702,7 +705,7 @@ class Replay(unittest.TestCase):
                     mock.patch.object(rerun, "compare", side_effect=compared):
                 rerun.replay_and_compare(run, {}, "2026-12-19", {}, b"", "S", "image", ["BTCUSDT"], START,
                                          START + MINUTE, "3", "1000", Path(name) / "out", "n", None, terms_day)
-            self.assertEqual(passed["terms_day"], terms_day)
+            self.assertEqual((passed["terms_day"], passed["notices"]), (terms_day, run["noticed"]))
             with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read:
                 self.assertEqual([passed["archived_marks"]("BTCUSDT") for _ in range(2)], [{START: Decimal(1)}] * 2)
             read.assert_called_once()  # only when a minute asks, once per contract (#4966)

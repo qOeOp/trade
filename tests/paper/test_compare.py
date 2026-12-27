@@ -96,6 +96,22 @@ class Compare(unittest.TestCase):
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("missing_bar", False))
         self.assertEqual(found["summary"]["missing_bars"], 1)
 
+    def test_the_replay_gets_the_pre_close_when_the_source_first_did(self):
+        """Each process hands it again; a line without its instant is of an image whose engine takes no PRE_CLOSE without a
+        lifecycle bundle, and a CLOSE is the settlement's."""
+        line = {"kind": "instrument_status", "instrument_id": "BTCUSDT-PERP.BINANCE", "source": "delisting"}
+        lines = [{**line, "status": "InstrumentStatus(PRE_CLOSE)"}, {**line, "action": "PRE_CLOSE", "ts_event": 7},
+                 {**line, "action": "PRE_CLOSE", "ts_event": 9}, {**line, "action": "CLOSE", "ts_event": 11}]
+        self.assertEqual([compare.parts(given, Reading.of(given), [])["noticed"] for given in (lines, lines[:1])],
+                         [{"BTCUSDT": 7}, {}])
+        # A source that follows no status is not told: the contract left the pool at the read. A withdrawal is no notice.
+        left = {"kind": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": 5, "scheduled_ms": 9}
+        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6}
+        for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
+            found = compare.parts(given, Reading.of(given), [])
+            self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
+                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else []}))
+
     def test_after_a_held_resume_a_difference_is_the_holds_not_unexplained(self):
         """A source without the recovery protocol is held after an interruption (engine.paper_session): it sends no
         entry, so an entry only the replay made after the first `resumed` is the hold's, not a look-ahead suspect;

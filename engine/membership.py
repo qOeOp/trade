@@ -4,7 +4,9 @@ The run's universe file gives the months up to its first; each later month comes
 it, `membership/<YYYY-MM>.json` ({"market_day", "members"}: the run's contracts in that month's universe), computed
 from Binance's public daily klines from the last hours before the month on (market.universe.month_file). The runner reads a month's file when the source or the entry check first
 looks after the month began; until it is there the contract is no member, so entries are not sent and the contract
-only reduces (docs/plans/paper-monthly-membership-20261111.zh.md).
+only reduces (docs/plans/paper-monthly-membership-20261111.zh.md). From the read of Binance's contract list that shows
+its delisting scheduled it is no member either, as in a replay from the notice on
+(docs/plans/entry-stop-at-delisting-notice-20261227.zh.md).
 """
 from __future__ import annotations
 
@@ -67,7 +69,8 @@ class Membership(Sequence):
     """A contract's `universe_membership`: [start_ns, end_ns) intervals known until `known_until_ns`, growing as the
     month files in `months` arrive. `now` is the clock it is read at; `record(event, **fields)` journals each month
     read (`membership`, with the file's sha256) and, once per month, a month whose file is not there yet
-    (`membership_stale`, with `stale_code`). A copy taken earlier keeps the months it held."""
+    (`membership_stale`, with `stale_code`). A copy taken earlier keeps the months it held. `listed` leaves out the time
+    from a read that shows the contract's delisting scheduled to one that shows it withdrawn, and journals both."""
 
     def __init__(self, symbol: str, intervals, known_until_ns: int, months: Path | None, *,
                  now: Callable[[], int], record: Callable[..., None], stale_code: str):
@@ -75,6 +78,8 @@ class Membership(Sequence):
         self._intervals = [tuple(interval) for interval in intervals]
         self._now, self._record, self._stale_code = now, record, stale_code
         self._stale: set[str] = set()
+        self.scheduled = False  # whether Binance has the contract's delisting scheduled, by the latest read
+        self._cuts: list[tuple[int, int | None]] = []  # [from, to) out of the pool for it; None: still scheduled
 
     def _refresh(self) -> None:
         while self._months is not None and self._now() >= self.known_until_ns:
@@ -103,20 +108,39 @@ class Membership(Sequence):
                          sha256=hashlib.sha256(data).hexdigest())
             self.known_until_ns = end
 
-    def __getitem__(self, index):
+    def listed(self, row) -> None:
+        """Take the contract's row of a read of Binance's contract list. One that shows it neither trading nor scheduled
+        (it settles, halts or is missing) changes nothing; a postponed delisting is still scheduled."""
+        from engine.delisting import PERPETUALS, scheduled_ms  # Nautilus, as opening
+        when = scheduled_ms(row)
+        if (when is not None) == self.scheduled or when is None and not (
+                isinstance(row, dict) and row.get("status") == "TRADING" and row.get("contractType") in PERPETUALS
+                and type(row.get("deliveryDate")) is int):
+            return
+        at, self.scheduled = self._now(), when is not None
+        self._cuts = [*self._cuts, (at, None)] if self.scheduled else [*self._cuts[:-1], (self._cuts[-1][0], at)]
+        self._record("delisting_scheduled", symbol=self.symbol, ts_event=at, scheduled_ms=when)
+
+    def _held(self) -> tuple[tuple[int, int], ...]:
         self._refresh()
-        return self._intervals[index]
+        found = self._intervals
+        for since, until in self._cuts:
+            found = [piece for low, high in found
+                     for piece in ((low, min(high, since)), (high if until is None else max(low, until), high))
+                     if piece[0] < piece[1]]
+        return tuple(found)
+
+    def __getitem__(self, index):
+        return self._held()[index]
 
     def __len__(self) -> int:
-        self._refresh()
-        return len(self._intervals)
+        return len(self._held())
 
     def __iter__(self):
-        self._refresh()
-        return iter(tuple(self._intervals))
+        return iter(self._held())
 
     def __repr__(self) -> str:
-        return f"Membership({self.symbol}, {self._intervals!r})"
+        return f"Membership({self.symbol}, {self._intervals!r}, cut {self._cuts!r})"
 
     def member_at(self, at_ns: int) -> bool:
         return any(low <= at_ns < high for low, high in self)

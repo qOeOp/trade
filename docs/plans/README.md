@@ -32,7 +32,7 @@
 - [Paper 运行按内存准入](paper-admission-by-memory.zh.md)
 - [Paper 守护进程进 compose：决定记录（2026-10-29）](paper-compose-deployment.zh.md)
 - [Paper 控制器随版本发布](paper-continuous-delivery.zh.md)
-- [下架预告后不许开新仓：回放、Paper、Live 统一（2026-12-27）：已批准，实施中](entry-stop-at-delisting-notice-20261227.zh.md)
+- [下架预告后不许开新仓：回放、Paper、Live 统一（2026-12-27）：已实施](entry-stop-at-delisting-notice-20261227.zh.md)
 - [Paper 和 Live 比回放晚多久收到下架预告（2026-12-27）：已实施](delisting-notice-lag-20261227.zh.md)
 - [Paper 里合约下架后怎么结算（2026-12-25，#6390）](paper-delisting-settlement-20261225.zh.md)
 - [Paper 与 Live 的成交流：与回放同源的推断报价和逐笔成交（设计已批，实施中，强平等上游）](paper-live-trade-stream-20261213.zh.md)

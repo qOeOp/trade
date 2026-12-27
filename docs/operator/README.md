@@ -1,30 +1,27 @@
 # Operator manual
 
 For the person who runs this product: you install it and choose the research lines; an Agent
-does the research. Read [Start here](../../README.md#start-here) first: what you publish is public and permanent, and
+does the research. Read [Before you start](../../README.md#before-you-start) first: what you publish is public and permanent, and
 Binance must answer from your host. Also: [FAQ](faq.md) and [Troubleshooting](troubleshooting.md).
 
 ## Install
 
-You need what [Start here](../../README.md#start-here) lists for the deployment, a DoltHub account and a public
-repository included.
-
-1. Check that Binance answers from your host:
+1. Check that Binance answers from your computer:
    `curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time` must print `200`.
-2. Follow [`deploy/README.md`](../../deploy/README.md) to the `docker compose ... up -d` line: it writes `$TRADE_DATA/deploy/.env`,
-   makes the directories under `TRADE_DATA` and names the images. On a server, follow
-   [`deploy/remote/README.md`](../../deploy/remote/README.md) instead.
-3. Choose the market range in `TRADE_MARKET_ARGS` before `up`: the import starts 5 minutes later. The range
-   [`deploy/README.md`](../../deploy/README.md) writes imports every eligible contract since 2020-01, 10 to 15 hours;
-   `--bar-symbols` with a few contracts is enough for a first replay. [What the market range
-   costs](../../deploy/README.md#what-the-market-range-costs) gives disk, memory and time, and what a short list
-   distorts.
+2. Install the plugin ([Install](../../README.md#install)) and ask your Agent to set up Atelier. It shows what setup would do and
+   waits for your yes, and asks for the data directory (`TRADE_DATA` below).
+3. Tell it which market range to import. Every eligible contract since 2020-01 takes 10 to 15 hours; a few contracts are
+   enough for a first replay. [What the market range costs](../../deploy/README.md#what-the-market-range-costs) gives disk,
+   memory and time, and what a short list distorts.
+
+Without the plugin, follow [`deploy/README.md`](../../deploy/README.md) from a checkout (nothing updates that deployment), or
+[`deploy/remote/README.md`](../../deploy/remote/README.md) on a server.
 
 ## First run
 
 Open <http://127.0.0.1:8765/>. The page asks for your DoltHub repository and shows the public half of a key the
 ledger service made; add that key to your DoltHub account and press **Set up public ledger**. An empty repository
-starts a new ledger; one holding a ledger continues it. `up -d` finishes by itself
+starts a new ledger; one holding a ledger continues it. **Keep it on this computer** needs neither. Setup then finishes by itself
 ([First start](../../deploy/README.md#first-start)).
 
 Then wait for the market: the status bar says **Market: caught up** when the import has the range you chose.
@@ -32,7 +29,7 @@ Then wait for the market: the status bar says **Market: caught up** when the imp
 
 ## Start research
 
-Open your Agent (Claude Code, Codex or Antigravity) at the repository root and say "start research". It checks the checkout and
+Say "start research" to your Agent. It checks the services and
 the ledger, offers the research lines that can start now and waits for your choice. It stops and asks before
 anything [`AGENTS.md`](../../AGENTS.md) reserves for you; everything else it decides.
 
@@ -62,7 +59,7 @@ trading](../../paper/README.md#paper-trading).
 
 Live places real orders with real money, and you alone operate it: you save the exchange credential and start every
 run. An Agent changes Live code but never starts a run, places or cancels an order, or reads a credential.
-[Start here](../../README.md#start-here) says why this release does not support it: read that before connecting an
+[Before you start](../../README.md#before-you-start) says why this release does not support it: read that before connecting an
 account.
 
 Live runs only on a server, whose every release pairs the Live control ([Live control
@@ -80,7 +77,7 @@ Back up the Live root after each run ([Backing up the Live root](../../deploy/re
 
 | What | Where it lives | Copy |
 |---|---|---|
-| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../README.md#the-ledger-and-the-market)), when it has a repository; a local backup in `$TRADE_DATA/dolt-backups/research` when you run `ledger export`, and every 5 minutes while the service runs when it has none |
+| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../ledger/README.md#publishing)), when it has a repository; a local backup in `$TRADE_DATA/dolt-backups/research` when you run `ledger export`, and every 5 minutes while the service runs when it has none |
 | Market directory | `$TRADE_DATA/market` | none: market-import recomputes it from Binance's archives |
 | Paper runs | the `paper` database in the same volume; run directories in `$TRADE_DATA/dolt/paper` | a local backup of the database in `$TRADE_DATA/dolt-backups/paper`, synced every 5 minutes while the service runs; never published |
 | Live root (server) | `/var/lib/trade-release/live-root`, outside `TRADE_DATA` | yours to make |

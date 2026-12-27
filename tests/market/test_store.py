@@ -7,6 +7,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
+import gzip
 import hashlib
 import json
 import os
@@ -734,7 +735,74 @@ class ImportTests(unittest.TestCase):
         assert_refused(self, "EPISODE_SHAPE", export.export_catalogs, self.profile, day, ["CCCUSDT"], start, end,
                        settlements=settled)
 
+    def test_a_comparisons_replay_gives_the_source_the_pre_close_its_run_did(self):
+        """A contract still trading at the window's end, one its stored trades end and one its Paper run settled: the source
+        hears it once, at that instant, membership ends there and only the export's identity may name it. Without it the
+        run, which left at the notice, differed from its replay for no known cause."""
+        from crosscheck import comparison
+        from engine import report, run, strategy
+        from engine.config import parse_window
+        from engine.load import derived_instruments, entry_windows, lifecycle_events, load_strategy, read_market
+        day, start, end = self.market_days[MAR], ns(date(2025, 2, 9)), ns(date(2025, 2, 12))
+        source = tempdir(self.addCleanup, prefix="noticed-source-") / "strategy.py"
+        source.write_text(HOLDER.replace("        self.subscribe_bars(self.bar_type)\n", LEAVER, 1))
+        loaded = load_strategy(source, "Holder", hashlib.sha256(source.read_bytes()).hexdigest())
+        window, at = parse_window(utc_text(start), utc_text(start), utc_text(end)), start + 100 * MINUTE * 10**6 + 17 * 10**9
+        settled = {"CCCUSDT": (DELISTED * 10**6 - 60 * MINUTE * 10**6, "123")}
+        for symbol, ended in (("BTCUSDT", None), ("CCCUSDT", None), ("CCCUSDT", settled)):
+            iid, events = f"{symbol}-PERP.BINANCE", {}
+            for notices in ({symbol: at}, None):
+                with self.subTest(symbol=symbol, settled=bool(ended), notices=notices):
+                    done = export.export_catalogs(self.profile, day, [symbol], start, end, fresh=True, split_halts=False,
+                                                  settlements=ended, notices=notices)
+                    self.addCleanup(shutil.rmtree, done["root"], True)
+                    piece, = done["receipts"][symbol]["pieces"]
+                    output = tempdir(self.addCleanup, prefix="noticed-replay-")
+                    finished, _, _ = run.replay(read_market(Path(done["root"]), [symbol], day, start, end), window, loaded,
+                                                {symbol: ((0, 10**20),)}, output)
+                    try:
+                        report.write_order_events(finished.cache.orders(), output / "events.gz")
+                        counts = finished.observer.lifecycle.get(iid, {})
+                    finally:
+                        finished.engine.dispose()
+                    events[bool(notices)] = [json.loads(line) for line in gzip.decompress(
+                        (output / "events.gz").read_bytes()).splitlines()]
+                    if not notices:
+                        continue
+                    self.assertEqual([event["ts_event"] for event in events[True] if event["type"] == "OrderInitialized"
+                                      and "MARKET_EXIT" in str(event["tags"])], [at])
+                    # As in the run: nothing ends it before the notice, which a source that reads its end would act on.
+                    self.assertEqual(strategy.STRATEGIES[iid].seen, [((start, 10**20),), ((start, at),)])
+                    named = {"market_day": day, "run_notices": notices} | (
+                        {"run_settlements": {name: list(value) for name, value in ended.items()}} if ended else {})
+                    self.assertEqual([derived_instruments([piece], ended, given) for given in (
+                        notices, None, {symbol: at + 1}, {"ETHUSDT": at})], [{iid}, *[set()] * 3])
+                    coverage = {"format": COVERAGE_FORMAT, "export_receipts": done["receipts"], "input_identity": named,
+                                "effective_config": {"start": window.start, "trade_start": window.start, "end": window.end},
+                                "membership": {"market_day": day, "membership": {symbol: [[start, end]]}}}
+                    summary = {"input_start_utc": window.start, "period_start_utc": window.start, "period_end_utc": window.end,
+                               "market_day": day, "per_coin": [{"instrument": iid, "counts": counts}]}
+                    lifecycle_events(coverage, summary)  # the native counts are the receipt's
+                    self.assertEqual(entry_windows(coverage, summary), {iid: ((start, at),)})
+            verdicts = [comparison.compare({"bars": [], "events": events[True]}, events[given], {symbol: []}, None, start,
+                                           end)["groups"] for given in (True, False)]
+            self.assertEqual([[(group["class"] == "same", group.get("cause")) for group in groups] for groups in verdicts],
+                             [[(True, None)], [(False, "unexplained")]])
+        for given in ({"split_halts": True, "fresh": True}, {"split_halts": False, "fresh": False}):
+            assert_refused(self, "EPISODE_SHAPE", export.export_catalogs, self.profile, day, ["BTCUSDT"], start, end,
+                           notices={"BTCUSDT": at}, **given)
 
+
+LEAVER = '''        self.subscribe_bars(self.bar_type)
+        self.subscribe_instrument_status(self.iid)
+
+    def on_instrument_status(self, status):
+        if status.action.name == "PRE_CLOSE":
+            self.seen.append(tuple(self.membership))
+            self.cancel_all_orders(self.iid)
+            for position in self.cache.positions_open(instrument_id=self.iid):
+                self.close_position(position, tags=["MARKET_EXIT"])
+'''
 HOLDER = '''
 from decimal import Decimal
 from nautilus_trader.model import OrderSide, Price, Quantity
@@ -747,6 +815,7 @@ class Holder(Strategy):
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
         self.iid, self.bar_type, self.sent = instrument_id, bar_type, False
+        self.membership, self.seen = kw["universe_membership"], []
 
     def on_start(self):
         self.subscribe_bars(self.bar_type)
@@ -762,6 +831,7 @@ class Holder(Strategy):
     def on_bar(self, bar):
         if not self.sent:
             self.sent = True
+            self.seen.append(tuple(self.membership))
             self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, self._size(),
                                                        self._priced(bar.close.as_decimal() * Decimal("1.01"))))
 
