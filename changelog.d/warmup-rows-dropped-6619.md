@@ -1,0 +1,1 @@
+- Fixed — skills: research-round says that a strategy's own `on_bar`, `on_data` and `on_funding_rate` drop warm-up history handed to them, without a message; it is kept in the `on_historical_*` callbacks (#6619).
