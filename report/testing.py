@@ -10,6 +10,7 @@ import json
 import math
 import statistics
 
+from deploy import generation
 from ledger import db, evidence, lines, problems, publish
 from registration import availability, precheck, reproduction
 from report import candidates as report_candidates, closing_rule, correlation, measures
@@ -149,14 +150,34 @@ def overlapping_trials(trials: Iterable[Mapping], instruments: set[str], start: 
 def looks(conn: db.LedgerConnection) -> list[dict]:
     """The counted trials (counted_trials) by trading window and contracts, for a later version line's ledger, which
     reads no table of this one (docs/plans/carry-holdout-looks-20261225.zh.md): each row the version line of this
-    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`."""
+    ledger, `trade_start`, `trade_end`, `symbols` (sorted) and its `trials`; first the rows it holds of earlier lines
+    (earlier_looks), as they are."""
     line = publish.ledger_line(conn.rows)
     if line is None:
         raise refuse("LEDGER_UNKNOWN", f"{conn.database} names no version line (no line tag), so its looks have no owner")
     groups = Counter((trial["trade_start"], trial["trade_end"], tuple(sorted(trial["instruments"])))
                      for trial in counted_trials(conn)["counted"])
-    return [{"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
-            for (start, end, symbols), n in sorted(groups.items())]
+    carried = [{**{name: look[name] for name in ("line", "trade_start", "trade_end")}, "symbols": look["instruments"],
+                "trials": look["trials"]} for look in earlier_looks(conn)]
+    return [*carried, *({"line": line, "trade_start": start, "trade_end": end, "symbols": list(symbols), "trials": n}
+                        for (start, end, symbols), n in sorted(groups.items()))]
+
+
+def earlier_looks(conn: db.LedgerConnection) -> list[dict]:
+    """The looks earlier version lines' ledgers counted (table earlier_look), each with its contracts as `instruments`,
+    so that overlapping_trials reads a row as it reads a trial."""
+    return [{**row, "instruments": row["symbols"].split(",")} for row in conn.dicts(
+        "SELECT line, trade_start, trade_end, symbols, trials FROM earlier_look ORDER BY line, trade_start, trade_end, "
+        "symbols")]
+
+
+def carried_looks(conn: db.LedgerConnection) -> dict:
+    """Whose looks this ledger was given when it was made: every earlier version line in earlier_look with its trials,
+    whatever they overlap, and a note naming the earlier lines it holds none of (generation.uncounted)."""
+    found = [{"line": line, "trials": int(trials)} for line, trials in conn.rows(
+        "SELECT line, SUM(trials) FROM earlier_look GROUP BY line ORDER BY line")]
+    return {"lines": found, "note": generation.uncounted(publish.ledger_line(conn.rows) or publish.LINE,
+                                                         [item["line"] for item in found])}
 
 
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:

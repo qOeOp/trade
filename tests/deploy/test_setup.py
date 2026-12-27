@@ -358,11 +358,14 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.begin.reset_mock(side_effect=True)
             # A run that ended and cannot resume stays so until it is stopped, as the move does.
             with patch.dict(self.docker.listing, states=["ended"]):
+                # What the cutover must tell the user is in the state the entry reads, not only in the container's log.
+                cutover.return_value.run.side_effect = lambda *_: cutover.call_args.kwargs["note"]("9 looks lost")
                 _, state = self.prepare(later, task="c-yes")
             self.assertTrue(cutover.call_args.kwargs["agreed"]())
             confirmation.unlink()
             self.assertFalse(cutover.call_args.kwargs["agreed"]())
         self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
+        self.assertIn({"step": "looks", "note": "9 looks lost"}, state["steps"])
         cutover.return_value.begin.assert_called_once_with({})
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
