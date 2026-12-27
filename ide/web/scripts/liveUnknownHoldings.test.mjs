@@ -88,7 +88,7 @@ test("what a stop does never says there is nothing to cancel or close when that 
 
   // Nor does an interrupted run close anything: a stop keeps it from starting again.
   const interrupted = await effects(run({ ...HELD, running: false, hostState: "interrupted" }));
-  assert.match(interrupted, /^Closes nothing: the run was interrupted, .*BTCUSDT long 0\.002 stays open\. To be out of it, close it at Binance\./);
+  assert.match(interrupted, /^Closes nothing itself: the run was interrupted\. .*BTCUSDT long 0\.002 stays open unless a stop already begun closes it\. To be out of it, close it at Binance\. If the run is left unresolved, even with nothing open, .*, then reconcile the run\./);
   assert.doesNotMatch(interrupted, /at market|account flat/);
 
   const sheet = async (r) => {

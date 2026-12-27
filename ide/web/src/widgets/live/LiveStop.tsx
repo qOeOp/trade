@@ -19,13 +19,14 @@ export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersU
   // A run that holds after a restart ends without an order, and an interrupted one does not start again (live/README.md, Restarts).
   if (holds || interrupted) return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
-      <li>{interrupted ? "Closes nothing: the run was interrupted, and Stop keeps it from starting again, except to finish a stop it had already begun."
+      <li>{interrupted ? "Closes nothing itself: the run was interrupted. Stop ends it or keeps it from starting again, except to finish a stop already begun."
         : "Closes nothing: the run holds what it inherited after a restart, and Stop only ends it."}</li>
       {heldUnknown && <li>What it holds now is unknown: check Binance.</li>}
-      {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}. To be out of it, close it at Binance.</li>)}
+      {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}{interrupted && " unless a stop already begun closes it"}. To be out of it, close it at Binance.</li>)}
       {entries.length > 0 && <li>{entries.length} other {entries.length === 1 ? "order" : "orders"} may still be open and fill: check {entries.length === 1 ? "it" : "them"} at Binance.</li>}
       {ordersUnknown && <li>Which orders are open now is unknown: check Binance.</li>}
-      <li>While anything is open at Binance the run is left unresolved and holds its place on the account: close and cancel it there, then reconcile the run. It cannot be resumed.</li>
+      <li>{interrupted ? "If the run is left unresolved, even with nothing open, it holds its place on the account: close and cancel what is open at Binance"
+        : "While anything is open at Binance the run is left unresolved and holds its place on the account: close and cancel it there"}, then reconcile the run. It cannot be resumed.</li>
     </ul>
   );
   return (
