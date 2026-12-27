@@ -26,8 +26,10 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   `replay_source` (`image` its registrations' `image_ref`, read with `ledger_sql`, `path` under
   `nautilus_trader/`; a task; a directory lists source files only).
 - **Causal:** inputs precede submission.
-- **Activity:** the precheck filled orders on every order path the change adds or alters; while one
-  never ran, activity is `unresolved` and the review `failed`.
+- **Activity:** the precheck filled orders on every order path the change adds or alters, except one
+  entered only after an order was denied or rejected: a run with such an order fails, so read that
+  path's code and name it as unobserved. While any other never ran, activity is `unresolved` and the
+  review `failed`.
   1. The active ledger admits one precheck of a source that sealed a fill or a position on a contract
      the registration trades, plus the one of item 2. Before each, find the window where every such
      path runs by publishing and prechecking the source on a `ledger_temp` ledger, reading which
