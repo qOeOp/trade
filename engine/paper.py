@@ -199,6 +199,9 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     usdt = Currency.from_str(account["base_currency"])
     builder = node_base("paper", account["trader_id"], Environment.SANDBOX, catalog,
                         [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0)
+    # The recorder stops the node once nothing is under way (Recorder.on_stop_timer) and stops with it: over rc7's 10
+    # seconds after a stop the Sandbox would fill orders that no journal line and no source hears of (#6582).
+    builder.with_delay_post_stop_secs(0)
     balance = Money.from_decimal(Decimal(account["starting_balance_usdt"]), usdt)
     builder.with_cache_config(history.cache_config(loaded.warmup))
     session.expected_starts = len(planned) + 1
