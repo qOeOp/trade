@@ -43,10 +43,26 @@ RECOVERABLE = SOURCE.replace("class Probe(Strategy):\n", '''class Probe(Strategy
         print(f"probe status {status.instrument_id} {status.action.name}", flush=True)
 ''', 1)
 
+# The same with a state: every minute's bar the source was handed, over its resumes.
+REMEMBERING = RECOVERABLE.replace("        return {}\n\n    def on_load(self, state):\n        pass\n", '''        return {"seen": " ".join(map(str, self.seen)).encode()}
+
+    def on_load(self, state):
+        self.seen = [int(value) for value in state["seen"].decode().split()]
+''', 1).replace("        self.limited = False\n", "        self.limited = False\n        self.seen = []\n", 1).replace(
+    "    def on_bar(self, bar):\n", '''    def on_bar(self, bar):
+        self.seen.append(bar.ts_event)
+        print("probe seen", self.iid, *self.seen, flush=True)
+''', 1)
+
 
 class Exchange(Venue):
     """The venue with the public reads a settlement's price comes from; `priced` once it answered the last of them."""
     priced = False
+    before_kline = staticmethod(lambda: None)  # runs before each minute's kline goes out
+
+    def _kline(self, symbol, start_ms, bar) -> None:
+        self.before_kline()
+        super()._kline(symbol, start_ms, bar)
 
     def answer(self, method: str, path: str, params: dict):
         if path == "/fapi/v1/indexPriceKlines":
@@ -173,6 +189,58 @@ class PaperPauseTests(unittest.TestCase):
             events = gzip.decompress((run.output / "reports/order_events.jsonl.gz").read_bytes()).splitlines()
             self.assertEqual(sum(json.loads(event)["type"] == "OrderFilled" for event in events),
                              len(run.lines("order", type="OrderFilled")))
+
+    def paused_at(self, offset_ms: int, late: bool = False) -> None:
+        """A pause asked `offset_ms` from a minute's close leaves a checkpoint, and over the resume the source has every
+        journalled bar once. `late`: the close's bars go out as the journal says the node stops, or 3 seconds after."""
+        with PaperRun(REMEMBERING) as run:
+            run.start()
+            run.hold()
+            run.wait(lambda: 10_000 < now_ms() % 60_000 < 40_000, "time left in the minute")
+            close = (now_ms() // 60_000 + 1) * 60_000
+
+            def held():
+                while late and now_ms() < close + 3_000 and not run.lines("stopping"):
+                    time.sleep(0.005)
+            run.venue.before_kline = held
+            time.sleep((close + offset_ms - now_ms()) / 1000)
+            run.pause()
+            asked, stopped = run.lines("stop_requested")[0]["wall_ns"], run.lines("stopping")[0]["wall_ns"]
+            self.assertEqual(run.lines("refusal"), [], (asked - close * 10**6, stopped - close * 10**6))
+            self.assertLess(stopped - asked, 10 * 10**9)
+            run.resume()
+            run.wait(lambda: len(run.lines("resumed")) == 1 and run.said().count("probe seen") >= len(run.lines("bar")), "the source's bars")
+            for iid in (IID, OTHER_IID):
+                came = [line["ts_event"] for line in run.lines("bar", instrument_id=iid)]
+                seen = [line for line in run.said().splitlines() if line.startswith(f"probe seen {iid} ")][-1]
+                self.assertEqual([int(value) for value in seen.split()[3:]], came)
+                self.assertEqual(sorted(set(came)), came)
+
+    def test_a_pause_at_a_minutes_close_waits_for_its_bars_and_can_resume(self):
+        """#6637: a bar that came between the stop and the node's next look at it stayed held, and refused the checkpoint."""
+        self.paused_at(-800, late=True)
+
+    # Proof only, removed before the merge.
+    def test_sweep_a(self):
+        self.paused_at(-2_100)
+
+    def test_sweep_b(self):
+        self.paused_at(-1_700)
+
+    def test_sweep_c(self):
+        self.paused_at(-1_300)
+
+    def test_sweep_d(self):
+        self.paused_at(-900)
+
+    def test_sweep_e(self):
+        self.paused_at(-500)
+
+    def test_sweep_f(self):
+        self.paused_at(-100)
+
+    def test_sweep_g(self):
+        self.paused_at(300)
 
 
 @needs_redis
