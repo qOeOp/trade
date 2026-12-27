@@ -1,25 +1,11 @@
 """A settlement (test_settlement) whose reports the user stream lost, and one while an order is in flight (#6394)."""
 
-from decimal import Decimal
 import threading
 import time
 import unittest
 
-from tests.live_loopback.clock import limit
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
-from tests.live_loopback.test_settlement import OTHER, ends_clean, held, settled
-
-CHECK = "/fapi/v2/positionRisk"  # the engine's position check; the run's own account reads use v3
-
-
-def checked(run: Loopback) -> float:
-    """Wait for a position check of the engine to begin; the seconds since the one before."""
-    begun = []
-    for _ in range(3):  # the first may be under way
-        seen = run.venue.requested("GET", CHECK)
-        run.wait(lambda: run.venue.requested("GET", CHECK) > seen, 60, "a position check")
-        begun.append(time.monotonic())
-    return begun[2] - begun[1]
+from tests.live_loopback.test_settlement import OTHER, checked, ends_clean, held, settled
 
 
 class SettlementFaultTests(unittest.TestCase):
@@ -33,29 +19,6 @@ class SettlementFaultTests(unittest.TestCase):
         settled(self, run, "75900.123")
         run.wait(lambda: not run.venue.open_algos(), what="the source's cancel of the closed position's stop")
         ends_clean(self, run)
-
-    def test_a_position_check_comes_before_the_claim(self):
-        """#6558: the engine meets the settlement's trade before the run may claim it."""
-        for lost, seconds in ((False, 7), (True, 2)):  # before the check; rc7 waits a while after the stream's report
-            with self.subTest(lost=lost):
-                run = held(self, SYMBOL, OTHER)
-                time.sleep(max(checked(run) - seconds, 0))
-                run.venue.mute_user_streams(lost)
-                sent = run.venue.requested("POST", "/fapi/v1/order")
-                run.venue.settle(SYMBOL, "75900.123")
-                if lost:  # rc7 never books that trade: the start ends as an interruption
-                    self.assertEqual(run.wait_exit(180), 3, run.log()[-3000:])
-                    self.assertEqual(run.events()[-1]["event"], "interrupted")
-                    self.assertEqual((len(run.native("PositionOpened")), run.native("PositionClosed")), (2, []))
-                    self.assertEqual((len(run.named("contract_settled")), run.named("unresolved")), (1, []))
-                else:
-                    settled(self, run, "75900.123")
-                    time.sleep(limit(40, 0))  # two more checks
-                    self.assertEqual(run.named("stopping"), [])
-                self.assertEqual((run.venue.requested("POST", "/fapi/v1/order"), run.venue.position(OTHER, "LONG")),
-                                 (sent, Decimal("0.002")))
-                if not lost:
-                    ends_clean(self, run)
 
     def test_an_order_in_flight_at_the_settlement(self):
         """Binance refuses it. The refused order ends the run, as any does, before the settlement is booked:

@@ -20,24 +20,32 @@ import time
 # loopback module not named here still starts before every other module. The "Slowest modules" table at the end of a
 # run shows when this list needs changing.
 FIRST = (
+    "tests.live_loopback.test_paused_contract",
+    "tests.live_loopback.test_passed_stop",
     "tests.live_loopback.test_host_faults",
     "tests.live_loopback.test_contracts",
+    "tests.live_loopback.test_ended_contract",
+    "tests.live_loopback.test_settlement_check",
     "tests.live_loopback.test_unknown_submit",
+    "tests.live_loopback.test_delisting",
     "tests.live_loopback.test_external",
     "tests.live_loopback.test_ban",
+    "tests.live_loopback.test_settlement_faults",
+    "tests.live_loopback.test_settlement_refused",
     "tests.live_loopback.test_gtd",
-    "tests.live_loopback.test_passed_stop",
     "tests.live_loopback.test_streams",
-    "tests.live_loopback.test_delisting",
+    "tests.replay.test_history",
+    "tests.live_loopback.test_settlement",
     "tests.live_loopback.test_unsent_cancel",
+    "tests.live_loopback.test_delays",
+    "tests.market.test_store",
+    "tests.live_loopback.test_stop_beyond_leg",
     "tests.live_loopback.test_round_trip",
     "tests.live_loopback.test_own_margin",
     "tests.live_loopback.test_environment",
-    "tests.replay.test_history",
     "tests.live_loopback.test_terms",
     "tests.report.test_calibration",
     "tests.cli.test_commands",
-    "tests.market.test_store",
 )
 # Modules that may skip tests under --strict-skips, each because the workflow named runs what it skips; any other
 # skip there fails the run, so a missing tool or image on the runner cannot pass as green (#4944).
