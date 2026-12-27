@@ -1,7 +1,7 @@
-"""Run each test module in its own process, as many at once as the runner has CPUs.
+"""Run each test module in its own process, several at once.
 
-The tests mostly wait on the throwaway Dolt services and subprocesses they start, so one process
-leaves the runner idle. Modules are the ones `unittest discover -s tests -t . -p 'test_*.py'`
+The Live loopback modules spend nearly all their time waiting on the real clock, about 1% of a CPU each, so they have
+places of their own beside the others, which take one fewer than the runner has CPUs. Modules are the ones `unittest discover -s tests -t . -p 'test_*.py'`
 finds; each module's output is printed whole when it ends, and any failed module fails the run.
 `--shard K/N` runs only the K-th of N disjoint parts (CI runs the parts as parallel jobs); without it, all modules.
 `--strict-skips` (CI) also fails any module that skipped a test, except those SKIPPED_ELSEWHERE names.
@@ -71,6 +71,9 @@ RATE = os.environ.get("LOOPBACK_RATE", "")
 DELAYED = "tests.live_loopback.test_delays"
 
 
+LOOPBACK_AT_ONCE = 8  # at least; on a runner with 4 CPUs each part then takes about as long as its slowest module
+
+
 def loopback(module: str) -> bool:
     return module.startswith("tests.live_loopback.")
 
@@ -134,11 +137,12 @@ def main() -> None:
     names = part(names, k, n)
     if not names:
         raise SystemExit(f"part {k} of {n} holds no test module")
-    workers = os.process_cpu_count() or 1
-    print(f"{len(names)} test modules (part {k} of {n}), {workers} at a time", flush=True)
+    cpus = os.process_cpu_count() or 1
+    waiting, working = max(LOOPBACK_AT_ONCE, cpus), max(1, cpus - 1)
+    print(f"{len(names)} test modules (part {k} of {n}), {waiting} Live loopback and {working} others at a time", flush=True)
     results = []
-    with ThreadPoolExecutor(workers) as pool:
-        for future in as_completed([pool.submit(run, name) for name in names]):
+    with ThreadPoolExecutor(waiting) as loopbacks, ThreadPoolExecutor(working) as others:
+        for future in as_completed([(loopbacks if loopback(name) else others).submit(run, name) for name in names]):
             module, code, seconds, output = future.result()
             if code == 0 and strict and module not in SKIPPED_ELSEWHERE and (count := skipped(output)):
                 output += f"{count} skipped test(s): no other workflow runs them, so a skip here fails (--strict-skips)\n"
