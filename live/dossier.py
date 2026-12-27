@@ -215,26 +215,23 @@ def check(value, ref: str, symbols: list[str], leverage: str, now: datetime) -> 
     return value
 
 
-def _same_build(reference: str, identity: dict) -> bool:
-    """Whether `reference` names the execution image `identity` or the same commit's build of it: one version's image has
-    a digest for each CPU and one for them all, and a workstation and its host may each name another of them."""
+def _named(reference: str, identity: dict) -> bool:
+    """Whether `reference` names the execution image `identity`: by its own digest, or by the platform index a release
+    publishes it in, which a workstation names (runtime.image.same)."""
     if reference == identity["image_ref"]:
         return True
-    if not EXECUTION.fullmatch(reference):
-        return False
     try:
-        built = image.resolve(reference, execution=True)["build_revision"]
+        return bool(EXECUTION.fullmatch(reference)) and image.same(image.resolve(reference, execution=True), identity)
     except Refusal:
         return False
-    return built is not None and built == identity["build_revision"]
 
 
 def on_image(value: dict, probe: admission.Probe) -> dict:
-    """The material, refused unless it was read for this execution image's build (LIVE_IDENTITY_CHANGED: the
+    """The material, refused unless it was read for this execution image (LIVE_IDENTITY_CHANGED: the
     workstation and the host run the same version), with only the evidence whose image runs this execution image's
     (`probe`'s) replay code: what evidence() keeps on a full control. Without any, a run can still check the account but
     never starts (LIVE_EVIDENCE_MISSING)."""
-    if not _same_build(value["runtime"], probe.identity):
-        raise state.fail("LIVE_IDENTITY_CHANGED", "the material backs a run on another version's execution image")
+    if not _named(value["runtime"], probe.identity):
+        raise state.fail("LIVE_IDENTITY_CHANGED", "the material backs a run on another execution image")
     codes = {ref: admission.replay_code(ref, probe.argv) for ref in {row["image_ref"] for row in value["evidence"]}}
     return {**value, "evidence": [row for row in value["evidence"] if codes[row["image_ref"]] == probe.replay_code]}

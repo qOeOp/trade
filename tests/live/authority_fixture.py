@@ -168,7 +168,7 @@ def fake_image(test, image_ref, code=None):
     """The runtime image `image_ref` resolves, is a main build and describes itself as `code`."""
     test.enterContext(patch.object(runs.image, "resolve", return_value={
         "image_ref": image_ref, "image_digest": "sha256:" + image_ref[-64:], "platform": "linux/amd64",
-        "runtime_contract": RUNTIME_CONTRACT, "build_revision": "a" * 40}))
+        "runtime_contract": RUNTIME_CONTRACT}))
     test.enterContext(patch.object(runs.image, "require_main_build"))
     return test.enterContext(patch.object(runs.image, "inspect_runtime", return_value=code or {}))
 

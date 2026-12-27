@@ -131,31 +131,40 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(state.listed(self.root), [])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
 
-    def test_material_read_for_another_version_is_refused_and_another_cpus_image_of_this_one_is_not(self):
-        """A2: a Mac names its version's image by another digest than an amd64 host does."""
-        host = self.config.runtime
-        identity, other = runs.image.resolve(host), host[:-1] + "c"
+    def test_material_read_for_this_image_under_its_index_is_staged_and_for_any_other_is_refused(self):
+        """A2: a workstation names its version's platform index, the host the image it holds for its CPU."""
+        host, index = self.config.runtime, self.config.runtime[:-1] + "c"
+        identity = runs.image.resolve(host)
+        shown = {host: {"RootFS": {"Layers": ["one"]}, "Config": {"Labels": {}}, "Created": "now"}}
+        self.enterContext(patch.object(runs.image, "_image", side_effect=lambda reference: shown[reference]))
+        self.enterContext(patch.object(runs.image, "resolve", side_effect=self.resolved(identity, shown)))
 
-        def prepared(run_id, built, named=other):
-            def resolve(reference, **_):
-                if isinstance(built, Exception) and reference == named:
-                    raise built
-                return {**identity, "image_ref": reference, "build_revision": identity["build_revision"] if reference == host else built}
-            with patch.object(runs.image, "resolve", side_effect=resolve):
-                status, body = self.prepare(run_id, dossier=material(named, evidence=material(host)["evidence"]))
+        def prepared(run_id, named):
+            status, body = self.prepare(run_id, dossier=material(named, evidence=material(host)["evidence"]))
             return status, (body.get("error") or {}).get("code")
 
-        self.assertEqual(prepared("same", identity["build_revision"]), (200, None))
-        manifest = json.loads((state.directory(self.root, "same") / "inputs" / "manifest.json").read_bytes())
+        shown[index] = dict(shown[host])
+        self.assertEqual(prepared("index", index), (200, None))
+        manifest = json.loads((state.directory(self.root, "index") / "inputs" / "manifest.json").read_bytes())
         self.assertEqual(manifest["runtime"]["image_ref"], host)  # the run is the host's own image's
-        unread = Refusal("RUNTIME_UNAVAILABLE", "not pulled", ())
-        for name, built, named in (("later", "b" * 40, other), ("unlabelled", None, other), ("unread", unread, other),
-                                   ("tag", identity["build_revision"], "ghcr.io/qoeop/trade-runtime:exec-main"),
-                                   ("elsewhere", identity["build_revision"], "ghcr.io/other/trade-runtime@sha256:" + "c" * 64)):
+        repository, digest = host.split("@")
+        others = {"rebuilt": host[:-1] + "d", "unread": host[:-1] + "e", "tag": repository + ":exec-main",
+                  "elsewhere": "ghcr.io/other/trade-runtime@" + digest}
+        shown[others["rebuilt"]] = {**shown[host], "RootFS": {"Layers": ["two"]}}  # the same labels, another image
+        shown[others["tag"]] = shown[others["elsewhere"]] = shown[host]
+        for name, named in others.items():
             with self.subTest(name):
-                self.assertEqual(prepared(name, built, named), (400, "LIVE_IDENTITY_CHANGED"))
-        self.assertEqual(state.listed(self.root), ["same"])
+                self.assertEqual(prepared(name, named), (400, "LIVE_IDENTITY_CHANGED"))
+        self.assertEqual(state.listed(self.root), ["index"])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
+
+    @staticmethod
+    def resolved(identity, shown):
+        def resolve(reference, **_):
+            if reference not in shown:
+                raise Refusal("RUNTIME_UNAVAILABLE", "not pulled")
+            return {**identity, "image_ref": reference}
+        return resolve
 
     def test_evidence_on_other_replay_code_backs_nothing_as_on_a_full_control(self):
         other = self.config.runtime[:-1] + "e"
