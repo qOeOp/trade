@@ -576,6 +576,18 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.native_flat)
         self.assertFalse(self.session.failed or self.session.native_order_failure)
 
+    def test_a_stop_that_is_still_sending_closes_has_not_run_out_of_time(self):
+        """#6580: the grace counted from the stop, so positions whose turn came after it were left open."""
+        self.positions(5)
+        clock = Mock(side_effect=lambda: time.monotonic() + 10 * self.ts // 1_000_000_000)  # ten seconds a tick
+        self.session.stopping, self.session.stop_at = True, clock()
+        with patch.object(live_lifecycle, "CLOSES_PER_TICK", 1), \
+                patch.object(live_lifecycle, "time", SimpleNamespace(monotonic=clock)):
+            left = self.stop_ticks(7)
+        self.assertEqual(left[-1], 0)
+        self.assertEqual(self.read_events("unresolved"), [])
+        self.assertTrue(self.session.native_flat)
+
     @with_submit_rate("10/00:00:01")  # a small window, so a dozen positions spend it
     def test_a_close_the_submit_rate_denied_is_submitted_again_and_the_run_stays_failed(self):
         limit = int(str(self.live_risk.max_order_submit_rate).split("/")[0])

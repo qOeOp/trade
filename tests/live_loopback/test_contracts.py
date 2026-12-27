@@ -51,6 +51,20 @@ class ContractsTests(unittest.TestCase):
                              sorted(symbol for symbol in SYMBOLS if symbol != "ETHUSDT"))
             self.stopped_flat(run)
 
+    def test_a_stop_closes_every_contract_while_binance_answers_account_reads_slowly(self):
+        """#6580: the read before the first close outlasted the whole STOP path, and every position stayed open."""
+        with Loopback(wallet="1000", symbols=SYMBOLS) as run:
+            self.entered(run)
+            for path in ("/fapi/v1/time", "/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders", "/fapi/v1/openOrders"):
+                run.venue.hang("GET", path, 5, times=1000)
+            run.stop()
+            run.wait(lambda: not any(self.legs(run).values()), what="every contract closed")
+            with run.venue.lock:
+                run.venue.faults.clear()
+            self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
+            self.assertEqual([row["failure_type"] for row in run.named("stop_read_failed")], ["TimeoutError"])
+            self.assertEqual((run.events()[-1]["event"], run.named("unresolved")), ("clean_stop", []))
+
     @needs_redis
     def test_a_start_again_holds_every_contract_until_the_last_stop_has_filled(self):
         with Loopback(wallet="1000", symbols=SYMBOLS) as run:

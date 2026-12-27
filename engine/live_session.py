@@ -40,7 +40,7 @@ class PendingEntry:
         return time.time_ns() - self.order.ts_init if self.deadline_ns is not None else None
 
 
-STOP_GRACE_SECONDS = 30
+STOP_GRACE_SECONDS = 30  # from the stop, then from the read before its first close, then from each close sent
 CANCEL_RETRY_SECONDS = 5
 # engine.protection's allowance plus its Live detection lag. A false alarm flattens a healthy trade.
 PROTECTION_NS = protection.ALLOWANCE_NS + protection.LIVE_DETECTION_NS
@@ -96,7 +96,7 @@ class Session:
     denying: bool = False  # inside a denial's native callbacks
     started: float | None = None
     stopping: bool = False
-    stop_at: float | None = None
+    stop_at: float | None = None  # what STOP_GRACE_SECONDS counts from
     native_flat: bool = False
     ended: bool = False  # this start journalled an event that ends the run (ENDED_EVENTS)
     failed: bool = False
