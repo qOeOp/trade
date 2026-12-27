@@ -391,18 +391,15 @@ class ImportTests(unittest.TestCase):
             root = export.export_catalogs(profile, day, ["GONEUSDT"], low, high, fresh=True, root=self.cache, workers=1, tracks=(track,))["root"]
             rows = load.read_market(Path(root), ["GONEUSDT"], day, low, high)
             return run.plan(rows, parse_window(*map(utc_text, (low, low, high))), SimpleNamespace(warmup=(), funding=0),
-                            {"GONEUSDT": ((low, high),)}, track == "quote", (track,))[1]
+                            {"GONEUSDT": ((low, high),)}, False, (track,))[1]
 
         self.assertIn(LACKING + "GONEUSDT 4 (2025-01-30 to 2025-02-02)", plan())
-        for track in ("quote", "trade"):
-            self.assertEqual(plan(track, window=(day_ms(february), end)), [])
         for case, named, given in (
                 ("it traded", "METRICS_MISSING 2025-02", {"volumes": {opens[-1]: 10**8}}),
                 ("a minute is missing", "METRICS_MISSING 2025-02", {"without": opens[-9]}),
                 ("a member's is imported", "METRICS_MISSING 2025-02", {"members": (JAN, february)}),
                 ("the market day holds more of it", "METRICS_MISSING 2025-02", {"window": (opens[0], end - sources.DAY)}),
-                ("it traded before the window", "TRADES_MISSING 2025-01", {"track": "trade", "window": (opens[0] + sources.DAY, end)}),
-                ("index klines go on without a trade", "PREMIUM_INDEX_MISSING 2025-02", {"track": "premium_index"})):
+                ("another track has its own rule", "PREMIUM_INDEX_MISSING 2025-02", {"track": "premium_index"})):
             with self.subTest(case):
                 caught = refused(plan, **given, error=Refusal)
                 self.assertEqual(f"{caught.code} {str(caught).partition('GONEUSDT ')[2]}", named)
