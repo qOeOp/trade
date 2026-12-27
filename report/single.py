@@ -60,7 +60,7 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
     if review is not None:
         assert directory is not None  # refused above
         return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at,
-                                                            Path(first_precheck) if first_precheck else None)}
+                                                            Path(first_precheck) if first_precheck is not None else None)}
     if found is None:
         return {"source": "precheck", **runs.precheck_report(
             profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
