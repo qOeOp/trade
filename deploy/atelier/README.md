@@ -32,7 +32,7 @@ Live, confirming a new version line) at <http://127.0.0.1:8765/> (another port: 
 
 Every Atelier release publishes a new version of this plugin. You need not install each one: the research services
 move to new versions of their line by themselves, whichever plugin version runs. The status tool says when a newer plugin
-is out (`plugin_notice`), and asks for the update when the services need it (`PLUGIN_UPDATE`).
+of their line is out (`plugin_notice`), and asks for the update when the services need it (`PLUGIN_UPDATE`).
 
 In Claude Code, then restart it:
 

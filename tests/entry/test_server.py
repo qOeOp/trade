@@ -329,6 +329,9 @@ class EntryTests(unittest.TestCase):
             with self.subTest(case):
                 self.assertNotIn("plugin_notice", self.call(
                     self.entry(own="0.9.1", released=lambda: newest, **case), "status")[1])
+        lost = self.entry("0.9.8", own="0.9.1", released=lambda: time.sleep(0.5) or setattr(lost, "known", None) or newest)
+        status = self.call(lost, "status")[1]  # a later read lost them, and with them the oldest plugin they accept
+        self.assertEqual((status["research"], "plugin_notice" in status), ("ready", False))
         built = self.entry("0.9.8", own="0.9.1", released=lambda: newest)
         notice = self.call(built, "status")[1]["plugin_notice"]
         self.assertRegex(notice["message"], r"0\.9\.1.*0\.9\.8")

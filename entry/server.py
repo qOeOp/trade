@@ -388,7 +388,7 @@ async def _status(entry: Entry) -> dict:
                 "PLUGIN_UPDATE", f"this plugin's entry {entry.version} is older than the {oldest} the services "
                                  f"{answer['services']} speak to: research still runs, some tools may refuse",
                 f"Ask the user to update the atelier plugin: {PLUGIN_STEPS}.")
-        elif answer["research"] == "ready" and in_line and parse(entry.version) < in_line.version:
+        elif entry.known and answer["research"] == "ready" and in_line and parse(entry.version) < in_line.version:
             answer["plugin_notice"] = {
                 "message": f"this plugin is {entry.version}, older than {in_line.text}, the newest of the services' "
                            "line; it holds nothing up, and the update can wait until the user's work here is done",
