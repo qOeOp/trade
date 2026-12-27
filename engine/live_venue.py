@@ -198,11 +198,13 @@ class BinanceReadOnly:
         mark come in one read each, so a snapshot weighs the same (117) for one contract or hundreds (#4682). With
         `fees`, each contract's commission too (weight 20 a contract): read once a process, at its start's read
         (engine.live), before that read's account (observed_ns); a start's observations record it (live/compare.py),
-        an entry's or a comparison's do not need it. The reads wait for room for all of them first, never between."""
+        an entry's or a comparison's do not need it. The account's reads wait for room for all of them first, never between."""
         unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
         rest_pace.room(self.origin, self.weight(symbols, fees=fees))
         for symbol in unread:
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
+        if unread:  # many contracts' commissions take minutes and may have left no room for the account
+            rest_pace.room(self.origin, self.weight(symbols))
         snapshot = self.wallet()
         config = self.get("/fapi/v1/accountConfig")
         # Conditional orders, then orders, then positions: whatever triggers or fills between two reads shows up

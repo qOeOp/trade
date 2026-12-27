@@ -548,6 +548,17 @@ class ReadWeightTest(unittest.TestCase):
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
 
+    def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
+        """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""
+        self.SYMBOLS = [f"C{number}USDT" for number in range(513)]
+        for count in (80, 83, 85, 86, 111, 170, 253, 513):
+            with self.subTest(count):
+                rest_pace.clear()
+                self.sent.clear()
+                self.client().snapshot(self.SYMBOLS[:count], fees=True)
+                self.assertEqual(len({at for at, path, _ in self.sent if path not in (
+                    "/fapi/v1/commissionRate", BinanceReadOnly.TIME)}), 1)
+
     def test_a_process_reads_each_commission_once_before_its_starts_account_and_records_it_again(self):
         client = self.client()
         snapshot = client.snapshot(self.SYMBOLS, fees=True)  # the start's read: no warm-up yet, no 30 s on its rates

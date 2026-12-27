@@ -4,7 +4,8 @@ Binance limits an IP to 2 400 request weight a minute on ``fapi/v1`` and to 500 
 requests in 5 minutes (USDⓈ-M general info, "Limits"). A read waits until it fits half of each, over a sliding window,
 so another run on the same host keeps the rest: a warm-up of hundreds of contracts then spreads over minutes instead of
 drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
-ACCOUNT_WEIGHT_PER_MINUTE: an entry's or a connection's must answer within 30 s, so a warm-up's reads never hold them back.
+ACCOUNT_WEIGHT_PER_MINUTE: an entry's or a connection's must answer within 30 s, so a warm-up's reads leave them at
+least 600.
 ``futures/data`` (engine.metrics) has 1 000 requests in 5 minutes, and all of them: every contract's row falls due at
 the same moment, so half would skip rows of runs Binance serves whole (reserve). The index klines (engine.index_read), as
 many at once but light, share the weight budget and start STARTS a second. engine.binance_ban still holds a host
