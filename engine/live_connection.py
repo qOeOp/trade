@@ -647,7 +647,8 @@ def judge(session, cache, snapshot: dict) -> None:
     session.event("comparison", strict=False, agreed=not found, found=found, observation=observation,
                   entries=gate_reason(session))
     if not found:
-        state.suspect, state.phantom_ns, state.disputes = False, None, []
+        # After two about different contracts one agreement does not end the watch: a silent stream can agree in between.
+        state.suspect, state.phantom_ns, state.disputes = len(state.disputes) > 1, None, []
         orphans(session, cache, snapshot["observed_ns"])
         if not checking:
             return

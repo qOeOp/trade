@@ -434,6 +434,7 @@ class GateTests(unittest.TestCase):
         late, clock = {"observation": ["LIVE_OBSERVATION_STALE"]}, {"clock": ["LIVE_CLOCK"]}
         for name, reads, closing in (("different contracts", [btc, eth], None),
                                      ("an agreement between", [btc, eth, {}, btc, eth], None),
+                                     ("a fault after an agreement", [btc, eth, {}, flying, held], 5),
                                      ("a third in a row", [btc, eth, {"native_only": {"SOLUSDT": ["20"]}}], 3),
                                      ("one contract, two kinds", [flying, held], 2),
                                      ("one contract of several", [btc | eth, held], 2),
@@ -443,12 +444,18 @@ class GateTests(unittest.TestCase):
                 self.session.connection = live_connection.Connection()
                 closed = None
                 for number, found in enumerate(reads, 1):
+                    paired = len(self.session.connection.disputes) > 1
                     with mock.patch.object(live_connection, "compare", return_value=dict(found)):
                         live_connection.judge(self.session, Cache(), dict(self.snapshot))
-                    self.assertEqual(self.session.connection.suspect, bool(found))  # read again soon
+                    self.assertEqual(self.session.connection.suspect, bool(found) or paired)  # read again soon
                     if closed is None and not live_connection.entries_open(self.session):
                         closed = number
                 self.assertEqual(closed, closing)
+        self.session.connection = live_connection.Connection()
+        for found, soon in ((btc, True), (eth, True), ({}, True), ({}, False)):  # one more agreement ends the watch
+            with mock.patch.object(live_connection, "compare", return_value=dict(found)):
+                live_connection.judge(self.session, Cache(), dict(self.snapshot))
+            self.assertEqual(self.session.connection.suspect, soon)
 
     def test_a_held_start_reads_the_account_every_30_seconds_and_ends_once_it_is_flat(self):
         self.session.mode = "held"
