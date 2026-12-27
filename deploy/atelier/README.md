@@ -37,7 +37,7 @@ asks for it (`PLUGIN_UPDATE`).
 ## What is here
 
 - `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration (`.mcp.json` for
-  Claude Code, `mcp_config.json` for Antigravity) and one skill that checks Docker and the services before work. The
-  rules an Agent follows come with the entry container's MCP server instructions.
+  Claude Code, `mcp_config.json` for Antigravity) and one skill that checks the services before work, and Docker
+  when they do not answer. The rules an Agent follows come with the entry container's MCP server instructions.
 - `releases.json`: every released version, its commit, its line and its images by index digest
   ([format](https://github.com/qOeOp/trade/blob/main/deploy/release-list.md)).
