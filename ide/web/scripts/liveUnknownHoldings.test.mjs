@@ -76,6 +76,15 @@ test("what a stop does never says there is nothing to cancel or close when that 
   const unknown = await effects(run());
   assert.match(unknown, /Whether any is open now is unknown\. Closes any position it holds at market, one attempt\. What it holds now is unknown: check Binance\./);
   assert.match(await effects(run(EMPTY)), /It has none open now\. The run ends/);
+  // A run that holds after a restart ends without an order (#6586).
+  const holding = { ...HELD, heldNotice: "This run holds only positions that have their stop at Binance" };
+  assert.match(await effects(run(HELD)), /Closes BTCUSDT long 0\.002 at market/);
+  const watched = await effects(run(holding));
+  assert.match(watched, /^Closes nothing: .*BTCUSDT long 0\.002 stays open\. To be out of it, close it at Binance\./);
+  assert.doesNotMatch(watched, /at market|account flat|other order/);
+  const entry = { event_type: "OrderAccepted", ts_event: ns(T), client_order_id: "E-1", instrument_id: "BTCUSDT-PERP.BINANCE", order_side: "BUY", quantity: "0.001", price: "70000", event_ref: { source: "native", cursor: "2" } };
+  assert.match(await effects(run({ ...holding, orders: [entry] })), /1 other order may still be open and fill: check it at Binance\./);
+  assert.match(await effects(run({ ...holding, orders: null })), /Which orders are open now is unknown: check Binance\./);
 
   const sheet = async (r) => {
     const { react, settle } = hooks(), HoldButton = () => null, Icon = () => null;
@@ -85,7 +94,7 @@ test("what a stop does never says there is nothing to cancel or close when that 
     find(show(), HoldButton).props.onHeld();
     const steps = show();
     const entries = walk(steps).find((el) => el.type === "li" && text(el).startsWith("Entry orders"));
-    return { text: text(steps), entries: find(entries, Icon).props.name };
+    return { text: text(steps), entries: entries && find(entries, Icon).props.name };
   };
   const asked = await sheet(run());
   assert.match(asked.text, /Entry orders cancelledClosing what it holds, which is unknown/);
@@ -93,6 +102,9 @@ test("what a stop does never says there is nothing to cancel or close when that 
   const empty = await sheet(run(EMPTY));
   assert.doesNotMatch(empty.text, /unknown/);
   assert.equal(empty.entries, "passed");
+  const held = await sheet(run(holding));
+  assert.match(held.text, /Closes nothing: close what is still open at Binance yourself/);
+  assert.doesNotMatch(held.text, /Closing BTCUSDT|Entry orders cancelled/);
 });
 
 test("an unresolved run whose journal cannot be read says that what it left open is unknown", async () => {
