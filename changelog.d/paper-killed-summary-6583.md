@@ -1,0 +1,1 @@
+- Fixed — Paper: a run that is killed after it resumed and its node ran is sealed as killed, with its own last equity and stop time, not with those of the earlier pause. A run started before the upgrade keeps its image and this defect (#6583).

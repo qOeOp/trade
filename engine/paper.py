@@ -422,6 +422,10 @@ def _run(args) -> bool:
         threading.Thread(target=watch, args=(args, started_ns), daemon=True).start()
         paper_journal.KLINES = kline_events = KlineEvents(args.symbols, args.proxy_url)
         kline_events.start()
+        # The pause's summary, which retain_attempt kept: a run killed after it resumed writes none, and its seal would take
+        # the pause's end for its own (#6583). Not sooner, as a resume refused up to here traded nothing. The pause's
+        # reports stay: only they hold the terms of its orders (paper.compare.trails).
+        (args.output / "summary.json").unlink(missing_ok=True)
         try:
             node.run()
         finally:

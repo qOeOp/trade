@@ -1080,6 +1080,42 @@ class StartedTests(unittest.TestCase):
         self.assertEqual((plan.call_args.args[0], session.ended, session.fallen),
                          (["AAAUSDT", "BBBUSDT"], {iid}, None))
 
+    def test_a_resumed_run_keeps_the_pauses_summary_until_its_node_runs(self):
+        """#6583: a run killed later writes none, and its seal took the pause's end for its own; a resume refused before
+        its node runs traded nothing, so there the pause's end is the run's."""
+        saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 10, "recorder": {"funding": {}}, "sources": {}}
+        for refusal in (None, Refusal("PAPER_NOT_IN_UNIVERSE", "BTCUSDT is not in the universe at T")):
+            with self.subTest(refusal=refusal), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                (root / "terms.json").write_text('{"BTCUSDT": {}}')
+                (root / "recovery.json").write_text('{"identity": "i"}')
+                (root / "events.jsonl").write_text("")
+                (root / "summary.json").write_text("the pause's")
+                (root / "reports").mkdir()
+                args = SimpleNamespace(symbols=["BTCUSDT"], output=root, strategy_file=root / "strategy.py", leverage="3",
+                                       strategy_class="S", strategy_sha256="x", universe=root / "u.json", maker_fee="0",
+                                       taker_fee="0", terms=root / "terms.json", proxy_url=None, left_out=[])
+                backend = mock.Mock(output=root, **{"state.return_value": saved, "accounts.return_value": {}})
+                loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
+                found, node = [], mock.Mock()
+                node.run.side_effect = lambda: found.append(((root / "summary.json").exists(), (root / "reports").exists()))
+                with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
+                        mock.patch.object(paper, "NativeCache", return_value=backend), \
+                        mock.patch.object(paper, "load_strategy", return_value=loaded), \
+                        mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                        mock.patch.object(paper, "stopped_trading", return_value={}), mock.patch.object(paper, "plan"), \
+                        mock.patch.object(paper, "build_node", return_value=(node, mock.Mock()), side_effect=refusal), \
+                        mock.patch.object(paper, "watch"), mock.patch.object(paper, "KlineEvents"), \
+                        mock.patch.object(paper, "summary", return_value={"stop_reason": "STOP"}), \
+                        mock.patch.object(paper, "write_native_reports"):
+                    if refusal:
+                        refused(paper._main, args, error=Refusal)
+                        self.assertEqual((found, (root / "summary.json").read_text()), ([], "the pause's"))
+                    else:
+                        paper._main(args)
+                        self.assertEqual(found, [(False, True)])
+                backend.retain_attempt.assert_called_once_with()
+
     def test_a_run_without_its_recovery_binding_is_refused(self):
         """paper.recovery.bind writes `recovery.json` before every start; without it no account is made."""
         with tempfile.TemporaryDirectory() as name:
