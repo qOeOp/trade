@@ -55,6 +55,16 @@ SKIPPED_ELSEWHERE = {
 }
 
 
+# The Live loopback modules run on a clock this many times the real one (tests/live_loopback/clock.py); unset, on the
+# real clock, which CI keeps: it alone shows races on this machine and real-time deadlines. Set it for a quick local run. At 30, twelve contracts beside other tests
+# overran the runner's own real-time deadlines; 10 held.
+RATE = os.environ.get("LOOPBACK_RATE", "")
+
+
+def loopback(module: str) -> bool:
+    return module.startswith("tests.live_loopback.")
+
+
 def modules(root: Path) -> list[str]:
     """Discovery's modules: every test_*.py under tests/, refused outside a package, where discovery would miss it."""
     files = sorted(root.rglob("test_*.py"))
@@ -66,7 +76,8 @@ def modules(root: Path) -> list[str]:
 
 def run(module: str) -> tuple[str, int, float, str]:
     start = time.monotonic()
-    done = subprocess.run([sys.executable, "-m", "unittest", module], capture_output=True, text=True, check=False)
+    faster = ["-m", "tests.live_loopback.clock", "--rate", RATE, "--", "python"] if RATE and loopback(module) else []
+    done = subprocess.run([sys.executable, *faster, "-m", "unittest", module], capture_output=True, text=True, check=False)
     return module, done.returncode, time.monotonic() - start, done.stdout + done.stderr
 
 
@@ -94,7 +105,7 @@ def order(name: str) -> tuple[int, int]:
     """FIRST in its order, then the Live loopback modules it does not name, then the rest."""
     if name in FIRST:
         return 0, FIRST.index(name)
-    return (1 if name.startswith("tests.live_loopback.") else 2), 0
+    return (1 if loopback(name) else 2), 0
 
 
 def part(names: list[str], k: int, n: int) -> list[str]:

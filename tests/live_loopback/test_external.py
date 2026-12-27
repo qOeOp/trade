@@ -3,6 +3,7 @@
 import time
 import unittest
 
+from tests.live_loopback.clock import window
 from tests.live_loopback.harness import SYMBOL, Loopback
 
 
@@ -13,7 +14,7 @@ class ExternalCloseTests(unittest.TestCase):
                 run.start()
                 run.enter()
                 run.venue.external_fill(SYMBOL, "SELL", "LONG", "0.002", client_id=client_id)
-                time.sleep(5)
+                time.sleep(window(5))
                 run.stop()
                 run.wait_exit(180)
                 self.assertEqual(run.named("unresolved"), [])
