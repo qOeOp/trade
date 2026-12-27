@@ -112,9 +112,6 @@ jobs:
           # A -W option turns off unittest's own "default" filter, so restore it to keep DeprecationWarning visible.
           PYTHONWARNINGS: default,always::ResourceWarning
           SHARD: ${{ matrix.shard }}
-          # Pull requests run the Live loopback tests on a faster clock; main keeps the real one, which alone tests
-          # races and real-time deadlines (docs/plans/simulated-venue-20261227.zh.md).
-          LOOPBACK_RATE: ${{ github.event_name == 'pull_request' && '10' || '' }}
         # Each module runs in its own process, several at once: run serially the step took 13-15 minutes. A skipped
         # test fails its module unless another workflow runs it (run-tests.py SKIPPED_ELSEWHERE).
         run: |
