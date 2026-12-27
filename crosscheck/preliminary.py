@@ -5,7 +5,7 @@ archived yet read from its public REST endpoints, as a working copy (`working`).
 klines and what it gives with them (market.kline_flow), funding and, for a source that read them, the run's contracts' metrics and index klines' closes) and rewrites, beside them, only the
 months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement, metrics or index kline row, the REST rows up to the window's end (market.sources:
-klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). Nothing reaches the market directory: every file written lies under the
+klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). The months' members the market lacks yet come from REST too (`_members`). Nothing reaches the market directory: every file written lies under the
 new directory, and a link is replaced, never written through. `working` removes that directory with its comparison. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
+import json
 import os
 from pathlib import Path
 import shutil
@@ -29,7 +30,7 @@ import pyarrow.compute as pc
 from crosscheck.rerun import market_place
 from engine.config import METRICS_RHYTHMS, MINUTE_NS, utc_text
 from engine.index_klines import STEP_NS, VISIBLE_NS
-from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
+from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store, universe
 from market.sources import DAY, MINUTE
 from shared import clock
 
@@ -211,6 +212,21 @@ def _index_klines(market: files.Market, table: str, symbols: Iterable[str], star
     return written
 
 
+def _members(market: files.Market, symbols: list[str], start: int, end: int) -> list[files.Written]:
+    """The universe of each month of the window after the last the market holds, of `symbols` alone: what the run itself reads
+    (universe.month_file) and the import computes later (#6554). None where the market holds no month: its replay refuses."""
+    held = files.entries(market, "universe_month")
+    month, written = clock.ms_day(start).replace(day=1), []
+    while held and clock.day_ms(month) < end:
+        if month > clock.ms_day(held[-1].start_ms):
+            # BTCUSDT too: a month without a member would count as one the market lacks.
+            data = universe.month_file(sorted({*symbols, "BTCUSDT"}), f"{month:%Y-%m}", end * MS)
+            assert data is not None  # its eve is over
+            written.append(store._members_file(market, month, json.loads(data)["members"]))
+        month = clock.next_month(month)
+    return written
+
+
 def overlay(market: dict, symbols: list[str], start: int, end: int, received: Collection[str], root: Path,
             intervals: tuple[str, ...] = ()) -> tuple[dict, dict]:
     """(the market profile of a new directory `root`, what REST added): the market's files linked, and the bars
@@ -227,7 +243,7 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
-        written = _funding(copy, symbols, low, high, fetched)
+        written = _members(copy, symbols, low, high) + _funding(copy, symbols, low, high, fetched)
 
         def in_turn() -> Iterable[str]:
             """The contracts, before each the metrics that may be read by then: an hourly run's minutes go to the other reads."""

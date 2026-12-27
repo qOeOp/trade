@@ -1,0 +1,1 @@
+- **Paper**: 正在运行的 Paper 的对比，分界日是每月 1 日且市场还没有当月成员时，不再报 `UNIVERSE_NOT_COVERING_WINDOW`：成员按同一规则从 Binance 日线算出（#6554）。
