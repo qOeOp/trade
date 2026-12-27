@@ -1,0 +1,1 @@
+- research-start: when you leave the switch of research line to the Agent, it no longer takes over another open line, and reports the old line as open without asking whether to close it (#6539).
