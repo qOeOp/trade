@@ -157,8 +157,8 @@ memory and that the source has no run there, declares the run and starts it. The
   day 1, 2, 4, 8, 16, … `paper serve` runs `paper compare --preliminary --until D+10min` on each running run. The verdict
   (`parity`: agrees, diverged, failed, waiting) is a working copy that `paper list`, the IDE and the release's notices read; a
   run that diverged is not compared again.
-- **Before the archive (`--preliminary`).** `crosscheck.preliminary` makes a market directory under the comparison's `--output`
-  from the market's files and adds what Binance's public REST gives for the missing minutes, stopping at the first rate limit
+- **Before the archive (`--preliminary`).** `crosscheck.preliminary` makes a market directory from the market's files, in the
+  service's own file system (`TRADE_LOCKS`, else the comparison's `--output`) and gone when it ends, and adds what Binance's public REST gives for the missing minutes, stopping at the first rate limit
   instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest`; the comparison on the
   archive stays the one that counts, so replay again once the market covers the run.
 - **A sealed run of a registered remote machine**

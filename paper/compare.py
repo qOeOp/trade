@@ -264,7 +264,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            [table for table in fed.VALUES if run[table]],
-                                           copied.enter_context(rest.working(name, output)), intervals)
+                                           copied.enter_context(rest.working(output)), intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end, run["ended"])
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,

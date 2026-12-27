@@ -15,9 +15,11 @@ import tempfile
 import threading
 import time
 
+from crosscheck import preliminary
 from ledger import db, paper as records
 from paper import compare, runs
 from shared import page_steps
+from shared.errors import Refusal
 
 # A comparison that says nothing on its stderr for this long is stopped, however long one that goes on takes: a pool's needs
 # over an hour, and more with each day (#6416). Its longest silence is an hourly run's 22 minutes of metrics
@@ -121,6 +123,8 @@ class Keeper:
         except Exception as exc:
             error = (exc if isinstance(exc, Failure) else Failure(500, "PAPER_FAILED", type(exc).__name__)).body
             found = ended(output, error)
+        with suppress(Refusal):  # no place for a lock, so none for a market either
+            shutil.rmtree(preliminary.place(output), ignore_errors=True)  # a killed comparison's
         for path in place.parent.glob(f"{place.name}-*/"):
             if (path == output) == (error is not None):
                 shutil.rmtree(path, ignore_errors=True)

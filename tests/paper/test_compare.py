@@ -510,7 +510,6 @@ class InputTests(unittest.TestCase):
         # #5128: a preliminary market holds the klines of every period the source declares, 4-HOUR with no history too
         self.compared_run(True, preliminary=True)
         self.assertEqual(self.overlaid.args[-1], ("1d", "1h", "4h"))
-        self.assertEqual(self.overlaid.args[5].name, "trade-paper-compare-k-7-market")  # its own place (#6550)
 
     def test_the_command_says_where_a_run_was_cut_and_puts_comparison_json_in_place_whole(self):
         from unittest import mock

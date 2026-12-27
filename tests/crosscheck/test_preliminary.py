@@ -95,20 +95,17 @@ class Overlay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output, own = Path(temporary) / "out", Path(temporary) / "own"
             output.mkdir()
-            for set_to, parent in ({"TRADE_LOCKS": str(own)}, own), ({}, output):
+            for set_to, parent in ({"TRADE_LOCKS": str(own)}, own), ({"TRADE_LOCKS": ""}, output):
                 with self.subTest(parent=parent.name), mock.patch.dict(os.environ, set_to):
-                    if not set_to:
-                        os.environ.pop("TRADE_LOCKS", None)
-                    left = parent / "compare-7-market" / "bar"  # by a killed comparison of the same run
-                    left.mkdir(parents=True)
-                    with self.assertRaises(KeyboardInterrupt), preliminary.working("compare-7", output) as root:
+                    (preliminary.place(output) / "bar").mkdir(parents=True)  # a killed comparison's
+                    with self.assertRaises(KeyboardInterrupt), preliminary.working(output) as root:
                         self.assertEqual(root.parent, parent)
                         self.assertFalse(root.exists())
                         preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 10 * MINUTE) * 10**6,
                                             [], root)
                         self.assertTrue((root / "instrument.parquet").is_symlink())
                         raise KeyboardInterrupt
-                    self.assertEqual(list(parent.glob("*-market")), [])
+                    self.assertFalse([path for path in parent.iterdir() if path.is_dir()])  # the import lock's file stays
         self.assertEqual(digests(Path(self.market["root"])), self.before)
 
     def test_a_source_that_reads_metrics_has_them_from_rest_without_waiting(self):

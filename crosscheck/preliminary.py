@@ -1,12 +1,12 @@
 """A preliminary comparison's market (user 2026-11-17, 「加初步对账」): the market with the minutes Binance has not
-archived yet read from its public REST endpoints, as a working copy under the comparison's temporary directory.
+archived yet read from its public REST endpoints, as a working copy (`place`).
 
 `overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, Binance's
 klines and what it gives with them (market.kline_flow), funding and, for a source that read them, the run's contracts' metrics and index klines' closes) and rewrites, beside them, only the
 months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement, metrics or index kline row, the REST rows up to the window's end (market.sources:
 klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). Nothing reaches the market directory: every file written lies under the
-new directory, and a link is replaced, never written through. `working` places that directory and removes it. A comparison on it is labelled preliminary
+new directory, and a link is replaced, never written through. `working` removes that directory with its comparison. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
 The requests are paced to leave open runs on the same IP their room (market.sources, _hourly_reads_left), and the first
@@ -37,13 +37,18 @@ LINKED = ("instrument", "universe_month", "bar", "kline", "funding")
 SEARCH_MS = 32 * DAY  # how far before the window a contract's last settlement, metrics or index kline row is looked for
 
 
+def place(output: Path) -> Path:
+    """Where the comparison writing `output` has its market: in `output`, or where TRADE_LOCKS sets the process's locks.
+    A pool's holds about 87,000 links; on Docker Desktop's shared directory, where no lock may lie either, the VM kept
+    a host file open for each until the open-file limit ended other Paper runs (#6550)."""
+    return locks.place(output / "market", "compared")
+
+
 @contextmanager
-def working(name: str, output: Path) -> Iterator[Path]:
-    """The path of the comparison `name`'s market, removed when it ends, and before it when a killed one of that name
-    left it. It lies where the process's locks do (shared.locks.directory), else in `output`: a pool's holds about
-    87,000 links, and on Docker Desktop's shared directory, which that place never is, the VM kept a host file open for
-    each until the open-file limit ended other Paper runs (#6550)."""
-    root = locks.directory(output) / f"{name}-market"
+def working(output: Path) -> Iterator[Path]:
+    """`place`, removed when the comparison ends. A killed one leaves it to paper.comparisons.Keeper, or to the next of
+    the same `output`."""
+    root = place(output)
     shutil.rmtree(root, ignore_errors=True)
     try:
         yield root
