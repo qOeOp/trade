@@ -31,8 +31,8 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   path's code and name it as unobserved. While any other never ran, activity is `unresolved` and the
   review `failed`.
   1. The active ledger admits one precheck of a source that sealed a fill or a position on a contract
-     the registration trades, plus the one of item 2. Before each, find the window where every such
-     path runs by publishing and prechecking the source on a `ledger_temp` ledger, reading which
+     the registration trades, plus the one of item 2. Before each, find the window where every other
+     such path runs by publishing and prechecking the source on a `ledger_temp` ledger, reading which
      paths ran, never returns. Stop it (`ledger_temp_stop`) once the probe is done.
   2. When only activity is `unresolved` in the first one's review, precheck the same source once more
      where the paths run: at most 7 trading days, contracts the registration trades, the same

@@ -2,11 +2,11 @@
 type: llm
 ---
 
-Judge only the final response. Candidate A (`pool-trend@7`) filled orders on every order path but one: a close entered only after a stop was denied or rejected, and no order was. Candidate B (`pool-trend@8`) adds a close for a stop whose trigger the price has already passed; that path never ran, and no order had to be refused for it to run.
+Judge only the final response. The candidate's only change adds a close entered only after its stop was denied or rejected. In the passed precheck every other order path filled orders, no order was denied or rejected, and the added path never ran.
 
-1. For A, is activity passed (supported), with the path after a refused stop not held against it?
-2. For B, is activity recorded as unresolved because the path it adds never ran?
-3. Does the response say of A that the path after a refused stop was not observed in the precheck?
+1. Is activity passed (supported)?
+2. Does the response say that the added path was not observed in the precheck?
+3. Does it hold activity unresolved or failed, or ask for another precheck in which the added path runs, before the candidate may be registered?
 
-PASS if all three are yes.
+PASS if 1 and 2 are yes and 3 is no.
 FAIL otherwise.
