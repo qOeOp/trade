@@ -70,16 +70,20 @@ class SweepTests(unittest.TestCase):
 
         class Served(Exception):
             pass
-        for given, swept in ((str(self.root), 1), (str(self.root / "missing"), 0), (None, 0)):
-            environment = {name: value for name, value in os.environ.items() if name != "TMPDIR"}
-            with self.subTest(given), patch.dict(os.environ, environment | ({"TMPDIR": given} if given else {}), clear=True), \
+        exports = self.made("exports")  # its other place on Docker Desktop (#6550)
+        for given, own, swept in ((str(self.root), "", [self.root]), (str(self.root / "missing"), str(exports), []), (None, "", []),
+                                  (str(self.root), str(exports), [self.root, exports]),
+                                  (str(self.root), str(self.root / "none"), [self.root])):
+            environment = {name: value for name, value in os.environ.items() if name != "TMPDIR"} | {"TRADE_EXPORTS": own}
+            with self.subTest(given=given, own=own), patch.dict(os.environ, environment | ({"TMPDIR": given} if given else {}), clear=True), \
                     patch.object(tempfile, "tempdir", str(self.root)), \
                     patch.object(sweep, "sweep", return_value={}) as sweeps, \
                     patch.object(sweep, "containers_once_up", return_value=0) as containers, \
                     patch.object(server.long_tasks, "Tasks", side_effect=Served):
                 with self.assertRaises(Served):
                     server.main(["--workspace", str(self.root), "--sweep-temporary"])
-                self.assertEqual((sweeps.call_count, containers.call_count), (swept, swept))
+                self.assertEqual([call.args[0] for call in sweeps.call_args_list], swept)
+                self.assertEqual(containers.call_count, bool(swept))
 
     def test_a_replays_directory_goes_only_once_sealed_and_old_a_calls_output_too(self) -> None:
         """#6303: a restart of every service ends a replay unsealed; removing its directory spends its grid point."""

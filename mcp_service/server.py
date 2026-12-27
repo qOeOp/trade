@@ -217,10 +217,11 @@ def main(argv: list[str] | None = None) -> int:
         args.sweep_temporary = False
     if args.sweep_temporary:  # before any call or task runs
         started = time.time()
-        try:
-            print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
-        except OSError as failed:  # a leftover it cannot read is no reason not to serve
-            print(f"sweep of {tempfile.gettempdir()} stopped: {failed}", file=sys.stderr)
+        for place in filter(os.path.isdir, (tempfile.gettempdir(), os.environ.get("TRADE_EXPORTS", ""))):
+            try:
+                print(f"swept {place}: {sweep.sweep(Path(place))}", file=sys.stderr)
+            except OSError as failed:  # a leftover it cannot read is no reason not to serve
+                print(f"sweep of {place} stopped: {failed}", file=sys.stderr)
         try:
             print(f"removed {sweep.containers_once_up(Path(tempfile.gettempdir()))} containers of an earlier run",
                   file=sys.stderr)

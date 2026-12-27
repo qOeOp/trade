@@ -11,6 +11,8 @@ an earlier run is in use once this one starts, before it serves a call, so every
   wanted is exported again;
 - a hidden one, since HOME is the same directory (Docker's config), an export's own (market/export.py WORK) excepted.
 
+On Docker Desktop the exports and their cache lie in TRADE_EXPORTS (registration/inputs.py), swept the same way.
+
 Its containers go too (containers): a stage or analysis container is kept until its replay removes it, so one the
 service was stopped in stays, running or stopped, and holds memory and its mounts. Each carries the temporary directory
 it was run from (runtime/container.py OWNER); only those under this root are removed, so a host checkout's replays

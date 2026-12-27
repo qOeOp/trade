@@ -230,7 +230,7 @@ start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp 
 it (a relative path is taken from it). A write reads a copy the service makes of each file, works in a directory of the
 service's own and copies what it made back in, never through a link and never over an existing file. A result over
 64 KiB is written to its `outputs/`. Its replays reach Docker through `docker-api-mcp`, which mounts their inputs from
-`$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). At each
+`$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories; on Docker Engine also the market exports and their cache, which on Docker Desktop lie in the container's own file system, `TRADE_EXPORTS`, #6550: on Docker's disk, measured at 2.5 GiB for one window of 180 days and about 300 contracts, beside its inputs volume). At each
 start mcp seals the replays an earlier run left unsealed as interrupted, once the ledger answers, and removes every
 directory that run left there (`--sweep-temporary`, `mcp_service/sweep.py`) but hidden ones, sealed replays for 7 days
 and the export cache, whose entries go when another exporter made them or after 30 days, and the stage and analysis containers an earlier run of its own left (by their `trade.temporary`
