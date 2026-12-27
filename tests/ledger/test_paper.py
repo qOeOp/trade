@@ -640,6 +640,15 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "runner.log", 9, 2), (b"", 3))
         with self.assertRaises(KeyError):
             paper.paper_file_part(self.conn, opened["paper_id"], "egress.log", 0, 2)
+        # #6588: each file is a statement of its own, so a run deleted between two is refused, never read in part.
+        rows, read = self.conn.rows, []
+
+        def deleted_after_one(statement, params=None):
+            read.append(params)
+            return rows(statement, params) if len(read) == 1 else []
+        with mock.patch.object(self.conn, "rows", deleted_after_one):
+            self.assertEqual(refused(paper.paper_files, self.conn, opened["paper_id"], "events/").code, "PAPER_RUN_UNKNOWN")
+        self.assertEqual(read, [(opened["paper_id"], f"events/2026-01-0{day}.jsonl.gz") for day in (1, 2)])
 
     def test_only_copied_sources_run_and_only_declared_runs_seal(self):
         self.assertEqual(refused(self.open, source_sha256="f" * 64).code, "UNKNOWN_CANDIDATE")
