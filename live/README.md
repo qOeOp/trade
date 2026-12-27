@@ -129,9 +129,9 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 **Reopening** needs every socket back, two comparisons of a REST read with the native cache at least 30 seconds apart that
 both agree (each instance's positions per side and open orders by venue ID, the account modes, nothing on a symbol outside the
 run) and a live bar since the reconnect. The comparison also runs every five minutes while entries are open; two disagreeing
-reads in a row close them, or three when the first two are about different contracts only
-(an agreeing read after such two is followed by another at once, not five minutes later). Orders at Binance the cache does not know are canceled with every order on their contract, and
-entries then stay closed for the run, as after changed account modes.
+reads in a row close them, or three when the first two are about different contracts only (after such two, an agreeing read is
+followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
+order on their contract, and entries then stay closed for the run, as after changed account modes.
 
 **A missing external bar** on any contract is not patched. Entries on every contract close and working ones are withdrawn; a
 position keeps its instance and exits, and entries meanwhile are denied natively. While the run holds no position no instance
