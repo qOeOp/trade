@@ -9,22 +9,24 @@ from tests.live_loopback.harness import TERMS, Loopback
 from tests.live_loopback.probe_source import SOURCE
 
 SYMBOLS = tuple(f"C{number:02d}USDT" for number in range(13))
+# An account read's reads after its positions: their time is when a fill leaves the read behind the native cache.
+AFTER_POSITIONS = ("/fapi/v1/exchangeInfo", "/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex")
 # Command 2 with its stop sent once the entry has filled whole: an exit fits what its position holds.
-PARTS = SOURCE.replace('Quantity.from_str("0.002")', 'Quantity.from_str("0.003")').replace(
+PARTS = SOURCE.replace('Quantity.from_str("0.002")', 'Quantity.from_str("0.005")').replace(
     "    def on_position_opened(self, event):\n        position = self.cache.position(event.position_id)\n", '''    def on_position_changed(self, event):
         position = self.cache.position(event.position_id)
-        if position.quantity != Quantity.from_str("0.003") or self.cache.orders_open(instrument_id=self.iid, side=OrderSide.SELL):
+        if position.quantity != Quantity.from_str("0.005") or self.cache.orders_open(instrument_id=self.iid, side=OrderSide.SELL):
             return
 ''')
 
 
 class FillingEntryTests(unittest.TestCase):
     def enter(self, run, apart: float, extra=lambda rows: None) -> None:
-        """Every contract enters on one bar; each entry fills in three parts, `apart` seconds from each other."""
+        """Every contract enters on one bar; each entry fills in five parts, `apart` seconds from each other."""
         answer = run.venue.answer
 
         def answered(method, path, params):
-            time.sleep(0.05)
+            time.sleep(0.4 if path in AFTER_POSITIONS else 0.05)
             status, body = answer(method, path, params)
             if path == "/fapi/v3/positionRisk":
                 extra(body)
@@ -47,7 +49,7 @@ class FillingEntryTests(unittest.TestCase):
     def test_contracts_still_filling_do_not_end_the_run(self):
         with Loopback(wallet="5000", symbols=SYMBOLS, source=PARTS) as run:
             self.enter(run, 1.5)
-            run.wait(lambda: run.named("stopping") or all(run.venue.position(symbol, "LONG") == Decimal("0.003")
+            run.wait(lambda: run.named("stopping") or all(run.venue.position(symbol, "LONG") == Decimal("0.005")
                                                           for symbol in SYMBOLS), timeout=240, what="every entry, whole")
             self.assertEqual(run.named("stopping"), [])
             self.assertTrue(run.named("entry_reread"))  # reads met entries still filling
