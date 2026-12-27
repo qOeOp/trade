@@ -23,6 +23,20 @@ class UserStreamTests(unittest.TestCase):
             self.assertEqual(run.events()[-1]["event"], "clean_stop")
 
 
+    def test_a_stop_canceled_while_the_user_stream_was_down_is_missed_and_the_run_closes_its_position(self):
+        """#6603: the native cache kept the stop as accepted, so the position went on without one."""
+        with Loopback() as run:
+            run.start()
+            run.enter()
+            with run.venue.lock:
+                run.venue.drop_user_streams()
+                [stop] = run.venue.open_algos()
+                stop.status = "CANCELED"  # its ALGO_UPDATE goes to nobody
+            run.wait_event("stopping", 240, reason="protection_missing")
+            run.wait_exit(120)
+            self.assertEqual(run.venue.position(SYMBOL, "LONG"), 0)
+
+
 class DuplicateKlineTests(unittest.TestCase):
     def test_a_closed_kline_pushed_twice_reaches_the_source_once(self):
         with Loopback() as run:

@@ -128,6 +128,7 @@ class GateTests(unittest.TestCase):
                  dict(row, clientOrderId=ENCODED),
                  {"in_flight": {SYMBOL: [entry.client_order_id]}})):
             with self.subTest(name), mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
+                    mock.patch.object(live_connection.Strategy, "query_order"), \
                     mock.patch("engine.live_venue.time.time_ns", return_value=self.snapshot["observed_ns"]):
                 self.session.connection = live_connection.Connection()
                 snapshot = dict(self.snapshot, orders=[at_venue] if "orderId" in at_venue else [],
@@ -152,6 +153,25 @@ class GateTests(unittest.TestCase):
                 cancel_all.assert_called_once()
                 self.assertEqual(self.events()[-1]["orders"], {SYMBOL: [["5"]]})
                 self.assertEqual(self.session.connection.suspect, "stale_orders" in found)  # read again soon
+
+    def test_a_working_order_two_reads_running_do_not_list_is_asked_for(self):
+        """#6603: a stop that ended while the user stream was down stayed accepted in the cache, and counted as coverage."""
+        self.session.sources = {SYMBOL: mock.Mock()}
+        self.session.cancel_entries = mock.Mock()
+        stop = order("71", strategy=self.strategy)
+        gone, moved = {"native_only": {SYMBOL: ["71"]}}, {"positions": [{"symbol": SYMBOL}]}
+        for name, reads, asked in (("one read", [gone], 0), ("two", [gone, gone], 1), ("until it is settled", [gone] * 4, 3),
+                                   ("listed between", [gone, {}, gone], 0),
+                                   ("an incomplete read between", [gone, {"response": ["LIVE_ACCOUNT_RESPONSE"]}, gone], 1),
+                                   ("another order", [{"native_only": {SYMBOL: ["70"]}}, gone], 0),
+                                   ("its fill is on the way", [gone, gone | moved], 0)):
+            with self.subTest(name), mock.patch.object(live_connection.Strategy, "query_order") as query:
+                self.session.connection = live_connection.Connection()
+                for found in reads:
+                    with mock.patch.object(live_connection, "compare", return_value=dict(found)):
+                        live_connection.judge(self.session, Cache([], [stop, order("72", strategy=self.strategy)]),
+                                              dict(self.snapshot))
+                self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
 
     def test_a_stale_order_must_show_in_two_reads_running_and_a_rejected_one_is_unknown_at_once(self):
         self.session.sources = {SYMBOL: mock.Mock()}
