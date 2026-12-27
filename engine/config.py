@@ -53,9 +53,11 @@ class MetricsRhythm(NamedTuple):
         return self.period_ns == 5 * MINUTE_NS or ts_event % self.period_ns == self.offset_ns
 
 
-# By what the source declares as METRICS. An hour's row is the one of minute 35, delivered at minute 55: a bar closing on
-# the hour finds it 25 minutes old, and Binance's limit leaves 700 contracts' requests the time from minute 39.
-METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 10 * MINUTE_NS, 250),
+# By what the source declares as METRICS. Every five minutes, 200 contracts' rows leave 200 of Binance's 1 000 requests to
+# read again those it has not published yet: 240 contracts lost 22 rows in a day (#6515). An hour's row is the one of minute
+# 35, delivered at minute 55: a bar closing on the hour finds it 25 minutes old, and Binance's limit leaves 700 contracts'
+# requests the time from minute 39.
+METRICS_RHYTHMS = {"5-MINUTE": MetricsRhythm(5 * MINUTE_NS, 0, 10 * MINUTE_NS, 200),
                    "1-HOUR": MetricsRhythm(60 * MINUTE_NS, 35 * MINUTE_NS, 20 * MINUTE_NS, 700)}
 # A one-minute hole in a contract's MARK data is valued at its latest MARK up to this age (uncalibrated example
 # value); an older MARK leaves the position unvalued (CAPITAL_VALUATION_GAP). It is also the auditor's tolerance
@@ -303,7 +305,7 @@ REFUSALS: dict[str, str] = {
                       "hours; 1 day) to whole numbers of bars, and FUNDING to a whole number of settlements.",
     "METRICS_INVALID": "METRICS is not one of the rhythms of open interest and long/short ratios (5-MINUTE, 1-HOUR).",
     "METRICS_OVER_LIMIT": "Paper or Live: the source follows the open interest and ratios of more contracts than Binance's "
-                          "1 000 requests in 5 minutes serve in its rhythm (250 every five minutes, 700 every hour).",
+                          "1 000 requests in 5 minutes serve in its rhythm with room to read missing ones again (200 every five minutes, 700 every hour).",
     "STOP_LOSS_REQUIRED": "The source declares USES_STOP_LOSS other than True; every source protects its positions "
                           "with a stop.",
     "ON_STOP_DEFINED": "A source class defines on_stop; the runner ends every run itself.",

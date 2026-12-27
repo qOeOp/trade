@@ -75,9 +75,14 @@ WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candida
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
                     "--reproduction", "--script", "--inputs"})
 PATHS = INPUTS | {"--output", "--review"}
-INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
+INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file; one of WHOLE may be larger
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
+# The inputs whose one file may be as large as all its call copies, by command: the directory `replay run` kept or
+# `replay reproduce` wrote, which `replay report` reads back. Its account report alone passes INPUT_BYTES on an
+# ordinary pool run (#6514), and the service copied all of it out under the same limit. It is still copied: the report
+# checks the directory against the sealed capture and then reads its files again, so they must not change in between.
+WHOLE = {("replay", "report"): frozenset({"--directory", "--reproduction"})}
 CALL_FILES = 10_000
 CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
 # Options no tool takes: the service reads its own ledger and market profiles, and --workers would let one call start
@@ -295,9 +300,10 @@ class Staging:
     resolved a path is refused, never followed with the service's access."""
 
     def __init__(self, root: Path, limit: int = CALL_BYTES, words: Words | None = None,
-                 noted: frozenset[str] = frozenset()) -> None:
+                 noted: frozenset[str] = frozenset(), whole: frozenset[str] = frozenset()) -> None:
         self.root = root
         self.limit = limit
+        self.whole = whole  # the input options whose one file may be as large as `limit` (WHOLE)
         self.words = words  # the rewrite of a note it copies out, so the note names tools
         self.noted = noted  # the names of the notes the product writes for this command (NOTES)
         self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
@@ -325,7 +331,8 @@ class Staging:
             with _walk(root, parts[:-1], option, create=False) as parent:
                 if parent is None:
                     raise refuse("USAGE_ERROR", f"{option} {path} is not in the workspace", missing=(option,))
-                self._copy_in(parent, parts[-1], staged, option, path)
+                self._copy_in(parent, parts[-1], staged, option, path,
+                              self.limit if option in self.whole else INPUT_BYTES)
         # temporary_path names the resolved path; the longer spelling goes first, as on macOS /tmp/x is the tail of /private/tmp/x
         for spelling in sorted({str(home), os.path.realpath(home)}, key=len, reverse=True):
             self.renames.append((spelling, str(Path(path).parent)))
@@ -338,7 +345,9 @@ class Staging:
             raise refuse("USAGE_ERROR", f"{option}: one call copies at most {CALL_FILES} files and {self.limit} bytes",
                          missing=(option,))
 
-    def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str, depth: int = 0) -> None:
+    def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str, most: int,
+                 depth: int = 0) -> None:
+        """Copy the workspace's `name` in the open directory `parent` to `target`, no file of it over `most` bytes."""
         try:  # O_NONBLOCK: a FIFO in its place is refused below rather than waited on
             source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         except OSError as exc:
@@ -353,7 +362,7 @@ class Staging:
                 target.mkdir()
                 self._count(0, option)
                 for entry in sorted(os.listdir(source)):  # listing it is also what _refresh does
-                    self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}", depth + 1)
+                    self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}", most, depth + 1)
                 return
             if not stat.S_ISREG(mode):
                 raise refuse("USAGE_ERROR", f"{option} {shown} is no regular file or directory", missing=(option,))
@@ -361,8 +370,8 @@ class Staging:
                 copied = 0
                 while chunk := os.read(source, 1 << 20):
                     copied += len(chunk)
-                    if copied > INPUT_BYTES:
-                        raise refuse("USAGE_ERROR", f"{option} {shown} is over {INPUT_BYTES} bytes", missing=(option,))
+                    if copied > most:
+                        raise refuse("USAGE_ERROR", f"{option} {shown} is over {most} bytes", missing=(option,))
                     writer.write(chunk)
             self._count(copied, option)
         finally:
@@ -508,7 +517,8 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     stopped replay: its trial may still be unsealed (the ledger stopped too), and is then sealed from it by the
     replay's watch or at the service's next start (sweep.py, #6313)."""
     staging = Staging(Path(tempfile.mkdtemp(prefix="mcp-call-")), TASK_BYTES if tool.long else CALL_BYTES, words,
-                      NOTES.get((tool.noun, tool.verb), frozenset()))  # the service's own, not the workspace
+                      NOTES.get((tool.noun, tool.verb), frozenset()),
+                      WHOLE.get((tool.noun, tool.verb), frozenset()))  # the service's own, not the workspace
     try:
         return _call(tool, arguments, workspace, service, staging, started)
     finally:

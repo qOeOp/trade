@@ -120,12 +120,12 @@ class FeedTests(unittest.TestCase):
     def test_every_contract_a_rhythm_allows_gets_every_row_within_binances_limit(self):
         """#4226: 4 requests a row and contract; Binance allows an IP 1 000 in 5 minutes. Contracts Binance leaves a ratio
         out for are read again only after every contract's first read."""
-        empty = {f"S{index}USDT" for index in range(100)}
-        for rhythm, name in ((FIVE, "5-MINUTE"), (HOUR, "1-HOUR")):
+        for rhythm, name, count in ((FIVE, "5-MINUTE", 10), (HOUR, "1-HOUR", 100)):  # 250 contracts and those 10 lost rows (#6515)
+            empty = {f"S{index}USDT" for index in range(count)}
             with self.subTest(name):
                 rest_pace.clear()
                 strategy_runtime.METRICS_FOLLOWED.clear()
-                host, sent = self.follow(rhythm.contracts, name, empty if rhythm is HOUR else ())
+                host, sent = self.follow(rhythm.contracts, name, empty)
                 first = feed.next_row(host.now, rhythm)
                 for period in range(2):
                     at = first + period * rhythm.period_ns
@@ -137,7 +137,7 @@ class FeedTests(unittest.TestCase):
                 self.assertEqual({(data.data.ts_event, data.data.ts_init) for data in host.delivered},
                                  {(first + n * rhythm.period_ns, first + n * rhythm.period_ns + rhythm.visible_ns) for n in range(2)})
                 self.assertEqual({str(data.data.instrument_id).split("-")[0] for data in host.delivered
-                                  if data.data.count_long_short_ratio is None}, empty if rhythm is HOUR else set())
+                                  if data.data.count_long_short_ratio is None}, empty)
 
     def test_an_hourly_source_gets_minute_35_at_minute_55_and_a_row_without_open_interest_is_skipped_then(self):
         host = Host(NOON, lambda iid, ts, wanted: asked.append(ts) or {}, "1-HOUR")
@@ -155,7 +155,7 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(host._runner_followed["metrics", IID]["ts_event"], row + HOUR.period_ns)
 
     def test_the_contract_past_the_limit_is_refused_and_one_followed_by_two_sources_counts_and_reads_once(self):
-        host, sent = self.follow(250, "5-MINUTE")
+        host, sent = self.follow(FIVE.contracts, "5-MINUTE")
         other = Host(host.now, host._runner_kinds["Metrics"].read)
         other.strategy_id = "R1-ETHUSDT"
         other.subscribe_data(metrics.metrics_data_type("S0USDT-PERP.BINANCE"))
@@ -164,11 +164,11 @@ class FeedTests(unittest.TestCase):
             for source in (host, other):
                 source.at(feed.next_row(NOON + MINUTE_NS, FIVE) + metrics.PUBLISHED_NS + second * 10**9)
         # The row, and as it is handed over the next one.
-        self.assertEqual((len(sent), len(host.delivered), len(other.delivered)), (2 * 1000, 250, 1))
+        self.assertEqual((len(sent), len(host.delivered), len(other.delivered)), (2 * 4 * FIVE.contracts, FIVE.contracts, 1))
         strategy_runtime.SERVED["Metrics"].add(IID)
         other.subscribe_data(metrics.metrics_data_type(IID))
         self.assertEqual(strategy_runtime.breaches(), ("METRICS_OVER_LIMIT", [
-            f"R1-ETHUSDT: subscribe_data Metrics for {IID}, contract 251 of at most 250"]))
+            f"R1-ETHUSDT: subscribe_data Metrics for {IID}, contract 201 of at most 200"]))
         self.assertNotIn(("metrics", IID), other._runner_followed)
         host.unsubscribe_data(metrics.metrics_data_type("S1USDT-PERP.BINANCE"))
         other.subscribe_data(metrics.metrics_data_type(IID))
