@@ -41,7 +41,9 @@ def settled(case, run: Loopback, price: str) -> None:
     case.assertEqual((order["symbol"], order["clientOrderId"], order["side"], order["avgPrice"]),
                      (SYMBOL, "settlement_autoclose-1", "SELL", price))
     fills = [event for event in run.native("OrderFilled") if event["client_order_id"] == str(order["orderId"])]
-    case.assertEqual([(float(event["last_qty"]), event["commission"]) for event in fills], [(0.002, "0.07590012 USDT")])
+    case.assertEqual([(float(event["last_qty"]), event["commission"]) for event in fills], [(0.002, "0.07590012 USDT")],
+                     json.dumps([run.native(kind) for kind in ("OrderFilled", "PositionOpened", "PositionClosed")], indent=1)
+                     + run.log()[-4000:])
     case.assertEqual({event["instrument_id"] for event in run.native("PositionClosed")}, {f"{SYMBOL}-PERP.BINANCE"})
     case.assertEqual((len(run.named("contract_settled")), run.named("stopping")), (1, []))
 
