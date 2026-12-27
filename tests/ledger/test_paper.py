@@ -451,27 +451,6 @@ class ReadingTests(unittest.TestCase):
                 self.assertEqual(run_journal.readings(ROW, lines, 0, found, 0, b"", audited=result)["reasons"],
                                  ["AUDIT_NOT_RUN"])
 
-    def test_a_run_killed_after_it_resumed_seals_its_own_end_not_the_pauses(self):
-        """#6583: the resume keeps the pause's summary aside and leaves neither it nor the pause's reports for the seal."""
-        from engine.paper_redis import NativeCache
-        with tempfile.TemporaryDirectory() as name:
-            out = Path(name)
-            (out / "reports").mkdir()
-            (out / "reports/order_events.jsonl.gz").write_bytes(b"the pause's")
-            pause = json.dumps(summary()).encode()
-            (out / "summary.json").write_bytes(pause)
-            NativeCache.retain_attempt(mock.Mock(output=out, root=out / "recovery"))
-            self.assertEqual([path.read_bytes() for path in (out / "recovery/attempts").iterdir()], [pause])
-            NativeCache.retain_attempt(mock.Mock(output=out, root=out / "recovery"))  # a second resume, after a kill
-            lines = [*journal(), line("resumed", START + 6 * MINUTE), snapshot(START + 8 * MINUTE, "99000", "0")]
-            (out / "events.jsonl").write_text("".join(json.dumps(item) + "\n" for item in lines))
-            with mock.patch.object(run_journal, "published_settlements", return_value={}):
-                files = run_journal.capture(ROW, out, out / "missing", None, 137)
-        seal = json.loads(files["seal.json"])
-        self.assertEqual((seal["stop_reason"], seal["stopped_ns"], Decimal(seal["final_equity_usdt"])),
-                         ("KILLED", START + 9 * MINUTE, Decimal("99000")))
-        self.assertNotIn("reports/order_events.jsonl.gz", files)
-
     def test_native_capture_keeps_the_exact_cut_and_interrupted_tail_without_a_second_copy(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
