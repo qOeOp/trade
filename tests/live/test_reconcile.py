@@ -1,6 +1,7 @@
 """Live admission needs a reconciled Paper run (20261120-06, decided 2026-11-21): the bar a comparison must meet, the
-serving control's background answer, and preparation's question to it over the control socket. No database: the
-Paper runs, images and comparisons are stand-ins; ReplayEvidenceTests covers the check inside preparation."""
+serving control's background answer, and preparation's question to it over the control socket. Only MatchingTests has
+a database; elsewhere the Paper runs, images and comparisons are stand-ins, and ReplayEvidenceTests covers the check
+inside preparation."""
 
 from contextlib import ExitStack
 import json
@@ -14,9 +15,11 @@ import unittest.mock
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
+from ledger import db, paper, strategies
 from live import configuration, control, reconcile, serve
 from shared.refusals import refuse
 from tests.helpers import refused
+from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.live.authority_fixture import serve_control
 
 CODE = {"source_files_sha256": "1" * 64, "audit_source_sha256": "2" * 64, "dependency_lock_sha256": "3" * 64}
@@ -67,6 +70,33 @@ class BarTests(unittest.TestCase):
             with self.subTest(start=start, end=end):
                 found = reconcile.unreconciled(comparison(window={"start": start, "end": end})) or ""
                 self.assertEqual(f"crosses {crossed} UTC day" in found, crossed < 2, found)
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class MatchingTests(unittest.TestCase):
+    def test_only_sealed_complete_runs_of_the_source_on_exactly_its_contracts_match_newest_first(self):
+        """#6598: another strategy's Paper run would admit a candidate to Live on evidence that is not its own."""
+        service = Service()
+        self.addCleanup(service.close)
+        research, profile = service.ledger("research"), service.ledger("paper", holds="paper")
+        for name in ("own", "other"):
+            strategies.publish_candidate(research, source(name), name, "Fixture", "template root")
+            with db.connect(research, "reader") as conn:
+                paper.copy_source(profile, strategies.read_runnable(conn, f"{name}@1"))
+        pair, complete, runs = ["BTCUSDT", "ETHUSDT"], {"reasons": []}, {}
+        with db.connect(profile, "writer") as conn:
+            for number, (label, name, symbols, seal) in enumerate((
+                    ("older", "own", pair, complete), ("newer", "own", pair[::-1], complete),
+                    ("another strategy", "other", pair, complete), ("fewer contracts", "own", pair[:1], complete),
+                    ("more contracts", "own", [*pair, "SOLUSDT"], complete), ("not sealed", "own", pair, None),
+                    ("invalid", "own", pair, {"reasons": ["EGRESS_DENIED"]}))):
+                image = "ghcr.io/x/y@sha256:" + str(number) * 64
+                opened = paper.open_paper_run(conn, sha(source(name)), image, symbols, "2026-03-01", {}, f"paper-start:{number}")
+                runs[label] = {"paper_id": opened["paper_id"], "image_ref": image}
+                if seal is not None:
+                    paper.seal_paper_run(conn, opened["paper_id"], {"seal.json": json.dumps(seal).encode()})
+        with patch.object(reconcile, "_paper", return_value=profile):
+            self.assertEqual(reconcile.matching(Path("unread"), sha(source("own")), pair), [runs["newer"], runs["older"]])
 
 
 class ReconciliationTests(unittest.TestCase):
