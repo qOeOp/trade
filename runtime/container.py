@@ -323,7 +323,7 @@ def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, 
 
 # Prints, as JSON, what the image's own runner says to a replay of each source of argv[2] ([[sha256, class], ...], its file
 # <sha256>.py in argv[1]) with the runner arguments that follow: null, or the [code, text] engine.run.plan refuses it with
-# after reading its inputs as engine.run.main does. Sources that declare the same history have one plan. Only plan's
+# after reading its inputs as engine.run.main does. Sources that declare the same have one plan. Only plan's
 # refusals are answers: any other failure ends the probe.
 PLANNED = ("import contextlib, json, pathlib, sys\n"
            "from engine import config, load, run\n"
@@ -334,7 +334,7 @@ PLANNED = ("import contextlib, json, pathlib, sys\n"
            "for digest, entry_class in json.loads(sys.argv[2]):\n"
            "    with contextlib.redirect_stdout(sys.stderr):\n"
            "        loaded = load.load_strategy(pathlib.Path(sys.argv[1], digest + '.py'), entry_class, digest)\n"
-           "    declared = loaded.warmup, loaded.funding\n"
+           "    declared = loaded.warmup, loaded.funding, loaded.metrics\n"
            "    if declared not in plans:\n"
            "        try:\n"
            "            run.plan(rows, window, loaded, pool, given.execution == 'quotes', given.tracks)\n"

@@ -157,6 +157,16 @@ class RegisterTests(unittest.TestCase):
                                      "released"])
             again = self.world.register(self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None), room=room)
             self.assertEqual((again["registration_id"], again["replayed"], asked[3:]), (self.root, True, ["room", "released"]))
+            # the same body over a changed export is a new registration (#6447), so it is asked for
+            export = self.world.market.export_catalogs
+
+            def changed(*args, **kwargs):
+                found = export(*args, **kwargs)
+                (found["root"] / "AAAUSDT/bars.parquet").write_bytes(b"another month imported")
+                return found
+            with patch.object(self.world.market, "export_catalogs", changed):
+                self.assertEqual(self.code(self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None), room=room),
+                                 "RUNNER_REFUSED")
 
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []

@@ -598,8 +598,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
-        stored_already = _stored(conn, stored_rows, plan, points)
-        if not stored_already:  # the write replays a stored one, whatever changed since
+        if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
@@ -611,23 +610,24 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
-                if not stored_already:
+                inputs = exported["identity"]
+                execution = {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
+                             "market_day": inputs["market_day"],
+                             "universe_rule": inputs["universe_rule"], "lifecycle_bundle": inputs.get("lifecycle_bundle"),
+                             "export_sha256": inputs["export_content_sha256"],
+                             "comparable_config_sha256": trials.comparable_config_sha256(inspection.get("effective_config")),
+                             "input_start": trials.utc(parsed["window"]["start"]),
+                             "trade_start": trials.utc(parsed["window"]["trade_start"]),
+                             "trade_end": trials.utc(parsed["window"]["end"]),
+                             "symbols": sorted(set(inputs.get("symbols") or ()))}
+                stored = {key: execution[key] for key in EXECUTION_COLUMNS}
+                payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
+                # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
+                if not conn.rows("SELECT 1 FROM research_registration WHERE op_id = %s", (db.derive_op_id("register", payload),)):
                     _require_planned(identity, list(runner_argv), exported,
                                      {ref: (source, entries[ref]) for ref, source in grid_sources.items()}, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
-        inputs = exported["identity"]
-        execution = {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
-                     "market_day": inputs["market_day"],
-                     "universe_rule": inputs["universe_rule"], "lifecycle_bundle": inputs.get("lifecycle_bundle"),
-                     "export_sha256": inputs["export_content_sha256"],
-                     "comparable_config_sha256": trials.comparable_config_sha256(inspection.get("effective_config")),
-                     "input_start": trials.utc(parsed["window"]["start"]),
-                     "trade_start": trials.utc(parsed["window"]["trade_start"]),
-                     "trade_end": trials.utc(parsed["window"]["end"]),
-                     "symbols": sorted(set(inputs.get("symbols") or ()))}
-        stored = {key: execution[key] for key in EXECUTION_COLUMNS}
-        payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
             pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
