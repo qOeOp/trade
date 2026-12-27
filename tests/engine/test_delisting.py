@@ -118,6 +118,16 @@ class PollTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_live_leaves_the_close_to_the_adapter(self):
+        for closes, expected in ((True, ["CLOSE"]), (False, [])):
+            handed: list = []
+            delisting.strategy_runtime.STRATEGIES["A"] = Source(IID)
+            poll = delisting.Poll(list, clock=lambda: self.now[0], closes=closes)
+            poll.tick(lambda source, status: handed.append(status.action.name))
+            self.reads[-1].set_result([row(status="SETTLING")])
+            poll.tick(lambda source, status: handed.append(status.action.name))
+            self.assertEqual(handed, expected)
+
     def test_it_reads_at_most_every_poll_and_gives_the_rows_of_each_read_once(self):
         handed = []
         poll = delisting.Poll(list, clock=lambda: self.now[0])

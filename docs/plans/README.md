@@ -32,6 +32,8 @@
 - [Paper 守护进程进 compose：决定记录（2026-10-29）](paper-compose-deployment.zh.md)
 - [Paper 控制器随版本发布](paper-continuous-delivery.zh.md)
 - [下架预告后不许开新仓：回放、Paper、Live 统一（2026-12-27）：待批准](entry-stop-at-delisting-notice-20261227.zh.md)
+||||||| b1973cbd8
+- [Paper 和 Live 比回放晚多久收到下架预告（2026-12-27）：已实施](delisting-notice-lag-20261227.zh.md)
 - [Paper 里合约下架后怎么结算（2026-12-25，#6390）](paper-delisting-settlement-20261225.zh.md)
 - [Paper 与 Live 的成交流：与回放同源的推断报价和逐笔成交（设计已批，实施中，强平等上游）](paper-live-trade-stream-20261213.zh.md)
 - [Paper 运行中逐月读成员资格（覆盖核对 U9，2026-11-11）](paper-monthly-membership-20261111.zh.md)
@@ -64,7 +66,7 @@
 - [持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取（2026-11-15）：已实施](binance-metrics-rest-parity.zh.md)
 - [Binance 持仓量与多空比：市场库导入与回放输入（2026-10-31）：已实施](binance-open-interest-input.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24）：已实施](kline-taker-flow-20261224.zh.md)
-- [持仓量与多空比：一条固定规则，坏数据不停机：已实施，5 分钟 Paper 长跑未做](metrics-one-rule-20261224.zh.md)
+- [持仓量与多空比：一条固定规则，坏数据不停机：已实施，每小时和 5 分钟的 Paper 对照都已通过](metrics-one-rule-20261224.zh.md)
 - [Sums of aggTrades against the klines, whole pool (2026-12-26): inconclusive by one variant, no gain in the other 53; dropped by the owner, 「放弃」, 2026-12-26](aggtrades-summary-trial-20261225.md)
 - [全池持仓量与多空比：历史补全、每小时读取：代码已合并，历史补全与模拟策略开发未做](metrics-pool-20261224.zh.md)
 - [BTCUSDT 十二个月首日报价强平工程对照：历史记录，未全部验收通过](monthly-quote-liquidation-validation.zh.md)

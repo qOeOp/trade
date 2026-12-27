@@ -1,0 +1,1 @@
+- Changed — paper, live: a strategy hears that Binance scheduled a contract's delisting within about 30 seconds of Binance's contract list showing it, instead of up to 5 minutes; a running Paper or Live run keeps the interval it started with.

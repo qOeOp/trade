@@ -278,7 +278,7 @@ the breach's code; Live refuses at once and takes the STOP path.
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,
   stamped 1 ms before the minute ends (`market.writers.write_marks`); Paper's and Live's is the first live update
   of the new minute. A source following a contract's status gets PRE_CLOSE in Paper and Live once Binance has scheduled
-  the contract's delisting, which rc7's adapter never sends (`engine.delisting`): at the first exchangeInfo read that
+  the contract's delisting, which rc7's adapter never sends (`engine.delisting`, read every 30 s): at the first exchangeInfo read that
   shows it, not at the notice's publication a replay stamps it with. In Paper it then gets CLOSE the same way, at the read
   that shows the contract delisted; the adapter's own status poll is off there, as its CLOSE would shut the Sandbox before
   the settlement below, so no other status (a halt) reaches a Paper source.
