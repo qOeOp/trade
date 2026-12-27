@@ -2,19 +2,24 @@
 cases/*.json) and report, per case, whether the native replay and audit catch a defect of the source.
 
     uv run --frozen python .agents/skills/research-round/assets/scenarios.py SOURCE.py --class ENTRY [--out FILE]
+        [--metrics] [--kline-flow] [--premium-index] [--index-price]
 
 or over the MCP service, by replay_analyze with this file as its script, an inputs directory holding the source and
 cases/, and the arguments `/work/inputs/SOURCE.py --class ENTRY --case-dir /work/inputs/cases --out /reports/x.json`.
 
 The markets are random walks written with the product's own writers (market.export, market.instrument); no real
-market data is read. A calm pass runs first; each case then edits the calm market from a minute the calm pass gives
-(a position open with its stop, the first entry fill, the minute with most positions open) and runs again. Every
-replay is `engine.run` and every audit `engine.audit`, each in its own process under a timeout, so the fill model,
-order rules and audit are the replay's own. The `denied` generator lowers the replay's native submit limit (Nautilus's
-risk engine denies an order past it, RATE_LIMIT_EXCEEDED) and edits no price.
+market data is read. The rows of a signal-data flag (the replay's own) are made up too: a kline's taker buys from where
+its minutes close in their range, the index price from the LAST close and the premium, the rest noise no case moves.
+They show that the source runs, never that its signal is any good. A calm pass runs first; each case then edits the
+calm market from a minute the calm pass gives (a position open with its stop, the first entry fill, the minute with
+most positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
+process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator lowers
+the replay's native submit limit (Nautilus's risk engine denies an order past it, RATE_LIMIT_EXCEEDED) and edits no
+price.
 
 Output: one JSON file (default /tmp/scenarios-<sha8>.json, work directory /tmp/scenarios-<sha8>-*) with each case's status: `caught` (a code the case counts),
-`clean`, `not_exercised` (the case's condition or anchor did not occur; `reason` says which) or `error` (the replay or
+`clean`, `not_exercised` (the case's condition or anchor did not occur, or with signal data the calm pass filled no
+entry; `reason` says which) or `error` (the replay or
 audit did not finish; `reason`). Advice only: it writes nothing but its work directory and the output file."""
 
 from __future__ import annotations
@@ -34,12 +39,15 @@ from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
 
 # The checkout this file lies in; in replay analyze's container (a copy at /work/script.py), the runtime's code root,
 # its working directory.
 REPO = next((path for path in Path(__file__).resolve().parents if (path / "engine").is_dir()), Path.cwd())
 sys.path.insert(0, str(REPO))
 
+from engine.tracks import FLAGS  # noqa: E402
+from engine.warmup import PERIODS  # noqa: E402
 from market import instrument, lifecycle, writers  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"  # --case-dir for a copy without them beside it
@@ -50,7 +58,7 @@ TERMS = {"price_increment": "0.0001", "size_increment": "0.001", "max_quantity":
          "min_quantity": None, "min_notional": None, "max_price": None, "min_price": None, "terms_source": "inferred",
          "observed_at": 0}
 MARKET_DAY = "2026-12-01"
-KLINES = {"1-HOUR": 60, "4-HOUR": 240, "1-DAY": 1440}
+KLINES = {period: minutes for period, minutes in PERIODS.items() if minutes > 1}
 SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT",
            "LTCUSDT", "DOTUSDT", "TRXUSDT", "ATOMUSDT", "NEARUSDT", "AAVEUSDT", "UNIUSDT"]
 # Run the replay in this process's engine.run module (as its __main__ does) with the submit limit given first.
@@ -136,19 +144,54 @@ def klines(bars, minutes):
     whole = (last - first + 1) == minutes
     out = {"ts_open": bucket[first] * minutes * MIN, "open": bars["open"][first], "close": bars["close"][last],
            "high": np.maximum.reduceat(bars["high"], first), "low": np.minimum.reduceat(bars["low"], first),
-           "volume": np.add.reduceat(bars["volume"], first)}
+           **{name: np.add.reduceat(bars[name], first) for name in ("volume", *FLOW) if name in bars}}
     return {name: values[whole] for name, values in out.items()}
 
 
-def write_market(root: Path, paths: dict, window) -> None:
+FLOW = ("count", "quote_volume", "taker_buy_volume", "taker_buy_quote_volume")
+
+
+def flow(bars):
+    """FLOW of integer minutes, which klines() sums: takers bought the share of a minute's volume at which its close lies
+    in its range, half of a flat one's; quote volumes at the volumes' scale 4, a trade per 1,000 USDT."""
+    span = bars["high"] - bars["low"]
+    share = np.where(span > 0, (bars["close"] - bars["low"]) / np.maximum(span, 1), 0.5)
+    quote = bars["close"] / 10**8 * bars["volume"]
+    return {"count": (quote / 10**7).astype(np.int64) + 1, "quote_volume": quote.astype(np.int64),
+            "taker_buy_volume": (bars["volume"] * share).astype(np.int64),
+            "taker_buy_quote_volume": (quote * share).astype(np.int64)}
+
+
+def write_signal(root: Path, iid: str, bars, funding: float, tracks, window, seed) -> dict:
+    """The 5-minute rows of `tracks` that the window delivers, and their counts. The draws depend on `seed` alone, so a
+    case's rows before its minute are the calm market's."""
+    s, _, e = window
+    rng, opens = np.random.default_rng(seed), np.arange(s, e - 10 * MIN, 5 * MIN)
+    months = sorted({dt.datetime.fromtimestamp(at / 1000, dt.UTC).date().replace(day=1) for at in range(s, e, DAY)})
+    moves = np.exp(np.cumsum(rng.normal(0, 0.002, (4, len(opens))), axis=1))
+    premium = np.where(rng.random(len(opens)) < 0.3, 0, funding + rng.normal(0, 0.0005, len(opens)))
+    last = bars["close"][(opens + 4 * MIN - bars["ts_open"][0]) // MIN]  # of the minute closing with the 5 minutes
+    counts = {}
+    if "metrics" in tracks:
+        rows = [(int(at), Decimal(f"{interest * 10**6:.3f}"), *(Decimal(f"{ratio:.8f}") for ratio in ratios))
+                for at, interest, *ratios in zip(opens, *moves, strict=True)]
+        counts["metrics"] = writers.write_metrics(root, iid, rows, months)
+    for name, closes in (("premium_index", premium * 10**8), ("index_price", last / (1 + premium))):
+        if name in tracks:
+            counts[name] = writers.write_index_klines(root, name, iid, opens, np.round(closes).astype(np.int64), months)
+    return counts
+
+
+def write_market(root: Path, paths: dict, window, tracks=(), seed=0) -> None:
     """A market root as market.export lays one out (export.json and a Catalog per contract), its membership file and
-    the run's input-coverage.json: minutes, MARK and funding over the window, Binance klines over the whole span."""
+    the run's input-coverage.json: minutes, MARK, funding and the 5-minute rows of `tracks` over the window, Binance
+    klines, with `kline_flow` their taker buys, over the whole span."""
     from nautilus_trader.model import InstrumentId
     from nautilus_trader.persistence import ParquetDataCatalog
     from engine.config import utc_text
     s, t, e = window
     receipts = {}
-    for symbol, path in paths.items():
+    for number, (symbol, path) in enumerate(paths.items()):
         target = root / "market" / symbol
         target.mkdir(parents=True)
         store = ParquetDataCatalog(str(target))
@@ -162,10 +205,19 @@ def write_market(root: Path, paths: dict, window) -> None:
         counts = {"last": writers.write_bars(store, f"{iid}-1-MINUTE-LAST-EXTERNAL", minutes, MIN, PRICE_PRECISION, SIZE_PRECISION),
                   "mark": writers.write_marks(store, iid, minutes, MIN, PRICE_PRECISION),
                   "funding": writers.write_funding(target, str(iid), settle), "instrument_close": 0, "instrument_status": 0}
+        counts |= write_signal(target, str(iid), every, path["funding"], tracks, window, [seed, number])
+        if "kline_flow" in tracks:
+            every |= flow(every)
+            counts["kline_flow"] = 0
         for period, size in KLINES.items():
             made = klines(every, size)
             made = {name: values[made["ts_open"] + size * MIN <= e] for name, values in made.items()}
             writers.write_bars(store, f"{iid}-{period}-LAST-EXTERNAL", made, size * MIN, PRICE_PRECISION, SIZE_PRECISION)
+            if "kline_flow" in tracks:
+                rows = pa.table({name: writers.decimals(made[name], 4) if "quote" in name else made[name]
+                                 for name in ("ts_open", *FLOW)})
+                counts["kline_flow"] += writers.write_kline_flow(target, f"{iid}-{period}-LAST-EXTERNAL", made, rows,
+                                                                 size * MIN, PRICE_PRECISION, SIZE_PRECISION)
         piece = {"index": None, "instrument_id": str(iid), "catalog_dir": "", "counts": counts, "episode": None,
                  "first_bar_ns": int((minutes["ts_open"][0] + MIN - 1) * 10**6),
                  "last_bar_ns": int((minutes["ts_open"][-1] + MIN - 1) * 10**6), "missing_minutes": 0}
@@ -198,7 +250,7 @@ def run(argv, timeout, log: Path) -> tuple[int, str]:
     return code, log.read_text(errors="replace")
 
 
-def replay(root: Path, source: Path, entry: str, sha: str, window, rate: str, timeout: int) -> dict:
+def replay(root: Path, source: Path, entry: str, sha: str, window, rate: str, timeout: int, tracks=()) -> dict:
     """engine.run, then engine.audit on its reports: the codes of the audit's and the summary's findings."""
     s, t, e = window
     reports = root / "run" / "reports"
@@ -207,7 +259,7 @@ def replay(root: Path, source: Path, entry: str, sha: str, window, rate: str, ti
                       "--universe", str(root / "membership.json"), "--symbols", *symbols, "--start", utc(s),
                       "--trade-start", utc(t), "--end", utc(e), "--starting-balance", "100000", "--leverage", "3",
                       "--strategy-file", str(source), "--strategy-class", entry, "--strategy-sha256", sha,
-                      "--output", str(reports)], timeout, root / "run.err")
+                      "--output", str(reports), *(FLAGS[name] for name in tracks)], timeout, root / "run.err")
     out = {}
     if code:
         found = re.findall(r"^(?:\w+\.)*Refusal: ([A-Z_]+)|^([A-Z][A-Z_]{3,}): ", text, re.M)
@@ -352,7 +404,7 @@ def counted_findings(result, counted):
 
 
 def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBOLS, days=7, history_days=70, seed=11,
-         timeout=600) -> dict:
+         timeout=600, tracks=()) -> dict:
     """The report of `source` on the calm market and on each case in `chosen`; each pass's run directory stays under
     `work` (its market removed)."""
     sha = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -360,13 +412,17 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
     first = T - history_days * DAY
     report = {"source": str(source), "sha256": sha, "entry_class": entry, "symbols": list(symbols),
               "window": [utc(at) for at in window], "seed": seed, "cases": []}
-    write_market(work / "calm", walks(symbols, first, window[2], seed), window)
-    calm = replay(work / "calm", source, entry, sha, window, "-", timeout)
+    if tracks:
+        report["synthetic_signal_data"] = list(tracks)
+    write_market(work / "calm", walks(symbols, first, window[2], seed), window, tracks, seed)
+    calm = replay(work / "calm", source, entry, sha, window, "-", timeout, tracks)
     shutil.rmtree(work / "calm" / "market")
     reports = work / "calm" / "run" / "reports"
     found = facts(reports) if (reports / "orders.csv").exists() else None
     every = sorted({code for case in chosen for code in case["counted"]})
     state, reason = status({"generator": "calm", "counted": every}, calm)
+    if tracks and state == "clean" and found is not None and found["first_fill"] is None:
+        state, reason = "not_exercised", "no entry filled: the source's signal never triggered on the synthetic signal data"
     report["calm"] = {"status": state, "reason": reason, "codes": calm.get("codes", []),
                       "locators": counted_findings(calm, every)}
     for case in chosen:
@@ -386,8 +442,8 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
             continue
         edit(paths, np.random.default_rng(seed + 1000))
         root = work / case["id"]
-        write_market(root, paths, window)
-        result = replay(root, source, entry, sha, window, anchor.get("rate", "-"), timeout)
+        write_market(root, paths, window, tracks, seed)
+        result = replay(root, source, entry, sha, window, anchor.get("rate", "-"), timeout, tracks)
         shutil.rmtree(root / "market")
         shocked = root / "run" / "reports"
         state, reason = status(case, result, facts(shocked) if (shocked / "orders.csv").exists() else None)
@@ -408,6 +464,8 @@ def main(argv=None) -> int:
     parser.add_argument("--history-days", type=int, default=70, help="days of klines before trading starts")
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--timeout", type=int, default=600, help="seconds a replay or audit may take")
+    for name, flag in FLAGS.items():
+        parser.add_argument(flag, action="append_const", const=name, dest="tracks", help="serve it, made up")
     args = parser.parse_args(argv)
     if args.case_dir is not None:
         global CASES
@@ -418,11 +476,12 @@ def main(argv=None) -> int:
     out = args.out or Path("/tmp") / f"scenarios-{sha[:8]}.json"
     try:
         report = scan(source, args.entry, cases(args.cases), work, args.symbols, args.days, args.history_days,
-                      args.seed, args.timeout)
+                      args.seed, args.timeout, tuple(dict.fromkeys(args.tracks or ())))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     out.write_text(json.dumps(report, indent=1))
-    print(json.dumps({"out": str(out), "calm": report["calm"]["status"],
+    print(json.dumps({"out": str(out), **({"synthetic_signal_data": args.tracks} if args.tracks else {}),
+                      "calm": report["calm"]["status"],
                       **{case["id"]: case["status"] for case in report["cases"]}}))
     return 0
 
