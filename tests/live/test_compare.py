@@ -408,6 +408,10 @@ class Compare(unittest.TestCase):
             stream.writelines(json.dumps(event) + "\n" for event in pack.orders)
         whole = compare.read_pack(self.root / "runs" / pack.run_id)
         self.assertEqual(len(whole["orders"]), len(pack.orders) * 2)  # each once
+        told_late = next(event for event in pack.orders if event["type"] == "OrderFilled")  # to the third process (#6578)
+        with (evidence.parent / "events.jsonl").open("a") as stream:
+            stream.write(json.dumps({"event": "order", "observed_ns": RESTART + 20 * MINUTE, "native": told_late}) + "\n")
+        self.assertEqual(compare.read_pack(self.root / "runs" / pack.run_id)["orders"], whole["orders"])
         second, _ = compare.segment(whole, 2)
         self.assertEqual({event["client_order_id"] for event in second["orders"]}, {"M-E", "M-S", "M-T"})
 

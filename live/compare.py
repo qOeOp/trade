@@ -120,8 +120,12 @@ def read_pack(directory: Path) -> dict:
         later = next((i for i, row in enumerate(events) if row.get("event") == "connecting"
                       and isinstance(row.get("observed_ns"), int) and row["observed_ns"] > written), len(events))
     # A process that began after them (still running, or killed before it wrote its own): the order events its source
-    # received (#4997).
-    orders += [row["native"] for row in events[later:] if row.get("event") == "order" and isinstance(row.get("native"), dict)]
+    # received (#4997), without the fills the reports hold: a start journals those its predecessor was not told of (#6578).
+    def trade(row: Mapping) -> tuple | None:
+        return (row.get("client_order_id"), row.get("trade_id")) if row.get("type") == "OrderFilled" else None
+    held = {trade(row) for row in orders} - {None}
+    orders += [row["native"] for row in events[later:] if row.get("event") == "order" and isinstance(row.get("native"), dict)
+               and trade(row["native"]) not in held]
     return {"manifest": manifest, "source": source, "events": events, "market": Market(out / EVIDENCE / MARKET),
             "reports": reports, "orders": orders, "out": out}
 
