@@ -235,7 +235,7 @@ class GateTests(unittest.TestCase):
                                 has_price=True, price="90.00", has_trigger_price=False, quantity="0.003",
                                 time_in_force=tif, expire_time_ns=expires, expire_time=expires,
                                 instrument_id=BAR.instrument_id)
-        return live_session.PendingEntry(entry, mock.Mock(), None, bar_type)
+        return live_session.PendingEntry(entry, mock.Mock(), None, bar_type and SimpleNamespace(bar_type=bar_type))
 
     def test_a_closed_gate_holds_entries_only_for_recoverable_reasons(self):
         self.socket(SocketState.DISCONNECTED)
@@ -305,8 +305,8 @@ class GateTests(unittest.TestCase):
         self.session.evidence = mock.Mock()
         bar = SimpleNamespace(bar_type=BAR)
         with mock.patch.object(live_connection, "bar", return_value=False):
-            on_bar(source, bar)  # the source decides on this bar: an entry it submits now carries its type
-            self.assertEqual(seen, [(bar, BAR)])
+            on_bar(source, bar)  # the source decides on this bar: an entry it submits now carries it
+            self.assertEqual(seen, [(bar, bar)])
             self.assertIsNone(self.session.deciding)
             self.socket(SocketState.DISCONNECTED)
             live_connection.hold(self.session, self.pending(time.time_ns(), bar_type=BAR))
@@ -322,7 +322,7 @@ class GateTests(unittest.TestCase):
         clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: alerts.setdefault(at, callback),
                                 cancel_timer=lambda name: alerts.pop(int(name.removeprefix("boundary-"))))
         hour = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")
-        ordered = live_source._ordered({"on_bar": lambda source, bar: seen.append((bar.ts_init, self.session.deciding))})
+        ordered = live_source._ordered({"on_bar": lambda source, bar: seen.append((bar.ts_init, self.session.deciding.bar_type))})
         on_bar = live_source._gated("on_bar", ordered["on_bar"])
         source = type("Source", (), {})()
         source._live, source._live_symbol = self.session, SYMBOL

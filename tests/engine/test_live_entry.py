@@ -734,6 +734,33 @@ class NativeEntryTests(unittest.TestCase):
         commands.dispatch_entry(self.session)
         return entry
 
+    def test_a_later_decision_on_a_contract_whose_entry_still_waits_is_denied_and_an_exit_is_not(self):
+        position = self.owned_position()
+        self.reader.release.clear()
+        first, ladder = self.limit(price="95.00"), self.limit(price="94.00")
+        self.session.deciding = SimpleNamespace(bar_type="1m", ts_event=1)
+        self.source.submit_order(first)
+        self.source.submit_order(ladder)
+        for deciding, apart, other in ((("1m", 1), 0, False), (("1m", 2), 10**12, True), (("5m", 1), 10**12, True), (None, 10**12, False), (None, 0, True)):
+            self.session.deciding = None if deciding is None else SimpleNamespace(bar_type=deciding[0], ts_event=deciding[1])
+            with self.subTest(deciding=deciding, apart=apart), patch.object(commands, "DECISION_NS", apart):
+                self.assertIs(commands.waiting(self.session, self.limit()), other)
+        with patch.object(commands, "DECISION_NS", 0):
+            again = self.limit(price="95.00")
+            self.source.submit_order(again)
+            self.source.submit_order(self.reduction(), position_id=position.id)
+            self.advance("99.00", "100.00")
+            self.assertEqual([pending.order for pending in self.session.pending_entries], [first, ladder])
+            self.assertEqual(self.engine.cache.order(again.client_order_id).status, OrderStatus.DENIED)
+            self.assertEqual(self.engine.cache.position(position.id).quantity, Quantity.from_str("0.300"))
+            [row] = self.read_events("entry_denied")
+            self.assertEqual((row["client_order_id"], row["detail"]), (str(again.client_order_id), "entry_while_another_waits"))
+            self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+            for order in (first, ladder):
+                self.source.cancel_order(order.client_order_id)
+            self.source.submit_order(last := self.limit(price="95.00"))  # nothing waits: a new decision goes on
+            self.assertEqual([pending.order for pending in self.session.pending_entries], [last])
+
     def test_an_entry_is_not_sent_while_binances_positions_differ_from_the_cache(self):
         """20261114-25: the position was closed at Binance and the cache never heard. A stop is still there, so the
         account is not flat: the entry reads once more, is refused, and the run takes the STOP path."""

@@ -273,7 +273,7 @@ def deny_queued(session, reason: str, detail: str | None = None) -> None:
 def held_bar(session, bar) -> bool:
     """A bar of the type a held entry was decided on, while it is unsent, ends the run before the source sees it:
     the source never decides again on an entry the native cache does not hold yet."""
-    if any(pending.deadline_ns is not None and pending.bar_type in (None, bar.bar_type)
+    if any(pending.deadline_ns is not None and (pending.bar is None or pending.bar.bar_type == bar.bar_type)
            for pending in session.pending_entries):
         deny_queued(session, gate_reason(session), "entry_hold_bar")
         return True

@@ -1,0 +1,1 @@
+- Fixed — Paper: a pausing or stopping node matched on for ten seconds after its journal had stopped, and a bar that closed meanwhile filled orders without a journal line and without the strategy hearing of it. It now stops at once. The minute then belongs to the interruption, whose check at the resume may end the run where an order would have filled (#6582).
