@@ -1,7 +1,7 @@
 """The product's Live runner (engine.live.main) with the Binance origins of one environment pointed at the loopback fake
 venue.
 
-`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] --
+`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] [--clock CLOCK] --
 <engine.live arguments>`
 
 Only destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
@@ -11,7 +11,8 @@ environment's hosts all point at a closed port, so a run that reached for them c
 (production's REST host in either environment, engine.metrics) get the fake's origin too. `--memory-cache` stands in for the runtime image's Redis child where the
 host has none: Nautilus keeps its cache in memory and the health probe always passes, so a test with it says nothing
 about persistence. `--spend PATH`: once PATH exists, the process spends a warm-up's half of Binance's minute
-(engine.rest_pace) on klines reads it never sends, then writes PATH.spent. Orders, fills, reconciliation, risk and every
+(engine.rest_pace) on klines reads it never sends, then writes PATH.spent. `--clock`: the test's
+clock (tests.live_loopback.clock), which this process must run on too. Orders, fills, reconciliation, risk and every
 product check run unchanged.
 """
 
@@ -29,6 +30,8 @@ import threading
 import time
 import traceback
 from unittest import mock
+
+from tests.live_loopback import clock
 
 
 class _PlainContext:
@@ -119,9 +122,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--environment", required=True)
     parser.add_argument("--memory-cache", action="store_true")
     parser.add_argument("--spend", type=Path)
+    parser.add_argument("--clock", default="")
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     socket.setdefaulttimeout(None)
+    clock.check(args.clock)
     from engine import live
     applied = patches(args.http, args.ws, args.environment, args.memory_cache)
     if args.spend is not None:

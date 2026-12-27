@@ -1,0 +1,76 @@
+"""The loopback tests on a faster clock, from any start: a test's hours pass in minutes, in the unmodified runner and the
+fake venue alike (docs/plans/simulated-venue-20261227.zh.md).
+
+    python -m tests.live_loopback.clock --rate 30 [--start 2025-12-31T22:30] -- python -m unittest tests.live_loopback.test_ban
+
+It compiles clock.c with the host's `cc` and starts the command with it preloaded. Every process that inherits the
+environment shares the clock; one that does not would give wrong results without an error, so the harness has each
+runner check its own (`check`). At a rate, a failure is a defect only once it fails at rate 1 too, or its cause is shown
+not to depend on the rate; a pass says nothing about races or real-time deadlines.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+from datetime import UTC, datetime
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+SOURCE = Path(__file__).with_name("clock.c")
+CLOCK = "LOOPBACK_CLOCK"
+PRELOAD = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+
+
+def library() -> Path:
+    """clock.c compiled, kept in the temporary directory under its source's hash."""
+    built = Path(tempfile.gettempdir()) / f"loopback-clock-{os.getuid()}-{hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}.so"
+    if not built.exists():
+        with tempfile.TemporaryDirectory(dir=built.parent) as directory:
+            made = Path(directory) / "clock.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(made), str(SOURCE),
+                            *(["-ldl", "-lpthread"] if sys.platform == "linux" else [])], check=True)
+            made.replace(built)
+    return built
+
+
+def environment(rate: float, start: datetime | None = None) -> dict[str, str]:
+    """What a process needs in its environment to run at `rate` from `start` (now without it)."""
+    if CLOCK in os.environ:
+        raise RuntimeError("this process already runs on a loopback clock")
+    mono = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_MONOTONIC)
+    wall = time.time_ns() if start is None else int(start.timestamp()) * 10**9
+    return {CLOCK: f"{rate} {mono} {wall}", PRELOAD: str(library())}
+
+
+def rate() -> float:
+    """How many of its seconds pass in a real one."""
+    return float(os.environ[CLOCK].split()[0]) if CLOCK in os.environ else 1.0
+
+
+def check(expected: str) -> None:
+    """Refuse to run on another clock than `expected`, the starting process's LOOPBACK_CLOCK ('' for the real one)."""
+    found = os.environ.get(CLOCK, "")
+    loaded = getattr(ctypes.CDLL(None), "loopback_clock_on", None)
+    if found != expected or bool(loaded and loaded()) != bool(expected):
+        raise RuntimeError(f"this process does not run on its test's clock: {found!r} for {expected!r}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rate", type=float, required=True)
+    parser.add_argument("--start", type=lambda text: datetime.fromisoformat(text).replace(tzinfo=UTC), help="UTC")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    command[0] = sys.executable if command[0] == "python" else command[0]
+    os.execvpe(command[0], command, {**os.environ, **environment(args.rate, args.start)})
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,7 @@
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [Paper 准入与发布余量按主机推导（2026-12-08）：已实施](derived-host-limits-20261208.zh.md)
 - [回放、Paper、Live 三条执行路径的重新规划（2026-11-10）](execution-paths-replan-20261110.zh.md)
+- [仿真交易所与加速时钟：回放、Paper、Live 的长时间测试（2026-12-27）](simulated-venue-20261227.zh.md)
 - [Live 每日对账：重放常驻续跑，限住每日的增长（#5082，2026-12-22）：已实施](held-replay-daily-compare-20261222.zh.md)
 - [迟到 K 线按 Binance 发出时间判定（2026-11-18）](late-bar-exchange-time-20261118.zh.md)
 - [行情缺根后重新预热（2026-11-13）](live-bars-missing-rewarm-20261113.zh.md)

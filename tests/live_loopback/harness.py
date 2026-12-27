@@ -31,6 +31,7 @@ import unittest
 from engine.config import RUNTIME_CONTRACT
 from engine.live_venue import MANIFEST_FORMAT, Credentials
 from engine.live_records import strategy_ids
+from tests.live_loopback.clock import CLOCK, rate
 from tests.live_loopback.probe_source import SOURCE
 from tests.live_loopback.venue import Venue
 
@@ -131,7 +132,7 @@ class Loopback:
         SIGXFSZ, so a write past it fails with EFBIG)."""
         command = [sys.executable, "-m", "tests.live_loopback.runner", "--http", self.venue.http_origin,
                    "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []),
-                   "--spend", str(self.root / "spend"), "--",
+                   "--spend", str(self.root / "spend"), "--clock", os.environ.get(CLOCK, ""), "--",
                    "--manifest", str(self.root / "manifest.json"), "--credentials-file",
                    str(self.credentials_file), "--output", str(self.output), "--mode", mode]
         environment = {key: value for key, value in os.environ.items()
@@ -170,7 +171,8 @@ class Loopback:
         return path.read_text(errors="replace") if path.exists() else ""
 
     def wait(self, condition, timeout: float = 150, what: str = "condition"):
-        deadline = time.monotonic() + timeout
+        """`timeout`: real seconds, whatever the clock: it ends a test that hangs, and a start takes real time."""
+        deadline = time.monotonic() + timeout * rate()
         while time.monotonic() < deadline:
             found = condition()
             if found:
@@ -212,6 +214,6 @@ class Loopback:
 
     def wait_exit(self, timeout: float = 120) -> int:
         try:
-            return self.process.wait(timeout)
+            return self.process.wait(timeout * rate())
         except subprocess.TimeoutExpired:
             raise AssertionError(f"runner did not exit\n{self.log()[-4000:]}") from None
