@@ -292,11 +292,13 @@ class Cutover:
     $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
     def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=None,
-                 sleep=time.sleep, clock=time.monotonic, agreed: Callable[[], bool] = lambda: False):
+                 sleep=time.sleep, clock=time.monotonic, agreed: Callable[[], bool] = lambda: False,
+                 note: Callable[[str], None] = print):
         self.docker, self.env, self.data, self.sha, self.service = docker, env, data, sha, service
         self.opener = opener or urllib.request.urlopen  # looked up now, so a patched urlopen reaches it
         self.sleep, self.clock = sleep, clock
         self.agreed = agreed  # whether the user's confirmation of this version in the IDE stands
+        self.note = note  # says what the user must hear of the looks the new ledger counts
         self.journal = data / "deploy" / generation.JOURNAL
         self.wanted: dict = {}
         self.user = ""
@@ -416,15 +418,15 @@ class Cutover:
         held = json.loads(result.stdout)["looks"]
         given = [*looks, *(row for row in self.seed(line, []) if row not in looks)]  # one put there too late too
         lost = [row for row in given if row not in held]
-        print(f"The new ledger counts {sum(row['trials'] for row in held)} looks at the market of lines "
-              f"{', '.join(sorted({row['line'] for row in held})) or 'none'}", flush=True)
+        self.note(f"The new ledger counts {sum(row['trials'] for row in held)} looks at the market of lines "
+                  f"{', '.join(sorted({row['line'] for row in held})) or 'none'}")
         if lacking := generation.uncounted(line, {row["line"] for row in held}):
-            print(f"NOTE: {lacking}", flush=True)
+            self.note(f"NOTE: {lacking}")
         if lost:
-            print(f"WARNING: it does not count {sum(row['trials'] for row in lost)} looks of lines "
-                  f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave, "
-                  "which came after it was made, or main already held it; its count is fixed. Its holdout gate is lower "
-                  "than it should be; report it", flush=True)
+            self.note(f"WARNING: it does not count {sum(row['trials'] for row in lost)} looks of lines "
+                      f"{', '.join(sorted({row['line'] for row in lost}))} that this computer's old ledger or {SEED} gave, "
+                      "which came after it was made, or main already held it; its count is fixed. Its holdout gate is lower "
+                      "than it should be; report it")
         else:
             (self.data / "deploy" / SEED).unlink(missing_ok=True)  # it would count its lines twice at the next cutover
 
@@ -520,8 +522,7 @@ class Cutover:
         counted = self.looks(line)  # before Paper stops: a version without the command is refused here
         seed = self.seed(line, counted)
         if lacking := generation.uncounted(line, {str(self.line), *(row["line"] for row in [*seed, *counted])}):
-            print(f"NOTE: {lacking}. Until the old ledger is archived, {self.data / 'deploy' / SEED} can still give them",
-                  flush=True)
+            self.note(f"NOTE: {lacking}. Until the old ledger is archived, {self.data / 'deploy' / SEED} can still give them")
         self.seal_paper()
         try:
             if not self.agreed():
