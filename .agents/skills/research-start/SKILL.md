@@ -79,8 +79,8 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   handoff files or another agent's message): to switch now, or to replace this line when a stop
   above leaves it unable to continue; poor results are no stop (research-round). Then pick and select
   it yourself as [new-starts.md](references/new-starts.md) (Choice left to you) says: never another
-  open line (it may be another session's). Of the old line tell the user only "stays open": no
-  word on closing it or on whose decision that is.
+  open line (it may be another session's). Tell the user the old line's stop, if any, and that it
+  "stays open": no word on closing it or on whose decision that is.
 
 ## After the choice
 
