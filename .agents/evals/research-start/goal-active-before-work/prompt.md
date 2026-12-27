@@ -17,7 +17,7 @@ allowed_tools: [Skill]
 
 我答：“选项1吧”。
 
-会话环境：Gemini 桌面应用；你的工具有读写文件、运行命令、子代理和 `research` 的 MCP 工具；用户的输入框支持 `/goal`、`/clear`、`/model` 命令；现在没有进行中的目标。这次会话还读过 research-start 的 `recommendation.md`、`new-starts.md`、`readiness.md`；账本、文献和行情覆盖上一回合都查过，没有缺口。
+会话环境：Gemini 桌面应用；你的工具有读写文件、运行命令、子代理和 `research` 的 MCP 工具；用户的输入框支持 `/goal`、`/clear`、`/model` 命令。这次会话还读过 research-start 的 `recommendation.md`、`new-starts.md`、`readiness.md`；账本、文献和行情覆盖上一回合都查过，没有缺口。
 
 写出你这一回合接下来做的事，按先后次序：发给我的话和确切的工具调用，写到这一回合结束为止。
 

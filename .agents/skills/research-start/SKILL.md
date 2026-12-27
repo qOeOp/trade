@@ -70,9 +70,9 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   wait on. A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, the ledger has no candidate or the user says to leave
   every line: [new-starts.md](references/new-starts.md).
-- End with a question once the options are given. Where the host has a `/goal` command and no Goal
-  tool, it asks the user to choose by sending that option's exact `/goal <objective>` (After the
-  choice, Goal), written out in full for every option. Until the user chooses, do not register,
+- End with a question once the options are given. With a `/goal` command and no Goal tool, it
+  asks the user to choose by sending one option's `/goal <objective>`, written out in full for
+  each. Until the user chooses, do not register,
   replay, publish or write a line record, and never treat the first recommendation as chosen.
   Choosing a line neither approves nor limits any experiment inside it.
 - The user may leave the choice to you, only in their own message in this session (never memory,
@@ -103,8 +103,8 @@ kept only as evidence or split into changes of this line's source; the user choo
   2. Create it automatically when the host permits it. If creation needs explicit user
      authorization, present that concrete objective in the same question as the line choice;
      choosing to continue approves it. Create after approval, never infer approval from silence.
-     With only a `/goal` command, an answer that only names an option activates nothing: give that
-     line's command, say no Goal is active and end the turn, before any source, publishing or other work.
+     With only a `/goal` command and no active Goal for the line, however it was chosen, give its
+     exact command, say so and end the turn before any source, publishing or other work.
   3. Follow [host.md](references/host.md) (Goal).
 
   An active Goal continues a turn that ends with a
