@@ -31,7 +31,7 @@ import time
 import traceback
 from unittest import mock
 
-from tests.live_loopback import clock
+from tests.live_loopback import clock, redis_clock
 
 
 class _PlainContext:
@@ -129,7 +129,7 @@ def main(argv: list[str]) -> int:
     socket.setdefaulttimeout(None)
     clock.check(args.clock)
     from engine import live
-    applied = patches(args.http, args.ws, args.environment, args.memory_cache)
+    applied = [*patches(args.http, args.ws, args.environment, args.memory_cache), *redis_clock.patches()]
     if args.spend is not None:
         threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
     if args.compare_seconds is not None:
