@@ -27,13 +27,18 @@ CLOCK = "LOOPBACK_CLOCK"
 PRELOAD = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
 
 
+def utc(text: str) -> datetime:
+    found = datetime.fromisoformat(text)
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
 def library() -> Path:
     """clock.c compiled, kept in the temporary directory under its source's hash."""
     built = Path(tempfile.gettempdir()) / f"loopback-clock-{os.getuid()}-{hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}.so"
     if not built.exists():
         with tempfile.TemporaryDirectory(dir=built.parent) as directory:
             made = Path(directory) / "clock.so"
-            subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(made), str(SOURCE),
+            subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror", "-o", str(made), str(SOURCE),
                             *(["-ldl", "-lpthread"] if sys.platform == "linux" else [])], check=True)
             made.replace(built)
     return built
@@ -53,6 +58,17 @@ def rate() -> float:
     return float(os.environ[CLOCK].split()[0]) if CLOCK in os.environ else 1.0
 
 
+def limit(timeout: float | None, hang: float) -> float:
+    """How long a test waits, on its clock. `timeout` is part of what it asserts, so it keeps its length but for two real
+    seconds of this machine's own delay; without one the wait only ends a hung test, after `hang` real seconds."""
+    return hang * rate() if timeout is None else timeout + 2 * (rate() - 1)
+
+
+def window(seconds: float) -> float:
+    """How long to watch that nothing happens: `seconds` of the test's clock, and two real ones at any faster rate."""
+    return max(seconds, 2 * rate()) if rate() > 1 else seconds
+
+
 def check(expected: str) -> None:
     """Refuse to run on another clock than `expected`, the starting process's LOOPBACK_CLOCK ('' for the real one)."""
     found = os.environ.get(CLOCK, "")
@@ -64,7 +80,7 @@ def check(expected: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rate", type=float, required=True)
-    parser.add_argument("--start", type=lambda text: datetime.fromisoformat(text).replace(tzinfo=UTC), help="UTC")
+    parser.add_argument("--start", type=utc, help="UTC unless it names an offset")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command

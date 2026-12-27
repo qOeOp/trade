@@ -3,6 +3,7 @@
 import time
 import unittest
 
+from tests.live_loopback.clock import window
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 
 
@@ -30,7 +31,7 @@ class DuplicateKlineTests(unittest.TestCase):
             run.venue.repeat_next_kline()
             run.venue.bar(SYMBOL, TERMS["price"], volume=2)
             run.wait(lambda: run.venue.open_algos(), what="the entry's stop")
-            settled = time.monotonic() + 20  # a second entry from the repeated kline would follow within seconds
+            settled = time.monotonic() + window(20)  # a second entry from the repeated kline would follow within seconds
             run.wait(lambda: run.named("entry_refused") or len(run.named("entry_verified")) > 1
                      or time.monotonic() > settled, what="a second entry or none")
             self.assertEqual(run.named("entry_refused"), [])

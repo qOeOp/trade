@@ -56,7 +56,8 @@ SKIPPED_ELSEWHERE = {
 
 
 # The Live loopback modules run on a clock this many times the real one (tests/live_loopback/clock.py); unset, on the
-# real clock. CI sets it for pull requests and leaves it unset on main.
+# real clock. CI sets it for pull requests and leaves it unset on main. At 30, twelve contracts beside other tests
+# overran the runner's own real-time deadlines; 10 held.
 RATE = os.environ.get("LOOPBACK_RATE", "")
 
 

@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 import unittest
 
 from tests.live_loopback import clock
@@ -50,18 +49,16 @@ class ClockTests(unittest.TestCase):
     def test_every_wait_ends_at_the_rate_on_the_tests_clock(self):
         start = datetime(2025, 12, 31, 22, 30, tzinfo=UTC)
         given = clock.environment(RATE, start)
-        began = time.monotonic()
         done = subprocess.run([sys.executable, "-c", WAITS, given[clock.CLOCK]], env={**os.environ, **given},
                               capture_output=True, text=True, timeout=120, check=False)
-        real = time.monotonic() - began
         self.assertEqual(done.returncode, 0, done.stderr)
         found = json.loads(done.stdout)
         self.assertLess(found.pop("start") - start.timestamp(), 60 * RATE)
         for name, (wall, mono) in found.items():
             with self.subTest(wait=name):
                 self.assertGreaterEqual(wall, WAIT - 0.1)
-                self.assertAlmostEqual(wall, mono, delta=0.1)
-        self.assertLess(real, len(found) * WAIT / 2)
+                self.assertLess(wall, 5 * WAIT)  # one the library missed takes WAIT real seconds: RATE * WAIT here
+                self.assertAlmostEqual(wall, mono, delta=RATE / 2)  # half a real second between two reads of the clock
 
     def test_a_process_on_another_clock_than_its_tests_is_refused(self):
         clock.check("")

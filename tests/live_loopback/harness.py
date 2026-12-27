@@ -31,7 +31,7 @@ import unittest
 from engine.config import RUNTIME_CONTRACT
 from engine.live_venue import MANIFEST_FORMAT, Credentials
 from engine.live_records import strategy_ids
-from tests.live_loopback.clock import CLOCK, rate
+from tests.live_loopback.clock import CLOCK, limit
 from tests.live_loopback.probe_source import SOURCE
 from tests.live_loopback.venue import Venue
 
@@ -170,9 +170,9 @@ class Loopback:
         path = self.root / "runner-run.out"
         return path.read_text(errors="replace") if path.exists() else ""
 
-    def wait(self, condition, timeout: float = 150, what: str = "condition"):
-        """`timeout`: real seconds, whatever the clock: it ends a test that hangs, and a start takes real time."""
-        deadline = time.monotonic() + timeout * rate()
+    def wait(self, condition, timeout: float | None = None, what: str = "condition"):
+        """`timeout`: seconds the condition must hold within (clock.limit); left out, only a hang ends the wait."""
+        deadline = time.monotonic() + limit(timeout, 150)
         while time.monotonic() < deadline:
             found = condition()
             if found:
@@ -187,12 +187,12 @@ class Loopback:
         raise AssertionError(f"timed out waiting for {what}\n{self.log()[-4000:]}\n"
                              f"{json.dumps(self.events()[-10:], indent=1)}")
 
-    def wait_event(self, name: str, timeout: float = 150, **fields) -> dict:
+    def wait_event(self, name: str, timeout: float | None = None, **fields) -> dict:
         return self.wait(lambda: next((row for row in self.events() if row.get("event") == name
                                        and all(row.get(key) == value for key, value in fields.items())), None),
                          timeout, f"event {name}")
 
-    def ready(self, timeout: float = 150) -> int:
+    def ready(self, timeout: float | None = None) -> int:
         """Wait until the source has warmed up and the kline closing at its warm-up time T has gone by: a bar planned
         now (Venue.bar) is the first the source trades on. Returns T in ns."""
         at = self.wait_event("warmup", timeout)["at_ns"]
@@ -212,8 +212,8 @@ class Loopback:
     def native(self, kind: str) -> list[dict]:
         return [row["native"] for row in self.events() if isinstance(row.get("native"), dict) and row["native"].get("type") == kind]
 
-    def wait_exit(self, timeout: float = 120) -> int:
+    def wait_exit(self, timeout: float | None = None) -> int:
         try:
-            return self.process.wait(timeout * rate())
+            return self.process.wait(limit(timeout, 120))
         except subprocess.TimeoutExpired:
             raise AssertionError(f"runner did not exit\n{self.log()[-4000:]}") from None
