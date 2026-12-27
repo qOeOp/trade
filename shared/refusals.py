@@ -448,7 +448,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_SHAPE": ("Rerun the import after the cache is refreshed; report the archive if it persists.",),
     "SOURCE_UNREACHABLE": ("Rerun the same import later; nothing was committed.",),
     "NOTICE_PENDING": ("Run the same command again in a minute: market-import fetches what is named, "
-                       "3 s apart; nothing was written.",),
+                       "3 s apart, and waits up to 15 minutes when Binance limits its requests; nothing was "
+                       "written.",),
     "SOURCE_UNKNOWN_SYMBOL": ("Report the contract named; rerun the import once exchangeInfo and the endpoint "
                               "agree.",),
     "PRICE_TYPE_UNKNOWN": ("Stitch LAST or MARK series only.",),

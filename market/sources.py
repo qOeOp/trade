@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
+import math
 from pathlib import Path
 import re
 import threading
@@ -91,14 +92,14 @@ def _close() -> None:
         _drop(host)
 
 
-def _get(url: str, path: Path | None = None, patient: bool = True) -> bytes:
+def _get(url: str, path: Path | None = None, patient: bool = True, longest: float = math.inf) -> bytes:
     """GET with backoff on throttling, server errors and dropped connections. 404 is _NotPublished,
     400 from REST is SOURCE_UNKNOWN_SYMBOL, exhaustion is SOURCE_UNREACHABLE. With `path`, a 200 body
     goes to that file in bounded chunks instead of memory. Not `patient`: Binance's rate limits (403, 418,
-    429) are SOURCE_UNREACHABLE at once, not waited out."""
+    429) are SOURCE_UNREACHABLE at once, not waited out; so is one whose waits would pass `longest` seconds in all."""
     parts = urllib.parse.urlsplit(url)
     target = parts.path + (f"?{parts.query}" if parts.query else "")
-    delay = 1.0
+    delay, limited = 1.0, 0.0
     for attempt in range(ATTEMPTS):
         try:
             connection = _connection(parts.netloc)
@@ -127,14 +128,16 @@ def _get(url: str, path: Path | None = None, patient: bool = True) -> bytes:
             raise _NotPublished(url)
         if status == 400 and url.startswith(REST):
             raise _bad_request(url, body)
-        if status not in (403, 418, 429, 500, 502, 503, 504) or attempt == ATTEMPTS - 1 or (
-                not patient and status in (403, 418, 429)):
-            raise refuse("SOURCE_UNREACHABLE", f"{url}: HTTP {status}", missing=(url,))
         # 403 (WAF), 418 and 429 are Binance's rate limits: wait them out.
+        throttled = status in (403, 418, 429)
         retry_after = headers.get("Retry-After")
-        wait = (float(retry_after) if retry_after and retry_after.isdigit()
-                else 60.0 * 2 ** attempt if status in (403, 418, 429) else delay)
-        time.sleep(max(delay, wait))
+        wait = max(delay, float(retry_after) if retry_after and retry_after.isdigit()
+                   else 60.0 * 2 ** attempt if throttled else delay)
+        limited += wait if throttled else 0.0
+        if not (throttled or status in (500, 502, 503, 504)) or attempt == ATTEMPTS - 1 or (
+                throttled and (not patient or limited > longest)):
+            raise refuse("SOURCE_UNREACHABLE", f"{url}: HTTP {status}", missing=(url,))
+        time.sleep(wait)
         delay = min(delay * 2, 60)
     raise AssertionError("unreachable")
 
