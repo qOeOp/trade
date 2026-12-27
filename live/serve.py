@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 from typing import Any
 import re
-import shutil
 import signal
 import socket
 import socketserver
@@ -25,6 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
 from engine.membership import Tries
+from shared import leftovers
 from shared.exec_ssh import MATERIAL_BODY
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
@@ -393,8 +393,7 @@ def admission_root(config_file: Path) -> None:
         os.close(os.open(root / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     if tmp := os.environ.get("TMPDIR"):  # beside the root, under the mount root its docker-api admits
         state.private_directory(Path(tmp))
-    if own := os.environ.get("TRADE_EXPORTS"):  # an export left when the service ended (registration.inputs)
-        shutil.rmtree(own, ignore_errors=True)
+    leftovers.clear("TRADE_EXPORTS")  # registration.inputs
 
 
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:

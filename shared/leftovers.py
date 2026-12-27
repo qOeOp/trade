@@ -55,6 +55,13 @@ def release(path: Path) -> None:
     end(path)
 
 
+def clear(variable: str) -> None:
+    """At a service's start, when it runs no command yet: remove the directory the environment variable names, if set,
+    with what a stopped service left in it, whose guards ended with its container."""
+    if place := os.environ.get(variable):
+        shutil.rmtree(place, ignore_errors=True)
+
+
 def main(argv: list[str]) -> int:
     if os.fork():  # the starter ends, and the guard goes on as its child
         os._exit(0)
