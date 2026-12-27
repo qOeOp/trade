@@ -743,9 +743,9 @@ class NativeEntryTests(unittest.TestCase):
         self.source.submit_order(ladder)
         for deciding, apart, other in ((("1m", 1), 0, False), (("1m", 2), 10**12, True), (("5m", 1), 10**12, True), (None, 10**12, False), (None, 0, True)):
             self.session.deciding = None if deciding is None else SimpleNamespace(bar_type=deciding[0], ts_event=deciding[1])
-            with self.subTest(deciding=deciding, apart=apart), patch.object(live_connection, "DECISION_NS", apart):
-                self.assertIs(live_connection.waiting(self.session, self.limit()), other)
-        with patch.object(live_connection, "DECISION_NS", 0):
+            with self.subTest(deciding=deciding, apart=apart), patch.object(commands, "DECISION_NS", apart):
+                self.assertIs(commands.waiting(self.session, self.limit()), other)
+        with patch.object(commands, "DECISION_NS", 0):
             again = self.limit(price="95.00")
             self.source.submit_order(again)
             self.source.submit_order(self.reduction(), position_id=position.id)

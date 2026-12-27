@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from engine.live_session import PendingEntry, Session
 
 
+DECISION_NS = 30 * 10**9  # half the shortest bar: entries decided on no bar this far apart are two decisions (waiting)
+
+
 def require_connection(session: Session) -> None:
     """Reductions, cancels and closes travel over REST: only a run whose start was never verified refuses them
     (engine.live_connection gates entries alone)."""
@@ -94,6 +97,18 @@ def queue_entry(session: Session, entry: PendingEntry) -> None:
     session.pending_entries.append(entry)
     if session.account_observation is None:
         live_observation.start_observation(session, "entry")
+
+
+def waiting(session, order) -> bool:
+    """An entry of an earlier decision on `order`'s contract still waits to be sent (#6597; the owner, 2026-12-28): a
+    source that asks the native cache whether it is flat does not see it, and would enter twice. Entries decided on
+    one kline are one decision (a ladder), as are those within DECISION_NS of each other when one was decided on no bar.
+    Time alone does not tell: klines of two types close together, and a late one has the source handed two minutes at once
+    (engine.boundary)."""
+    deciding = session.deciding
+    return any(pending.order.instrument_id == order.instrument_id and (
+        order.ts_init - pending.order.ts_init >= DECISION_NS if pending.bar is None or deciding is None
+        else (pending.bar.bar_type, pending.bar.ts_event) != (deciding.bar_type, deciding.ts_event)) for pending in session.pending_entries)
 
 
 def _same(identity, order) -> bool:
