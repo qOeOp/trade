@@ -117,8 +117,8 @@ def sealed_no_result(conn: db.LedgerConnection, trial_id: int, source_sha256: st
 
 def first_precheck(conn: db.LedgerConnection, trial_id: int) -> int:
     """The precheck whose filled orders the activity item of precheck `trial_id` counts too: the only earlier one of
-    the same source that sealed a result, when it completed on the same execution identity, on no other contract (a
-    registration trades every contract of the precheck it cites, not of this one), each within PRECHECK_MAX_DAYS."""
+    the same source that sealed a result, when it completed on the same execution identity and on no other contract,
+    each within PRECHECK_MAX_DAYS."""
     second = trial_identity(conn, trial_id)
     source = second["source_sha256"]
     earlier = [found for found, in conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s "

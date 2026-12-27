@@ -31,12 +31,12 @@ class PrecheckCacheTests(unittest.TestCase):
         self.world = ReplayWorld("pre-cache")
         self.addCleanup(self.world.close)
 
-    def checked(self, name="original", candidate="rsi@1", trade_start=6, end=8):
+    def checked(self, name="original", candidate="rsi@1", trade_start=6, end=8, symbols=("AAAUSDT",)):
         world = self.world
         with contextlib.redirect_stderr(io.StringIO()):
             return entry.precheck(world.profile, world.market, MARKET_DAY, candidate, IDENTITY["image_ref"],
                                   [*ARGV[:3], f"2026-01-{trade_start:02}T00:00:00Z", ARGV[4], f"2026-01-{end:02}T00:00:00Z",
-                                   *ARGV[6:]], world.output(name))
+                                   "--symbols", *symbols], world.output(name))
 
     def report(self, trial_id, directory=None, regenerated=None, reproduction_trial=None):
         return single.report(self.world.profile, trial_id, str(directory) if directory else None, None, True,
@@ -118,7 +118,7 @@ class PrecheckCacheTests(unittest.TestCase):
         self.world.fingerprint = {"fills": {"rows": 0, "sha256": "0" * 64}, "positions": {"rows": 0, "sha256": "0" * 64}}
         self.checked("idle", trade_start=7, end=9)  # it sealed no result, so it is not the first
         self.world.fingerprint = DEFAULT_FINGERPRINT
-        second = self.checked("second", trade_start=10, end=12)["trial_id"]
+        second = self.checked("second", trade_start=10, end=12, symbols=("AAAUSDT", "BBBUSDT"))["trial_id"]
         written = self.second_review(second, "second", "first", "both")
         directory = self.world.output("both")
         self.assertEqual({path.name for path in directory.iterdir()}, {
