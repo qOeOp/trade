@@ -152,6 +152,18 @@ class GateTests(unittest.TestCase):
                               "not_trading": {"MOVRUSDT": "SETTLING"}})
         self.assertIsNone(chosen.call_args.args[2], "the pool, not named contracts")
 
+    def test_a_start_without_contracts_takes_the_pool_only_after_a_replay_of_the_pool(self):
+        for pool, asked in ((True, None), (False, ["BTCUSDT", "GONEUSDT"])):
+            last = {"trial_id": 3, "pool": pool, "symbols": ["BTCUSDT", "GONEUSDT"]}
+            with self.subTest(pool=pool), mock.patch.object(preparation.db, "read_as_of"), \
+                    mock.patch.object(preparation.strategies, "read_runnable", return_value={"source": b"", "source_sha256": "s"}), \
+                    mock.patch.object(preparation, "require_recovery"), mock.patch.object(preparation.image, "resolve"), \
+                    mock.patch.object(preparation.records, "last_research_symbols", return_value=last), \
+                    mock.patch.object(preparation, "selection", side_effect=ValueError("asked")) as chosen:
+                with self.assertRaisesRegex(ValueError, "asked"):
+                    preparation.prepare({}, None, "a@1", None, None, mock.Mock(), research=None, research_at=None, leverage="3", pool=False)
+                self.assertEqual(chosen.call_args.args[2], asked)
+
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "MOVRUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
         last = {"trial_id": 3, "pool": False, "symbols": ["BTCUSDT", "MOVRUSDT", "GONEUSDT"]}

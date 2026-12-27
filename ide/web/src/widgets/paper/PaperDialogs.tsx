@@ -44,7 +44,7 @@ function StartDialog({ candidate }: { candidate: string }) {
     startDefaults(candidate).then(({ symbols: found, pool: replayedPool, outside, stopped, account }) => {
       setAccount(account);
       if (found) setText(found.join(", "));
-      setPool(replayedPool);
+      if (replayedPool) setPool(true); // a tick made before this arrived stays
       const less = [outside.length && `${outside.length} the current month's universe does not hold (${someOf(outside)})`,
         stopped.length && `${stopped.length} Binance does not trade now (${someOf(stopped)})`].filter(Boolean).join(" and ");
       setNote(!found ? "It has no research replay: name the contracts."

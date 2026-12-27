@@ -149,8 +149,9 @@ COMMANDS = [
                                  "here on that machine's runtime image, then sent once (paper.remote_start)"),
          option("--prepared", help="on a machine: start what another computer prepared, a JSON file (paper serve)"),
          one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT, each in the universe from now "
-                                                    "to the run's input start (default: the contracts of the "
-                                                    "candidate's last research replay, which must exist)"),
+                                                    "to the run's input start (default: what the candidate's last "
+                                                    "research replay ran on, which must exist: its contracts, or the "
+                                                    "pool as it is now)"),
                 option("--universe", choices=("pool",), help="every member of the current month among the contracts this deployment's market holds (at least one)")),
          option("--runtime", help=EXECUTION_DEFAULT_HELP),
          option("--research-ledger", help="the research ledger the candidate is read from (default: the "

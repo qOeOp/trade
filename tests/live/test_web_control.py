@@ -491,7 +491,7 @@ class LiveWebControlTests(unittest.TestCase):
         with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
             status, body = self.call("GET", "/api/live/candidates/example/2")
         self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"], body["data"]["pool"]),
-                         (200, ["ETHUSDT", "MOVRUSDT", "OLDUSDT"], None, False), "before the month's universe, and Binance silent: all, and neither read")
+                         (200, ["ETHUSDT", "MOVRUSDT", "OLDUSDT"], None, True), "before the month's universe, and Binance silent: all, and neither read")
         last.return_value = None
         self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
                           for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})

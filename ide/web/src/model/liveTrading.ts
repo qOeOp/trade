@@ -48,7 +48,7 @@ export type LiveSource = {
   /** The contracts of its last research replay the current month's universe holds and Binance trades, which the page
    *  offers, and the others (`outside` that month, `stopped` at Binance); null when it has none, or not read. */
   lastSymbols: readonly string[] | null;
-  /** That replay ran on the pool, so `lastSymbols` is the current month's whole universe. */
+  /** That replay ran on the pool, so `lastSymbols` is the current month's pool, or the replay's own contracts while `outside` is null. */
   pool: boolean;
   outside: readonly string[] | null;
   stopped: readonly string[] | null;

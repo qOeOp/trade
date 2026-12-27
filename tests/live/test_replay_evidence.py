@@ -266,6 +266,8 @@ class CandidateReadTests(unittest.TestCase):
             world.seal_run(trial_id)
             found = control.candidate(config, "rsi@1")
             caught = refused(control.candidate, config, "rsi@99", error=LiveRefusal)
+            with patch("ledger.execution.recorded_inputs", return_value={"selection": {"symbols": ["AAAUSDT", "BBBUSDT"]}}):
+                self.assertFalse(control.candidate(config, "rsi@1")["pool"], "a replay on named contracts")
         self.assertEqual(found, {"candidate": "rsi@1", "research_at": db.head_commit(world.conn),
                                  "source_sha256": hashlib.sha256(data).hexdigest(),
                                  "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "pool": True, "outside": [],

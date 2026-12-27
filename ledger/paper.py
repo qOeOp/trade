@@ -21,7 +21,6 @@ import hashlib
 import json
 
 from ledger import db
-from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -149,9 +148,8 @@ def last_research_symbols(conn: db.LedgerConnection, source_sha256: str) -> dict
     if found is None:
         return None
     from ledger import execution
-    capture = execution.read_captures(conn, [found["trial_id"]], listing=True)[found["trial_id"]]
-    identity = None if isinstance(capture, Refusal) else (capture.get("start") or {}).get("input_identity")
-    return {"trial_id": found["trial_id"], "pool": ((identity or {}).get("selection") or {}).get("universe") is True,
+    selection = execution.recorded_inputs(execution.recorded_coverage(conn, found["trial_id"]))["selection"]
+    return {"trial_id": found["trial_id"], "pool": "universe" in selection,
             "symbols": [symbol for (symbol,) in conn.rows("SELECT symbol FROM trial_instrument WHERE trial_id = %s "
                                                           "ORDER BY symbol", (found["trial_id"],))]}
 

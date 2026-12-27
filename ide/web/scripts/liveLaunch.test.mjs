@@ -116,6 +116,10 @@ test("contracts are typed as words, default to the last research replay's, and i
   const pool = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "NEWUSDT"], pool: true, outside: [], stopped: ["MOVRUSDT"] }) }), "contracts");
   assert.equal(pool.value, "BTCUSDT, NEWUSDT");
   assert.match(pool.reason, /Its last research replay ran on the pool: this is the pool of this month\. 1 of the pool's contracts are not trading on Binance now: MOVRUSDT\./);
+  assert.equal(pool.source, "The pool of this month");
+  const early = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT"], pool: true, outside: null, stopped: [] }) }), "contracts");
+  assert.equal(early.source, "Last research replay of this candidate");
+  assert.match(early.reason, /does not hold this month's yet: these are that replay's own contracts\./);
   const gone = row(columns(view(), null, { source: source(null, { lastSymbols: [], outside: ["A1USDT", "A2USDT", "A3USDT", "A4USDT", "A5USDT"] }) }), "contracts");
   assert.equal(gone.value, null);
   assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);

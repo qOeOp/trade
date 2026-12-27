@@ -162,7 +162,7 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
     pool (`pool`; market.universe.offered), and Binance trades (`last_symbols`), and
     the rest (`outside` that month; `not_trading` with Binance's status, None when it did not answer), as Paper offers
     them (paper.preparation.defaults); all None without a research replay. Until the market holds
-    the current month's universe (a month's first hours), every contract is offered and `outside` is None: a preparation
+    the current month's universe (a month's first hours), every contract of that replay is offered and `outside` is None: a preparation
     then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import offered
     head = _head(config, ref)
@@ -172,11 +172,10 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
         return {**head, "last_symbols": None, "pool": False, "outside": None, "not_trading": None}
     try:
         held, absent = offered({"root": str(config.market_root)}, last, time.time_ns())
-        pool = last["pool"]
     except Refusal:
-        held, absent, pool = last["symbols"], None, False
+        held, absent = last["symbols"], None
     stopped = prices.not_trading(held)
-    return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "pool": pool,
+    return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "pool": last["pool"],
             "outside": absent, "not_trading": stopped}
 
 
