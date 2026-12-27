@@ -148,9 +148,10 @@ class ExecutionOnlyTests(unittest.TestCase):
         manifest = json.loads((state.directory(self.root, "index") / "inputs" / "manifest.json").read_bytes())
         self.assertEqual(manifest["runtime"]["image_ref"], host)  # the run is the host's own image's
         repository, digest = host.split("@")
-        others = {"rebuilt": host[:-1] + "d", "tag": repository + ":exec-main",
+        others = {"rebuilt": host[:-1] + "d", "relabelled": host[:-1] + "f", "tag": repository + ":exec-main",
                   "elsewhere": "ghcr.io/other/trade-runtime@" + digest}
         shown[others["rebuilt"]] = {**shown[host], "RootFS": {"Layers": ["two"]}}  # the same labels, another image
+        shown[others["relabelled"]] = {**shown[host], "Config": {"Labels": {"revision": "other"}}}  # the same layers
         shown[others["tag"]] = shown[others["elsewhere"]] = shown[host]
         for name, named in others.items():
             with self.subTest(name):
