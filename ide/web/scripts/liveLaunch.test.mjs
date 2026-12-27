@@ -166,7 +166,7 @@ test("the Demo switch binds the demo key alone, never the live one, and checks n
 test("missing replay evidence fails its row and holds back Start, not the account check, which shows the wallet (G-69)", () => {
   const missing = source({ state: "missing", replays: [], tolerance: "0.1" }), cols = columns(view(), checked(), { source: missing });
   assert.equal(row(cols, "evidence").mark, "fail");
-  assert.match(row(cols, "evidence").reason, /Check account reads the wallet; Live then replays the candidate's sealed run from it \(Account: Replay at wallet\)/);
+  assert.match(row(cols, "evidence").reason, /Check account reads the wallet; Live then replays the candidate's newest sealed run on these contracts from it \(Account: Replay at wallet\)/);
   const input = { view: view(), source: missing, edits: {}, checked: null, reading: null, environment: "live" };
   assert.equal(model.checkBlocker(input, true), null, "the check reads the wallet a replay must start near");
   assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy: Replay evidence).");

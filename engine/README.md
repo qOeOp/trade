@@ -549,8 +549,8 @@ must be flat and every order filled or ended (`POSITION_OPEN_AT_TERMINATION`,
 `LATE_ORDER_EVENT` (the engine's own `EXPIRATION-` orders at a settlement excepted). A settlement price
 is the engine's own settlement and reconciles like any fill; a CLOSE status at or before it closes
 the market. A contract whose bars stop more than 60 minutes before the window's end and before its
-termination (or without one) is `DATA_ENDS_WITHOUT_TERMINATION`; one terminated at or before the window's start
-has no bar to check. Every finding starts with a code of
+termination (or without one) is `DATA_ENDS_WITHOUT_TERMINATION`; one terminated at or before the window's start,
+or whose first stored bar opens at or after its end, has no bar to check. Every finding starts with a code of
 `audit.FINDINGS` followed by its locating detail; the ledger rebuilds the same events with the same
 function at ingest.
 

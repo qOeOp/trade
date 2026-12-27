@@ -47,7 +47,7 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 - **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
   over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
   the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
-  the closing test judged passing is replayed, its line closed or not. A contract with no data in that window trades nothing
+  the closing test judged passing is replayed, its line closed or not. A contract listed after that window trades nothing
   in it, and fails the replay of a run that read open interest (`METRICS_MISSING`). The replay shows that this image trades
   these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
   `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
