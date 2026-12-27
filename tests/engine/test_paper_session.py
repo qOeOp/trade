@@ -125,7 +125,8 @@ class SessionTests(unittest.TestCase):
         both = {"BTC": close - ms, "ETH": close - ms}
         marks = {"BTC": (close + second, None), "ETH": (close, None)}
         session.ended = frozenset({"GONE"})
-        for name, now, bars, seen, expected in (
+        due = {"BTC": SimpleNamespace(next_funding_ns=close)}
+        for name, now, bars, seen, expected, *cadence in (
                 ("just before the close", close - second, {}, {}, True),
                 ("earlier, nothing came", close - second - 1, {}, {}, False),
                 ("no bar yet", close, {**both, "BTC": close - MINUTE_NS - ms}, marks, True),
@@ -133,9 +134,13 @@ class SessionTests(unittest.TestCase):
                 ("all came", close + second, both, marks, False),
                 ("its feed stalled a minute ago", close + second, {**both, "ETH": close - 2 * MINUTE_NS - ms}, marks, False),
                 ("delisted", close + second, {**both, "GONE": close - MINUTE_NS - ms}, marks, False),
+                ("the settlement at the close not passed yet", close + second, both, marks, True, due),
+                ("the next one an hour ahead", close + second, both, marks, False, {
+                    "BTC": SimpleNamespace(next_funding_ns=close + 60 * MINUTE_NS)}),
                 ("the first close of a start", 6 * MINUTE_NS, {}, {}, True)):
             with self.subTest(name):
-                session.recorder = SimpleNamespace(instrument_ids=["BTC", "ETH", "GONE"], last_bar=bars, marks=seen)
+                session.recorder = SimpleNamespace(instrument_ids=["BTC", "ETH", "GONE"], last_bar=bars, marks=seen,
+                                                   cadence=dict(*cadence))
                 self.assertIs(session.arriving(now), expected)
 
     def test_an_error_from_the_native_cache_defers_the_cut_and_never_escapes_the_timer(self):

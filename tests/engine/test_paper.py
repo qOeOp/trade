@@ -692,16 +692,19 @@ class PauseTests(unittest.TestCase):
 
     def test_a_pause_waits_for_a_declared_aggregations_bar_due_now(self):
         """The final cut cannot be published while a bucket ended and its bar has not reached the source
-        (engine.paper_session.Session.due): the pause waits for it, within STOP_CANCEL_SECONDS."""
+        (engine.paper_session.Session.due): the pause waits for it, within STOP_CANCEL_SECONDS, and then for the bars of a
+        minute that closes (Session.arriving)."""
         due = mock.Mock(side_effect=["the 15-MINUTE bar of the bucket ending at 12:15 has not reached the source",
-                                     None])
+                                     None, None])
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(), due=due,
-                                  arriving=mock.Mock(return_value=False))
+                                  arriving=mock.Mock(side_effect=[True, False]))
         handle = self.recorder.handle
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
             self.recorder.on_stop_timer(None)
+            self.recorder.on_stop_timer(None)
+            handle.stop.assert_not_called()
             self.recorder.on_stop_timer(None)
             handle.stop.assert_not_called()
             self.recorder.on_stop_timer(None)

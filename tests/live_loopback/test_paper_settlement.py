@@ -208,38 +208,30 @@ class PaperPauseTests(unittest.TestCase):
             asked, stopped = run.lines("stop_requested")[0]["wall_ns"], run.lines("stopping")[0]["wall_ns"]
             self.assertEqual(run.lines("refusal"), [], (asked - close * 10**6, stopped - close * 10**6))
             self.assertLess(stopped - asked, 10 * 10**9)
+            if late:  # they came within the pause, not in the interruption
+                self.assertEqual([line["ts_event"] for line in run.lines("bar")][-2:], [close * 10**6 - 10**6] * 2)
             run.resume()
-            run.wait(lambda: len(run.lines("resumed")) == 1 and run.said().count("probe seen") >= len(run.lines("bar")), "the source's bars")
+            live = run.lines("waiting")[0]["until_ns"]  # a bar closing by then is the warm-up's
+
+            def bars(iid: str) -> list[int]:
+                return [line["ts_event"] for line in run.lines("bar", instrument_id=iid) if line["ts_event"] > live]
+
+            def seen(iid: str) -> list[int]:
+                said = [line for line in run.said().splitlines() if line.startswith(f"probe seen {iid} ")]
+                return [int(value) for value in said[-1].split()[3:]]
             for iid in (IID, OTHER_IID):
-                came = [line["ts_event"] for line in run.lines("bar", instrument_id=iid)]
-                seen = [line for line in run.said().splitlines() if line.startswith(f"probe seen {iid} ")][-1]
-                self.assertEqual([int(value) for value in seen.split()[3:]], came)
-                self.assertEqual(sorted(set(came)), came)
+                run.wait(lambda iid=iid: seen(iid) == bars(iid), "the source's bars, each once", 60)
+                self.assertGreater(seen(iid)[-1], close * 10**6)
 
     def test_a_pause_at_a_minutes_close_waits_for_its_bars_and_can_resume(self):
         """#6637: a bar that came between the stop and the node's next look at it stayed held, and refused the checkpoint."""
         self.paused_at(-800, late=True)
 
     # Proof only, removed before the merge.
-    def test_sweep_a(self):
-        self.paused_at(-2_100)
+    def test_sweep_before(self):
+        self.paused_at(-1_500)
 
-    def test_sweep_b(self):
-        self.paused_at(-1_700)
-
-    def test_sweep_c(self):
-        self.paused_at(-1_300)
-
-    def test_sweep_d(self):
-        self.paused_at(-900)
-
-    def test_sweep_e(self):
-        self.paused_at(-500)
-
-    def test_sweep_f(self):
-        self.paused_at(-100)
-
-    def test_sweep_g(self):
+    def test_sweep_after(self):
         self.paused_at(300)
 
 
