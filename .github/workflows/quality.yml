@@ -39,8 +39,8 @@ jobs:
   tests:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
-    # Two disjoint parts of the modules run as parallel jobs: one job took 17-20 minutes (December 2026), most of
-    # it the Live loopback tests. The gate below needs both, so the quality check still covers every module.
+    # Two disjoint parts of the modules run as parallel jobs, most of each the Live loopback tests' waiting, for which
+    # run-tests.py runs many at once (#6574). The gate below needs both, so the quality check still covers every module.
     strategy:
       fail-fast: false
       matrix:
