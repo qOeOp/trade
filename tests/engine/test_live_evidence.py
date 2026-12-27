@@ -154,7 +154,7 @@ class LiveEvidenceTests(unittest.TestCase):
                     add_venue(engine, fixture.fees())
                     engine.add_instrument(fixture.INSTRUMENT)
                     engine.add_strategy(source)
-                    source.decided = lambda session=session: session.deciding
+                    source.decided = lambda session=session: session.deciding.bar_type
                     start = history.STATES[str(source.strategy_id)]["at"]
                     close = -(-(start + 1) // (5 * MINUTE_NS)) * 5 * MINUTE_NS
                     at = close - 1_000_000

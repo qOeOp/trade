@@ -31,7 +31,7 @@ class PendingEntry:
     order: Any
     submit: Callable
     client_id: Any
-    bar_type: Any = None  # the bar the source was handling when it decided, if any
+    bar: Any = None  # the bar the source was handling when it decided, if any
     reread: bool = False  # its account read disagreed with the native cache's positions once; it reads once more
     deadline_ns: int | None = None  # set when the entry is held at a closed gate (engine.live_connection.hold)
 
@@ -108,7 +108,7 @@ class Session:
     pending_entries: list[PendingEntry] = field(default_factory=list)  # entries not yet sent, in order
     # Entries their source cancelled while they waited, to be ended natively (engine.live_commands.end_canceled).
     source_canceled: list[PendingEntry] = field(default_factory=list)
-    deciding: Any = None  # the bar type of the bar the source is handling (engine.live_source)
+    deciding: Any = None  # the bar the source is handling (engine.live_source)
     account_verified: bool = False
     connection_failed: bool = False  # the connected start could not be verified; a later disconnect only closes entries
     connection: Connection = field(default_factory=Connection)  # the entry gate (engine.live_connection)
