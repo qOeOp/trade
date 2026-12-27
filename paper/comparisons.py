@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from crosscheck import preliminary
+from crosscheck import rerun
 from ledger import db, paper as records
 from paper import compare, runs
 from shared import page_steps
@@ -124,7 +124,7 @@ class Keeper:
             error = (exc if isinstance(exc, Failure) else Failure(500, "PAPER_FAILED", type(exc).__name__)).body
             found = ended(output, error)
         with suppress(Refusal):  # no place for a lock, so none for a market either
-            shutil.rmtree(preliminary.place(output), ignore_errors=True)  # a killed comparison's
+            shutil.rmtree(rerun.market_place(output), ignore_errors=True)  # a killed comparison's
         for path in place.parent.glob(f"{place.name}-*/"):
             if (path == output) == (error is not None):
                 shutil.rmtree(path, ignore_errors=True)

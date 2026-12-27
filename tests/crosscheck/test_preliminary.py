@@ -92,12 +92,14 @@ class Overlay(unittest.TestCase):
 
     def test_the_working_market_lies_with_the_locks_and_goes_with_its_comparison(self):
         """#6550: on the shared directory Docker Desktop held a host file open for each of its links."""
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]):
             output, own = Path(temporary) / "out", Path(temporary) / "own"
             output.mkdir()
             for set_to, parent in ({"TRADE_LOCKS": str(own)}, own), ({"TRADE_LOCKS": ""}, output):
                 with self.subTest(parent=parent.name), mock.patch.dict(os.environ, set_to):
-                    (preliminary.place(output) / "bar").mkdir(parents=True)  # a killed comparison's
+                    (rerun.market_place(output) / "bar").mkdir(parents=True)  # a killed comparison's
                     with self.assertRaises(KeyboardInterrupt), preliminary.working(output) as root:
                         self.assertEqual(root.parent, parent)
                         self.assertFalse(root.exists())

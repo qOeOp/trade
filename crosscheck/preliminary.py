@@ -1,5 +1,5 @@
 """A preliminary comparison's market (user 2026-11-17, 「加初步对账」): the market with the minutes Binance has not
-archived yet read from its public REST endpoints, as a working copy (`place`).
+archived yet read from its public REST endpoints, as a working copy (`working`).
 
 `overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, Binance's
 klines and what it gives with them (market.kline_flow), funding and, for a source that read them, the run's contracts' metrics and index klines' closes) and rewrites, beside them, only the
@@ -26,29 +26,23 @@ import time
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from crosscheck.rerun import market_place
 from engine.config import METRICS_RHYTHMS, MINUTE_NS, utc_text
 from engine.index_klines import STEP_NS, VISIBLE_NS
 from market import files, index_klines, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
-from shared import clock, locks
+from shared import clock
 
 MS = 1_000_000
 LINKED = ("instrument", "universe_month", "bar", "kline", "funding")
 SEARCH_MS = 32 * DAY  # how far before the window a contract's last settlement, metrics or index kline row is looked for
 
 
-def place(output: Path) -> Path:
-    """Where the comparison writing `output` has its market: in `output`, or where TRADE_LOCKS sets the process's locks.
-    A pool's holds about 87,000 links; on Docker Desktop's shared directory, where no lock may lie either, the VM kept
-    a host file open for each until the open-file limit ended other Paper runs (#6550)."""
-    return locks.place(output / "market", "compared")
-
-
 @contextmanager
 def working(output: Path) -> Iterator[Path]:
-    """`place`, removed when the comparison ends. A killed one leaves it to paper.comparisons.Keeper, or to the next of
+    """The market's place (crosscheck.rerun.market_place), removed when the comparison ends. A killed one leaves it to paper.comparisons.Keeper, or to the next of
     the same `output`."""
-    root = place(output)
+    root = market_place(output)
     shutil.rmtree(root, ignore_errors=True)
     try:
         yield root

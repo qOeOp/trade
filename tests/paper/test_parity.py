@@ -19,7 +19,7 @@ from unittest import mock
 from deploy import notices as notices_module
 from engine import paper_checkpoint, paper_journal, paper_redis
 from paper import compare, comparisons, parity, serve
-from crosscheck import comparison, preliminary, rerun, run_journal
+from crosscheck import comparison, rerun, run_journal
 from registration import seams as registration_seams
 from shared import paths
 from tests.helpers import refused
@@ -215,7 +215,7 @@ class Scheduling(unittest.TestCase):
 
         def killed(*args, **kwargs):
             compare(*args, **kwargs)
-            (preliminary.place(Path(args[args.index("--output") + 1])) / "bar").mkdir(parents=True)
+            (rerun.market_place(Path(args[args.index("--output") + 1])) / "bar").mkdir(parents=True)
             self.assertEqual(len(list(locked.iterdir())), 1)
             raise serve.Failure(500, "PAPER_FAILED", "killed")
         self.daemon.cli = killed
