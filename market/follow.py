@@ -111,16 +111,6 @@ def _days(month: date, today: date) -> list[date]:
 
 # Open interest and long/short ratios: by day
 
-def missing(held: set[date], first: date, today: date, unpublished=()) -> dict[date, list[date]]:
-    """The days from `first` before `today` not held and not known to have no archive, by month."""
-    found: dict[date, list[date]] = {}
-    for count in range((today - first).days):
-        day = first + timedelta(days=count)
-        if day not in held and day not in unpublished:
-            found.setdefault(_month(day), []).append(day)
-    return found
-
-
 def _passed(memory: Memory, symbol: str) -> set[date]:
     return {day for name, day in memory.unpublished if name == symbol}
 
@@ -466,17 +456,10 @@ def _index_behind(profile: dict, listing: dict) -> dict[str, date]:
 
 
 def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
-    """The contracts whose first missing metrics day is after their last trade: none is due (files.followed_metrics). Their
-    own stored minutes say so, reaching more than SETTLE_DAYS past the day before it: a contract the bars lack may trade on."""
+    """The contracts whose first missing metrics day is after their last trade (metrics.ended): none is due."""
     held = {symbol: next(iter(left.values()))[0] - timedelta(days=1) for symbol, first in _metrics_from(listing, scope).items()
-            if (left := missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol)))}
-    settled = max(listing["bars"].values(), default=date.min + timedelta(days=9)) - timedelta(days=1 + sources.SETTLE_DAYS)
-    if not (held := {symbol: day for symbol, day in held.items() if day < settled}):
-        return set()
-    market = files.open_market(profile, "reader")
-    ends = klines.bar_contracts(market, max(listing["bars"]))
-    held = {symbol: day for symbol, day in held.items() if ends.get(symbol, 0) > clock.day_ms(day + timedelta(days=sources.SETTLE_DAYS + 1))}
-    return set(held) - files.traded_after(market, held)
+            if (left := metrics.missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol)))}
+    return metrics.ended(profile, held, listing["bars"])
 
 
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
@@ -508,7 +491,7 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["state"] = "caught_up" if first >= end and not lacking else "lagging" if behind < lag else "waiting"
             elif kind == "metrics":
                 first = _metrics_from(listing, scope).get(symbol, today)
-                left = missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol))
+                left = metrics.missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol))
                 flat = [] if symbol in listing.get("ended", ()) else [day for days in left.values() for day in days]
                 entry["missing_from"], entry["missing_days"] = (flat[0].isoformat() if flat else None), len(flat)
                 entry["unpublished"] = sorted(day.isoformat() for day in _passed(memory, symbol))
@@ -605,7 +588,7 @@ def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, sp
         entry = kinds["metrics"].setdefault(symbol, {"rows": 0})
         if memory.stop("metrics", symbol):
             continue
-        for month, days in missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
+        for month, days in metrics.missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
             store = waiting = False
             try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
                 store, waiting, newest = metrics.fetched(cache, symbol, days, today, memory.unpublished, newest, log)
