@@ -154,6 +154,7 @@ class PaperRun:
         self.wait(lambda: len(self.lines("bar", instrument_id=OTHER_IID)) > bars, "a bar after the resume")
 
 
+@needs_redis
 class PaperNoticeTests(unittest.TestCase):
     """Binance schedules a delisting a week ahead: no entry goes out on that contract from the read on. The source follows no
     status, so nothing but the pool's end stops it."""
@@ -181,7 +182,6 @@ class PaperNoticeTests(unittest.TestCase):
             (run.output / "STOP").touch()
             run.end()
 
-    @needs_redis
     def test_a_resumed_run_sends_none_either(self):
         with PaperRun(RECOVERABLE) as run:
             self.noticed(run)

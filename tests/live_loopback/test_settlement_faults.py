@@ -5,7 +5,7 @@ import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
-from tests.live_loopback.test_settlement import LEAD_SECONDS, OTHER, ends_clean, held, settled
+from tests.live_loopback.test_settlement import OTHER, ends_clean, held, settled
 
 
 class SettlementFaultTests(unittest.TestCase):
@@ -24,19 +24,19 @@ class SettlementFaultTests(unittest.TestCase):
         a settlement counts from 5 seconds of age, and the refusal comes at once after it. A later one would race the
         engine's position check, every 30 seconds, which books a proven settlement (#6428)."""
         run = self.enterContext(Loopback(wallet="1000", symbols=(SYMBOL, OTHER)))
-        at = (time.time() + LEAD_SECONDS) // 60 * 60 + 72  # 12 seconds after a bar's close: its order is sent before
-        run.venue.set_symbol(SYMBOL, delivery=int(at * 1000))
         run.start()
         run.ready()
         run.venue.bar(SYMBOL, TERMS["price"], volume=2)
         run.wait(lambda: run.venue.open_algos(), what="the position's stop at the venue")
-        self.assertLess(time.time(), at - 40, "the run held its position before the delisting time")
+        at = (time.time() + 60) // 60 * 60 + 72  # 12 seconds after a bar's close: its order is sent before
+        run.venue.set_symbol(SYMBOL, delivery=int(at * 1000))
+        run.wait_event("delisting_scheduled", timeout=45)
         run.wait(lambda: time.time() >= at - 40, what="the last bar before the delisting time")
         answer = threading.Event()
         run.venue.hang("POST", "/fapi/v1/order", answer)
-        run.venue.bar(SYMBOL, TERMS["price"], volume=2)
+        run.venue.bar(SYMBOL, TERMS["price"], volume=9)  # an exit: no entry goes out once the delisting is scheduled
         run.wait(lambda: time.time() >= at, what="the delisting time")
-        run.wait(lambda: len(run.native("OrderSubmitted")) == 3, what="the second entry sent")
+        run.wait(lambda: len(run.native("OrderSubmitted")) == 3, what="the exit sent")
         run.venue.settle(SYMBOL, "75900.123")
         answer.set()
         self.assertEqual(run.wait_event("stopping", timeout=60)["reason"], "native_order_failure")

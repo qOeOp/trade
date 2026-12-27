@@ -503,7 +503,9 @@ def tick(session, observer, now: float) -> None:
         if live_settlement.due(session, symbol):
             halt(session, symbol, None)
     if session.delisting is not None:  # sooner than the next account read (contract)
-        session.delisting.tick(functools.partial(hand, session))
+        for row in session.delisting.tick(functools.partial(hand, session)) or ():
+            if isinstance(row, dict) and row.get("symbol") in session.manifest["symbols"]:
+                live_settlement.scheduled(session, row["symbol"], row)
         deny_scheduled(session)
     live_settlement.follow(session, observer.cache)
     if live_settlement.unbookable(session) and not session.gaps.since:

@@ -1062,6 +1062,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual((self.session.pending_entries, live_connection.entries_open(self.session, SYMBOL)), ([], True))
         self.assertFalse(self.session.stopping or self.session.failed)
 
+    def test_the_run_learns_the_delisting_time_from_the_poll(self):
+        self.session.delisting = SimpleNamespace(tick=lambda deliver: [
+            {"symbol": SYMBOL, "deliveryDate": 7}, {"symbol": "OTHERUSDT", "deliveryDate": 7}, "not a row"])
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 0.0)
+        self.assertEqual(self.session.settlement.delivery, {SYMBOL: 7})
+
     def test_another_contract_back_at_trading_holds_the_waiting_entries_until_the_check_passes(self):
         self.session.manifest["symbols"] = [SYMBOL, "ETHUSDT"]
         snapshot = json.loads(json.dumps(self.snapshot))
