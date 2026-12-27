@@ -247,6 +247,8 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):
                 raise AssertionError(f"{item.temporary} lies outside the preliminary market")
         files.place(copy, written)
-    profile = {**market, "name": f"{market.get('name') or 'market'}-rest", "kind": "temporary", "root": str(root)}
+    profile = {**market, "name": f"{market.get('name') or 'market'}-rest", "kind": "temporary", "root": str(root),
+               # Not files.latest_day: just after midnight the index klines read so far close on the day before (#6552).
+               "through": utc_text(end - 1)[:10]}
     return profile, {"data_source": "rest", "market_day": files.latest_market_day(real), "until": utc_text(end),
                      "fetched": fetched}

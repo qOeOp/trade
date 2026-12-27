@@ -67,6 +67,7 @@ class Market:
 
     root: Path
     role: str
+    through: date | None = None  # a preliminary comparison's market: the day of its window's end (crosscheck.preliminary)
     locked: bool = False
     pending: dict[str, Written] = field(default_factory=dict, repr=False)  # written, not yet placed: an import reads them
     seen: dict[str, tuple[int, int, int] | None] = field(default_factory=dict, repr=False)  # read under the import lock
@@ -134,7 +135,8 @@ def open_market(profile: dict, role: Literal["import", "reader"]) -> Market:
     root = Path(profile["root"])
     if not root.is_dir():
         raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
-    return Market(root=root, role=role)
+    through = profile.get("through")
+    return Market(root=root, role=role, through=date.fromisoformat(through) if through else None)
 
 
 # Paths
@@ -339,7 +341,8 @@ def latest_day(market: Market, asked: date | None = None) -> date | None:
     """The newest market day the market can name: the earliest of the last complete days of the bars, the followed
     metrics, the premium index and the index price. A month's last day waits for the next month's members, which its market day reads: named
     only once they stand, that market day's membership never changes. None with no bars. With `asked`, a day the bars and
-    metrics alone show to be held is the answer itself, without opening the SERIES tables' files, two or more per contract (#6458)."""
+    metrics alone show to be held is the answer itself, without opening the SERIES tables' files, two or more per contract (#6458).
+    A market with `through` holds that day too, whatever a series has published or the universe holds by then."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
@@ -350,8 +353,8 @@ def latest_day(market: Market, asked: date | None = None) -> date | None:
     day = min(day for day in (bars, metrics, *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):
-        return day - timedelta(days=1)
-    return day
+        day -= timedelta(days=1)
+    return max(day, market.through or day)
 
 
 def latest_market_day(market: Market) -> str | None:
