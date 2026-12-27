@@ -75,7 +75,7 @@ WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candida
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
                     "--reproduction", "--script", "--inputs"})
 PATHS = INPUTS | {"--output", "--review"}
-INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
+INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file; one of WHOLE may be larger
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
 # The inputs whose one file may be as large as all its call copies, by command: the directory `replay run` kept or
