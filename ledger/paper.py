@@ -102,10 +102,10 @@ def _where(wanted: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
 def paper_files(conn: db.LedgerConnection, paper_id: int, *wanted: str) -> dict[str, bytes]:
     """A sealed run's files by path; none while it is unsealed. `wanted` names the paths to read, a name ending in
     "/" every path under it, so a reader takes only the bytes it uses (CF-24: never the whole capture with its
-    recovery dump for one log); no name reads every file."""
-    where, arguments = _where(wanted)
-    return {row["path"]: bytes(row["content"]) for row in conn.dicts(
-        f"SELECT path, content FROM paper_file WHERE paper_id = %s{where} ORDER BY path", (paper_id, *arguments))}
+    recovery dump for one log); no name reads every file. One file a statement: Dolt holds a statement's rows several
+    times over, and a long run's journal is many files (#6588)."""
+    return {path: bytes(conn.rows("SELECT content FROM paper_file WHERE paper_id = %s AND path = %s", (paper_id, path))[0][0])
+            for path in paper_paths(conn, paper_id, *wanted)}
 
 
 def paper_file_part(conn: db.LedgerConnection, paper_id: int, path: str, offset: int, size: int) -> tuple[bytes, int]:

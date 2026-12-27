@@ -30,6 +30,9 @@ LOG_TAIL_BYTES = 1024 * 1024
 # How much of a journal a seal reads at once: it never holds a whole journal, which a long pool run makes larger than the
 # Paper controller's memory limit (#4451).
 JOURNAL_BLOCK_BYTES = 1024 * 1024
+# From how many compressed bytes on the whole journal of a run goes on in a next file. Each file is one INSERT, for which
+# Dolt holds some eight times its bytes: a month of a pool run in one file took the ledger service's memory (#6588).
+JOURNAL_FILE_BYTES = 16 * 1024 * 1024
 # How a run may end without a reason recorded: the user's stop, the engineering duration, a signal, and the end of a
 # held run once its positions are closed (engine.paper, HELD_FLAT).
 CLEAN_STOPS = frozenset({"STOP_FILE", "SIGTERM", "SIGINT", "DURATION", "HELD_FLAT"})
@@ -135,9 +138,11 @@ class _Gzip:
     def __init__(self):
         self._zlib = zlib.compressobj(9, zlib.DEFLATED, 31)  # gzip's level and header
         self._parts: list[bytes] = []
+        self.size = 0  # the compressed bytes given out so far
 
     def add(self, data: bytes) -> None:
         self._parts.append(self._zlib.compress(data))
+        self.size += len(self._parts[-1])
 
     def finish(self) -> bytes:
         data = b"".join(self._parts) + self._zlib.flush()
@@ -739,8 +744,9 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
     is the settlements Binance published (published_settlements, with the answers `asked` already holds)."""
     journal = output / "events.jsonl"
     # The journal by UTC day, or whole (a recovery manifest binds an exact byte cut, including any interrupted tail:
-    # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks.
-    whole = _Gzip() if (output / "recovery").is_dir() else None
+    # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks, in files cut
+    # between lines whose contents in path order are its bytes.
+    whole = [_Gzip()] if (output / "recovery").is_dir() else None
     days: dict[str, _Gzip] = {}
     summary_bytes = _read(output / "summary.json")
     try:
@@ -749,9 +755,13 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         summary = None
     read = Reading()  # the one pass over the journal
     unreadable = 0
+    files: dict[str, bytes] = {}
     for block in journal_blocks(journal):
         if whole is not None:
-            whole.add(block)
+            if whole[-1].size >= JOURNAL_FILE_BYTES:
+                files[f"events/native-{len(whole):06}.jsonl.gz"] = whole[-1].finish()
+                whole.append(_Gzip())
+            whole[-1].add(block)
         found, cut = journal_lines(block)
         unreadable += cut
         for line in found:
@@ -760,9 +770,8 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
                 day = native_reports.utc_day(line["wall_ns"])
                 (days.get(day) or days.setdefault(day, _Gzip())).add(json.dumps(line, sort_keys=True).encode() + b"\n")
     egress = _read(egress_log)
-    files: dict[str, bytes] = {}
     if whole is not None:
-        files["events/native.jsonl.gz"] = whole.finish()
+        files[f"events/native-{len(whole):06}.jsonl.gz"] = whole[-1].finish()
     for day, compressed in sorted(days.items()):
         files[f"events/{day}.jsonl.gz"] = compressed.finish()
     failures = _read(output / "runtime_failures.jsonl")

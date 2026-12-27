@@ -69,7 +69,8 @@ recovery, and the comparison masks the IDs.
 `paper seal` captures a run that ended by itself. How a run ended is a reason in `seal.json` (`RUNNER_EXIT_NONZERO`,
 `SUMMARY_MISSING`, `REFUSED:<code>`, `STOPPED:<code>`, ...) and leaves the status `complete`; only evidence that cannot be
 trusted (`SOURCE_MISMATCH`, `LEVERAGE_MISMATCH`, `EGRESS_DENIED`, or a runner that started and left no journal) seals `invalid`
-(`crosscheck.run_journal.verdict`). The seal stores the exact journal bytes by UTC day and whole (`events/native.jsonl.gz`),
+(`crosscheck.run_journal.verdict`). The seal stores the exact journal bytes by UTC day, or, of a run with a recovery point, whole in files of about
+16 MiB cut between lines (`events/native-<n>.jsonl.gz`),
 the native order events, the egress and runner logs and `seal.json` ([stored fields](../docs/plans/stored-fields.zh.md)). The
 recovery originals, `summary.json` and the csv reports stay on the run's disk and are not sealed: a sealed run cannot resume
 (#5806).
