@@ -18,12 +18,12 @@ SMALL = {"symbols": ["AAAUSDT", "BBBUSDT", "CCCUSDT"], "days": 2, "history_days"
 scenarios = load_script(".agents/skills/research-round/assets/scenarios.py")
 
 
-def scan(root: Path, name: str, text: str, ids, tracks=()) -> tuple[dict, Path]:
+def scan(root: Path, name: str, text: str, ids, **served) -> tuple[dict, Path]:
     source = root / f"{name}.py"
     source.write_text(text, encoding="utf-8")
     (root / name).mkdir()
     return scenarios.scan(source, "Holder", scenarios.cases(ids), root / name, **SMALL,
-                          tracks=tracks), root / name
+                          **served), root / name
 
 
 def statuses(report) -> dict:
@@ -103,7 +103,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_a_source_reading_signal_data_runs_and_its_defect_is_caught(self):
         for name, text, status in (("reads", handling(), "clean"), ("reads-unwired", reproducer("gap-k3"), "caught")):
-            report, work = scan(self.root, name, reading(text, "0.5"), ["gap-k3"], tuple(FLAGS))
+            report, work = scan(self.root, name, reading(text, "0.5"), ["gap-k3"], tracks=tuple(FLAGS))
             self.assertEqual(statuses(report), {"calm": "clean", "gap-k3": status}, report)
             self.assertEqual(report["synthetic_signal_data"], list(FLAGS))
             summary = json.loads((work / "calm" / "run" / "reports" / "summary.json").read_text())
@@ -113,11 +113,12 @@ class ScenarioTests(unittest.TestCase):
             self.assertFalse([text for text in summary["limitations"] if "got none" in text or "without their" in text])
 
     def test_a_signal_that_never_triggers_is_not_a_pass(self):
-        report, _ = scan(self.root, "quiet", reading(handling(), "1"), ["gap-k3", "denied"], tuple(FLAGS))
+        report, _ = scan(self.root, "quiet", reading(handling(), "1"), ["gap-k3", "denied"], tracks=tuple(FLAGS))
         self.assertEqual(statuses(report), dict.fromkeys(("calm", "gap-k3", "denied"), "not_exercised"), report)
 
     def test_signal_data_not_asked_for_names_its_flag(self):
-        report, _ = scan(self.root, "unserved", reading(handling(), "0.5"), [], ("metrics", "premium_index", "index_price"))
+        report, _ = scan(self.root, "unserved", reading(handling(), "0.5"), [],
+                         tracks=("metrics", "premium_index", "index_price"))
         self.assertEqual(report["calm"]["status"], "error")
         self.assertIn("Replay with --kline-flow", report["calm"]["reason"])
 
