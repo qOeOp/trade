@@ -550,7 +550,7 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         return tool_failed(tool, "copying its inputs from the workspace", lost, workspace, "not_written"), True
     staging.stopped = True  # unless it ends by itself: _run stops it when it raises
     try:
-        # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
+        # A task keeps the service's own TMPDIR, by which its replays share the export cache and volumes (§5.4); its
         # --output is still made in its private directory, which lies in that TMPDIR.
         done = (_run(command(line), None, None, started) if tool.long
                 else _run(command(line), staging.root if tool.writes else None, TIMEOUT_SECONDS))

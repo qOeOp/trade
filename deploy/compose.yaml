@@ -160,17 +160,16 @@ services:
     environment:
       TRADE_DOLT_HOST: ledger
       TRADE_LEDGER_HOME: /run/trade/ledgers
-      # Its own temporary directory (replay working directories, the market export cache) at its own path, since
-      # docker-api-mcp mounts a replay stage's inputs from it (§5.4); like the workspace, it must exist (README.md).
+      # Its own temporary directory (replay working directories) at its own path, since docker-api-mcp mounts a replay
+      # stage's inputs from it (§5.4); like the workspace, it must exist (README.md). On Docker Desktop, where each file
+      # there holds a host file open (#6550), the market exports and their cache lie in its own file system.
       TMPDIR: ${TRADE_DATA}/mcp-tmp
+      TRADE_EXPORTS: /tmp/trade-exports
       HOME: ${TRADE_DATA}/mcp-tmp
       # The replays' locks and memory reservations (replay/room.py folder), in its own file system: its ledger
       # service directory is mounted read-only, and a flock on a Docker Desktop bind mount does not exclude another
       # process (#5882).
       TRADE_LOCKS: /tmp/trade-locks
-      # On Docker Desktop its market exports and their cache, in its own file system: in a directory shared with the
-      # computer each file and directory holds a host file open (#6550). The stages read them from inputs volumes.
-      TRADE_EXPORTS: /tmp/trade-exports
       DOCKER_HOST: tcp://docker-api-mcp:2375
       # market lifecycle reads Binance's announcements and exchangeInfo through market-import (market/notices.py): it asks for them in
       # notice-requests and reads market-import's copies from notices, read-only here.
