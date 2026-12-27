@@ -15,11 +15,12 @@ const SETTLE_MS = 500;
 
 /** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). The
  *  phone's sheet also says where a new run starts; the desktop is where it starts, so it does not. */
-export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
-  // A run that holds after a restart ends without an order (live/README.md, Restarts).
-  if (holds) return (
+export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds, interrupted }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
+  // A run that holds after a restart ends without an order, and an interrupted one does not start again (live/README.md, Restarts).
+  if (holds || interrupted) return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
-      <li>Closes nothing: the run holds what it inherited after a restart, and Stop only ends it.</li>
+      <li>{interrupted ? "Closes nothing: the run was interrupted, and Stop keeps it from starting again, except to finish a stop it had already begun."
+        : "Closes nothing: the run holds what it inherited after a restart, and Stop only ends it."}</li>
       {heldUnknown && <li>What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}. To be out of it, close it at Binance.</li>)}
       {entries.length > 0 && <li>{entries.length} other {entries.length === 1 ? "order" : "orders"} may still be open and fill: check {entries.length === 1 ? "it" : "them"} at Binance.</li>}
