@@ -48,7 +48,8 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   writes at every start into the `trade-paper-controller` volume (`--controllers`): the Paper database's writer
   and reader and the research reader, never the root password, the research writer or the DoltHub key. Its market profile
   is the compose config `market`: membership, stored bars and a comparison's replay inputs from
-  the market directory, mounted read-only.
+  the market directory, mounted read-only. On Docker Desktop the market exports of its comparisons and recovery checks lie
+  in the container's own file system (`TRADE_EXPORTS`), not in the shared folder, as live's do.
 - **docker-api**: the only way to Docker, for paper. It allows exactly the calls paper makes, and of containers
   only those `runtime/container.py` builds ([`docker-api/`](docker-api/), image `ghcr.io/qoeop/trade-docker-api`).
   `docker-api-mcp`, a second instance of the same image in research mode (`--research`), is mcp's: replay stages and

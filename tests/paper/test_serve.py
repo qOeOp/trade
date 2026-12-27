@@ -346,8 +346,12 @@ class ListenTests(unittest.TestCase):
                             os.environ.pop("TMPDIR", None)
                         self.assertEqual(refused(lambda: serve.serve(None, None, "0.0.0.0", 0, [], Path("."))).code,
                                          "USAGE_ERROR")
-                with mock.patch.dict("os.environ", {"TMPDIR": str(shared)}):
-                    serve.shared_tmpdir()
+                exports = Path(root, "exports")
+                (exports / "market-export-x").mkdir(parents=True)  # left when the service ended (#6550)
+                with mock.patch.dict("os.environ", {"TMPDIR": str(shared), "TRADE_EXPORTS": str(exports)}), \
+                        mock.patch.object(serve, "Daemon", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                    serve.serve(None, None, "0.0.0.0", 0, [], Path("."))
+                self.assertFalse(exports.exists())
 
 
 class JournalTests(unittest.TestCase):

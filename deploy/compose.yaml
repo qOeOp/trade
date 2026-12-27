@@ -262,6 +262,9 @@ services:
       # TMPDIR, a Docker Desktop bind mount, the lock is refused (shared/locks.py, #5884) and each link of the copy
       # holds a host file open (#6550).
       TRADE_LOCKS: /tmp/trade-locks
+      # On Docker Desktop the market exports of its comparisons and recovery checks, in its own file system too: 14 files
+      # and 19 directories a contract, held open the same way. The stages read them from inputs volumes.
+      TRADE_EXPORTS: /tmp/trade-exports
       MALLOC_ARENA_MAX: "2"  # deploy/paper_host.py MALLOC_ARENAS
       # An optional cap on Paper runs' memory; unset or empty: derived from the host (paper/memory.py).
       TRADE_PAPER_MEMORY: ${TRADE_PAPER_MEMORY:-}

@@ -42,6 +42,7 @@ from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
 from engine.membership import Tries, month_due
 from ledger import db, paper as records
+from shared import leftovers
 from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
@@ -630,6 +631,7 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
         raise refuse("USAGE_ERROR", "the paper daemon listens on loopback only, except inside a container")
     if inside:
         shared_tmpdir()
+        leftovers.clear("TRADE_EXPORTS")  # registration.inputs
     daemon = Daemon(ledger, market, product, runtime, research, release_route, release_name, remote)
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
