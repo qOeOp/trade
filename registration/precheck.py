@@ -117,20 +117,25 @@ def sealed_no_result(conn: db.LedgerConnection, trial_id: int, source_sha256: st
 
 def first_precheck(conn: db.LedgerConnection, trial_id: int) -> int:
     """The precheck whose filled orders the activity item of precheck `trial_id` counts too: the only earlier one of
-    the same source that sealed a result, when it completed on the same execution identity and on no other contract,
-    each within PRECHECK_MAX_DAYS."""
+    the same source that sealed a result, when it completed on the same execution identity but for its contracts, each
+    within PRECHECK_MAX_DAYS. The registration judges the contracts of both: exposure.check refuses one with a contract
+    it does not trade, if it trades any of that one's. The second sealed a result and shares a contract with the first,
+    so a registration citing the second trades one of the first's."""
     second = trial_identity(conn, trial_id)
     source = second["source_sha256"]
-    earlier = [found for found, in conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s "
-                                             "AND trial_id < %s ORDER BY trial_id", (source, trial_id))
-               if not sealed_no_result(conn, found, source)]
-    if (len(earlier) != 1 or not execution.completed_cleanly(_capture(conn, earlier[0]))
-            or not all(exposure_exempt(conn, found, source, second) for found in (*earlier, trial_id))):
-        raise refuse("USAGE_ERROR", f"--first-precheck: trial {trial_id} is no second precheck of its source beside one "
-                     "completed first one on the same image, configuration and market day and on no other contract, each "
-                     f"at most {PRECHECK_MAX_DAYS} trading days (earlier ones with a result: "
-                     f"{', '.join(map(str, earlier)) or 'none'})", missing=("--first-precheck",))
-    return earlier[0]
+    earlier = [trial_identity(conn, found) for found, in conn.rows(
+        "SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s AND trial_id < %s ORDER BY trial_id",
+        (source, trial_id)) if not sealed_no_result(conn, found, source)]
+    if (len(earlier) != 1 or sealed_no_result(conn, trial_id, source)
+            or not execution.completed_cleanly(_capture(conn, earlier[0]["trial_id"]))
+            or not set(earlier[0]["symbols"]) & set(second["symbols"])
+            or not all(exposure_exempt(conn, row["trial_id"], source, {**second, "symbols": row["symbols"]})
+                       for row in (*earlier, second))):
+        raise refuse("USAGE_ERROR", f"--first-precheck: trial {trial_id} is no second precheck with a result of its "
+                     "source beside one completed first one on the same image, configuration and market day and with a "
+                     f"contract in common, each at most {PRECHECK_MAX_DAYS} trading days (earlier ones with a result: "
+                     f"{', '.join(str(row['trial_id']) for row in earlier) or 'none'})", missing=("--first-precheck",))
+    return earlier[0]["trial_id"]
 
 
 def _record(row: Mapping) -> dict:

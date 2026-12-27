@@ -36,8 +36,8 @@ Api, causal and readiness are source properties, activity its precheck's; each g
      source on a `ledger_temp` ledger, reading which paths ran, never returns. Stop it
      (`ledger_temp_stop`) once the probe is done.
   2. When only activity is `unresolved` in the first one's review, precheck the same source once more
-     where the paths the first left out run: at most 7 trading days, contracts the registration
-     trades, the first one's among them, the same image, configuration and market day. Give its
+     where the paths the first left out run: at most 7 trading days, the same image, configuration
+     and market day, both only on contracts the registration trades and with one in common. Give its
      `replay_report` the first one's `output` as `first_precheck`: its review counts a path as run
      when either precheck filled orders on it (`report.json` or `first-report.json`), while one that
      ran in neither leaves activity `unresolved`; the first one's own review counts the first alone.

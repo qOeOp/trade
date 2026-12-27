@@ -227,7 +227,7 @@ Check only those four items, bound to this precheck, and record them with `sourc
 --runtime {image_ref} --trial-id {trial_id}{ledger}` (its --help gives the items file).
 """
 FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of trial {first}, the source's first precheck, on the
-  same image, configuration and market day and no other contract.
+  same image, configuration and market day; its contracts may differ.
 """
 
 
