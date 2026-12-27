@@ -6,14 +6,18 @@ market data and records everything, failures included. You choose what to resear
 page and decide what happens next. It is for one person, or a few who trust each other, who want to know whether a
 strategy's result would survive an honest check.
 
+![Line-close history of one research line: two versions pass the closing rule and sixteen fail, each with its veto-year and holdout readings](docs/assets/readme/line-close-history.webp)
+
+*The end of one research line: 18 versions tested, 2 passed, 16 failed. Past replays, not a forecast.*
+
 ## A tour
 
-The figures on these pages are past replays or simulated trading. They say nothing certain about future results.
+The pictures are of the author's own research. Their figures are past replays or simulated trading. They say nothing certain about future results.
 
 ### Line-close history: does anything survive?
 
 A *line* is one research idea with all its versions. When you end a line, every version that produced evidence is
-replayed on a two-year holdout after the period it was developed on, and those the holdout does not rule out also on the
+replayed (the picture above) on a two-year holdout after the period it was developed on, and those the holdout does not rule out also on the
 years before that period (the *veto years*). A version passes only if its development result, every whole veto year and the
 holdout all pass. Development and holdout are judged by the deflated Sharpe ratio (DSR), which falls as more versions are
 tried; the holdout's also counts earlier looks at the same period. The page keeps every failed version beside the ones that
@@ -21,10 +25,14 @@ passed, and names any version left out.
 
 ### Research graph: what was expected, and what happened
 
+![Research graph: versions branching from their parents, beside the selected version's change, hypothesis and three predictions, two held and one failed](docs/assets/readme/research-graph.webp)
+
 Each version hangs from the one it changed. Beside it stand the change, the hypothesis, the predictions and the conclusion.
 Predictions are registered before the replay runs and cannot be edited after it, so a wrong one stays on the page as **Failed**.
 
 ### Backtest: one run, in full
+
+![Backtest of one version from October 2021 to October 2024: the equity curve against the market basket, its drawdowns, readings and trades](docs/assets/readme/backtest.webp)
 
 The equity curve is drawn with its drawdowns, its exposure and an equal-weight basket of the market for comparison;
 below it is every trade. [NautilusTrader](https://nautilustrader.io/) does the matching, fees, funding and accounts. A separate
@@ -32,6 +40,8 @@ audit then checks the engine's own records. A run that fails the audit is invali
 still counts as an attempt.
 
 ### Paper: the same source on the live market
+
+![Paper run of a version on 208 contracts after twelve hours: live BTCUSDT candles, a simulated 100,000 USDT account and no trades yet](docs/assets/readme/paper.webp)
 
 Paper runs a version's unchanged source on Binance's live public data with simulated fills and no account. Its
 orders can then be compared with a replay of the same hours. A difference is either
