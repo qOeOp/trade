@@ -49,8 +49,9 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   and reader and the research reader, never the root password, the research writer or the DoltHub key. Its market profile
   is the compose config `market`: membership, stored bars and a comparison's replay inputs from
   the market directory, mounted read-only. On Docker Desktop the market exports of its comparisons and recovery checks lie
-  in the container's own file system (`TRADE_EXPORTS`), not in the shared folder, as live's do: while one runs, Docker's
-  disk holds up to about 14 MiB a contract (measured on five large ones, 2 and 8 days), and the same again in its inputs volume.
+  in the container's own file system (`TRADE_EXPORTS`), not in the shared folder: while one runs, Docker's disk
+  holds about 14 MiB a contract for a run of days and 19 at 64 days (measured on five large ones), and as much again in
+  its inputs volume.
 - **docker-api**: the only way to Docker, for paper. It allows exactly the calls paper makes, and of containers
   only those `runtime/container.py` builds ([`docker-api/`](docker-api/), image `ghcr.io/qoeop/trade-docker-api`).
   `docker-api-mcp`, a second instance of the same image in research mode (`--research`), is mcp's: replay stages and
