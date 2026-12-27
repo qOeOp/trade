@@ -31,6 +31,7 @@
 - [Paper 运行按内存准入](paper-admission-by-memory.zh.md)
 - [Paper 守护进程进 compose：决定记录（2026-10-29）](paper-compose-deployment.zh.md)
 - [Paper 控制器随版本发布](paper-continuous-delivery.zh.md)
+- [Paper 和 Live 比回放晚多久收到下架预告（2026-12-27）：已实施](delisting-notice-lag-20261227.zh.md)
 - [Paper 里合约下架后怎么结算（2026-12-25，#6390）](paper-delisting-settlement-20261225.zh.md)
 - [Paper 与 Live 的成交流：与回放同源的推断报价和逐笔成交（设计已批，实施中，强平等上游）](paper-live-trade-stream-20261213.zh.md)
 - [Paper 运行中逐月读成员资格（覆盖核对 U9，2026-11-11）](paper-monthly-membership-20261111.zh.md)

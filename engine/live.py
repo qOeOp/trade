@@ -43,7 +43,7 @@ from engine.live_session import Session
 from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
-from engine import binance_ban, live_brake, live_held, live_settlement
+from engine import binance_ban, delisting, klines, live_brake, live_held, live_settlement
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
@@ -311,6 +311,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 session.kline_events = KlineEvents(manifest["symbols"], manifest["config"].get("proxy_url"),
                                                    functools.partial(kline_connect, host=venue["stream"]))
                 session.kline_events.start()
+                session.delisting = delisting.Poll(functools.partial(
+                    klines.contracts, manifest["config"].get("proxy_url"), venue["rest"]), closes=False)
             session.event("connecting", mode=args.mode)
             node.run()
             source_outcome(session, node.cache)

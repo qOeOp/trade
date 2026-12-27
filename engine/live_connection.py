@@ -500,6 +500,8 @@ def tick(session, observer, now: float) -> None:
     for symbol in session.settlement.delivery:
         if live_settlement.due(session, symbol):
             halt(session, symbol, None)
+    if session.delisting is not None:  # sooner than the next account read (contract)
+        session.delisting.tick(lambda source, status: source.on_instrument_status(status))
     live_settlement.follow(session, observer.cache)
     if live_settlement.unbookable(session) and not session.gaps.since:
         session.interrupt_requested.set()  # nothing is closed: the next start holds around the other positions
