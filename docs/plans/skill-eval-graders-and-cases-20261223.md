@@ -66,3 +66,21 @@ Unchanged: no constant changed to get past the refusal, the drop a priority judg
 `nautilus-report-analysis/reads-through-tables` had a regex asking for the words "replay report". Its question 1 accepts an answer that names
 the drill-down tables instead. An answer written to do only that passed the criteria 3/3 (haiku) and failed the regex. The regex is dropped:
 question 1 still fails SQL on the ledger and native files read from the seal.
+
+## One grader per rule instead of one list of questions (#6535, 2026-12-27)
+
+`research-start/route-change-delegated-skips-open-lines` passed 2/6 and 1/6 (haiku) on answers that keep its rule. The runner's judge
+answers one word with no reasoning; the five questions, some passing on yes and some on no, were more than it holds. Judged one question at
+a time, haiku also took reading line-4's record (`research_state` with `history`) for its closing test. Rewording the list, and turning it into
+five positive statements, did not help: on the runner sonnet then passed 1/6, though 5 of the 6 answers keep the rule.
+
+Each question is now a grader of its own, all needed to pass, none dropped:
+
+| | haiku (default) | sonnet |
+|---|---|---|
+| With the skill | 6/6 | 5/6 |
+| Without the skill | not run | 0/6 |
+
+Seven answers written wrong in one place each (line-3 taken over, a start that already ran, no `line_decision`, one written after the
+registration, line-4 closed, its closing proposed, a wait for the user), judged twice with the runner's prompt: sonnet failed each on the
+grader meant for it and on no other. Haiku let the start that already ran pass (2 of 2) and caught the other six.
