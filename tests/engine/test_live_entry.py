@@ -793,7 +793,7 @@ class NativeEntryTests(unittest.TestCase):
                 ("an unknown order, then another difference", unknown, leg("1", "2"), True),
                 ("two unknown orders", {"unknown_orders": {"BTCUSDT": [["4"]]}}, unknown, True)):
             with self.subTest(name):
-                self.assertIs(live_connection.lasting(before, now), lasts)
+                self.assertIs(commands.lasting(before, now), lasts)
 
     def test_an_entry_is_not_sent_while_binance_still_works_an_order_the_cache_holds_canceled(self):
         """20261114-29: rc7 judged the stop's cancel done on its own while Binance still works the stop, which would act

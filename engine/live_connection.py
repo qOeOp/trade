@@ -406,16 +406,6 @@ def entry_differences(session, snapshot: dict) -> dict:
     return {name: found[name] for name in ("positions", "stale_orders", "unknown_orders") if name in found}
 
 
-def lasting(before: dict, now: dict) -> bool:
-    """Whether what two reads in a row found (entry_differences) is more than orders still filling, which move on between
-    them: the same sizes on a leg, the same stale order, or in either an order the cache does not know at all."""
-    def parts(found):
-        return {(row["symbol"], side, row["venue"][side], row["native"][side]) for row in found.get("positions", ())
-                for side in ("LONG", "SHORT") if row["venue"][side] != row["native"][side]} | {
-                    (symbol, one) for symbol, orders in found.get("stale_orders", {}).items() for ids in orders for one in ids}
-    return bool(before) and ("unknown_orders" in {**before, **now} or bool(parts(before) & parts(now)))
-
-
 def phantom(session, cache, snapshot: dict) -> bool:
     """Binance holds nothing at all (no position on any symbol, no open or conditional order) while the native cache
     still holds an open position of the run: a close the cache never received (a stop triggered while no process

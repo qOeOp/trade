@@ -144,6 +144,16 @@ def end_canceled(session: Session, observer: Strategy) -> None:
     live_connection.next_entry(session)
 
 
+def lasting(before: dict, now: dict) -> bool:
+    """Whether what two reads in a row found (live_connection.entry_differences) is more than orders still filling, which move on between
+    them: the same sizes on a leg, the same stale order, or in either an order the cache does not know at all."""
+    def parts(found):
+        return {(row["symbol"], side, row["venue"][side], row["native"][side]) for row in found.get("positions", ())
+                for side in ("LONG", "SHORT") if row["venue"][side] != row["native"][side]} | {
+                    (symbol, one) for symbol, orders in found.get("stale_orders", {}).items() for ids in orders for one in ids}
+    return bool(before) and ("unknown_orders" in {**before, **now} or bool(parts(before) & parts(now)))
+
+
 def dispatch_entry(session: Session) -> None:
     if not session.pending_entries:
         return
@@ -179,13 +189,13 @@ def dispatch_entry(session: Session) -> None:
         if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
             # between the read and now disagrees for a moment, so this entry reads again while each read finds something
-            # else (#6599; the owner, 2026-12-28). A lasting difference (live_connection.lasting), or any in the
+            # else (#6599; the owner, 2026-12-28). A lasting difference (lasting), or any in the
             # ENTRY_READS-th read, sends nothing. Empty positions here mean the orders differ; the read is the
             # observation.
             pending.disagreed += 1
-            lasting = live_connection.lasting(pending.differed, differences)
+            stays = lasting(pending.differed, differences)
             pending.differed = differences
-            if not lasting and pending.disagreed < ENTRY_READS:
+            if not stays and pending.disagreed < ENTRY_READS:
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
                               positions=differences.get("positions", []), observation=observation)
                 session.account_observation = None
