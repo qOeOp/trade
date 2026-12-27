@@ -39,6 +39,23 @@ class UserStreamTests(unittest.TestCase):
             self.assertEqual(run.named("stopping"), [])
             self.assertEqual((run.venue.position(SYMBOL, "LONG") > 0, run.venue.position(other, "LONG")), (True, 0))
 
+    def test_a_stop_filled_unheard_leaves_the_other_position_of_its_contract_open(self):
+        """Binance then holds what the second position's stop covers, while the cache holds both."""
+        with Loopback(wallet="1000") as run:
+            run.start()
+            run.ready()
+            for count, price in enumerate(("76000", "75800"), 1):
+                run.venue.bar(SYMBOL, price, volume=2)
+                run.wait(lambda: len(run.venue.open_algos()) == count, what=f"stop {count}")
+            time.sleep(3)
+            both = run.venue.position(SYMBOL, "LONG")
+            with run.venue.lock:
+                run.venue.drop_user_streams()
+                run.venue.trade_at(SYMBOL, "75100")  # between the two stops
+            time.sleep(150)
+            self.assertEqual(run.named("stopping"), [])
+            self.assertEqual((run.venue.position(SYMBOL, "LONG") * 2, len(run.venue.open_algos())), (both, 1))
+
     def test_a_stop_canceled_while_the_user_stream_was_down_is_missed_and_the_run_closes_its_position(self):
         """#6603: the native cache kept the stop as accepted, so the position went on without one; also when Binance no
         longer knows the order, and when a part of the leg was closed outside the run meanwhile."""

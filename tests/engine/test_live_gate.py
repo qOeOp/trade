@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from nautilus_trader.common import SocketState
-from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
+from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
 from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
@@ -158,7 +158,10 @@ class GateTests(unittest.TestCase):
         """#6603: a stop that ended while the user stream was down stayed accepted in the cache, and counted as coverage."""
         self.session.sources = {SYMBOL: mock.Mock()}
         self.session.cancel_entries = mock.Mock()
-        stop = order("71", strategy=self.strategy)
+        stop, other = order("71", strategy=self.strategy), order("72", strategy=self.strategy)
+        for one in (stop, other):
+            one.order_type, one.side, one.is_reduce_only = OrderType.STOP_MARKET, OrderSide.SELL, True
+            one.leaves_qty, one.filled_qty = Quantity.from_str("0.001"), Quantity.from_str("0.000")
         self.snapshot["positions"] = [{"symbol": SYMBOL, "positionSide": "LONG", "positionAmt": "0.002"},
                                       {"symbol": SYMBOL, "positionSide": "SHORT", "positionAmt": "0"}]
         gone, moved = {"native_only": {SYMBOL: ["71"]}}, {"positions": [{"symbol": SYMBOL}]}
@@ -171,11 +174,15 @@ class GateTests(unittest.TestCase):
                 self.session.connection = live_connection.Connection()
                 for found in reads:
                     with mock.patch.object(live_connection, "compare", return_value=dict(found)):
-                        live_connection.judge(self.session, Cache([], [stop, order("72", strategy=self.strategy)]),
-                                              dict(self.snapshot))
+                        live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
                 # Coverage of the leg Binance holds stops counting it even where its fill may be on the way.
                 self.assertEqual(self.session.missing, {(SYMBOL, "LONG"): {"71"}} if asked or "way" in name else {})
+        for held, uncovered in (("0.001", {}), ("0", {}), ("0.002", {(SYMBOL, "LONG"): {"71"}})):  # the other covers 0.001
+            self.snapshot["positions"][0]["positionAmt"] = held
+            with self.subTest(held=held), mock.patch.object(live_connection, "compare", return_value=gone | moved):
+                live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
+                self.assertEqual(self.session.missing, uncovered)
 
     def test_a_stale_order_must_show_in_two_reads_running_and_a_rejected_one_is_unknown_at_once(self):
         self.session.sources = {SYMBOL: mock.Mock()}

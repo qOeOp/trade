@@ -40,7 +40,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_settlement
+from engine import delisting, live_observation, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -631,20 +631,28 @@ def settle_stale(state: Connection, found: dict) -> None:
 def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
     """The run's working orders that two complete reads in a row did not list (#6603): an order that ended while the user
     stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
-    longer counts as coverage of a leg that Binance still holds (Session.check_protection), until a read lists it again;
-    a leg closed there needs none, whatever the cache holds of it. Binance is asked for each natively, again at each read
-    until the answer ends it in the cache; not on a contract whose position differs, where a fill may be on its way."""
+    longer counts as coverage (Session.check_protection) of a leg that Binance holds and the run's other stops do not
+    cover, until a read lists it again: a position closed there needs none, whatever the cache holds of it. Binance is
+    asked for each natively, again at each read until the answer ends it in the cache; not on a contract whose position
+    differs, where a fill may be on its way."""
     if "response" in found:
         return  # says nothing about orders
     state = session.connection
     previous, state.native_only = state.native_only, found.get("native_only", {})
     missing = {symbol: both for symbol, ids in state.native_only.items()
                if (both := set(ids).intersection(previous.get(symbol, ())))}
-    session.missing = {leg: missing[leg[0]] for leg in venue_legs(snapshot) if leg[0] in missing}
-    for symbol in missing.keys() - {row["symbol"] for row in found.get("positions", ())}:
+    session.missing, legs = {}, venue_legs(snapshot)
+    differing = {row["symbol"] for row in found.get("positions", ())}
+    for symbol, ids in missing.items():
         strategy_id = strategy_ids(session.manifest)[symbol]
-        for order in unclosed(cache, {"instrument_id": contract_id(symbol)}):
-            if order.strategy_id == strategy_id and str(order.venue_order_id) in missing[symbol]:
+        working = [order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
+                   if order.strategy_id == strategy_id]
+        listed = [protection.native(order, session.matching) for order in working if str(order.venue_order_id) not in ids]
+        for side, sign in (("LONG", 1), ("SHORT", -1)):
+            if (symbol, side) in legs and not protection.covered(sign * legs[symbol, side], listed):
+                session.missing[symbol, side] = ids
+        for order in working if symbol not in differing else ():
+            if str(order.venue_order_id) in ids:
                 Strategy.query_order(session.owner(strategy_id), order)
 
 

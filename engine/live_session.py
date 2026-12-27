@@ -128,7 +128,7 @@ class Session:
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
-    # A leg Binance holds (contract, side) -> the contract's working orders that the last two comparisons did not list
+    # A leg not covered at Binance (contract, side) -> the contract's orders that the last two comparisons did not list
     # (engine.live_connection.missing_orders).
     missing: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
