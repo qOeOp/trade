@@ -123,3 +123,51 @@ def reproducer(case: str) -> str:
         assert source.count(SIMULTANEOUS[0]) == 1
         return source.replace(*SIMULTANEOUS)
     raise ValueError(case)
+
+
+# The holder reading every kind of signal data: it enters once each came and a kline's taker-buy share passes LEAST.
+READS = (
+    ("class Holder(PassedStop, Strategy):\n", """class Holder(PassedStop, Strategy):
+    WARMUP = {"15-MINUTE": 3}
+    entered = False
+    came = {}  # kind: rows received, of every instance
+
+"""),
+    ("        self.subscribe_bars(self.bar_type)\n", """        self.subscribe_bars(self.bar_type)
+        quarters = BarType.from_str(f"{self.instrument_id}-15-MINUTE-LAST-EXTERNAL")
+        self.subscribe_bars(quarters)
+        self.subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(quarters)}))
+        for kind in ("Metrics", "PremiumIndex", "IndexPrice"):
+            self.subscribe_data(DataType(kind, metadata={"instrument_id": str(self.instrument_id)}))
+
+    def on_historical_data(self, data):
+        self.shares = [row.data.taker_buy_base_volume / row.data.volume.as_decimal() for row in data]
+
+    def on_data(self, data):
+        kind, row = data.data_type.type_name, data.data
+        self.came[kind] = self.came.get(kind, 0) + 1
+        if kind == "BinanceBar":
+            self.shares.append(row.taker_buy_base_volume / row.volume.as_decimal())
+        elif kind == "IndexPrice":
+            self.index = row.close
+        elif kind == "Metrics":
+            self.interest = row.sum_open_interest
+"""),
+    ("        self.bars += 1\n", """        if bar.bar_type != self.bar_type:
+            return
+        self.bars += 1
+"""),
+    ("        if self.bars == 30:\n", """        if not self.entered and len(self.came) == 4 and max(self.shares) > LEAST and self.interest > 0 \\
+                and abs(bar.close.as_decimal() / self.index - 1) < Decimal("0.1"):
+            self.entered = True
+"""),
+    ("        return {}\n", "        return {\"came\": dict(self.came)}\n"),
+)
+
+
+def reading(source: str, least: str) -> str:
+    """`source` (the holder or a reproducer) entering on the signal data instead of at its 30th bar."""
+    for old, new in READS:
+        assert source.count(old) == 1, old
+        source = source.replace(old, new.replace("LEAST", f"Decimal(\"{least}\")"))
+    return "from nautilus_trader.model import BarType, DataType\n" + source

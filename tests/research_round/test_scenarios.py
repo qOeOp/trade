@@ -10,18 +10,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from engine.tracks import FLAGS
 from tests.helpers import load_script
-from tests.research_round.scenario_sources import handling, reproducer
+from tests.research_round.scenario_sources import handling, reading, reproducer
 
 SMALL = {"symbols": ["AAAUSDT", "BBBUSDT", "CCCUSDT"], "days": 2, "history_days": 1, "timeout": 300}
 scenarios = load_script(".agents/skills/research-round/assets/scenarios.py")
 
 
-def scan(root: Path, name: str, text: str, ids) -> tuple[dict, Path]:
+def scan(root: Path, name: str, text: str, ids, **served) -> tuple[dict, Path]:
     source = root / f"{name}.py"
     source.write_text(text, encoding="utf-8")
     (root / name).mkdir()
-    return scenarios.scan(source, "Holder", scenarios.cases(ids), root / name, **SMALL), root / name
+    return scenarios.scan(source, "Holder", scenarios.cases(ids), root / name, **SMALL,
+                          **served), root / name
 
 
 def statuses(report) -> dict:
@@ -98,6 +100,27 @@ class ScenarioTests(unittest.TestCase):
             self.assertTrue(closes, case["id"])  # passed_stop.py closed them, not the stop
             summary = json.loads((self.handled_work / case["id"] / "run" / "reports" / "summary.json").read_text())
             self.assertEqual((summary["denied_orders"], summary["rejected_orders"]), (0, 0), case["id"])
+
+    def test_a_source_reading_signal_data_runs_and_its_defect_is_caught(self):
+        for name, text, status in (("reads", handling(), "clean"), ("reads-unwired", reproducer("gap-k3"), "caught")):
+            report, work = scan(self.root, name, reading(text, "0.5"), ["gap-k3"], tracks=tuple(FLAGS))
+            self.assertEqual(statuses(report), {"calm": "clean", "gap-k3": status}, report)
+            self.assertEqual(report["synthetic_signal_data"], list(FLAGS))
+            summary = json.loads((work / "calm" / "run" / "reports" / "summary.json").read_text())
+            # Three contracts' two days: every 15 minutes' kline, and each 5 minutes' row delivered 10 minutes on.
+            came = {"BinanceBar": 3 * 192, **dict.fromkeys(("Metrics", "PremiumIndex", "IndexPrice"), 3 * 574)}
+            self.assertEqual([row["came"] for row in summary["per_coin"]], [came] * 3)
+            self.assertFalse([text for text in summary["limitations"] if "got none" in text or "without their" in text])
+
+    def test_a_signal_that_never_triggers_is_not_a_pass(self):
+        report, _ = scan(self.root, "quiet", reading(handling(), "1"), ["gap-k3", "denied"], tracks=tuple(FLAGS))
+        self.assertEqual(statuses(report), dict.fromkeys(("calm", "gap-k3", "denied"), "not_exercised"), report)
+
+    def test_signal_data_not_asked_for_names_its_flag(self):
+        report, _ = scan(self.root, "unserved", reading(handling(), "0.5"), [],
+                         tracks=("metrics", "premium_index", "index_price"))
+        self.assertEqual(report["calm"]["status"], "error")
+        self.assertIn("Replay with --kline-flow", report["calm"]["reason"])
 
     def test_an_unknown_case_id_is_refused(self):
         with self.assertRaises(SystemExit):

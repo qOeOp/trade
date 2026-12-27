@@ -219,7 +219,9 @@ minute or so): `replay_analyze` with `script` the asset `assets/scenarios.py`,
 `inputs` a workspace directory holding FILE and the asset's `cases/` (the asset and `cases/` read
 with `skill_read` and written there first), and
 `runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
-"/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
+"/reports/scenarios.json"]`, plus the flag of each signal data the source reads (`--metrics`, `--kline-flow`,
+`--premium-index`, `--index-price`; trades are not served): its rows are made up, so they test the orders,
+never the signal. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 Before `replay_precheck` of a source whose signal is new or changed, test the signal for look-ahead and
 mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the window's

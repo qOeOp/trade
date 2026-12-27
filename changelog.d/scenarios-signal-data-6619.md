@@ -1,0 +1,1 @@
+- Fixed — skills: research-round's synthetic scenarios run a strategy that reads signal data: `--metrics`, `--kline-flow`, `--premium-index` and `--index-price` serve made-up rows, and klines of every period longer than a minute are held. A strategy whose signal never triggers on them is `not_exercised` (#6619).
