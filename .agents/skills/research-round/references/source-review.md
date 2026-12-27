@@ -37,14 +37,14 @@ Api, causal and readiness are source properties, activity its precheck's; each g
      (`ledger_temp_stop`) once the probe is done.
   2. When only activity is `unresolved` in the first one's review, precheck the same source once more
      where the paths the first left out run: at most 7 trading days, contracts the registration
-     trades, the same configuration and market day. Give its `replay_report` the first one's `output`
-     as `first_precheck`: its review counts a path as run when either precheck filled orders on it
-     (`report.json` or `first-report.json`), while one that ran in neither leaves activity
-     `unresolved`; the first one's own review counts the first alone. Cite the second's passed
-     review. When it fails too, no such window runs them, or the source already had a second traded
-     precheck, on any contract, drop the revision with a priority judgment (a root before its line:
-     tell the user). Neither precheck it a third time nor change a rule or constant to get a new
-     source past the refusal.
+     trades, the first one's among them, the same image, configuration and market day. Give its
+     `replay_report` the first one's `output` as `first_precheck`: its review counts a path as run
+     when either precheck filled orders on it (`report.json` or `first-report.json`), while one that
+     ran in neither leaves activity `unresolved`; the first one's own review counts the first alone.
+     Cite the second's passed review. When it fails too, no such window runs them, or the source
+     already had a second traded precheck, on any contract, drop the revision with a priority
+     judgment (a root before its line: tell the user). Neither precheck it a third time nor change a
+     rule or constant to get a new source past the refusal.
   3. Only after a completed precheck that sealed no fill and no position does a later one, where
      the paths run and whose review passes, lift the failure.
 - **Readiness:** no decision before each indicator has converged on its warm-up history, not

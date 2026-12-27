@@ -151,9 +151,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "precheck's passed review.",
                                "When the review failed only because activity is unresolved and its precheck sealed a "
                                "fill or a position, precheck the same source once more, at most 7 trading days on "
-                               "contracts it registers with the same configuration and market day, where its order "
-                               "paths run, and cite that precheck's passed review. When that one failed too, or the source "
-                               "already had a second traded precheck on any contract, drop the source: no third makes it "
+                               "contracts it registers, the first one's among them, with the same image, configuration "
+                               "and market day, where the order paths the first left out run; write its review with "
+                               "`replay report --review --first-precheck` and cite that review once passed. When that one "
+                               "failed too, or the source already had a second traded precheck on any contract, drop the source: no third makes it "
                                "registrable on those contracts."),
     "GRID_ALREADY_ATTEMPTED": ("Register a new grid point; consumed attempts stay counted. One that was interrupted or is "
                                "invalid is tried again by a new registration naming its own in `retry_of`.",),

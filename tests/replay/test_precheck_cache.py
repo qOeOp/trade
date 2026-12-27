@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+from datetime import datetime
 import io
 import json
 import shutil
@@ -146,26 +147,23 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertFalse(self.world.output("other").exists())
 
     def test_a_first_precheck_unlike_the_second_or_not_completed_is_refused(self):
-        for case, given in (("long", {"trade_start": 6, "end": 14}), ("unclean", {}), ("another configuration", {}),
-                            ("another source", {})):
+        # what a trial row of the first one holds that the second one's does not; the last one changes the precheck itself
+        cases = {"configuration": {"comparable_config_sha256": "e" * 64}, "image": {"image_digest": "sha256:" + "e" * 64},
+                 "contract": {"symbols": ["BBBUSDT"]}, "window": {"trade_start": datetime(2025, 12, 1)}, "unclean": {}}
+        trial = precheck.trial_identity
+        for case, differs in cases.items():
             with self.subTest(case=case):
                 world = self.world = ReplayWorld("pre-first")
                 self.addCleanup(world.close)
-                if case == "unclean":
-                    world.scenario = {"audit_exit": 1, "audit_passed": False}
-                other = world.publish("other", parent=None)["candidate"] if case == "another source" else "rsi@1"
-                with contextlib.suppress(Refusal):
-                    self.checked("first", other, **given)
+                world.scenario = {"audit_exit": 1, "audit_passed": False} if case == "unclean" else {}
+                first = self.checked("first")["trial_id"]
                 world.scenario = {}
                 second = self.checked("second", trade_start=10, end=12)["trial_id"]
-                if case == "another configuration":
-                    trial = precheck.trial_identity
-                    changed = mock.patch.object(precheck, "trial_identity", lambda conn, trial_id: {
-                        **trial(conn, trial_id), **({"comparable_config_sha256": "e" * 64} if trial_id != second else {})})
-                else:
-                    changed = contextlib.nullcontext()
-                with changed:
-                    self.assertEqual(refused(self.second_review, second, "second", "first", "both").code, "USAGE_ERROR")
+                with mock.patch.object(precheck, "trial_identity", lambda conn, trial_id: {
+                        **trial(conn, trial_id), **(differs if trial_id == first else {})}):
+                    caught = refused(self.second_review, second, "second", "first", "both")
+                self.assertEqual(caught.code, "USAGE_ERROR")
+                self.assertIn(f"with a result: {first})", caught.message)
 
     def test_original_cache_rejects_modified_missing_extra_and_linked_reports(self):
         original = self.checked()

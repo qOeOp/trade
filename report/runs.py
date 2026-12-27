@@ -226,8 +226,8 @@ verified cache:
 Check only those four items, bound to this precheck, and record them with `source review --candidate {candidate}
 --runtime {image_ref} --trial-id {trial_id}{ledger}` (its --help gives the items file).
 """
-FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of trial {first}, the source's first precheck, with the
-  same configuration and market day.
+FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of trial {first}, the source's first precheck, on the
+  same image, configuration and market day and no other contract.
 """
 
 
