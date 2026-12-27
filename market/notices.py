@@ -45,16 +45,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import html
-import http.client
 import json
 import os
 import re
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
+from market import sources
 from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.refusals import refuse
@@ -67,6 +65,7 @@ DELIVERIES = "deliveries"  # the name exchangeInfo's delisting times are read un
 CODE = re.compile(r"[0-9a-f]{32}")
 FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
+LIMITED_S = 15 * 60  # the longest one read waits as Binance's answers ask; those of 2026-12-27 ended within 210 s
 LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
 LATE_MS = 24 * 60 * 60_000  # a settlement after the stored data end lies at most this long after it
 NOTICE_MS = 30 * LATE_MS  # a delisting is announced at most this long before it, to tell whether its notice was read
@@ -88,7 +87,7 @@ class Notice:
 
 
 def fetch_notice(code: str) -> bytes:
-    """market.fetch_notice: the CMS API response of one announcement (SOURCE_UNREACHABLE on any other answer than 200)."""
+    """market.fetch_notice: the CMS API response of one announcement (SOURCE_UNREACHABLE when Binance gives none)."""
     if not CODE.fullmatch(code):
         raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
                      missing=(code,))
@@ -101,14 +100,14 @@ def fetch_deliveries() -> bytes:
 
 
 def _get(url: str, what: str, name: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "trade-research"})
+    """Read as the imports read Binance: a rate limit (418, 429) or a server error is waited out as it asks, up to
+    LIMITED_S in all, and a dropped connection is asked again."""
     try:
-        with urllib.request.urlopen(request, timeout=30) as answer:
-            if answer.status != 200:
-                raise refuse("SOURCE_UNREACHABLE", f"{what} answered {answer.status}", missing=(name,))
-            return answer.read()
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
-        raise refuse("SOURCE_UNREACHABLE", f"{what} could not be read: {exc}", missing=(name,)) from exc
+        return sources._get(url, longest=LIMITED_S)
+    except sources._NotPublished as exc:
+        raise refuse("SOURCE_UNREACHABLE", f"{what} answered 404", missing=(name,)) from exc
+    except Refusal as exc:
+        raise refuse("SOURCE_UNREACHABLE", f"{what} could not be read: {exc.message}", missing=(name,)) from exc
 
 
 def _fetch(name: str) -> bytes:
@@ -125,9 +124,9 @@ def _known(name: str) -> bool:
 
 def read_notices(codes: list[str]) -> dict[str, Any]:
     """{code: Notice} of each code, and under DELIVERIES (when named) parse_deliveries' times, read one after another,
-    PACE_S seconds apart; the first failure stops it. Where CACHE names a directory (a service without internet: the
-    MCP service), each is read from the response the market-import service fetched there (serve), and those not
-    fetched yet are NOTICE_PENDING, all of them named."""
+    PACE_S seconds apart; the first one that cannot be read (_get) stops it. Where CACHE names a directory (a service
+    without internet: the MCP service), each is read from the response the market-import service fetched there (serve),
+    and those not fetched yet are NOTICE_PENDING, all of them named."""
     cache = os.environ.get(CACHE)
     if cache:
         return _cached(Path(cache), codes)
@@ -216,7 +215,7 @@ def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.slee
             except Refusal as exc:
                 with contextlib.suppress(OSError):
                     atomic_write(refused, json.dumps({"code": exc.code, "message": exc.message}).encode("utf-8"))
-            except Exception as exc:  # a full disk, or what urllib raises past fetch_notice: asked again next poll
+            except Exception as exc:  # a full disk, or what fetch_notice does not refuse: asked again next poll
                 log(f"notice {code} not fetched: {type(exc).__name__}: {exc}")
             for earlier in cache.glob(f"binance-{code}-*.json"):
                 if earlier.name.split("-")[2].split(".")[0] != str(attempt):

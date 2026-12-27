@@ -311,7 +311,8 @@ COMMANDS = [
                 help="a published Binance announcement code (32 hex digits) of a delisting or relaunch"),
          option("--check", action="store_true", help="build and validate the bundle, write nothing"),
          epilog="""Reads the market day's stored trades (their halts), the newest earlier lifecycle bundle, and each
-announcement it cites and each --notice-code from Binance's CMS API, 3 s apart, and exchangeInfo's delisting times. The
+announcement it cites and each --notice-code from Binance's CMS API, 3 s apart, and exchangeInfo's delisting times. Where
+Binance limits the requests (HTTP 418, 429) it waits as asked, up to 15 minutes a read, and goes on. The
 notices must cover a contract, and the delisting notice of every contract exchangeInfo shows delisted at its last halt must be
 among them (LIFECYCLE_INPUT names the contracts without one, with --check too); the manifest must fit the market day. A bundle of that name with different content is refused: a
 correction belongs to a new market day.

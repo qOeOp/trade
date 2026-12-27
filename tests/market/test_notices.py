@@ -3,15 +3,17 @@ rules set every clock."""
 
 from datetime import UTC, datetime
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
-from market import lifecycle, notices
+from market import lifecycle, notices, sources
 from shared.refusals import refuse
 from tests.helpers import assert_refused
 
@@ -293,6 +295,73 @@ class RequestTests(unittest.TestCase):
         self.requests.write_text(json.dumps({"a" * 32: 0}))
         (self.cache / f"binance-{'a' * 32}-0.json").write_bytes(answer("e" * 32))
         assert_refused(self, "LIFECYCLE_INPUT", lambda: notices.read_notices(["a" * 32]))
+
+
+class RateLimitTests(unittest.TestCase):
+    """#6616: Binance's CMS API answers 429 while notices are read; a loopback server stands in for it."""
+
+    def setUp(self):
+        self.asked: list[str] = []
+        self.limits: dict[str, list[str | None]] = {}  # code -> the Retry-After of each refusal before its answer
+        self.status = 429
+        case = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                code = self.path.rpartition("=")[2]
+                case.asked.append(code)
+                limits = case.limits.get(code)
+                stated, body = (limits.pop(0), b"") if limits else (None, answer(code))
+                self.send_response(200 if body else case.status)
+                if stated is not None:
+                    self.send_header("Retry-After", stated)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        sources._close()
+        self.addCleanup(sources._close)
+
+        class Loopback(http.client.HTTPConnection):
+            def __init__(self, host, **_):
+                super().__init__("127.0.0.1", server.server_port, timeout=10)
+        self.enterContext(mock.patch.object(http.client, "HTTPSConnection", Loopback))
+        self.waited: list[float] = []
+        self.enterContext(mock.patch.object(notices.time, "sleep", self.waited.append))
+
+    def test_a_limited_read_waits_as_asked_and_asks_for_no_notice_twice(self):
+        a, b, c = "a" * 32, "b" * 32, "c" * 32
+        self.limits = {b: ["90", None]}
+        self.assertEqual(list(notices.read_notices([a, b, c])), [a, b, c])
+        self.assertEqual((self.asked, self.waited), ([a, b, b, b, c], [3, 90, 120, 3]))
+
+    def test_a_limit_past_the_longest_wait_is_refused_naming_the_notice(self):
+        a, b, c = "a" * 32, "b" * 32, "c" * 32
+        for status, limits, waited in ((429, ["86400"], []), (429, [None] * 9, [60, 120, 240, 480]),
+                                       (503, ["86400"], []), (403, [None], [])):  # a 403 may be for good
+            self.status = status
+            self.asked.clear()
+            self.waited.clear()
+            self.limits = {b: limits}
+            found = assert_refused(self, "SOURCE_UNREACHABLE", lambda: notices.read_notices([a, b, c]))
+            self.assertEqual((found.missing, self.waited, self.asked[-1]), ((b,), [3, *waited], b))
+
+    def test_market_import_waits_too_and_leaves_no_refusal(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        a, b = "a" * 32, "b" * 32
+        (root / "requests.json").write_text(json.dumps({a: 0, b: 0}))
+        self.limits = {a: ["90"]}
+        polls = iter([False, True])
+        notices.serve(root / "requests.json", root, stopped=lambda: next(polls), sleep=lambda _: None)
+        self.assertEqual((self.asked, self.waited), ([a, a, b], [90]))
+        self.assertEqual(sorted(path.name for path in root.glob("binance-*")), [f"binance-{a}-0.json", f"binance-{b}-0.json"])
 
 
 if __name__ == "__main__":
