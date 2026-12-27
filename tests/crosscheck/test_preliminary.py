@@ -31,6 +31,7 @@ from tests.market import directory
 
 DAY_MS = int(np.datetime64("2026-11-01T00:00:00", "ms").astype(np.int64))
 MINUTE = 60_000
+DAY = 24 * 60 * MINUTE
 SCALE = 10**8
 
 
@@ -162,6 +163,21 @@ class Overlay(unittest.TestCase):
         self.assertEqual((opens.tolist(), closes.tolist()), ([DAY_MS + n * five for n in range(10)], [1, 2] + [-12345] * 8))
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["premium_index"], 8)
         self.assertEqual(digests(Path(self.market["root"])), before)
+
+    def test_a_window_that_ends_just_after_midnight_is_held_whatever_the_index_klines_reach(self):
+        """Gate B cuts ten minutes after a UTC midnight, when a source has the premium index only to the day before."""
+        end = DAY_MS + DAY + 9 * MINUTE
+
+        def rest(path, parameter, symbol, interval, day_ms, patient=True):
+            return [(str(at), "-0.00012345", "60") for at in range(day_ms, day_ms + DAY, 5 * MINUTE)]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]), mock.patch.object(sources, "rest_index_day", rest):
+            profile, _ = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, end * 10**6, ["premium_index"],
+                                             Path(temporary) / "market")
+            opened = files.open_market(profile, "reader")
+            self.assertEqual(files.pool_latest(opened, "premium_index"), {"BTCUSDT": date(2026, 11, 1)})
+            market_day, archived = rerun.archive(profile, None, ["BTCUSDT"], DAY_MS * 10**6, end * 10**6)
+            self.assertEqual((market_day, len(archived["BTCUSDT"])), ("2026-11-02", 24 * 60 + 9))
 
     def test_a_contract_the_market_holds_through_the_window_asks_rest_for_nothing(self):
         with tempfile.TemporaryDirectory() as temporary, \
