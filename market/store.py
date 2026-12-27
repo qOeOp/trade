@@ -106,16 +106,21 @@ def bar_rows(table: pa.Table, symbol: str, price_type: str) -> tuple[dict[str, n
 # Terms
 
 def listed_terms(item: dict) -> dict:
+    """The terms and classification a terms row holds, with the listing time when exchangeInfo states one."""
+    listed = {} if item["onboard_date"] is None else {"onboard_date": item["onboard_date"]}
     return {"terms_source": "exchange_info", **{name: item[name] for name in instrument.TERMS},
             "classification": {"contract_type": item["contract_type"], "quote_asset": item["quote_asset"],
                                "underlying_type": item["underlying_type"],
-                               "underlying_sub_types": item["underlying_sub_types"]}}
+                               "underlying_sub_types": item["underlying_sub_types"], **listed}}
 
 
 def _same_terms(stored: dict | None, terms: dict) -> bool:
     if stored is None:
         return False
-    return (json.loads(stored["classification"]) == terms["classification"]
+    known = json.loads(stored["classification"])
+    if "onboard_date" not in terms["classification"]:  # exchangeInfo no longer states it: the listing did not change
+        known.pop("onboard_date", None)
+    return (known == terms["classification"]
             and all(str(stored[name]) == str(terms[name]) if terms[name] is not None else stored[name] is None
                     for name in instrument.TERMS))
 

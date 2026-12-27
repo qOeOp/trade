@@ -438,6 +438,9 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
                     stops[symbol] = next((stop for stop, up in spans
                                           if stop < end_ms and (up is None or up >= point - MINUTE)), None)
+                firsts = {symbol: stored[symbol]["edges"]["LAST"][0] for symbol in unlisted}
+                later = lifecycle.listed_later(firsts, instrument.listings(
+                    market, [symbol for symbol, first in firsts.items() if first is None or first >= end_ms]), end_ms)
                 for job in jobs:
                     symbol = job["symbol"]
                     if symbol in (episodes or {}):
@@ -447,6 +450,10 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     elif symbol in (settlements or {}):
                         at_ns, price = (settlements or {})[symbol]
                         job["episodes"] = [lifecycle.derived_episode(symbol, lifecycle.native_symbol(symbol), at_ns, price=price)]
+                        job["cuts"] = history.piece_cuts(job["episodes"])
+                    elif symbol in later:
+                        job["episodes"] = [lifecycle.derived_episode(symbol, lifecycle.native_symbol(symbol), None,
+                                                                     later[symbol] * 1_000_000)]
                         job["cuts"] = history.piece_cuts(job["episodes"])
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),

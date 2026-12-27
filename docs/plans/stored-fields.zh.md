@@ -1,6 +1,6 @@
 # 存储字段登记表
 
-状态：现行规范（AGENTS.md 要求新增存储字段先审阅并在 `docs/plans/` 记下决定，本表是登记处，最近一次增补在 #6394，2026-12-25）。
+状态：现行规范（AGENTS.md 要求新增存储字段先审阅并在 `docs/plans/` 记下决定，本表是登记处，最近一次增补在 #6517，2026-12-27）。
 
 AGENTS.md 要求新增存储字段（账本或记录的列、表或存储值）前先由独立子代理审阅，并在本目录记下决定。本表把 2026-10-18..11-21 的 10 份审阅合成一份：每个经过审阅的字段一行，写它的消费者、它记的独立事实、为什么不能从已存数据推出，以及用户的授权原话。审阅的完整推理、备选做法与实测在各自 PR 和 [合并前的原文](https://github.com/qOeOp/trade/tree/fb37817f4c3d6a26ca472ccae298db239ccfcd81/docs/plans)（`*-field-review*`、`report-storage-fields`、`store-once-review`、`paper-run-storage-decision`、`live-paper-reconciliation-gate-review-20261121`）。
 
@@ -92,6 +92,7 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 | `kline_flow` 表（市场目录，每合约每月一个文件，主键 `symbol`、`interval`、`ts_open` 与 `kline` 相同；`count` 整数，`quote_volume`、`taker_buy_quote_volume` 为 decimal128(38, 8)，`taker_buy_volume` 按 `series.VOLUME_SCALE` 的整数；不含 1 分钟）。设计已批，未实现 | 回放导出，经 `--kline-flow` 以原生 `BinanceBar` 送给策略的 `on_data`（#5949 C24 用主动买入量，C7、C9 用成交额）；笔数和主动买入额没有单独的消费者，因 `BinanceBar` 四列必填而存 | Binance 对每根 K 线给出的成交笔数、成交额、主动买入量、主动买入额 | 只有 BTC、ETH、SOL 存了逐笔成交；K 线价量推不出方向，量乘收盘价只是成交额的近似。回放开关不存，从导出回执的计数得出 | 2026-12-24 用户「批准，开始做」，按[设计](kline-taker-flow-20261224.zh.md) |
 | `premium_index` 表（市场目录，每合约每月一个文件，主键 `symbol`、`ts_open`；`close` 为 int64 ×10⁸，可为负） | 回放导出 → 策略 `on_data` | 币安在该 5 分钟周期最后一次采样的溢价指数 | 要用当时的盘口深度算，没有存；标记价、K 线、资金费率都推不出。开、高、低和采样次数没有消费者，不存 | 独立审阅后用户 2026-12-24 批准「两样都接」；[方案](premium-index-20261224.zh.md) |
 | `index_price` 表（市场目录，形状同 `premium_index`；`close` 为 int64 ×10⁸，大于 0） | 回放导出 → 策略 `on_data` | 币安在该 5 分钟周期最后一次算出的指数价格 | 由几家现货交易所的价格加权而成，成分和权重会变，都没有存；标记价混了资金费率和合约价 | 独立审阅后用户 2026-12-24「批准」；[方案](premium-index-20261224.zh.md) |
+| `instrument.classification` 里的 `onboard_date`（毫秒整数，取自 exchangeInfo `onboardDate`；重新上市的合约是最近一次上市；交易所没给就没有这个键，读作“不知道”；旧行没有，下次导入各补一行，不用重建目录，加列则会让已有目录整个读不了）（#6517） | `market.listed_later`（回放导出）：窗口末或之后才上市、窗口末之前没有成交 K 线的合约，给一段从上市时刻开始的推导片段，审计照原规则跳过它，不再报 `DATA_ENDS_WITHOUT_TERMINATION`；整池实盘前按钱包回放旧窗口要用。取记下的最早值，不按市场日截断；标记价不算，币安上市前就发布。第一根成交 K 线早于上市时刻一天以上的不算（重新上市，缺的是数据）。上市时间不知道的照旧拒绝 | 币安公布的上市时刻 | 首根已存 K 线分不清“还没上市”和“缺数据”；`observed_at` 只是上市时刻的上限，重建目录后重置；`universe_month` 由同一批 K 线算出；导出时现读 exchangeInfo 会让钉住的回放依赖网络。剩下的漏洞：重新上市的合约，重新上市前的月份一个都没导入（只用 `--symbols` 导入后面的月份）时，会当成还没上市；全量导入会读到这些归档 | 独立审阅后存（结论“改后存”，两处改动都已采纳）；2026-12-27 用户「批准」 |
 
 ## 浏览器偏好
 

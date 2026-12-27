@@ -97,8 +97,10 @@ writer, and read-only into paper and ide. It has no copy: its code fetches and r
   longer lists trades on `inferred` increments computed at use from its first stored month (`instrument.inferred`; a backfill
   of earlier months recomputes them). `max_quantity` is `LOT_SIZE`'s cap (limit orders), `max_market_quantity`
   `MARKET_LOT_SIZE`'s (every market-type order, entries and reduce-only exits). Rows observed before a column existed read
-  null, so they hold no such cap. Fees, margins, instrument IDs and listing dates are not stored: they are exporter
-  assumptions recorded in the receipt, or derived.
+  null, so they hold no such cap. The classification holds the listing time (`onboard_date`, exchangeInfo's `onboardDate` in
+  ms, a relisted contract's latest); a row stored before it did is followed by one that has it at the next import. An export
+  takes a contract that listed at or after the window's end as not yet listed (`lifecycle.listed_later`), not as missing
+  data. Fees, margins and instrument IDs are not stored: they are exporter assumptions recorded in the receipt, or derived.
 
 ## Complete aggTrades
 

@@ -1084,6 +1084,76 @@ class LaterImportTests(unittest.TestCase):
         assert_refused(self, "MARKET_DAY_UNRESOLVED", export.export_catalogs, profile, early, ["BTCUSDT"], start, end,
                        terms_day=late)
 
+    def test_a_contract_that_listed_after_the_window_is_no_hole(self):
+        """#6517: its export says when it listed, so the audit asks no bar of it. BBBUSDT's first minute is LISTED."""
+        from engine.load import derived_instruments, read_market
+        profile, _, _ = self.database(("BBBUSDT", "BTCUSDT"))
+        market = files.open_market(profile, "reader")
+        rows = [row for batch in files.read_table(market, None, "instrument") for row in batch.to_pylist()]
+        day, iid, start = date(2025, 2, 27).isoformat(), "BBBUSDT-PERP.BINANCE", ns(JAN)
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        def episode(end_ms: int, *listings, kind: str = "COIN"):
+            """The episode of BBBUSDT's export to `end_ms`, given one terms row for each of `listings`."""
+            row = next(row for row in rows if row["symbol"] == "BBBUSDT")
+            stated = [json.loads(row["classification"]) | {"underlying_type": "COIN" if number else kind}
+                      | ({} if at is None else {"onboard_date": at}) for number, at in enumerate(listings)]
+            self.write_terms(market, [{**row, "observed_at": row["observed_at"] + number, "classification": json.dumps(one)}
+                                      for number, one in enumerate(stated)]
+                             + [row for row in rows if row["symbol"] == "BTCUSDT"])
+            done = export.export_catalogs(profile, day, ["BBBUSDT", "BTCUSDT"], start, end_ms * 1_000_000, root=root)
+            self.assertIsNone(done["receipts"]["BTCUSDT"]["pieces"][0]["episode"])
+            piece, = done["receipts"]["BBBUSDT"]["pieces"]
+            if piece["episode"] is not None:
+                self.assertEqual(derived_instruments([piece]), {iid})
+                self.assertEqual((piece["last_bar_ns"], set(piece["counts"].values())), (None, {0}))
+                self.assertEqual(len(read_market(Path(done["root"]), ["BBBUSDT", "BTCUSDT"], day, start, end_ms * 1_000_000)), 2)
+            return piece["episode"]
+        listed = lifecycle.derived_episode("BBBUSDT", iid, None, LISTED * 1_000_000)
+        before = LISTED - 5 * DAY
+        self.assertIsNone(episode(before, None))  # not known
+        self.assertEqual(episode(before, None, LISTED), listed)  # kept exports are made again once it is
+        self.assertEqual(episode(LISTED, LISTED), listed)  # at the window's end
+        self.assertEqual(episode(before, LISTED, LISTED + 90 * DAY), listed)  # Binance restated it: the first counts
+        self.assertEqual(episode(before, LISTED, LISTED + 90 * DAY, kind="PREMARKET"), listed)
+        self.assertIsNone(episode(before, before - MINUTE))  # it had listed: its bars are missing
+        self.assertIsNone(episode(LISTED + DAY, LISTED + 2 * DAY))  # the window holds bars of it
+        self.assertIsNone(episode(before, LISTED + DAY + MINUTE))  # listed again: it traded before that listing
+
+    def test_only_a_trade_minute_shows_that_a_contract_had_listed(self):
+        """Binance publishes a contract's mark price before it lists, and the import keeps it."""
+        start, end = day_ms(JAN), day_ms(date(2025, 1, 3))
+        profile, times = directory(self.addCleanup), start + np.arange(3 * 1440, dtype=np.int64) * MINUTE
+        bars = {**bars_of(times), ("NEWUSDT", "MARK"): bars_of(times)["BTCUSDT", "MARK"]}
+        terms = {"price_increment": "0.01", "size_increment": "0.001"}
+        day = seed(profile, month="2025-01", through="2025-01-04", terms=[("BTCUSDT", terms), ("NEWUSDT", terms)], bars=bars,
+                   funding={symbol: [(start + EIGHT_HOURS * i, Decimal("0.0001")) for i in range(9)]
+                            for symbol in ("BTCUSDT", "NEWUSDT")}, members=[(JAN, "BTCUSDT")])
+        market = files.open_market(profile, "reader")
+        rows = [row for batch in files.read_table(market, None, "instrument") for row in batch.to_pylist()]
+        self.write_terms(market, [{**row, "classification": json.dumps(json.loads(row["classification"]) | {"onboard_date": end})}
+                                  for row in rows])
+        done = export.export_catalogs(profile, day, ["BTCUSDT", "NEWUSDT"], ns(JAN), end * 1_000_000, fresh=True)
+        self.addCleanup(shutil.rmtree, done["root"], True)
+        piece, = done["receipts"]["NEWUSDT"]["pieces"]
+        self.assertEqual((piece["episode"]["start_ns"], set(piece["counts"].values())), (end * 1_000_000, {0}))
+
+    def test_an_import_records_each_listing_once(self):
+        """A row stored before the listing time was gets one successor; exchangeInfo leaving it out later adds none."""
+        profile, found, _ = self.database(months=(JAN,))
+
+        def appended(month: date, onboard: int | None) -> int:
+            item = next(item for item in found.info if item["symbol"] == "BTCUSDT")
+            item.pop("onboardDate", None)
+            item.update({} if onboard is None else {"onboardDate": onboard})
+            found.server_time += DAY
+            with serving(found):
+                done = store.import_month(profile, month, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+            return done["instruments_appended"]
+        self.assertEqual([appended(FEB, day_ms(JAN)), appended(MAR, None)], [1, 0])
+        market = files.open_market(profile, "reader")
+        self.assertEqual(instrument.listings(market, ["BTCUSDT"]), {"BTCUSDT": day_ms(JAN)})
+
     def test_a_file_lacking_a_column_of_its_table_refuses(self):
         """0.x keeps no compatibility: a file an earlier version wrote without a column is not read as null."""
         profile, _, _ = self.database(months=(JAN,))
