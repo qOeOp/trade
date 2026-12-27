@@ -19,7 +19,7 @@ def _status(record: dict, item: str):
 
 def resolved(conn: db.LedgerConnection, record: dict, reviewed: list[dict]) -> bool:
     """True for a failed review that says only that its precheck did not show the source's activity: api, causal
-    and readiness passed, and activity either unresolved (an order path the change adds or alters never ran) or
+    and readiness passed, and activity either unresolved (an order path the review requires never ran) or
     failed on a precheck that sealed no fill and no position; and a later precheck of the same source sealed fills
     and has a passed review and no failed one (`reviewed`: the product reviews of the source). Activity depends on
     the run; the other items are properties of the source and still refuse."""
