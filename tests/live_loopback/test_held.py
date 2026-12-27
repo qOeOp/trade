@@ -2,8 +2,10 @@
 and the start after that trades (live/README.md, Restarts; #4025)."""
 
 from decimal import Decimal
+import time
 import unittest
 
+from tests.live_loopback.clock import limit
 from tests.live_loopback.harness import SYMBOL, Loopback, needs_redis
 
 
@@ -45,6 +47,26 @@ class HeldTests(unittest.TestCase):
             run.venue.trade_at(SYMBOL, "74000")
             self.assertEqual(run.wait_exit(180), 3, run.log()[-3000:])
             self.assertEqual((run.events()[-1]["event"], run.venue.position(SYMBOL, "LONG")), ("held_flat", Decimal(0)))
+
+    def test_an_entry_filled_while_the_run_was_down_is_in_the_journal(self):
+        """#6578: native startup reconciliation books the fill before any strategy runs, so none is told of it."""
+        with Loopback() as run:
+            run.start()
+            run.ready()
+            run.venue.bar(SYMBOL, "76000", volume=7)
+            run.wait(lambda: run.native("OrderAccepted"), what="the resting entry")
+            time.sleep(limit(3, 0))  # its acceptance reaches the native cache
+            run.process.kill()
+            run.process.wait()
+            time.sleep(3)  # its Redis child goes with it
+            run.venue.trade_at(SYMBOL, "75000")
+            self.assertEqual(run.venue.position(SYMBOL, "LONG"), Decimal("0.002"))
+            run.start()
+            run.wait_event("held")
+            (filled,), (opened,) = run.native("OrderFilled"), run.native("PositionOpened")
+            self.assertEqual((filled["last_qty"], opened["quantity"], opened["side"]), ("0.002", "0.002", "LONG"))
+            self.assertEqual((filled["position_id"], filled["client_order_id"]),
+                             (opened["position_id"], opened["opening_order_id"]))
 
 
 if __name__ == "__main__":

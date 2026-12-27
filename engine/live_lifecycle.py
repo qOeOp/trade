@@ -6,15 +6,16 @@ from datetime import timedelta
 import sys
 import time
 from nautilus_trader.common import SocketState
-from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity,
-                                   StrategyId)
+from nautilus_trader.core import UUID4
+from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
+                                   PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
 from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_records import contract, owned, pending_orders
+from engine.live_records import contract, journal, owned, pending_orders
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
-from engine.live_source import record_native
+from engine.live_source import native_event, record_native
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
 from engine.order_rules import over_cap
 
@@ -65,6 +66,34 @@ def source_outcome(session: Session, cache) -> None:
                       denied_or_rejected_native_orders=denied, failure_type=type(exc).__name__)
 
 
+def record_missed(session: Session, cache) -> None:
+    """Journal the instances' native events the journal lacks (#6578): rc7 hands a strategy only the events of its
+    running time, so none hears of what startup reconciliation books, nor of what came after an earlier start's
+    strategies had stopped. A fill is known by its trade: one booked again after a kill has a new event ID. A position
+    such a fill touched gets the event of its state now."""
+    def key(row: dict) -> tuple:
+        return (row["client_order_id"], row["trade_id"]) if row.get("type") == "OrderFilled" else (row.get("event_id"),)
+
+    try:
+        known = {key(row["native"]) for row in journal(session.output) if row.get("event") == "order"}
+    except (OSError, ValueError):
+        return  # a damaged journal: nothing is written behind it
+    missed = set()
+    for order in owned(cache.orders, session.manifest):
+        rows = [native_event(event) for event in order.events()]
+        # Only what came after the last known one: an acceptance booked again would show an ended order as working.
+        for row in rows[max((i + 1 for i, row in enumerate(rows) if key(row) in known), default=0):]:
+            missed.add(key(row))
+            session.event("order", native=row, strict=False)
+    for position in owned(cache.positions, session.manifest):
+        fills = position.events()
+        found = [(str(fill.client_order_id), str(fill.trade_id)) in missed for fill in fills]
+        if any(found):
+            kind = PositionClosed if position.is_closed else PositionOpened if found[0] else PositionChanged
+            session.event("position", native=native_event(kind.create(position, fills[-1], UUID4(), fills[-1].ts_init)),
+                          strict=False)
+
+
 class Keeper(Strategy):
     """An instance's identity in a start without its source: one that finishes an earlier start's stop (only the STOP
     path's closes) or holds around an open position (only the cancels of inherited entries). Its native order and
@@ -96,6 +125,7 @@ class Observer(Strategy):
 
     def on_start(self):
         self.session.started = time.monotonic()
+        record_missed(self.session, self.cache)  # before any instance runs: it is registered first
         self.subscribe_socket_state(client_id=ClientId("BINANCE"), priority=100)
         # The first tick runs after start_trader and buffered startup socket events.
         # Source on_start may subscribe/request data, but cannot submit before admission.
