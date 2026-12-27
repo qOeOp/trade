@@ -50,7 +50,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import report, strategy as strategy_runtime
 from engine.fill import minute_levels, replay_model
-from engine.order_rules import MARKET_CAP, OrderRules, set_caps
+from engine.order_rules import MARKET_CAP, OrderRules, set_caps, strategy_ns
 from engine.config import (
     ACCOUNT_CONTRACT,
     AccountContract,
@@ -85,6 +85,7 @@ from engine.load import (
     with_margins,
 )
 from engine import flow, held as held_replay, history, index_klines, recovery, settle_at, warmup
+from engine.membership import Noticed
 from engine.strategy import metrics_events, metrics_held
 from engine.tracks import TRACKS
 
@@ -104,6 +105,7 @@ class StrategyInputs:
     strategy_id: str
     universe_membership: list
     funding_history: list = field(default_factory=list)  # [settled_ns, rate text]: the declared settlements by T
+    noticed_ns: int | None = None  # a comparison's: when its run gave the source the PRE_CLOSE (engine.membership.Noticed)
 
 
 class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
@@ -122,7 +124,8 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
             trade_start_ns=config.trade_start_ns,
             execution_bar_minutes=EXECUTION_BAR_MINUTES,
             strategy_id=strategy_id,
-            universe_membership=tuple(tuple(interval) for interval in config.universe_membership),
+            universe_membership=tuple(tuple(interval) for interval in config.universe_membership)
+            if config.noticed_ns is None else Noticed(config.universe_membership, config.noticed_ns),
         )
         return strategy_runtime.allocate_strategy(cls, strategy_id, args, kwargs)
 
@@ -135,6 +138,8 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
                             vars(type(self))["_runner_funding"], settlements=[
                                 warmup.funding_update(args[0], int(at), rate) for at, rate in config.funding_history])
         super().__init__(*args, **kwargs)
+        if config.noticed_ns is not None:
+            kwargs["universe_membership"].now = lambda: strategy_ns(self)
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = config.trade_start_ns
         # self is a combined Strategy subclass
@@ -640,12 +645,16 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
                                                    f"trading window: {'; '.join(missing)}")
     limitations += volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
+    noticed = {row["symbol"]: event["ts_event"] for row, _ in planned if row["episode"] and row["episode"]["sources"] == []
+               for event in row["episode"]["events"] if event.get("action") == "PRE_CLOSE"}
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
         strategy_id=row["strategy_id"],
         universe_membership=[[max(low, trade_start), high] for low, high in
-                             episode_membership(pool[row["symbol"]], row["episode"]) if high > trade_start],
+                             episode_membership(pool[row["symbol"]], None if row["symbol"] in noticed else row["episode"])
+                             if high > trade_start],
+        noticed_ns=noticed.get(row["symbol"]),
         funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
             settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
     )) for row, trade_start in planned]

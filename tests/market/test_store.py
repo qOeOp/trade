@@ -740,7 +740,7 @@ class ImportTests(unittest.TestCase):
         hears it once, at that instant, membership ends there and only the export's identity may name it. Without it the
         run, which left at the notice, differed from its replay for no known cause."""
         from crosscheck import comparison
-        from engine import report, run
+        from engine import report, run, strategy
         from engine.config import parse_window
         from engine.load import derived_instruments, entry_windows, lifecycle_events, load_strategy, read_market
         day, start, end = self.market_days[MAR], ns(date(2025, 2, 9)), ns(date(2025, 2, 12))
@@ -771,6 +771,8 @@ class ImportTests(unittest.TestCase):
                         continue
                     self.assertEqual([event["ts_event"] for event in events[True] if event["type"] == "OrderInitialized"
                                       and "MARKET_EXIT" in str(event["tags"])], [at])
+                    # As in the run: nothing ends it before the notice, which a source that reads its end would act on.
+                    self.assertEqual(strategy.STRATEGIES[iid].seen, [((start, 10**20),), ((start, at),)])
                     named = {"market_day": day, "run_notices": notices} | (
                         {"run_settlements": {name: list(value) for name, value in ended.items()}} if ended else {})
                     self.assertEqual([derived_instruments([piece], ended, given) for given in (
@@ -796,6 +798,7 @@ LEAVER = '''        self.subscribe_bars(self.bar_type)
 
     def on_instrument_status(self, status):
         if status.action.name == "PRE_CLOSE":
+            self.seen.append(tuple(self.membership))
             self.cancel_all_orders(self.iid)
             for position in self.cache.positions_open(instrument_id=self.iid):
                 self.close_position(position, tags=["MARKET_EXIT"])
@@ -812,6 +815,7 @@ class Holder(Strategy):
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
         self.iid, self.bar_type, self.sent = instrument_id, bar_type, False
+        self.membership, self.seen = kw["universe_membership"], []
 
     def on_start(self):
         self.subscribe_bars(self.bar_type)
@@ -827,6 +831,7 @@ class Holder(Strategy):
     def on_bar(self, bar):
         if not self.sent:
             self.sent = True
+            self.seen.append(tuple(self.membership))
             self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, self._size(),
                                                        self._priced(bar.close.as_decimal() * Decimal("1.01"))))
 
