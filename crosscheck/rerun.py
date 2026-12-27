@@ -15,8 +15,15 @@ from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
-from shared import paths
+from shared import locks, paths
 from shared.refusals import refuse
+
+
+def market_place(output: Path) -> Path:
+    """Where the preliminary comparison writing `output` has its market (crosscheck.preliminary.working): in
+    `output`, or where TRADE_LOCKS sets the process's locks. A pool's holds about 87,000 links; on Docker Desktop's shared directory, where no lock may lie either, the VM kept
+    a host file open for each until the open-file limit ended other Paper runs (#6550)."""
+    return locks.place(output / "market", "compared")
 
 
 def digest(rows: Iterable[tuple]) -> dict:

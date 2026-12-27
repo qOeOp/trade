@@ -8,7 +8,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -205,6 +207,21 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((list(self.root.iterdir()), self.gate.of(3)), ([], {"state": "none"}))
         self.assertEqual(during, [({"state": "none"}, True)], "no other run's starts beside the one still running")
         self.assertFalse(self.keeper.busy(self.root))
+
+    def test_a_killed_comparison_leaves_no_market_among_the_locks(self):
+        """#6550: a kill runs no `finally` of the comparison, and its market lies outside its output."""
+        locked, compare = self.root.parent / f"{self.root.name}-locks", self.daemon.cli
+        self.addCleanup(shutil.rmtree, locked, ignore_errors=True)
+
+        def killed(*args, **kwargs):
+            compare(*args, **kwargs)
+            (rerun.market_place(Path(args[args.index("--output") + 1])) / "bar").mkdir(parents=True)
+            self.assertEqual(len(list(locked.iterdir())), 1)
+            raise serve.Failure(500, "PAPER_FAILED", "killed")
+        self.daemon.cli = killed
+        with mock.patch.dict(os.environ, {"TRADE_LOCKS": str(locked)}):
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((self.gate.of(3)["state"], list(locked.iterdir())), ("failed", []))
 
     def test_a_run_started_after_the_boundary_waits_for_the_next(self):
         self.gate.check({**RUN, "readings": {"input_start_ns": D + 60 * 10**9}},

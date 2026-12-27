@@ -9,6 +9,7 @@ from decimal import Decimal
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -87,6 +88,26 @@ class Overlay(unittest.TestCase):
             self.assertEqual([row[1] for row in bars["funding"]["rows"]], ["0.0002"])
             self.assertTrue((root / "instrument.parquet").is_symlink())
             self.assertFalse((root / "bar" / "2026-11.parquet").is_symlink())
+        self.assertEqual(digests(Path(self.market["root"])), self.before)
+
+    def test_the_working_market_lies_with_the_locks_and_goes_with_its_comparison(self):
+        """#6550: on the shared directory Docker Desktop held a host file open for each of its links."""
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]):
+            output, own = Path(temporary) / "out", Path(temporary) / "own"
+            output.mkdir()
+            for set_to, parent in ({"TRADE_LOCKS": str(own)}, own), ({"TRADE_LOCKS": ""}, output):
+                with self.subTest(parent=parent.name), mock.patch.dict(os.environ, set_to):
+                    (rerun.market_place(output) / "bar").mkdir(parents=True)  # a killed comparison's
+                    with self.assertRaises(KeyboardInterrupt), preliminary.working(output) as root:
+                        self.assertEqual(root.parent, parent)
+                        self.assertFalse(root.exists())
+                        preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 10 * MINUTE) * 10**6,
+                                            [], root)
+                        self.assertTrue((root / "instrument.parquet").is_symlink())
+                        raise KeyboardInterrupt
+                    self.assertFalse([path for path in parent.iterdir() if path.is_dir()])  # the import lock's file stays
         self.assertEqual(digests(Path(self.market["root"])), self.before)
 
     def test_a_source_that_reads_metrics_has_them_from_rest_without_waiting(self):
