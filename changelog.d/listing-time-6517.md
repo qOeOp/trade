@@ -1,1 +1,0 @@
-- Fixed — replay, live: a contract that listed only after a replay's window no longer fails the audit as missing data, so Replay at wallet works on a pool with newer contracts. The market directory now holds each contract's listing time, filled in by the next import.

@@ -1,1 +1,0 @@
-- Changed — paper, live: once Binance schedules a contract's delisting, the run sends no new entry on it; exits go on, and entries reopen if Binance withdraws the delisting. A strategy still cancels its own resting entries.

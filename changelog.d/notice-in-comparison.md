@@ -1,1 +1,0 @@
-- Fixed — paper, live: the replay a run is compared with now hears of a contract's delisting at the moment the run's strategy did. Before, a strategy that left the contract at the notice differed from its replay for no known cause. Runs started by an earlier version are compared as before.
