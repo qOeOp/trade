@@ -782,6 +782,46 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.failed and self.session.stopping and not self.session.venue_flat)
         self.assertEqual(self.read_events("stopping")[-1]["reason"], "entry_admission_failed")
 
+    def test_a_difference_that_moves_is_read_again_up_to_the_bound_and_one_that_stays_is_not(self):
+        """#6599. What Binance holds in each read, on a contract whose position the cache has as 0.500."""
+        self.owned_position()
+        self.venue_mirrors = False
+        cases = (("the bound", ["0.1", "0.2", "0.3", "0.4", "0.6", "0.5"], 4, False),
+                 ("the same twice in a row, late", ["0.1", "0.2", "0.2", "0.5"], 2, False),
+                 ("agrees in the last read", ["0.1", "0.2", "0.3", "0.4", "0.5"], 4, True))
+        for name, reads, again, sent in cases:
+            with self.subTest(name), patch.object(live_connection, "refuse_entries") as refuse, \
+                    patch.object(commands, "require_entry_size"):
+                before = len(self.read_events("entry_reread"))
+                entry = self.limit(price="95.00")
+                self.source.submit_order(entry)
+                for held in reads:
+                    self.session.account_observation = SimpleNamespace(purpose="entry", deadline=float("inf"), result=Future())
+                    self.session.account_observation.result.set_result(dict(self.reader.snapshot_value, clock=venue_clock(), positions=[
+                        {"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": held}]))
+                    commands.dispatch_entry(self.session)
+                    if refuse.called or not self.session.pending_entries:
+                        break
+                self.assertEqual(len(self.read_events("entry_reread")) - before, again)
+                self.assertEqual((refuse.called, self.session.pending_entries == []), (not sent, sent))
+                self.session.pending_entries.clear()
+                self.session.account_observation = None
+
+    def test_only_what_a_filling_order_leaves_behind_is_read_again(self):
+        def leg(venue, native):
+            return {"positions": [{"symbol": "BTCUSDT", "venue": {"LONG": venue, "SHORT": "0"}, "native": {"LONG": native, "SHORT": "0"}}]}
+        stale, unknown = ({kind: {"BTCUSDT": [ids]}} for kind, ids in (("stale_orders", ["9"]), ("unknown_orders", ["5"])))
+        for name, before, now, lasts in (
+                ("first read", {}, unknown, False), ("moved", leg("1", "2"), leg("2", "3"), False),
+                ("stayed", leg("1", "2"), leg("1", "2") | stale, True), ("the same order", stale, stale, True),
+                ("the same order, triggered", stale, {"stale_orders": {"BTCUSDT": [["77", "9"]]}}, True),
+                ("another order", stale, {"stale_orders": {"BTCUSDT": [["10"]]}}, False),
+                ("an unknown order", leg("1", "2"), unknown, True),
+                ("an unknown order, then another difference", unknown, leg("1", "2"), True),
+                ("two unknown orders", {"unknown_orders": {"BTCUSDT": [["4"]]}}, unknown, True)):
+            with self.subTest(name):
+                self.assertIs(commands.lasting(before, now), lasts)
+
     def test_an_entry_is_not_sent_while_binance_still_works_an_order_the_cache_holds_canceled(self):
         """20261114-29: rc7 judged the stop's cancel done on its own while Binance still works the stop, which would act
         on the entry's position: the entry reads once more, is refused, and the run takes the STOP path."""

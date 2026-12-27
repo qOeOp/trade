@@ -32,7 +32,9 @@ class PendingEntry:
     submit: Callable
     client_id: Any
     bar: Any = None  # the bar the source was handling when it decided, if any
-    reread: bool = False  # its account read disagreed with the native cache's positions once; it reads once more
+    # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
+    differed: dict = field(default_factory=dict)
+    disagreed: int = 0
     deadline_ns: int | None = None  # set when the entry is held at a closed gate (engine.live_connection.hold)
 
     def held_ns(self) -> int | None:
