@@ -40,7 +40,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_settlement, strategy as strategy_runtime
+from engine import delisting, live_observation, live_settlement
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -185,9 +185,10 @@ def denied_entries(session) -> set[str]:
                                   and isinstance(row.get("client_order_id"), str)}
 
 
-def deny_staged(session, reason: str, symbol: str | None = None) -> None:
+def deny_staged(session, reason: str, symbol: str | None = None, native: str | None = None) -> None:
     """Entries staged when a missing bar closed the gate, or those on `symbol` when that contract stopped TRADING
-    (waiting for their account check, or held): each is denied natively, never sent, and the run goes on."""
+    (waiting for their account check, or held): each is denied natively, never sent, and the run goes on. `native`: the
+    reason its source reads, by default the gate's."""
     if session.entry_gate is None:
         deny_queued(session, reason)
         return
@@ -202,7 +203,7 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
             continue  # gone while its source handled the denial before it: cancelled, or refused with the queue
         session.pending_entries.remove(pending)
         try:
-            deny(session, pending.order, reason, pending.held_ns())
+            deny(session, pending.order, reason, pending.held_ns(), native)
         except Exception as exc:
             # Not denied: this one and the rest are refused like any entry, and the run ends.
             refused(session, pending, getattr(exc, "code", type(exc).__name__), str(exc)[:1000])
@@ -554,10 +555,8 @@ def halt(session, symbol: str, status: str | None) -> None:
 def deny_scheduled(session) -> None:
     """The entries waiting to be sent on a contract whose delisting Binance has scheduled are denied like a new one."""
     for instrument_id in {str(pending.order.instrument_id) for pending in session.pending_entries}:
-        source = strategy_runtime.STRATEGIES.get(instrument_id)
-        membership = getattr(source, "_runner_membership", None)
-        if membership is not None and membership.scheduled:
-            deny_staged(session, "not_a_member", symbol_of(instrument_id))
+        if delisting.scheduled(instrument_id):
+            deny_staged(session, "entry_outside_membership", symbol_of(instrument_id), "not_a_member")
 
 
 def hand(session, source, status) -> None:

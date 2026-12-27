@@ -27,7 +27,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import klines, unsent
 from engine.contract_terms import terms_changed, venue_inactive, venue_terms
-from engine.delisting import scheduled_ms
+from engine.delisting import scheduled, scheduled_ms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
@@ -160,6 +160,8 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
         item = QUEUE.pop(0)
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
         inactive, changed = item.reading.inactive, item.reading.changed
+        if not inactive and scheduled(item.instrument_id):  # the runner's read showed it after this entry's began
+            inactive = SCHEDULED
         if changed:
             record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")

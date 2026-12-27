@@ -399,7 +399,7 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     evidence pack; other rows are passed over), its bars, kline events and fed rows (crosscheck.fed) as Contracts, and `run`'s own parts as given:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate and
-    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE}) is the replay's (crosscheck.rerun)."""
+    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE or, never given, ended its membership for the delisting}) is the replay's (crosscheck.rerun)."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
                   "late_aggregates": [], **{name: Contracts(keys) for name, keys in fed.KEYS.items()}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)

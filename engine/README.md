@@ -177,7 +177,7 @@ same way. Both admit an entry only on an active USDT-margined perpetual (`engine
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is
 `LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status). An entry whose own
-read shows the contract's delisting scheduled is not sent either (`PAPER_NOT_A_MEMBER`; Live denies it natively, `not_a_member`).
+read shows the contract's delisting scheduled is not sent either (`PAPER_NOT_A_MEMBER`; Live denies it natively as one outside its membership).
 rc7's loader gives no instrument for a contract whose status on Binance is not `TRADING`: `paper start` leaves one out of
 a pool's or last replay's, as a replay gives none to a contract that terminated before its window, and the run journals
 it (`instrument_status`); it refuses a named one (`PAPER_INSTRUMENT`), as Live does. A resumed run keeps every contract

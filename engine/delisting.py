@@ -10,8 +10,7 @@ the runner reads: each source that subscribed to a contract's status gets one na
 it, once per process, with no is_trading, as the replay's (market.notices). In Live the adapter still
 sends the CLOSE at SETTLING; in Paper its status read is off, as a CLOSE makes the Sandbox refuse the order that closes the
 position (engine.settlement), and this module hands the CLOSE too. The upgrade to an adapter
-with #5691 deletes all of this module but Paper's Poll and the two constants engine.settlement reads, and Live's Poll
-(Session.delisting), or the source hears PRE_CLOSE twice.
+with #5691 deletes announce's PRE_CLOSE, or the source hears it twice; the Polls and what ends membership stay.
 
 The same reads end the contract's membership (engine.membership.Membership.listed), before the source hears.
 
@@ -101,6 +100,12 @@ def listed(row_of: Callable[[str], Any], now_ns: int, deliver: Callable[[Any, In
         if membership is not None:
             membership.listed(row_of(instrument_id))
     announce(row_of, now_ns, deliver)
+
+
+def scheduled(instrument_id: str) -> bool:
+    """Whether the contract left its source's pool because Binance scheduled its delisting (listed)."""
+    membership = getattr(strategy_runtime.STRATEGIES.get(instrument_id), "_runner_membership", None)
+    return membership is not None and membership.scheduled
 
 
 def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:

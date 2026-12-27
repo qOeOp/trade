@@ -593,6 +593,7 @@ class PauseTests(unittest.TestCase):
         self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
         self.recorder.handle = mock.Mock()
         self.source = mock.Mock(_paper_held=[])
+        self.source._runner_membership.scheduled = False
         self.orders: list = []
         self.positions: list = []
         self.cancel = mock.Mock()
@@ -1554,6 +1555,13 @@ class EntryTermsTests(unittest.TestCase):
         self.sent.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", code="PAPER_NOT_A_MEMBER", reason=paper.paper_terms.SCHEDULED,
                                              ts_ns=7, instrument_id=str(IID), client_order_id="O-1")
+        # The entry's own read began before the notice and ended after the runner's read showed it.
+        self.journal.reset_mock()
+        left = SimpleNamespace(_runner_membership=SimpleNamespace(scheduled=True))
+        with mock.patch.dict(paper_source.strategy_runtime.STRATEGIES, {str(IID): left}):
+            self.submit(self.exchange("0.10"))
+        self.sent.assert_not_called()
+        self.assertEqual(self.journal.call_args.kwargs["code"], "PAPER_NOT_A_MEMBER")
         order, get = self.submit(self.exchange("0.10", status="SETTLING"), reduce_only=True)
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)

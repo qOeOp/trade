@@ -107,7 +107,7 @@ class Compare(unittest.TestCase):
         # A source that follows no status is not told: the contract left the pool at the read. A withdrawal is no notice.
         left = {"kind": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": 5, "scheduled_ms": 9}
         unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6}
-        for given, at in (([left, unsent], 5), ([left, *lines], 7), ([{**left, "scheduled_ms": None}], None)):
+        for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
             found = compare.parts(given, Reading.of(given), [])
             self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
                 "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else []}))
