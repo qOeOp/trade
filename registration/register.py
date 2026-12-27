@@ -465,6 +465,12 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         point["review_id"] = review = _cited_review(plan, point)
         point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution,
                                                             () if before_export else precheck.PRECHECK_COLUMNS)
+        # exposure.check reads the trials on the registration's contracts, so not this one; a stored one stays bindable
+        ran = [] if binding or before_export else precheck.trial_identity(conn, point["precheck_trial"])["symbols"]
+        if ran and not set(ran) & set(execution["symbols"]):
+            raise refuse("SOURCE_PRECHECK_REQUIRED", f"precheck trial {point['precheck_trial']} of {point['candidate']} "
+                         "traded none of the registration's contracts", missing=("symbols",),
+                         expected="a review of a precheck on contracts the registration trades")
     transitions = _check_retry(conn, chain, {**plan, "points": points}, execution, before_export)
     if not before_export:
         exposure.check(conn, execution, points, chain, exclude, transitions)
