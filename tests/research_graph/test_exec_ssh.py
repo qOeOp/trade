@@ -606,9 +606,16 @@ class FleetTests(Sockets):
         self.root = registered(self.directory)
         registered(self.directory, "alpha", OTHER_KEY)
         self.hold, self.down, self.asked = threading.Event(), False, []
-        self.addCleanup(self.hold.set)
         self.enterContext(patch.object(machines, "send", side_effect=self.send))
+        self.addCleanup(self.finish, set(threading.enumerate()))
         self.fleet = machines.Fleet(self.root)
+
+    def finish(self, before: set) -> None:
+        """End this test's reads while `send` is still its own: a later one would ask the next test's machine."""
+        self.hold.set()
+        for thread in set(threading.enumerate()) - before:
+            thread.join(10)
+            self.assertFalse(thread.is_alive(), thread.name)
 
     def send(self, remote, method, path, body, **times):
         self.asked.append((remote.name, path))
