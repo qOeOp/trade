@@ -11,7 +11,7 @@ import inspect
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -192,6 +192,27 @@ def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | N
         if start < end:
             found.append((start, end))
     return tuple(found)
+
+
+class Noticed(Sequence):
+    """A contract's `universe_membership` in the replay of a Paper or Live run that gave its source a PRE_CLOSE at `at_ns`
+    (derived_instruments): `intervals` until then, as the run knew no better, and cut there from then on. `now`:
+    the source's clock, None while the source is built. A research replay's is cut from the start."""
+
+    def __init__(self, intervals, at_ns: int):
+        self._intervals, self._at_ns = tuple(tuple(interval) for interval in intervals), at_ns
+        self.now: Callable[[], int] | None = None
+
+    def _held(self) -> tuple[tuple[int, int], ...]:
+        if self.now is None or self.now() < self._at_ns:
+            return self._intervals
+        return tuple((low, min(high, self._at_ns)) for low, high in self._intervals if low < self._at_ns)
+
+    def __getitem__(self, index):
+        return self._held()[index]
+
+    def __len__(self) -> int:
+        return len(self._held())
 
 
 def run_end(coverage: Mapping, symbol: str, end: int) -> int:

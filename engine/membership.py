@@ -63,27 +63,6 @@ def opening(intervals, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
             if high > start_ns and low < end_ns]
 
 
-class Noticed(Sequence):
-    """A contract's `universe_membership` in the replay of a Paper or Live run that gave its source a PRE_CLOSE at `at_ns`
-    (engine.load.derived_instruments): `intervals` until then, as the run knew no better, and cut there from then on. `now`:
-    the source's clock, None while the source is built. A research replay's is cut from the start."""
-
-    def __init__(self, intervals, at_ns: int):
-        self._intervals, self._at_ns = tuple(tuple(interval) for interval in intervals), at_ns
-        self.now: Callable[[], int] | None = None
-
-    def _held(self) -> tuple[tuple[int, int], ...]:
-        if self.now is None or self.now() < self._at_ns:
-            return self._intervals
-        return tuple((low, min(high, self._at_ns)) for low, high in self._intervals if low < self._at_ns)
-
-    def __getitem__(self, index):
-        return self._held()[index]
-
-    def __len__(self) -> int:
-        return len(self._held())
-
-
 class Membership(Sequence):
     """A contract's `universe_membership`: [start_ns, end_ns) intervals known until `known_until_ns`, growing as the
     month files in `months` arrive. `now` is the clock it is read at; `record(event, **fields)` journals each month
