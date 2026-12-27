@@ -53,7 +53,8 @@ The runner takes the strategy reference, the inputs, the window and the account,
   episode); the source manages exits, and the independent audit requires only-reduce orders
   outside those intervals and checks that old entry residuals have ended. A contract whose episode does not intersect the window gets no instance.
   In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
-  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md): an entry outside it is not sent in
+  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and ends at the first read of Binance's contract list that
+  shows the contract's delisting scheduled, until a read shows it withdrawn (`delisting_scheduled`): an entry outside it is not sent in
   Paper and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
 - **Window.** `--start`, `--trade-start` and `--end` need an explicit `Z` or UTC offset (whole
   minutes, at most six fractional digits) and fall on the one-minute grid with
@@ -175,7 +176,8 @@ same way. Both admit an entry only on an active USDT-margined perpetual (`engine
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is
-`LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status).
+`LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status). An entry whose own
+read shows the contract's delisting scheduled is not sent either (`PAPER_NOT_A_MEMBER`; Live denies it natively, `not_a_member`).
 rc7's loader gives no instrument for a contract whose status on Binance is not `TRADING`: `paper start` leaves one out of
 a pool's or last replay's, as a replay gives none to a contract that terminated before its window, and the run journals
 it (`instrument_status`); it refuses a named one (`PAPER_INSTRUMENT`), as Live does. A resumed run keeps every contract

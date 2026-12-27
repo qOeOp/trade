@@ -143,6 +143,9 @@ their exchange stops stay, and the others trade on. Its status is read every min
 A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no
 contract is left the run does not start again to warm up.
 
+**A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
+entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
+
 While nothing is open, a connection older than 23 hours is renewed natively (`reconnect_socket`). `live compare` attributes
 what the gate delayed, withdrew or denied to the cause `entry_gate`
 ([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, entries
