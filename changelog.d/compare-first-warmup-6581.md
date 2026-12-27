@@ -1,0 +1,1 @@
+- Fixed — Comparison: a Paper run that paused and resumed is held to the history its start received. The resume's history was taken for it, which explained real differences by `warmup` and could start the replay without the run's first funding settlement (#6581).

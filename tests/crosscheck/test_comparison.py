@@ -455,6 +455,9 @@ class Attribution(unittest.TestCase):
         far = compared([], bracket("r", close_of(5), close_of(5), "R"), **warm)["groups"][0]
         self.assertEqual((near["cause"], near["look_ahead_suspect"]), ("warmup", False))
         self.assertEqual((far["cause"], far["look_ahead_suspect"]), ("unexplained", True))
+        # #6581: a resume warms the source again, at its own time; the replay is held to the start's history all the same.
+        rows = [{"kind": "warmup", "instrument_id": BTC, "period": "1-MINUTE", **got, "sha256": sha} for sha in ("a", "resumed")]
+        self.assertEqual(comparison.run_record(rows)["warmup"], comparison.run_record(rows[:1])["warmup"])
         same = {**warm, "archived_warmup": {"BTCUSDT": {"1-MINUTE": {**got, "sha256s": ["b", "a"]}}}}
         self.assertEqual(compared([], bracket("r", close_of(1), close_of(1), "R"), **same)["groups"][0]["cause"],
                          "unexplained")
