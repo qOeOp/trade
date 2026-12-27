@@ -11,6 +11,7 @@ from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,7 +125,8 @@ class NativeCache:
             raise checkpoint.fail("the native checkpoint runner state is invalid") from exc
 
     def retain_attempt(self) -> None:
-        """Preserve per-attempt originals before the conventional latest files are replaced."""
+        """Preserve per-attempt originals before the conventional latest files are replaced. The pause's summary and
+        reports then go: a resumed run that is killed writes none, and its seal would take them for its own (#6583)."""
         for name in ("summary.json", "runtime_failures.jsonl"):
             path = self.output / name
             if path.is_file():
@@ -132,6 +134,8 @@ class NativeCache:
                 target = self.root / "attempts" / f"{hashlib.sha256(data).hexdigest()}.{name}"
                 if not target.exists():
                     atomic(target, data)
+        (self.output / "summary.json").unlink(missing_ok=True)
+        shutil.rmtree(self.output / "reports", ignore_errors=True)
 
     def accounts(self) -> dict:
         return self.reader.load_all()["accounts"]
