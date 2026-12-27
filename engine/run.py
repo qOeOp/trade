@@ -631,9 +631,9 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         for row, trade_start in planned:
             if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
-            months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
-            if months:
-                missing.append(f"{row['symbol']} {', '.join(months)}")
+            months = [month for month in months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
+                      if name in index_klines.SERIES or not warmup.untraded(row, month)]  # index klines go on without a trade
+            missing += [f"{row['symbol']} {', '.join(months)}"] if months else []
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
                                                    f"trading window: {'; '.join(missing)}")

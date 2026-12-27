@@ -234,7 +234,8 @@ the research-round skill's [trades and metrics](../.agents/skills/research-round
 
 - **Refusals.** A UTC month of a planned contract's trading window without a quote or trade is `QUOTES_MISSING` or
   `TRADES_MISSING`; one the market has not imported, `METRICS_MISSING`, `PREMIUM_INDEX_MISSING` or `INDEX_PRICE_MISSING`,
-  while days without a row in an imported one are a limitation. `KLINE_FLOW_MISSING` goes by the klines read, the warm-up's included; up to
+  while days without a row in an imported one are a limitation. A month in which the stored minutes show that a contract, no
+  member, did not trade needs no quotes, trades or metrics (`engine.warmup.untraded`); one before its first stored minute does. `KLINE_FLOW_MISSING` goes by the klines read, the warm-up's included; up to
   200 single klines without a row are listed as a limitation. Subscribing to any other kind the run does not stream, or for a
   contract outside it, is the kind's `_NOT_SERVED`: a replay is refused after the chunk, Paper at the tick, Live at once. So is native
   `subscribe_trades`, in every mode.
