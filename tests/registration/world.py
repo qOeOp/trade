@@ -93,10 +93,12 @@ class FakeMarket:
         return {"universe_rule": "usdt-perp-listed30d-v1", "membership": universe.merge_months(
             [(date.fromisoformat(month + "-01"), symbol) for month, symbol in self.market_days[market_day]])}
 
-    def export_catalogs(self, market_day, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, tracks=(),
+    def export_catalogs(self, market_day, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, root=None, tracks=(),
                         split_halts=True, terms_day=None, settlements=None, notices=None):
         self.exports += 1
-        root = Path(tempfile.mkdtemp(prefix="export-"))
+        if root is not None:
+            root.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix="export-", dir=root))
         receipts = {}
         for symbol in symbols:
             (root / symbol).mkdir()

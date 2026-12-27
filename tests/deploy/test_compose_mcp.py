@@ -100,10 +100,17 @@ class McpServiceTests(unittest.TestCase):
         compares) and the backup sync lock (ledger) lie in TRADE_LOCKS, in the container's own file system or on a
         named volume; mcp's ledger service directory is read-only besides."""
         services = self.config("mcp")["services"]
-        for name in ("mcp", "market-import", "ledger", "paper"):
-            locks = Path(services[name]["environment"]["TRADE_LOCKS"])
+        for name, variable in (("mcp", "TRADE_LOCKS"), ("market-import", "TRADE_LOCKS"), ("ledger", "TRADE_LOCKS"),
+                               ("paper", "TRADE_LOCKS"), ("live", "TRADE_LOCKS"), ("live", "TRADE_EXPORTS")):
+            place = Path(services[name]["environment"][variable])
             self.assertEqual([volume["type"] for volume in services[name]["volumes"]
-                              if locks.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], name)
+                              if place.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], (name, variable))
+        # live's exports reach its stages through inputs volumes alone, so its docker-api admits those of each of its
+        # replays' temporary roots (live.daily.working), by the root's name (#6550).
+        from live import reconcile, wallet_replay
+        root = json.loads(self.config("mcp")["configs"]["live-configuration"]["content"])["root"]
+        for name in (wallet_replay.TMP, reconcile.TMP):
+            self.assertIn(f"--mount-root={root}/{name}", services["docker-api-live"]["command"])
 
     def test_what_a_service_is_given_reaches_the_commands_it_runs(self) -> None:
         """#6427: `paper serve` handed its commands the variables of a list that lacked TRADE_LOCKS, so every comparison

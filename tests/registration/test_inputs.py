@@ -165,6 +165,18 @@ class MarketInputTests(unittest.TestCase):
                 self.assertFalse(membership.parent.exists())
                 self.assertEqual(root.exists(), not fresh, "a cache root other replays read stays")
 
+    def test_a_fresh_export_lies_where_the_service_says_on_docker_desktop_alone(self):
+        """#6550: in a directory shared with the computer each file of an export holds a host file open."""
+        own = tempdir(self.addCleanup, prefix="own-", dir="/tmp") / "exports"
+        for desktop, fresh, there in ((True, True, True), (False, True, False), (True, False, False)):
+            with self.subTest(desktop=desktop, fresh=fresh), patch.dict(os.environ, TRADE_EXPORTS=str(own)), \
+                    seams.use(market=lambda profile: profile), patch.object(inputs.runtime_inputs, "wanted", return_value=desktop):
+                found = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, fresh, None)
+                self.assertEqual(found["root"].parent == own, there)
+                self.assertNotEqual(found["membership_file"].parent.parent, own)  # the stages read it by its path
+                inputs.cleanup({**found, "fresh": True})
+                self.assertFalse(found["root"].exists())
+
     def test_selection_universe_timeframe_and_market_day_refusals(self):
         for selection in ({"universe": True, "symbols": ["AAAUSDT"]}, {}, {"symbols": ["AAAUSDT", "AAAUSDT"]},
                           {"symbols": []}, {"symbols": [""]}, {"universe": False}):

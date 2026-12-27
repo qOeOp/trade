@@ -580,8 +580,7 @@ class InputsVolumeTests(unittest.TestCase):
         self.assertEqual(self.replay(roots[2]), third)
 
     def test_where_no_lock_excludes_another_process_the_stages_read_the_export(self):
-        """The live service: its temporary root is a Docker Desktop bind mount and it has no TRADE_LOCKS; its
-        docker-api admits no volume either. A refusal here would end its daily comparison."""
+        """A temporary root on a Docker Desktop bind mount and no TRADE_LOCKS: a refusal here would end the replay."""
         from shared import locks
         with patch.object(locks, "mount_type", lambda folder: container.DESKTOP_SHARE), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
