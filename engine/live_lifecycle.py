@@ -279,7 +279,8 @@ class Observer(Strategy):
             return
         closing = [order for order in pending if order.is_reduce_only and order.order_type == OrderType.MARKET]
         # Read once no entry can fill any more: what one adds after the read would count as not held at Binance.
-        held = venue_held(session, positions) if positions and not entries else {}
+        # Nor is an answer taken up with a close in flight: it may show a fill that the cache has not heard.
+        held = venue_held(session, positions) if positions and not entries and not closing else {}
         if not entries and not closing and held is not None:
             for position in [found for found in positions if str(found.id) not in session.exits and (
                     session.mode != "finish" or priced(self, found.instrument_id, now))][:CLOSES_PER_TICK]:
