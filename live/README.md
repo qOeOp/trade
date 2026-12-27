@@ -194,8 +194,9 @@ closes a position, are not known.
 **Stop coverage.** Every second each open position needs stop coverage (`engine.protection`, the audit's rule), read from the
 native cache. A gap that outlasts 90 seconds from when it opened (or from the last fill of a triggered stop that is closing
 the whole position), or a check that cannot run, marks the run failed and takes the STOP path. A STOP_MARKET left larger than
-its leg still covers it: Binance closes what the leg holds. A stop the native cache holds but the venue lost is found only by
-native reconciliation.
+its leg still covers it: Binance closes what the leg holds. A stop that ended while the user stream was down still counts
+until two comparisons in a row miss it at Binance: that opens the gap if Binance holds more there
+than the run's other stops cover, and the run asks Binance for the order.
 
 **Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)

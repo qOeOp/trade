@@ -669,7 +669,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(live_connection.rewarm_pending(self.session, self.engine.cache))
         with patch.object(live_connection, "compare", return_value={}):
             for observed in (10**12, 10**12 + 31 * 10**9):
-                live_connection.judge(self.session, self.engine.cache, {"observed_ns": observed, "orders": []})
+                live_connection.judge(self.session, self.engine.cache, {"observed_ns": observed, "orders": [], "positions": []})
         self.assertTrue(self.session.rewarming)
         observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
         live_lifecycle.Observer.observe(observer)

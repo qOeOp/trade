@@ -40,7 +40,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_settlement
+from engine import delisting, live_observation, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -86,6 +86,7 @@ class Connection:
     phantom_ns: int | None = None  # observed_ns of the first read that found Binance flat, the cache not (phantom)
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
+    native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
     withdrawn_ns: int | None = None  # when a held start first asked for its inherited entries' cancels (held_withdraw)
     withdraw_failed: set[str] = field(default_factory=set)  # entries whose cancel request raised, journalled once
 
@@ -627,6 +628,34 @@ def settle_stale(state: Connection, found: dict) -> None:
             found.setdefault(name, {}).setdefault(symbol, []).append(row)
 
 
+def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
+    """The run's working orders that two complete reads in a row did not list (#6603): an order that ended while the user
+    stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
+    longer counts as coverage (Session.check_protection) of a leg that Binance holds and the run's other stops do not
+    cover, until a read lists it again: a position closed there needs none, whatever the cache holds of it. Binance is
+    asked for each natively, again at each read until the answer ends it in the cache; not on a contract whose position
+    differs, where a fill may be on its way."""
+    if "response" in found:
+        return  # says nothing about orders
+    state = session.connection
+    previous, state.native_only = state.native_only, found.get("native_only", {})
+    missing = {symbol: both for symbol, ids in state.native_only.items()
+               if (both := set(ids).intersection(previous.get(symbol, ())))}
+    session.missing, legs = {}, venue_legs(snapshot)
+    differing = {row["symbol"] for row in found.get("positions", ())}
+    for symbol, ids in missing.items():
+        strategy_id = strategy_ids(session.manifest)[symbol]
+        working = [order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
+                   if order.strategy_id == strategy_id]
+        listed = [protection.native(order, session.matching) for order in working if str(order.venue_order_id) not in ids]
+        for side, sign in (("LONG", 1), ("SHORT", -1)):
+            if (symbol, side) in legs and not protection.covered(sign * legs[symbol, side], listed):
+                session.missing[symbol, side] = ids
+        for order in working if symbol not in differing else ():
+            if str(order.venue_order_id) in ids:
+                Strategy.query_order(session.owner(strategy_id), order)
+
+
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     contract(session, snapshot)
@@ -637,6 +666,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
+    missing_orders(session, cache, snapshot, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
     rewarming = rewarm_pending(session, cache)
