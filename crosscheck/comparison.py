@@ -410,8 +410,8 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
                 kept["kline_events"].append({"instrument_id": iid, "ts_event": close, "event_ns": sent})
                 kept["clock"].add(close, sent, row.get("wall_ns"))
     warmup: dict[str, dict[str, dict]] = {}
-    for row in kept.pop("warmup"):
-        warmup.setdefault(row["instrument_id"], {})[row["period"]] = {key: row.get(key) for key in DIGEST}
+    for row in kept.pop("warmup"):  # the first of a contract's period is the start's, which its replay warms at; a resume's follow
+        warmup.setdefault(row["instrument_id"], {}).setdefault(row["period"], {key: row.get(key) for key in DIGEST})
     return {**kept, "warmup": warmup, **run}
 
 
