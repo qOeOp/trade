@@ -16,7 +16,7 @@ import re
 from typing import Any
 
 from ledger import db, strategies
-from runtime import image
+from runtime import image, pairing
 from shared.errors import Refusal
 from live import admission, configuration, state
 
@@ -25,8 +25,6 @@ FIELDS = frozenset({"research_at", "candidate", "source", "source_text", "univer
 # An execution-only control refuses material whose market day is older than this before today, UTC: a stale market
 # directory on the workstation must not open positions on an earlier month's contracts (LIVE_MARKET_TERMS).
 MARKET_DAYS = 2
-# The host pulls the image the workstation names: only this repository's, pinned by digest.
-EXECUTION = re.compile(re.escape(image.REPOSITORY) + r"@sha256:[0-9a-f]{64}\Z")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 
@@ -220,9 +218,13 @@ def _named(reference: str, identity: dict) -> bool:
     publishes it in, which a workstation names (runtime.image.same)."""
     if reference == identity["image_ref"]:
         return True
+    if not pairing.REFERENCE.fullmatch(reference):  # the host pulls it
+        return False
     try:
-        return bool(EXECUTION.fullmatch(reference)) and image.same(image.resolve(reference, execution=True), identity)
-    except Refusal:
+        return image.same(image.resolve(reference, execution=True), identity)
+    except Refusal as exc:
+        if exc.code == "RUNTIME_UNAVAILABLE":  # not known, and it may be read when asked again
+            raise state.fail("LIVE_DOCKER_UNAVAILABLE", "the execution image the material names could not be read now") from None
         return False
 
 
