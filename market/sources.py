@@ -25,7 +25,6 @@ import zipfile
 
 
 from engine.config import SYMBOL
-from engine.rest_pace import kline_weight
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -391,6 +390,7 @@ PAGE = {"/fapi/v1/klines": 499, "/fapi/v1/markPriceKlines": 499, "/fapi/v1/fundi
 
 
 def _rest(path: str, params: dict, patient: bool = True):
+    from engine.rest_pace import kline_weight  # not in the replay image, where analysis scripts import this module
     limit, interval = (("fundingRate", FUNDING_INTERVAL) if path == "/fapi/v1/fundingRate" else
                        ("futures/data", METRICS_INTERVAL) if path.startswith("/futures/data/") else
                        ("weight", REST_INTERVAL * kline_weight(params["limit"])))
