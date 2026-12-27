@@ -59,12 +59,13 @@ def compare_root(key: str) -> Path:
 
 def sweep(root: Path) -> None:
     """Remove the market copies comparisons left in their outputs under `root` (compare_root): an earlier version kept
-    each, a killed one leaves it where TRADE_LOCKS is unset (rerun.market_place). None younger than a day: another
-    controller may still run its comparison. The outputs and their results stay."""
+    each, a killed one leaves it where TRADE_LOCKS is unset (rerun.market_place). None of an output changed
+    within a day: another controller may still run its comparison. The copy's own time is no sign of that, for a sweep
+    cut short changes it. The outputs and their results stay."""
     for pattern in ("*/market", "in-run/*/market", "remote/*/*/market"):
         for copy in root.glob(pattern):
             with suppress(OSError):
-                if time.time() - copy.stat().st_mtime > 86_400:
+                if time.time() - copy.parent.stat().st_mtime > 86_400:
                     shutil.rmtree(copy)
 
 

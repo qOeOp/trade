@@ -64,7 +64,7 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   their evidence, replays at a wallet, the closing history test and Paper reconciliation, which the IDE asks for through
   its socket. It holds no exchange key and takes no account action. Same image; its memory is capped at 2 GiB. On Docker
   Desktop its replays' market exports lie in its own volume (`TRADE_EXPORTS`), not in the shared folder, and the stages
-  read a copy in an inputs volume: about 20 GiB of Docker's disk for two years of the whole pool, given back when the replay ends (#6550).
+  read a copy in an inputs volume: about 20 GiB of Docker's disk for two years of the whole pool, given back when the replay ends, or, after a killed one, at the next start and the next replay (#6550).
 - **docker-api-live**: live's only way to Docker, a third instance with docker-api's rules, mounting from
   `$TRADE_DATA/live-admission` and the inputs volumes of live's replays alone.
 

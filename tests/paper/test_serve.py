@@ -998,7 +998,7 @@ class CompareOutputTests(unittest.TestCase):
                 (output / "replay/market").mkdir(parents=True)
                 (output / "comparison.json").write_text("{}")
                 if output is not outputs[-1]:  # the last may be another controller's, running
-                    os.utime(output / "market", (0, 0))
+                    os.utime(output, (0, 0))  # its copy is of now, as a sweep cut short leaves it
             (root / "in-run/3-unjudged.json").write_text("{}")
             before = {path for path in Path(name).rglob("*")}
             comparisons.sweep(root)

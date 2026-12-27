@@ -191,6 +191,7 @@ class Pass(unittest.TestCase):
     def test_one_pass_holds_the_lock_cleans_leftovers_and_works_in_its_own_temporary_directory(self):
         leftover = self.root / daily.TMP / "day-old"
         leftover.mkdir(parents=True)
+        (leftover.parent / "inputs.lock").touch()
         seen = {}
 
         def compared(root, market, run_id, today, output, blocked):

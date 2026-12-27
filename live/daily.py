@@ -264,6 +264,8 @@ def working(root: Path, name: str, prefix: str):
         for path in scratch.iterdir():
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
     clear()
     try:
         os.environ["TMPDIR"] = str(scratch)
