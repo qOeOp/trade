@@ -22,7 +22,8 @@ export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersU
       <li>Closes nothing: the run holds what it inherited after a restart, and Stop only ends it.</li>
       {heldUnknown && <li>What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}. To be out of it, close it at Binance.</li>)}
-      {entries.length > 0 && <li>{entries.length} entry {entries.length === 1 ? "order" : "orders"} may still be open and fill: cancel {entries.length === 1 ? "it" : "them"} at Binance.</li>}
+      {entries.length > 0 && <li>{entries.length} other {entries.length === 1 ? "order" : "orders"} may still be open and fill: check {entries.length === 1 ? "it" : "them"} at Binance.</li>}
+      {ordersUnknown && <li>Which orders are open now is unknown: check Binance.</li>}
       <li>While anything is open at Binance the run is left unresolved and holds its place on the account: close and cancel it there, then reconcile the run. It cannot be resumed.</li>
     </ul>
   );

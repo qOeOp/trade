@@ -81,9 +81,10 @@ test("what a stop does never says there is nothing to cancel or close when that 
   assert.match(await effects(run(HELD)), /Closes BTCUSDT long 0\.002 at market/);
   const watched = await effects(run(holding));
   assert.match(watched, /^Closes nothing: .*BTCUSDT long 0\.002 stays open\. To be out of it, close it at Binance\./);
-  assert.doesNotMatch(watched, /at market|account flat|entry order/);
+  assert.doesNotMatch(watched, /at market|account flat|other order/);
   const entry = { event_type: "OrderAccepted", ts_event: ns(T), client_order_id: "E-1", instrument_id: "BTCUSDT-PERP.BINANCE", order_side: "BUY", quantity: "0.001", price: "70000", event_ref: { source: "native", cursor: "2" } };
-  assert.match(await effects(run({ ...holding, orders: [entry] })), /1 entry order may still be open and fill: cancel it at Binance\./);
+  assert.match(await effects(run({ ...holding, orders: [entry] })), /1 other order may still be open and fill: check it at Binance\./);
+  assert.match(await effects(run({ ...holding, orders: null })), /Which orders are open now is unknown: check Binance\./);
 
   const sheet = async (r) => {
     const { react, settle } = hooks(), HoldButton = () => null, Icon = () => null;
