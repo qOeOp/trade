@@ -44,6 +44,26 @@ class WaitingEntryTests(unittest.TestCase):
             run.stop()
             self.assertEqual(run.wait_exit(120), 0)
 
+    def test_two_minutes_handed_at_once_after_a_late_kline_enter_once(self):
+        """The 5-minute kline never comes: the minute it closes with reaches the source with the next one."""
+        both = FLAT_ONLY.replace("class Probe(Strategy):\n", 'class Probe(Strategy):\n    WARMUP = {"5-MINUTE": 3}\n').replace(
+            "        self.subscribe_bars(self.bar_type)\n", '''        self.subscribe_bars(self.bar_type)
+        self.subscribe_bars(type(self.bar_type).from_str(str(self.bar_type).replace("1-MINUTE", "5-MINUTE")))
+''')
+        with Loopback(wallet="1000", source=both) as run:
+            run.start()
+            run.ready()
+            minute = int(time.time()) // 60 + 1  # the first planned bar's close; the five minutes' is a multiple of 5
+            for _ in range(-minute % 5):
+                run.venue.bar(SYMBOLS[0], TERMS["price"])
+            for _ in range(2):
+                run.venue.bar(SYMBOLS[0], TERMS["price"], volume=2)
+            run.wait(lambda: run.venue.position(SYMBOLS[0], "LONG"), timeout=420, what="the entry")
+            time.sleep(10)
+            self.assertEqual(str(run.venue.position(SYMBOLS[0], "LONG")), "0.002")
+            self.assertEqual([row["detail"] for row in run.named("entry_denied")], ["entry_while_another_waits"])
+            self.assertEqual(run.named("stopping"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

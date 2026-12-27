@@ -280,7 +280,7 @@ def _gated(name: str, method):
                 return None  # a flat source decides on nothing after a gap: the next start warms it up again
             if method is None:
                 return None
-            self._live.deciding = args[0].bar_type
+            self._live.deciding = args[0]
             try:
                 return method(self, *args, **kwargs)
             finally:
@@ -299,7 +299,7 @@ def _handing(live: Session, bar, call, follows=None):
     if live.observe_stop_intent() or bar is not None and live_connection.held_bar(live, bar):
         return None
     decided = follows if bar is None else bar
-    before, live.deciding = live.deciding, None if decided is None else decided.bar_type
+    before, live.deciding = live.deciding, decided
     try:
         return call()
     finally:
