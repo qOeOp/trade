@@ -32,9 +32,9 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 
 ### 4.2 准备：本地做研究类检查，远程收材料
 
-本地用与完整模式同一段代码（`live/dossier.py`）做候选、历史检验、回放依据、按钱包余额的回放、成分和条款，结果作为 `dossier` 随准备请求发出。比对的执行镜像是**远程宣告的**运行时 digest。
+本地用与完整模式同一段代码（`live/dossier.py`）做候选、历史检验、回放依据、按钱包余额的回放、成分和条款，结果作为 `dossier` 随准备请求发出。本地读材料用的执行镜像必须和远程的是同一个版本。
 
-远程不读账本，只核对它能核对的：源码哈希、合约集合、运行时 digest（不等拒绝 `LIVE_IDENTITY_CHANGED`）、`history.state == "passed"`、杠杆、材料的市场日没有比当前 UTC 日期早两天以上。历史检验的结论在这里核对而不存，与完整模式一样，没有读它的地方。运行器自己的检查不变。
+远程不读账本，只核对它能核对的：源码哈希、合约集合、运行时镜像（不是同一个镜像就拒绝 `LIVE_IDENTITY_CHANGED`；一个版本的镜像有各 CPU 自己的 digest，还有把它们合起来的索引 digest，本机用后者，所以按索引在远程 CPU 上指向的镜像来比；本机配的若是自己 CPU 的 digest，就用不了另一种 CPU 的远程）、`history.state == "passed"`、杠杆、材料的市场日没有比当前 UTC 日期早两天以上。历史检验的结论在这里核对而不存，与完整模式一样，没有读它的地方。运行器自己的检查不变。
 
 ### 4.3 启动：本地对账，远程核口令
 
@@ -125,7 +125,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | T5 | 同一写请求因断线再发 | Live 按请求 ID 不重复（现有），Paper 按 `op_id` 不重复（现有） |
 | T6 | `trade-exec` 试图拿 shell、转发、scp、sftp、写文件、连 docker.sock | 全部失败（主机验收） |
 | A1 | 本地材料的 `source_text` 与 `source_sha256` 不符 | `LIVE_IDENTITY_CHANGED`，不写运行 |
-| A2 | 材料的运行时 digest 不是远程配对的 | `LIVE_IDENTITY_CHANGED` |
+| A2 | 材料的运行时镜像在远程 CPU 上不是远程配对的那一个 | `LIVE_IDENTITY_CHANGED` |
 | A3 | 材料的历史检验不是 passed | `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED` |
 | A4 | 材料没有回放依据 | 可准备、可预检，启动 `LIVE_EVIDENCE_MISSING`（现有） |
 | A5 | 依据余额与钱包差超 10% | 运行器 `LIVE_EVIDENCE_BALANCE`（现有） |

@@ -16,7 +16,7 @@ import re
 from typing import Any
 
 from ledger import db, strategies
-from runtime import image
+from runtime import image, pairing
 from shared.errors import Refusal
 from live import admission, configuration, state
 
@@ -177,13 +177,12 @@ def _backing(row) -> bool:
             and balance.is_finite() and balance > 0)
 
 
-def check(value, ref: str, symbols: list[str], leverage: str, runtime: str, now: datetime) -> dict:
+def check(value, ref: str, symbols: list[str], leverage: str, now: datetime) -> dict:
     """What an execution-only control can check of material it did not read: its shape, and that it is of candidate
-    `ref` on `symbols` at `leverage`, the request's (LIVE_CONFIG), that its source
-    loads (LIVE_SOURCE_MISSING) and is the one it names, and that it backs a run on this control's execution image
-    (LIVE_IDENTITY_CHANGED), that its closing history test passed (LIVE_CANDIDATE_FALSIFIED, LIVE_HISTORY_UNDECIDED)
-    and that its market day is at most MARKET_DAYS old (LIVE_MARKET_TERMS); that its membership is of the run's
-    contracts, which staging reads as the runner will (LIVE_UNIVERSE)."""
+    `ref` on `symbols` at `leverage`, the request's (LIVE_CONFIG), that its source loads (LIVE_SOURCE_MISSING) and is the
+    one it names (LIVE_IDENTITY_CHANGED), that its closing history test passed (LIVE_CANDIDATE_FALSIFIED,
+    LIVE_HISTORY_UNDECIDED) and that its market day is at most MARKET_DAYS old (LIVE_MARKET_TERMS); that its membership
+    is of the run's contracts, which staging reads as the runner will (LIVE_UNIVERSE). Its execution image: on_image."""
     if (not _shaped(value) or set(value["market"]["terms"]) != set(symbols) or value["leverage"] != leverage
             or f"{value['candidate']['strategy_id']}@{value['candidate']['revision']}" != ref):
         raise configuration.fail()
@@ -199,8 +198,6 @@ def check(value, ref: str, symbols: list[str], leverage: str, runtime: str, now:
         raise state.fail("LIVE_SOURCE_MISSING", f"the material's source does not load ({exc.code})") from None
     if hashlib.sha256(source).hexdigest() != value["source"]["source_sha256"]:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the material's source is not the source it names")
-    if value["runtime"] != runtime:
-        raise state.fail("LIVE_IDENTITY_CHANGED", "the material backs a run on another execution image")
     if value["history"]["state"] == "falsified":
         raise state.fail("LIVE_CANDIDATE_FALSIFIED", "the material's closing history test failed this candidate")
     if value["history"]["state"] != "passed":
@@ -216,9 +213,27 @@ def check(value, ref: str, symbols: list[str], leverage: str, runtime: str, now:
     return value
 
 
+def _named(reference: str, identity: dict) -> bool:
+    """Whether `reference` names the execution image `identity`: by its own digest, or by the platform index a release
+    publishes it in, which a workstation names (runtime.image.same)."""
+    if reference == identity["image_ref"]:
+        return True
+    if not pairing.REFERENCE.fullmatch(reference):  # the host pulls it
+        return False
+    try:
+        return image.same(image.resolve(reference, execution=True), identity)
+    except Refusal as exc:
+        if exc.code == "RUNTIME_UNAVAILABLE":  # not known, and it may be read when asked again
+            raise state.fail("LIVE_DOCKER_UNAVAILABLE", "the execution image the material names could not be read now") from None
+        return False
+
+
 def on_image(value: dict, probe: admission.Probe) -> dict:
-    """The material with only the evidence whose image runs this execution image's (`probe`'s) replay code: what
-    evidence() keeps on a full control. Without any, a run can still check the account but never starts
-    (LIVE_EVIDENCE_MISSING)."""
+    """The material, refused unless it was read for this execution image (LIVE_IDENTITY_CHANGED: the
+    workstation and the host run the same version), with only the evidence whose image runs this execution image's
+    (`probe`'s) replay code: what evidence() keeps on a full control. Without any, a run can still check the account but
+    never starts (LIVE_EVIDENCE_MISSING)."""
+    if not _named(value["runtime"], probe.identity):
+        raise state.fail("LIVE_IDENTITY_CHANGED", "the material backs a run on another execution image")
     codes = {ref: admission.replay_code(ref, probe.argv) for ref in {row["image_ref"] for row in value["evidence"]}}
     return {**value, "evidence": [row for row in value["evidence"] if codes[row["image_ref"]] == probe.replay_code]}

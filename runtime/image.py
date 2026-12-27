@@ -158,6 +158,14 @@ def resolve(reference: str | None = None, *, execution: bool = False) -> dict:
         "build_revision": revision if isinstance(revision, str) and REVISION.fullmatch(revision) else None})
 
 
+def same(one: dict, other: dict) -> bool:
+    """Whether two identities resolve() read here are one image under two digests: a platform index and the image it
+    holds for this CPU carry the same layers and configuration."""
+    first, second = (_image(identity["image_ref"]) for identity in (one, other))
+    return bool(first.get("RootFS")) and all(first.get(part) == second.get(part)
+                                             for part in ("RootFS", "Config", "Created", "Os", "Architecture"))
+
+
 def _probe_invalid(why: str):
     return refuse("RUNTIME_PROBE_INVALID", f"the runtime identity probe {why}")
 

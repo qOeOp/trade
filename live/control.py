@@ -249,7 +249,7 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
 def material(config: configuration.Configuration, ref: str, symbols: list[str], leverage: str) -> dict:
     """The material (live.dossier.build) of a run of `ref` at the research head on `symbols` at `leverage`, for the
     IDE to send an execution-only control: what a full control's preparation reads (_stage), on this control's
-    execution image, which must be the remote's (its dossier.check refuses another, LIVE_IDENTITY_CHANGED)."""
+    execution image, which must be the remote's version (its dossier.on_image refuses another, LIVE_IDENTITY_CHANGED)."""
     if not is_leverage(leverage):
         raise configuration.fail()
     _, read = _researched(config, ref, symbols, leverage)
@@ -303,7 +303,7 @@ def _stage(config: configuration.Configuration, body: dict, request_id: str) -> 
             return None
         path = credentials.prepare_path_locked(root, settings["environment"], body["credential_ref"])
     if config.execution_only:  # the workstation read the material (live.dossier.build); this control checks it
-        found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], config.runtime, datetime.now(UTC))
+        found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], datetime.now(UTC))
         universe, material = state.encode(found["universe"]), lambda probe: dossier.on_image(found, probe)
     else:
         universe, material = _researched(config, candidate, symbols, settings["leverage"])

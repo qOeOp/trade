@@ -14,6 +14,7 @@ from unittest.mock import patch
 from deploy.live_configuration import EXECUTION
 from engine.membership import RETRY_SECONDS, Tries
 from live import control, dossier, passphrase, runs, serve, state
+from shared.errors import Refusal
 from tests.live.authority_fixture import (ask, fake_host, fake_image, inject_cli, install, runner, serve_control,
                                           stage)
 
@@ -104,7 +105,7 @@ class ExecutionOnlyTests(unittest.TestCase):
         runtime = self.config.runtime
         old = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
         cases = {  # A1, A2, A3, A11, A12, and a request the material is not of (LIVE_CONFIG)
-            "LIVE_IDENTITY_CHANGED": [{"source_text": SOURCE + "# changed\n"}, {"runtime": runtime[:-1] + "c"}],
+            "LIVE_IDENTITY_CHANGED": [{"source_text": SOURCE + "# changed\n"}],
             "LIVE_SOURCE_MISSING": [{"source_text": "class Other: pass\n", "source": {
                 "source_sha256": hashlib.sha256(b"class Other: pass\n").hexdigest(), "entry_class": "Example"}},
                                     {"source_text": "\ud800"}],
@@ -129,6 +130,43 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(self.execute("prepare", None, body)[1]["error"]["code"], "LIVE_CONFIG")  # A8
         self.assertEqual(state.listed(self.root), [])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
+
+    def test_material_read_for_this_image_under_its_index_is_staged_and_for_any_other_is_refused(self):
+        """A2: a workstation names its version's platform index, the host the image it holds for its CPU."""
+        host, index = self.config.runtime, self.config.runtime[:-1] + "c"
+        identity = runs.image.resolve(host)
+        shown = {host: {"RootFS": {"Layers": ["one"]}, "Config": {"Labels": {}}, "Created": "now"}}
+        self.enterContext(patch.object(runs.image, "_image", side_effect=lambda reference: shown[reference]))
+        self.enterContext(patch.object(runs.image, "resolve", side_effect=self.resolved(identity, shown)))
+
+        def prepared(run_id, named):
+            status, body = self.prepare(run_id, dossier=material(named, evidence=material(host)["evidence"]))
+            return status, (body.get("error") or {}).get("code")
+
+        shown[index] = dict(shown[host])
+        self.assertEqual(prepared("index", index), (200, None))
+        manifest = json.loads((state.directory(self.root, "index") / "inputs" / "manifest.json").read_bytes())
+        self.assertEqual(manifest["runtime"]["image_ref"], host)  # the run is the host's own image's
+        repository, digest = host.split("@")
+        others = {"rebuilt": host[:-1] + "d", "relabelled": host[:-1] + "f", "tag": repository + ":exec-main",
+                  "elsewhere": "ghcr.io/other/trade-runtime@" + digest}
+        shown[others["rebuilt"]] = {**shown[host], "RootFS": {"Layers": ["two"]}}  # the same labels, another image
+        shown[others["relabelled"]] = {**shown[host], "Config": {"Labels": {"revision": "other"}}}  # the same layers
+        shown[others["tag"]] = shown[others["elsewhere"]] = shown[host]
+        for name, named in others.items():
+            with self.subTest(name):
+                self.assertEqual(prepared(name, named), (400, "LIVE_IDENTITY_CHANGED"))
+        self.assertEqual(prepared("unread", host[:-1] + "e"), (400, "LIVE_DOCKER_UNAVAILABLE"))  # another try may read it
+        self.assertEqual(state.listed(self.root), ["index"])
+        self.assertEqual(list((self.root / "staging").glob("*")), [])
+
+    @staticmethod
+    def resolved(identity, shown):
+        def resolve(reference, **_):
+            if reference not in shown:
+                raise Refusal("RUNTIME_UNAVAILABLE", "not pulled")
+            return {**identity, "image_ref": reference}
+        return resolve
 
     def test_evidence_on_other_replay_code_backs_nothing_as_on_a_full_control(self):
         other = self.config.runtime[:-1] + "e"
@@ -300,7 +338,7 @@ class SameMaterialTests(unittest.TestCase):
                 path = stage(root, "same", object(), "a" * 32, "example@1", ["BTCUSDT"], universe, root / "c",
                              runtime, market_root=root, **settings)
             else:
-                checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", runtime, datetime.now(UTC))
+                checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", datetime.now(UTC))
                 path = runs.stage(root, "same", state.encode(checked["universe"]), ["BTCUSDT"], root / "c",
                                   runtime, lambda _: checked, **settings)
             staged[name] = path / "inputs"
