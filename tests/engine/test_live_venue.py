@@ -468,7 +468,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
 
 
 class ReadWeightTest(unittest.TestCase):
-    """Account reads weigh what Binance counts (#4225) and wait for its 2 400 a minute, beside the warm-up's half; an
+    """Account reads weigh what Binance counts (#4225) and wait for 1 800 of its 2 400 a minute, beside the warm-up's half; an
     observation weighs the same for any number of contracts, so pacing never holds it past its 30 s (#4682)."""
 
     SYMBOLS = [f"C{number}USDT" for number in range(100)]
@@ -540,13 +540,24 @@ class ReadWeightTest(unittest.TestCase):
         for _ in range(12):  # twelve entries on one bar close (#4682), each with its own account read, unpaced
             self.assertNotIn("commission", self.observe(client, symbols)["symbols"][symbols[0]])
         self.assertEqual(self.now, 0)
-        for _ in range(30):  # past 2 400 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
+        for _ in range(30):  # past 1 800 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
             client.snapshot(symbols)
         heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
                        for begin, _, _ in self.sent)
-        self.assertLessEqual(heaviest, 2400)  # Binance's, per IP
+        self.assertLessEqual(heaviest, 1800)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
+
+    def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
+        """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""
+        self.SYMBOLS = [f"C{number}USDT" for number in range(513)]
+        for count in (80, 83, 85, 86, 111, 170, 253, 513):
+            with self.subTest(count):
+                rest_pace.clear()
+                self.sent.clear()
+                self.client().snapshot(self.SYMBOLS[:count], fees=True)
+                self.assertEqual(len({at for at, path, _ in self.sent if path not in (
+                    "/fapi/v1/commissionRate", BinanceReadOnly.TIME)}), 1)
 
     def test_a_process_reads_each_commission_once_before_its_starts_account_and_records_it_again(self):
         client = self.client()
@@ -573,6 +584,8 @@ class ReadRetryTest(unittest.TestCase):
         ends = patch.dict(binance_ban._ends, clear=True)
         ends.start()
         self.addCleanup(ends.stop)
+        rest_pace.clear()  # what earlier tests of the process read
+        self.addCleanup(rest_pace.clear)
 
     def read(self, *answers):
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))

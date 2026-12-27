@@ -4,7 +4,8 @@ Binance limits an IP to 2 400 request weight a minute on ``fapi/v1`` and to 500 
 requests in 5 minutes (USDⓈ-M general info, "Limits"). A read waits until it fits half of each, over a sliding window,
 so another run on the same host keeps the rest: a warm-up of hundreds of contracts then spreads over minutes instead of
 drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
-all of the minute's: an entry's or a connection's must answer within 30 s, so a warm-up's reads never hold them back.
+ACCOUNT_WEIGHT_PER_MINUTE: an entry's or a connection's must answer within 30 s, so a warm-up's reads leave them at
+least 600.
 ``futures/data`` (engine.metrics) has 1 000 requests in 5 minutes, and all of them: every contract's row falls due at
 the same moment, so half would skip rows of runs Binance serves whole (reserve). The index klines (engine.index_read), as
 many at once but light, share the weight budget and start STARTS a second. engine.binance_ban still holds a host
@@ -18,6 +19,10 @@ import time
 import urllib.parse
 
 WEIGHT_PER_MINUTE = 1200
+# What is left of the minute is Nautilus's own reads, which this module does not see: every open order and algo order
+# each 10 s (engine.live_node; 480 a minute), positions and accounts. Past 2 400 Binance refuses every request of the IP,
+# closes and stops too (#6596).
+ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
 FUTURES_DATA_PER_5_MINUTES = 1000
@@ -59,12 +64,12 @@ _lock = threading.Lock()
 
 
 def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
-    """Wait until a read of `url` fits its budget, then count it; an `account` read fits all of Binance's minute."""
+    """Wait until a read of `url` fits its budget, then count it; an `account` read fits ACCOUNT_WEIGHT_PER_MINUTE."""
     found = cost(url)
     if found is not None:
         budget, units, window, size = found
-        _wait(budget, units, window, 2 * size if account else size, clock or time.monotonic, sleep or time.sleep,
-              count=True)
+        _wait(budget, units, window, ACCOUNT_WEIGHT_PER_MINUTE if account else size, clock or time.monotonic,
+              sleep or time.sleep, count=True)
 
 
 def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,
@@ -72,7 +77,7 @@ def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = Tru
     """Wait until `origin`'s weight budget has `units` free (all of it, for more), without counting them. For account
     reads: the reads of one account observation then wait before the first one, not between them. Else for the reads
     that must all be answered in one minute (engine.warmup_read.start). Once `stopped` it waits no longer."""
-    size = 2 * WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
+    size = ACCOUNT_WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
     _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, size), 60.0, size, clock or time.monotonic,
           sleep or time.sleep, count=False, stopped=stopped)
 
