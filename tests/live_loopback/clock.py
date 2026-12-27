@@ -3,10 +3,21 @@ fake venue alike (docs/plans/simulated-venue-20261227.zh.md).
 
     python -m tests.live_loopback.clock --rate 30 [--start 2025-12-31T22:30] -- python -m unittest tests.live_loopback.test_ban
 
-It compiles clock.c with the host's `cc` and starts the command with it preloaded. Every process that inherits the
+It compiles clock.c with the host's `cc` (or takes the library LOOPBACK_CLOCK_LIBRARY names) and starts the command with it preloaded. Every process that inherits the
 environment shares the clock; one that does not would give wrong results without an error, so the harness has each
 runner check its own (`check`). At a rate, a failure is a defect only once it fails at rate 1 too, or its cause is shown
 not to depend on the rate; a pass says nothing about races or real-time deadlines.
+
+The tests that need Redis run in the execution image, which has no compiler: build the library with a Linux one (any image
+of the same architecture with glibc and `cc`, such as gcc:14) and mount it. $OUT is an absolute path. Live's runner is
+the image's engine/, not the checkout's: for a branch that changes engine/, mount that at /opt/trade/engine too.
+
+    docker run --rm -v "$PWD":/w:ro -v "$OUT":/out gcc:14 cc -shared -fPIC -O2 -U_FORTIFY_SOURCE -o /out/clock.so \\
+        /w/tests/live_loopback/clock.c -ldl -lpthread
+    docker run --rm --network none -v "$PWD":/w:ro -v "$OUT":/out:ro --tmpfs /tmp:rw,exec,size=2g -w /w \\
+        -e PYTHONPATH=/opt/trade:/w -e PYTHONSAFEPATH=1 -e PYTHONDONTWRITEBYTECODE=1 -e LOOPBACK_CLOCK_LIBRARY=/out/clock.so \\
+        ghcr.io/qoeop/trade-runtime:exec-main python -m tests.live_loopback.clock --rate 10 -- \\
+        python -m unittest tests.live_loopback.test_paper_settlement
 """
 
 from __future__ import annotations
@@ -33,7 +44,9 @@ def utc(text: str) -> datetime:
 
 
 def library() -> Path:
-    """clock.c compiled, kept in the temporary directory under its source's hash."""
+    """LOOPBACK_CLOCK_LIBRARY, or clock.c compiled, kept in the temporary directory under its source's hash."""
+    if given := os.environ.get("LOOPBACK_CLOCK_LIBRARY"):
+        return Path(given)
     built = Path(tempfile.gettempdir()) / f"loopback-clock-{os.getuid()}-{hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}.so"
     if not built.exists():
         with tempfile.TemporaryDirectory(dir=built.parent) as directory:

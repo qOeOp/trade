@@ -18,6 +18,7 @@ import time
 import unittest
 
 from crosscheck import run_journal
+from tests.live_loopback.clock import CLOCK, PRELOAD, limit, window
 from tests.live_loopback.harness import ROOT, TERMS, needs_redis
 from tests.live_loopback.probe_source import SOURCE
 from tests.live_loopback.venue import Venue, now_ms
@@ -77,7 +78,7 @@ class PaperRun:
             for symbol in symbols}))
         self.command = [
             sys.executable, "-m", "tests.live_loopback.paper_runner", "--http", self.venue.http_origin, "--ws", self.venue.ws_origin,
-            "--", "--strategy-file", str(inputs / "strategy.py"), "--strategy-class", "Probe", "--strategy-sha256",
+            "--clock", os.environ.get(CLOCK, ""), "--", "--strategy-file", str(inputs / "strategy.py"), "--strategy-class", "Probe", "--strategy-sha256",
             hashlib.sha256(self.source).hexdigest(), "--symbols", *symbols, "--universe", str(inputs / "universe.json"),
             "--output", str(self.output), "--maker-fee", "0.0002", "--taker-fee", "0.0005", "--leverage", "5",
             "--terms", str(inputs / "terms.json")]
@@ -99,7 +100,7 @@ class PaperRun:
         self.temp.cleanup()
 
     def start(self) -> None:
-        clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG")}
+        clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG", CLOCK, PRELOAD)}
         self.process = subprocess.Popen(self.command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT,
                                         env=clean)  # the runner refuses a caller's exchange credentials
 
@@ -112,8 +113,9 @@ class PaperRun:
     def said(self) -> str:
         return (self.root / "runner.out").read_text(errors="replace")
 
-    def wait(self, condition, what: str, timeout: float = 200):
-        deadline = time.monotonic() + timeout
+    def wait(self, condition, what: str, timeout: float | None = None):
+        """`timeout` as in harness.Loopback.wait."""
+        deadline = time.monotonic() + limit(timeout, 200)
         while time.monotonic() < deadline:
             if found := condition():
                 return found
@@ -143,7 +145,7 @@ class PaperRun:
         self.end()
 
     def end(self) -> None:
-        if self.process.wait(120) != 0:
+        if self.process.wait(limit(None, 120)) != 0:
             raise AssertionError(self.said()[-4000:])
 
     def resume(self) -> None:
@@ -214,7 +216,7 @@ class PaperSettlementTests(unittest.TestCase):
         if resume:
             run.pause()
             run.resume()
-        time.sleep(15)
+        time.sleep(window(15))
         self.assertEqual(len(run.lines("settlement")), 1)
         self.assertEqual(run.lines("refusal"), [])
         run.venue.bar(OTHER, TERMS["price"], volume=2)

@@ -1,14 +1,18 @@
 """The loopback tests' clock (tests/live_loopback/clock.py): every kind of wait a runner uses ends at the rate, on the
 test's clock. A kind it missed would wait in real time, or not at all."""
 
+import contextlib
 from datetime import UTC, datetime
 import json
 import os
 import subprocess
 import sys
+import time
 import unittest
+from unittest import mock
 
-from tests.live_loopback import clock
+from engine import paper_redis, redis_child
+from tests.live_loopback import clock, redis_clock
 
 RATE, WAIT = 30, 30
 WAITS = """
@@ -64,6 +68,34 @@ class ClockTests(unittest.TestCase):
         clock.check("")
         with self.assertRaises(RuntimeError):
             clock.check("30.0 1 1")
+
+    def test_redis_beside_the_clock_gets_its_real_time_and_the_runners_stream_ids(self):
+        self.assertEqual(redis_clock.patches(), [])  # without the clock the product is left as it is
+        child = mock.Mock()
+        waited = child.wait
+        with mock.patch.dict(os.environ, {clock.CLOCK: "30.0 1 1"}), mock.patch.object(redis_child, "command") as sent, \
+                mock.patch.object(redis_child, "start", return_value=(child, 7)):
+            health = paper_redis.HEALTH_SECONDS
+            with contextlib.ExitStack() as stack:
+                for patch in redis_clock.patches():
+                    stack.enter_context(patch)
+                redis_child.command(7, "PING")
+                redis_child.command(7, "PING", timeout=paper_redis.HEALTH_SECONDS)
+                before = time.time_ns() // 10**6
+                redis_child.command(7, "XADD", "stream", "*", "topic", "t")
+                self.assertEqual(redis_child.connection(7)["response_timeout"], 30)
+                process, _ = redis_child.start()
+                for timeout in (10, paper_redis.SECONDS, None):  # Live's, Paper's, and one without a limit
+                    process.wait(timeout)
+        self.assertEqual([call.args[0] for call in waited.call_args_list], [300, 300, None])
+        self.assertEqual([call.kwargs["timeout"] for call in sent.call_args_list], [30, 30 * health, 30])
+        entry = sent.call_args.args[3]
+        self.assertRegex(entry, r"^[0-9]+-\*$")
+        self.assertGreaterEqual(int(entry[:-2]), before)
+
+    def test_redis_beside_another_date_gets_the_runners_stream_ids_at_the_real_rate_too(self):
+        with mock.patch.dict(os.environ, {clock.CLOCK: "1.0 1 1"}):
+            self.assertTrue(redis_clock.patches())
 
 
 if __name__ == "__main__":

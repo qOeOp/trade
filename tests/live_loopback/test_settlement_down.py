@@ -3,6 +3,7 @@
 import time
 import unittest
 
+from tests.live_loopback.clock import limit
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
 from tests.live_loopback.test_settlement import OTHER, held, settlement
 
@@ -53,7 +54,7 @@ class SettledWhileDownTests(unittest.TestCase):
 
     def holds(self, run: Loopback) -> None:
         """Around OTHER, whose own stop then ends the hold and the run."""
-        time.sleep(100)  # past the 90 seconds a position may be without its stop
+        time.sleep(limit(100, 0))  # past the 90 seconds a position may be without its stop
         self.assertEqual([row["reason"] for row in run.named("stopping")], ["interrupted"])
         self.assertEqual([algo.symbol for algo in run.venue.open_algos()], [OTHER])
         run.venue.trade_at(OTHER, "74000")
