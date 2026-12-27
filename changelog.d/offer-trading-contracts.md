@@ -1,1 +1,0 @@
-- Fixed — Paper and Live: the contracts a start offers leave out those Binance does not trade now, such as one it is delisting, and say which. Before, one such contract refused the whole start (`PAPER_INSTRUMENT`) until it was deleted by hand.

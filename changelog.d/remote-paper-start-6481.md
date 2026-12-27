@@ -1,1 +1,0 @@
-- Added — Paper: a run can be started on a registered remote machine (`paper start --remote`, `POST /api/paper/remote/<machine>/runs`). This computer reads the ledger and the market and makes the recovery check on the machine's own runtime image, then sends the start once; a lost answer is looked up by its operation ID. The run's stream is read back over SSH in parts (#6481).

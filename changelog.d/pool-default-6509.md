@@ -1,1 +1,0 @@
-- Fixed — Paper and Live: a version whose last research replay ran on the whole pool is offered this month's whole pool, on the Run paper dialog, in `paper start` without contracts and on the Live launch page. Before, it was offered that replay's own contracts still trading, so a pool strategy started without every contract listed since (#6509).
