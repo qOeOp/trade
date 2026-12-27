@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal
+import gzip
 import hashlib
 import json
 import os
@@ -154,6 +155,24 @@ class PaperRun:
         self.wait(lambda: len(self.lines("resumed")) > before, "resumed")
         bars = len(self.lines("bar", instrument_id=OTHER_IID))
         self.wait(lambda: len(self.lines("bar", instrument_id=OTHER_IID)) > bars, "a bar after the resume")
+
+
+@needs_redis
+class PaperPauseTests(unittest.TestCase):
+    def test_a_bar_that_closes_as_a_pause_stops_the_node_fills_nothing_the_journal_lacks(self):
+        """#6582: a node that matches on after its recorder stopped fills a stop no journal line and no source hears of."""
+        with PaperRun() as run:
+            run.start()
+            run.hold()
+            run.wait(lambda: now_ms() % 60_000 < 40_000, "time left in the minute")
+            run.venue.bar(HELD, Decimal(TERMS["price"]) * Decimal("0.97"), volume=1)  # through the stop, 1% below
+            close = (now_ms() // 60_000 + 1) * 60_000
+            run.wait(lambda: now_ms() > close - 5_000, "the minute's last seconds")
+            run.pause()
+            self.assertLess(run.lines("stopping")[0]["wall_ns"], close * 10**6, "the pause stops the node before the bar")
+            events = gzip.decompress((run.output / "reports/order_events.jsonl.gz").read_bytes()).splitlines()
+            self.assertEqual(sum(json.loads(event)["type"] == "OrderFilled" for event in events),
+                             len(run.lines("order", type="OrderFilled")))
 
 
 @needs_redis
