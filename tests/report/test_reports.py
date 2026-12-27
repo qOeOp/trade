@@ -268,6 +268,23 @@ class ReportTests(unittest.TestCase):
                       reproduction=done["reproduction_trial_id"])
         self.assertEqual((exc.code, exc.missing), ("REPRODUCTION_MISMATCH", ("reports/fills.csv",)))
 
+    def test_a_window_keeps_the_exposure_rows_labelled_in_it_and_reads_nothing_else(self):
+        # one row for each open position at each bar: 347 MiB to 6.5 GiB for a pool run, past an MCP answer (#6518)
+        minute = 60 * 10**9
+        rows = [{"ts_event_ns": str(k * minute), "position_id": "P", "notional_value": "1 USDT"} for k in range(5)]
+        reports = mock.Mock(positions=[], fills=[], orders=[], account=[], exposures=rows, order_events=None)
+        for window, kept in (((None, None), rows), ((2 * minute, 4 * minute), rows[2:4]), ((None, minute), rows[:1]),
+                             ((3 * minute, None), rows[3:]), ((5 * minute, None), [])):
+            detail = runs._reproduced(Path("unread"), False, True, window, reports=reports, cycles=[])
+            self.assertEqual((type(detail["exposures"]), detail["exposures"]), (native_reports.Listed, kept), window)
+        self.assertIsNone(runs._reproduced(Path("unread"), False, False, (0, minute), reports=reports, cycles=[])["exposures"])
+        exc = refused(self.tables, self.control["trial_id"], directory=self.world.output("control-kept"),
+                      window=(0, minute))
+        self.assertEqual(exc.code, "USAGE_ERROR", "a bound without the table it bounds is refused, never ignored")
+        detail = self.tables(self.control["trial_id"], directory=self.world.output("control-kept"), exposures=True,
+                             window=(0, minute))
+        self.assertEqual(detail["exposures"], [])
+
     def test_the_directory_a_run_kept_reads_as_its_original_cache_and_a_changed_copy_is_refused(self):
         trial_id, directory = self.control["trial_id"], self.world.output("control-kept")
         self.assertEqual(self.control["path"], str(directory.resolve()))

@@ -8,7 +8,7 @@ from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OUTPUT, RUNTI
                         command, market_day, option, research_profile)
 from ledger import db
 from registration.precheck import PRECHECK_MAX_DAYS
-from shared import profiles
+from shared import clock, profiles
 
 
 NOUNS = {"replay": "replays"}
@@ -58,7 +58,7 @@ def replay_report(args):
     # --directory alone reads no ledger, so it needs none to be found.
     profile = None if args.directory is not None and args.trial_id is None else research_profile(args)
     return single.report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
-                         args.reproduction_trial, args.account, args.exposures, args.review)
+                         args.reproduction_trial, args.account, args.exposures, args.review, (args.exposures_from, args.exposures_to))
 
 
 def replay_reproduce(args):
@@ -187,7 +187,13 @@ COMMANDS = [
          option("--reproduction-trial", type=int, help="the reproduction_trial_id `replay reproduce` returned"),
          option("--account", action="store_true", help="add the native account table: each row's ts_event, total "
                                                               "and locked"),
-         option("--exposures", action="store_true", help="add the capital exposures table"),
+         option("--exposures", action="store_true",
+                help="add the capital exposures table: one row for each open position at each bar, hundreds of MiB "
+                     "for a run of many contracts, so bound it with --exposures-from and --exposures-to"),
+         option("--exposures-from", type=clock.utc_ns,
+                help="with --exposures: only the rows labelled at or after this time, UTC ISO-8601 with Z"),
+         option("--exposures-to", type=clock.utc_ns,
+                help="with --exposures: only the rows labelled before this time, UTC ISO-8601 with Z"),
          option("--review", help="with a precheck's --trial-id and --directory: write the directory its source "
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
                                  "input-coverage.json; no return, fee or PnL) to this new temporary path and "

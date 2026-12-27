@@ -15,10 +15,13 @@ from shared.refusals import refuse
 @db.reusing_pinned_reads()  # one read of the run across the report, its interval and its tables
 def report(ledger, trial_id: int | None, directory: str | None = None, at: str | None = None, tables: bool = False,
            reproduction: str | None = None, reproduction_trial: int | None = None, account: bool = False,
-           exposures: bool = False, review: str | None = None) -> dict:
+           exposures: bool = False, review: str | None = None,
+           window: tuple[int | None, int | None] = (None, None)) -> dict:
     """`replay report`: a sealed run's report (with `tables` its drill-down tables, native ones from the run's kept
     directory or a verified reproduction), a precheck's technical report or reviewer directory, or an unsealed
     directory's report marked unverified. A sealed run's report, interval and tables read one pinned version."""
+    if window != (None, None) and not exposures:
+        raise refuse("USAGE_ERROR", "--exposures-from and --exposures-to bound the rows of --exposures: give it too")
     if directory is not None and trial_id is None:
         given = [flag for flag, value in (("--review", review), ("--reproduction", reproduction),
                                           ("--reproduction-trial", reproduction_trial), ("--at", at)) if value is not None]
@@ -54,9 +57,10 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
     if found is None:
         return {"source": "precheck", **runs.precheck_report(
             profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
-            reproduction=reproduction_trial, account=account, exposures=exposures)}
+            reproduction=reproduction_trial, account=account, exposures=exposures, window=window)}
     found = runs.evidence_at_head(profile, trial_id, found)
     if read is not None:
         found["tables"] = runs.tables_of(profile, trial_id, read, account, exposures,
-                                         Path(cache_directory) if cache_directory else None, reproduction_trial)
+                                         Path(cache_directory) if cache_directory else None, reproduction_trial,
+                                         window)
     return found
