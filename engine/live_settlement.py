@@ -11,8 +11,10 @@ position there, the account is read every few seconds. A read that finds the con
 Binance's orders on it since the delisting time and the trades of those named a settlement. Only a SETTLING contract
 whose positions of the instance were closed whole by such orders is a settlement: it is journalled
 (`contract_settled`), and where each position has one order of one trade the instance claims the contract. The next
-position check then books the trade, the position closes and the run goes on. Nothing here makes an order, a fill or a
-position.
+position check then books the trade, the position closes and the run goes on. A check that met the trade before the
+claim never books it (#6558). After the user stream's report checks wait 15 seconds (engine.live_node), longer than a
+claim takes unless the account cannot be read; one can come first when the stream lost the report. Nothing here makes an
+order, a fill or a position.
 
 rc7 cannot book the others: of an order it did not send it books the first trade alone, as a filled order of that
 size, and rejects the rest; its order report has no reduce-only and would open an opposite position. So a settlement
@@ -43,7 +45,8 @@ from engine.live_records import contract, keep, strategy_ids
 SETTLEMENTS = ("settlement_autoclose-", "delivery_autoclose-")  # rc7 futures OrderUpdateData.is_settlement
 LEAD_NS = 5 * 10**9  # the first of 32 delistings read on 2026-12-25 settled in the second of the delisting time
 HEARD_NS = 5 * 10**9  # age of a settlement order before it counts: its user-stream report must meet no claim
-BOOK_SECONDS = 60  # the engine books a claimed settlement at its next position check, which runs every 30 s
+AWAIT_SECONDS, YOUNG_SECONDS = 10, 2  # a claim takes at most the first, and a read's time
+BOOK_SECONDS = 60  # the engine books a claimed settlement at its next position check, which runs every 20 s
 
 
 @dataclass
@@ -54,6 +57,7 @@ class Settlement:
     settled: set[str] = field(default_factory=set)  # journalled `contract_settled`
     unbooked: set[str] = field(default_factory=set)  # of those, the ones still open in the native cache
     claimed: set[str] = field(default_factory=set)  # of those, the ones the engine can book
+    young: bool = False  # the latest read found a settlement of less than HEARD_NS: read again soon
     since: float = 0.0  # when the latest was claimed (monotonic)
 
 
@@ -126,13 +130,17 @@ def prove(session, cache, snapshot: Mapping) -> None:
     """Journal each contract whose every open position an account read shows closed whole by Binance's settlement, with
     that read, which holds the orders and their trades; claim it where the engine can book that."""
     state = session.settlement
+    state.young = False
     for symbol, rows in snapshot.get("settlements", {}).items():
         try:
             fills = [[Decimal(trade["qty"]) for trade in row["trades"]] for row in rows]
             closed = [(row["side"], Decimal(row["executedQty"])) for row in rows]
-            if symbol in state.settled or not rows or not settling(snapshot, symbol) \
-                    or time.time_ns() - max(row["updateTime"] for row in rows) * 1_000_000 < HEARD_NS \
-                    or [sum(found) for found in fills] != [quantity for _, quantity in closed]:
+            if symbol in state.settled or not rows or not settling(snapshot, symbol):
+                continue
+            if time.time_ns() - max(row["updateTime"] for row in rows) * 1_000_000 < HEARD_NS:
+                state.young = True
+                continue
+            if [sum(found) for found in fills] != [quantity for _, quantity in closed]:
                 continue
         except (KeyError, TypeError, ValueError, ArithmeticError):
             continue  # an answer that cannot be judged proves nothing
@@ -160,6 +168,11 @@ def follow(session, cache) -> None:
             claim(session, symbol, False)
     state.awaited = {symbol for symbol in state.delivery if symbol not in state.settled and due(session, symbol)
                      and positions(session, cache, symbol)}
+
+
+def pace(session) -> float:
+    """Seconds between the account reads while a settlement is awaited; a young one is read again soon."""
+    return YOUNG_SECONDS if session.settlement.young else AWAIT_SECONDS
 
 
 def booking(session) -> bool:

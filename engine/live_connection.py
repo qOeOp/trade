@@ -17,7 +17,7 @@ positions and the Observer can still stop.
 Entries reopen only when every socket is connected again and two comparisons of the venue (REST) with the native cache,
 COMPARE_SPACING_SECONDS apart, both agree: the strategy's positions and open orders, the account modes, nothing foreign,
 and a live bar received since the reconnect with no bar missing. Native reconciliation (open orders every 10 s,
-positions every 30 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
+positions every 20 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
 after the read and is not unknown: one in flight only disagrees until it settles, and one known only as closed, or by a
@@ -47,7 +47,7 @@ from engine.live_records import contract as contract_id, journal, keep, owned, p
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
 
-COMPARE_SPACING_SECONDS = 31  # one native position check (30 s) and open-order check (10 s) between the two reads
+COMPARE_SPACING_SECONDS = 31  # one native position check (20 s) and open-order check (10 s) between the two reads
 COMPARE_RETRY_SECONDS = 10
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
@@ -545,8 +545,9 @@ def tick(session, observer, now: float) -> None:
         state.last_compare = now  # the start's own account check just agreed; the periodic one follows
         return
     checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarm_pending(session, observer.cache)
-    interval = (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
-        if checking or state.suspect or session.settlement.awaited else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
+    interval = live_settlement.pace(session) if session.settlement.awaited else \
+        (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
+        if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
     if now - state.last_compare >= interval:
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
@@ -630,7 +631,7 @@ def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     contract(session, snapshot)
     live_settlement.prove(session, cache, snapshot)
-    if live_settlement.booking(session):
+    if live_settlement.booking(session) or session.settlement.young:
         return  # compared once the engine has booked the settlement
     found = compare(snapshot, cache, session.manifest)
     if "response" not in found:

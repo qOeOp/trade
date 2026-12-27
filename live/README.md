@@ -173,10 +173,11 @@ delisting time entries on it stay closed and, while a position is held there, th
 settlement only when the contract is `SETTLING` and orders Binance names one (`settlement_autoclose-`, `delivery_autoclose-`)
 closed its positions whole; the run journals it with Binance's orders and trades (`contract_settled`) and Telegram names it.
 
-- Closed by one order of one trade, the position is booked by native reconciliation within about 30 seconds, and the other
+- Closed by one order of one trade, the position is booked by native reconciliation within about 35 seconds, and the other
   contracts go on; `live compare` gives the difference the cause `settlement`.
 - Nautilus 2.0.0rc7 cannot book one of several trades (likely for a position above about 800 USDT), one made while the run was
-  down, or a claimed one not booked within 60 seconds. No other position is closed because of it: once every other position has
+  down, or one not booked within 60 seconds of `contract_settled`: rc7 never books a trade its position check met before that,
+  which can happen when the user stream lost Binance's report or the account could not be read (#6558). No other position is closed because of it: once every other position has
   its stop, the start ends as an interruption and the next one **holds** around them ([Restarts](#restarts)): no source, no
   entries, the strategy's own exits no longer managed. Once flat the run ends `venue_flat` instead of trading again. A hold can
   last long; closing the positions at Binance ends it sooner. STOP, or the run's duration passing, ends it too but closes
@@ -241,7 +242,7 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
 A start again checks the clock and account modes (`resuming`). On a flat account it builds the source, warms up and trades.
-With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds until it is
+With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
 during a hold ends it as `reconcile` does.
 
