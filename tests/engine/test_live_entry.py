@@ -7,6 +7,7 @@ The streaming backtest clock is controlled; this is not live-socket evidence.
 
 import contextlib
 import copy
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
@@ -575,6 +576,44 @@ class NativeEntryTests(unittest.TestCase):
         self.session.node.handle().stop.assert_called_once()
         self.assertTrue(self.session.native_flat)
         self.assertFalse(self.session.failed or self.session.native_order_failure)
+
+    def test_a_stop_that_is_still_sending_closes_has_not_run_out_of_time(self):
+        """#6580: the grace counted from the stop, so positions whose turn came after it were left open."""
+        self.positions(5)
+        clock = Mock(side_effect=lambda: time.monotonic() + 10 * self.ts // 1_000_000_000)  # ten seconds a tick
+        self.session.stopping, self.session.stop_at = True, clock()
+        with patch.object(live_lifecycle, "CLOSES_PER_TICK", 1), \
+                patch.object(live_lifecycle, "time", SimpleNamespace(monotonic=clock)):
+            left = self.stop_ticks(7)
+        self.assertEqual(left[-1], 0)
+        self.assertEqual(self.read_events("unresolved"), [])
+        self.assertTrue(self.session.native_flat)
+
+    def test_a_late_answer_that_shows_unheard_fills_leaves_no_position_open(self):
+        """Six positions on one leg: Binance filled five closes, its answer shows the sixth, the cache heard no fill yet."""
+        [*_, last] = self.positions(6)
+        answer, asked = Future(), time.monotonic() - live_lifecycle.STOP_READ_SECONDS - 1
+        self.session.account_observation = live_observation.AccountObservation("stop", answer, asked, asked)
+        self.session.stopping, self.session.stop_at, self.session.node = True, time.monotonic(), Mock()
+        observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+        self.advance("99.00", "100.00")
+        live_lifecycle.Observer.observe(observer)  # five closes are on their way
+        answer.set_result({"positions": [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": str(last.quantity)}],
+                           "orders": [{}], "algo_orders": []})
+        for _ in range(4):
+            live_lifecycle.Observer.observe(observer)
+            self.advance("99.00", "100.00")
+        self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [])
+        self.assertEqual(self.read_events("venue_closed"), [])
+
+    @with_submit_rate("2/01:00:00")
+    def test_closes_sent_again_do_not_extend_a_stop_without_end(self):
+        self.positions(2)
+        clock = Mock(side_effect=lambda: time.monotonic() + 10 * self.ts // 1_000_000_000)
+        self.session.stopping, self.session.stop_at = True, clock()
+        with patch.object(live_lifecycle, "time", SimpleNamespace(monotonic=clock)):
+            self.assertEqual(self.stop_ticks(8)[-1], 2)  # the entries spent the rate: every close is denied and sent again
+        self.assertEqual(self.read_events("unresolved")[0]["reason"], "native_exit_timeout")
 
     @with_submit_rate("10/00:00:01")  # a small window, so a dozen positions spend it
     def test_a_close_the_submit_rate_denied_is_submitted_again_and_the_run_stays_failed(self):

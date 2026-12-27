@@ -34,5 +34,20 @@ class ExternalCloseTests(unittest.TestCase):
             self.assertEqual([found for found in run.venue.requests if found[0] in ("POST", "DELETE")
                               and found[1] != "/fapi/v1/listenKey" and found[2] >= 400], [])
 
+    def test_the_answer_of_a_stops_slow_read_still_shows_that_the_leg_is_gone(self):
+        """#6580: the closes no longer wait for it, and the one Binance rejects for the missing leg settles by it."""
+        with Loopback() as run:
+            run.start()
+            run.enter()
+            run.venue.mute_user_streams()
+            run.venue.bar(SYMBOL, "75000", low="74000")
+            run.wait(lambda: run.venue.position(SYMBOL, "LONG") == 0, what="the stop filled at the venue")
+            for path in ("/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders", "/fapi/v1/openOrders"):
+                run.venue.hang("GET", path, 5, times=1000)
+            run.stop()
+            run.wait_exit(180)
+            self.assertEqual((run.events()[-1]["event"], run.named("unresolved")), ("venue_flat", []))
+
+
 if __name__ == "__main__":
     unittest.main()
