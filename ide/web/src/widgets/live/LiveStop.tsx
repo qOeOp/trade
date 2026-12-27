@@ -15,14 +15,24 @@ const SETTLE_MS = 500;
 
 /** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). The
  *  phone's sheet also says where a new run starts; the desktop is where it starts, so it does not. */
-export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
+export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
+  const over = `It cannot be resumed${phone ? "; a new run starts from the desktop" : ""}.`;
+  // A run that holds after a restart ends without an order (live/README.md, Restarts).
+  if (holds) return (
+    <ul className="list-disc space-y-2 pl-6 text-dense">
+      <li>Closes nothing and cancels nothing: this run only watches what it inherited.</li>
+      {heldUnknown && <li>What it holds now is unknown: check Binance.</li>}
+      {held.map((h) => <li key={h.key}>{h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} stays open{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}. To be out of it, close it at Binance.</li>)}
+      <li>The run ends now, and nothing watches what is still open at Binance. {over}</li>
+    </ul>
+  );
   return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
       <li>Stops new entries and cancels its entry orders. {entries.length ? `${entries.length} open now.` : ordersUnknown ? "Whether any is open now is unknown." : "It has none open now."}</li>
       {heldUnknown && <li>Closes any position it holds at market, one attempt. What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>Closes {h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} at market{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}, one attempt.</li>)}
       {stops.map((o) => <li key={o.key}>Keeps the protective stop at {fixed(o.trigger)} until the position is flat.</li>)}
-      <li>The run ends once Binance shows the account flat. It cannot be resumed{phone ? "; a new run starts from the desktop" : ""}.
+      <li>The run ends once Binance shows the account flat. {over}
         If the close is refused, the run is left unresolved and Telegram tells you.</li>
     </ul>
   );

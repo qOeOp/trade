@@ -127,12 +127,14 @@ export function liveWorking(run: LiveRun): Working[] {
 export type LiveSnapshot = { held: Held[]; working: Working[]; stops: Working[]; entries: Working[]; fill: Fill | null; fills: number | null;
   /** `fills` is null when the events could not be read. The positions, or the orders, could not be read: the lists are empty and mean nothing. */
   heldUnknown: boolean; ordersUnknown: boolean; unwritten: boolean;
+  /** The latest start holds around what it inherited (LiveRun.heldNotice): it only watches, and a stop closes nothing. */
+  holds: boolean;
   money: Money | null; status: LiveStatus; observed: number | null };
 export function liveSnapshot(run: LiveRun): LiveSnapshot {
   const unread = ordersUnknown(run), working = liveWorking(run), open = liveHeld(run), stops = working.filter((o) => protects(o, open));
   const held = marked(open, run.marks).map((h) => ({ ...h, stops: stopsFor(h, stops) }));
   return { held, working, stops, entries: working.filter((o) => !stops.includes(o)), fill: lastFill(run),
-    fills: eventsUnread(run) ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
+    fills: eventsUnread(run) ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), holds: run.heldNotice != null, money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
 }
 
 /** The run's last native fill. */
