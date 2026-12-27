@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -318,6 +319,41 @@ def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, 
     return [*_docker_run(identity, [(source_dir, SOURCE_MOUNT, True)], False,
                          _probe(name)),
             "-c", DECLARED_WARMUP, f"{SOURCE_MOUNT}/strategy.py", entry_class, source_sha256]
+
+
+# Prints, as JSON, what the image's own runner says to a replay of each source of argv[2] ([[sha256, class], ...], its file
+# <sha256>.py in argv[1]) with the runner arguments that follow: null, or the [code, text] engine.run.plan refuses it with
+# after reading its inputs as engine.run.main does. Sources that declare the same history have one plan. Only plan's
+# refusals are answers: any other failure ends the probe.
+PLANNED = ("import contextlib, json, pathlib, sys\n"
+           "from engine import config, load, run\n"
+           "given, answers, plans = config.parse_configuration(['--describe', *sys.argv[3:]]), [], {}\n"
+           "window, symbols = given.window, list(given.symbols)\n"
+           "rows = load.read_market(given.market_root, symbols, given.market_day, window.start_ns, window.end_ns)\n"
+           "pool = config.read_universe(given.universe_path, symbols)\n"
+           "for digest, entry_class in json.loads(sys.argv[2]):\n"
+           "    with contextlib.redirect_stdout(sys.stderr):\n"
+           "        loaded = load.load_strategy(pathlib.Path(sys.argv[1], digest + '.py'), entry_class, digest)\n"
+           "    declared = loaded.warmup, loaded.funding\n"
+           "    if declared not in plans:\n"
+           "        try:\n"
+           "            run.plan(rows, window, loaded, pool, given.execution == 'quotes', given.tracks)\n"
+           "            plans[declared] = None\n"
+           "        except config.Refusal as refusal:\n"
+           "            plans[declared] = [refusal.code, str(refusal)]\n"
+           "    answers.append(plans[declared])\n"
+           "print(json.dumps(answers))")
+
+
+def planned_command(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], source_dir: Path,
+                    sources: list[tuple[str, str]], argv: list[str], *, name: str, held: Held | None = None) -> list[str]:
+    """The docker run argument list printing PLANNED's answers for `sources` (sha256, class), whose files `source_dir`
+    holds, over the export `mounts` give and the runner arguments `argv`: isolated as the probe is, everything read-only,
+    in the room `held`, at the stage limit, since it holds what a native stage does until its first event."""
+    identity = validate_identity(identity)
+    return [*_docker_run(identity, [*mounts, (source_dir, SOURCE_MOUNT, True)], False,
+                         _probe(name, STAGE_MEMORY_BYTES, held)),
+            "-c", PLANNED, SOURCE_MOUNT, json.dumps(sources), *argv]
 
 
 # Prints, as JSON, the sha256 of each engine/*.py file the image holds (an execution image copies every one of its build

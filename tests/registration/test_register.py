@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import date, timedelta
+from pathlib import Path
 import threading
 import unittest
 from unittest.mock import patch
@@ -122,6 +123,40 @@ class RegisterTests(unittest.TestCase):
                          "a veto year before the inputs' coverage has no window to replay, so it is not named")
         self.assertEqual(warned(Refusal("RUNTIME_PROBE_INVALID", "no WARMUP")),
                          [{"candidate": "rsi@1", "unread": "RUNTIME_PROBE_INVALID"}], "an unread WARMUP refuses nothing")
+
+    def test_a_registration_whose_replay_the_runner_would_refuse_is_not_locked(self):
+        """#6632: the runner's own plan of the export, asked inside the probe's room, refuses before the write. A stored
+        registration is replayed without it, whatever the market holds now."""
+        asked = []
+
+        @contextlib.contextmanager
+        def room(need):
+            asked.append("room")
+            try:
+                yield "0" * 16, need
+            finally:
+                asked.append("released")
+
+        def planned(identity, argv, inputs, sources, held):
+            self.assertTrue(Path(inputs["root"]).is_dir(), "the export is still there")
+            asked.append((argv, sources, held[0]))
+            return [("METRICS_MISSING", "METRICS_MISSING: AAAUSDT 2026-01")]
+
+        def rows():
+            return self.world.conn.rows("SELECT COUNT(*) FROM research_registration")
+
+        body, before, head = self.derived(conditions="the runner refuses its replay"), rows(), db.head_commit(self.world.conn)
+        [candidate] = body["grid"]
+        with seams.use(planned=planned):
+            caught = refused(self.world.register, body, room=room)
+            self.assertEqual((caught.code, caught.missing, caught.write_status), ("RUNNER_REFUSED", ("METRICS_MISSING",), "not_written"))
+            self.assertIn(f"{candidate}: METRICS_MISSING: AAAUSDT 2026-01", caught.message)
+            self.assertEqual((rows(), db.head_commit(self.world.conn)), (before, head))
+            row = strategies.read_candidate(self.world.conn, candidate)
+            self.assertEqual(asked, ["room", (list(RUNNER_ARGV), [(row["source"], row["entry_class"])], "0" * 16),
+                                     "released"])
+            again = self.world.register(self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None), room=room)
+            self.assertEqual((again["registration_id"], again["replayed"], asked[3:]), (self.root, True, ["room", "released"]))
 
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []

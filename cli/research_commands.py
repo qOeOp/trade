@@ -335,7 +335,9 @@ COMMANDS = [
                 "trials; the runner window must be the line's; each grid candidate is published, has a precheck "
                 "that passed on this image and is not already exposed; the grid candidates share one parent, and "
                 "their difference is the first one's; the control run passed, is comparable and has economic "
-                "evidence. The runtime image is resolved to its digest and probed."),
+                "evidence. The runtime image is resolved to its digest and probed, and its runner plans each grid "
+                "candidate's replay over the export: one it would refuse for its data (a month of a track not imported, "
+                "a WARMUP no contract holds) is RUNNER_REFUSED, after the export and before anything is locked."),
     command(hypothesis_compare, "hypothesis", "compare", "a grid run against its registered control", (
         "nothing",
         "registration_id, trial_id, control_trial_id, research_parent, ledger_commit, registered_at, "

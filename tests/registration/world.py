@@ -203,6 +203,7 @@ class World:
             self.checkout = clean_checkout(self.service.root / "checkout")
             self.warmup: dict = {}  # each grid source's declared WARMUP (registration.register.closing_warmup)
             self._seams = seams.use(resolve_runtime=lambda ref: dict(IDENTITY), inspect_runtime=inspect_stand_in,
+                                    planned=lambda identity, argv, inputs, sources, held: [None] * len(sources),
                                     declared_warmup=lambda identity, source, entry_class: self.declared(),
                                     checkout=lambda: self.checkout,
                                     market=lambda profile: profile, qualification_require=self.qualification.require,

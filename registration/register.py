@@ -554,13 +554,28 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
+def _require_planned(identity: dict, runner_argv: list[str], exported: Mapping, sources: Mapping[str, tuple[bytes, str]],
+                     held) -> None:
+    """RUNNER_REFUSED when the image's runner would refuse the replay of a grid candidate (`sources`: ref -> (source, entry
+    class)) over the exported inputs: its own plan of them, which `replay run` else meets after a second export (#6632)."""
+    answers = seams.current.planned(identity, runner_argv, exported, list(sources.values()), held)
+    told: dict[tuple[str, str], list[str]] = {}
+    for ref, answer in zip(sources, answers, strict=True):
+        if answer is not None:
+            told.setdefault(answer, []).append(ref)
+    if told:
+        raise refuse("RUNNER_REFUSED", "the runner would refuse the replay of " + "; and of ".join(
+            f"{', '.join(refs)}: {text}" for (_, text), refs in told.items()), missing=tuple({code: None for code, _ in told}))
+
+
 def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, runner_argv: list[str],
              source_files: list[Path] | None = None, line: str | None = None,
              room: Callable[[int], AbstractContextManager] | None = None) -> dict:
     """Probe the runtime, export the inputs, compose the execution identity and lock the registration on the
     open line `line` (default: the only open line, ledger.open_line) in one write, which checks again that the
-    line is open; the same body and execution identity again is an idempotent replay. The probe, which reads the
-    export, runs inside `room(bytes)`: its memory limit held among the host's replays (the command gives
+    line is open; the same body and execution identity again is an idempotent replay. A new one whose replay the runner would
+    refuse for its inputs is refused before the write (`_require_planned`). The probe and that plan, which read the
+    export, run inside `room(bytes)`: its memory limit held among the host's replays (the command gives
     replay.entry.admitted, which waits for it, #6254)."""
     _check_shape(body)
     from runtime import pairing
@@ -583,7 +598,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
-        if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
+        stored_already = _stored(conn, stored_rows, plan, points)
+        if not stored_already:  # the write replays a stored one, whatever changed since
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
@@ -595,6 +611,9 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
+                if not stored_already:
+                    _require_planned(identity, list(runner_argv), exported,
+                                     {ref: (source, entries[ref]) for ref, source in grid_sources.items()}, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
         inputs = exported["identity"]

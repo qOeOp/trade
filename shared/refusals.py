@@ -211,6 +211,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Registration (registration/register.py)
     "REGISTRATION_INVALID": ("Fix the field the message names (its description is quoted), then run "
                              "`registration add` again.",),
+    "RUNNER_REFUSED": ("Nothing was registered; the code in the message is the runner's own. For months the market lacks, read "
+                       "`market coverage` of the contracts named and import them (`market import-metrics`, `import-trades`, "
+                       "`import-klines`, or `market follow`), then register again; or register without those contracts, or a "
+                       "source and runner arguments that do not need that data.",),
     "SOURCES_REQUIRED": ("Pass the originals with `registration add --source`, or add them with `evidence add` "
                          "and cite their bundle names.",),
     "RESEARCH_LINE_REQUIRED": ("Select a research line with `line select`, then register.",),
