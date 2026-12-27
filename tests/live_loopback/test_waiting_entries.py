@@ -16,16 +16,22 @@ FLAT_ONLY = SOURCE.replace("        if code in (2, 4, 6, 7, 8):\n", '''        w
 ''')
 
 
+def slow(run, seconds) -> list:
+    """Each of an account read's reads takes `seconds` once the list this returns holds something."""
+    answer, on = run.venue.answer, []
+
+    def late(method, path, params):
+        if path in SLOW and on:
+            time.sleep(seconds)
+        return answer(method, path, params)
+    run.venue.answer = late
+    return on
+
+
 class WaitingEntryTests(unittest.TestCase):
     def test_a_contract_whose_entry_still_waits_is_not_entered_again_and_another_closes(self):
         with Loopback(wallet="1000", symbols=SYMBOLS, source=FLAT_ONLY) as run:
-            answer = run.venue.answer
-
-            def late(method, path, params):
-                if path in SLOW and entering:
-                    time.sleep(5)  # 25 of the 30 seconds a read may take: the third entry waits past the next bar
-                return answer(method, path, params)
-            entering, run.venue.answer = [], late
+            entering = slow(run, 5)  # 25 of the 30 seconds a read may take: the third entry waits past the next bar
             run.start()
             run.ready()
             entering.append(True)
@@ -44,15 +50,17 @@ class WaitingEntryTests(unittest.TestCase):
             run.stop()
             self.assertEqual(run.wait_exit(120), 0)
 
-    def test_two_minutes_handed_at_once_after_a_late_kline_enter_once(self):
+    def test_two_bars_handed_at_once_enter_once(self):
         """The 5-minute kline never comes: the minute it closes with reaches the source with the next one."""
         both = FLAT_ONLY.replace("class Probe(Strategy):\n", 'class Probe(Strategy):\n    WARMUP = {"5-MINUTE": 3}\n').replace(
             "        self.subscribe_bars(self.bar_type)\n", '''        self.subscribe_bars(self.bar_type)
         self.subscribe_bars(type(self.bar_type).from_str(str(self.bar_type).replace("1-MINUTE", "5-MINUTE")))
 ''')
         with Loopback(wallet="1000", source=both) as run:
+            entering = slow(run, 1)  # else the first entry may be sent before the second bar
             run.start()
             run.ready()
+            entering.append(True)
             minute = int(time.time()) // 60 + 1  # the first planned bar's close; the five minutes' is a multiple of 5
             for _ in range(-minute % 5):
                 run.venue.bar(SYMBOLS[0], TERMS["price"])

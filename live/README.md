@@ -103,10 +103,10 @@ only the clock is denied natively and the run goes on (`entry_denied`, `entry_cl
 server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
 (`contract_status`). Nothing is retried, no order event is fabricated and no dispatch queue persisted.
 
-An entry decided while an earlier bar's entry on the same contract still waits is denied natively and the run goes on
+An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
 whether it is flat would enter twice. Entries decided on no bar count as another decision from 30 seconds apart. Exits, stops
-and other contracts go on. The waiting entry itself goes out unchanged, which can be a minute or more after its decision; a
+and other contracts go on. A 1-minute and a 5-minute bar that close together are two. The waiting entry itself goes out unchanged, which can be a minute or more after its decision; a
 limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole

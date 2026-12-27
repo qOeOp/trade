@@ -284,12 +284,13 @@ def held_bar(session, bar) -> bool:
 def waiting(session, order) -> bool:
     """An entry of an earlier decision on `order`'s contract still waits to be sent (#6597; the owner, 2026-12-28): a
     source that asks the native cache whether it is flat does not see it, and would enter twice. Entries decided on
-    klines that closed together are one decision (a ladder), as are those within DECISION_NS of each other when one was
-    decided on no bar. Time alone does not tell: a late kline has the source handed two minutes at once (engine.boundary)."""
+    one kline are one decision (a ladder), as are those within DECISION_NS of each other when one was decided on no bar.
+    Time alone does not tell: klines of two types close together, and a late one has the source handed two minutes at once
+    (engine.boundary)."""
     deciding = session.deciding
     return any(pending.order.instrument_id == order.instrument_id and (
         order.ts_init - pending.order.ts_init >= DECISION_NS if pending.bar is None or deciding is None
-        else pending.bar.ts_event != deciding.ts_event) for pending in session.pending_entries)
+        else (pending.bar.bar_type, pending.bar.ts_event) != (deciding.bar_type, deciding.ts_event)) for pending in session.pending_entries)
 
 
 def gate_reason(session, symbol: str | None = None) -> str:

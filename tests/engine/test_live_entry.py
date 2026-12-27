@@ -738,11 +738,11 @@ class NativeEntryTests(unittest.TestCase):
         position = self.owned_position()
         self.reader.release.clear()
         first, ladder = self.limit(price="95.00"), self.limit(price="94.00")
-        self.session.deciding = SimpleNamespace(ts_event=1)
+        self.session.deciding = SimpleNamespace(bar_type="1m", ts_event=1)
         self.source.submit_order(first)
         self.source.submit_order(ladder)
-        for deciding, apart, other in ((1, 0, False), (2, live_connection.DECISION_NS, True), (None, 10**12, False), (None, 0, True)):
-            self.session.deciding = None if deciding is None else SimpleNamespace(ts_event=deciding)
+        for deciding, apart, other in ((("1m", 1), 0, False), (("1m", 2), 10**12, True), (("5m", 1), 10**12, True), (None, 10**12, False), (None, 0, True)):
+            self.session.deciding = None if deciding is None else SimpleNamespace(bar_type=deciding[0], ts_event=deciding[1])
             with self.subTest(deciding=deciding, apart=apart), patch.object(live_connection, "DECISION_NS", apart):
                 self.assertIs(live_connection.waiting(self.session, self.limit()), other)
         with patch.object(live_connection, "DECISION_NS", 0):
