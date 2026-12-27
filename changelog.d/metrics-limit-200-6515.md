@@ -1,1 +1,0 @@
-- Changed — Paper and Live: a source follows the 5-minute open interest and ratios of at most 200 contracts, 250 before, so that rows Binance publishes late can be read again within its request limit; one that follows more is refused `METRICS_OVER_LIMIT` (#6515).

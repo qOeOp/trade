@@ -243,6 +243,7 @@ class HoldTests(unittest.TestCase):
         self.assertEqual((call.args[0], call.kwargs["instrument_id"], call.kwargs["source"]),
                          ("instrument_status", str(IID), "delisting"))
         self.assertIn("PRE_CLOSE", call.kwargs["status"])
+        self.assertEqual((call.kwargs["action"], call.kwargs["ts_event"]), ("PRE_CLOSE", due))  # `paper compare` reads them
 
 
 class MetricsJournalTests(unittest.TestCase):

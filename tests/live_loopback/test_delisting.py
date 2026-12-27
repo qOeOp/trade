@@ -6,6 +6,7 @@ import re
 import time
 import unittest
 
+from live import compare
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 from tests.live_loopback.probe_source import SOURCE
 
@@ -32,6 +33,9 @@ class DelistingTests(unittest.TestCase):
                 run.venue.bar(SYMBOL, TERMS["price"], volume=2)
                 run.wait(lambda count=count: len(run.venue.open_algos()) == count, what=f"stop {count} at the venue")
             self.assertEqual(statuses(), [f"{SYMBOL}-PERP.BINANCE PRE_CLOSE None"])
+            noticed = compare.noticed(run.events())  # what `live compare` gives its replay
+            self.assertEqual(list(noticed), [SYMBOL])
+            self.assertLess(abs(time.time_ns() - noticed[SYMBOL]), 600 * 10**9)
             run.stop()
             self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
             self.assertEqual(run.events()[-1]["event"], "clean_stop")

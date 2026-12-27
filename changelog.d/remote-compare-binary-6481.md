@@ -1,1 +1,0 @@
-- Fixed — Paper: comparing a sealed run of a remote machine no longer fails on its first compressed record with `DOLT_SQL_ERROR: Incorrect string value`; its records are read back as the bytes they are (#6481).

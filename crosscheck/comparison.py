@@ -7,7 +7,8 @@ contract terms and fee rates it traded at. Each reads the archive's minutes for 
 with its own refusal) and passes them with that record to crosscheck.rerun.replay_and_compare, then writes comparison.json
 with its own keys. The replay runs the run's source on its image over the same window, with the same instruments, leverage and starting balance and the same warm-up (the source's WARMUP, requested at the
 window's start), and the membership the run had: to the end of the window's last month, as Paper and Live read it
-month by month (engine.membership), not cut at the window's end, so a source that checks an entry's expiry against
+month by month (engine.membership), not cut at the window's end, and from the moment the run's source heard of a contract's
+delisting only to there (engine.load.Noticed), so a source that checks an entry's expiry against
 it sends the entries of the window's last order lifetime as the run did; it is no trial and writes nothing to a
 ledger.
 
@@ -398,7 +399,7 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     evidence pack; other rows are passed over), its bars, kline events and fed rows (crosscheck.fed) as Contracts, and `run`'s own parts as given:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate and
-    delisted."""
+    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE}) is the replay's (crosscheck.rerun)."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
                   "late_aggregates": [], **{name: Contracts(keys) for name, keys in fed.KEYS.items()}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)

@@ -106,6 +106,15 @@ class MarketInputTests(unittest.TestCase):
         self.market = FakeMarket({MARKET_DAY: months_rows(), "e" * 32: [],
                                   "o" * 32: months_rows(months=["2025-06"], symbols=["OLDUSDT"])})
 
+    def test_the_identity_names_the_notices_a_run_gave_its_source_and_no_other_inputs_change(self):
+        """engine.load takes a PRE_CLOSE without a lifecycle bundle from this name only."""
+        with seams.use(market=lambda profile: profile), patch.object(
+                self.market, "export_catalogs", wraps=self.market.export_catalogs) as exported:
+            identity = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"symbols": ["BBBUSDT"]}, None, False, None,
+                                            notices={"BBBUSDT": 7})["identity"]
+        self.assertEqual((identity.pop("run_notices"), exported.call_args.kwargs["notices"]), ({"BBBUSDT": 7}, {"BBBUSDT": 7}))
+        self.assertEqual(identity, self.call(selection={"symbols": ["BBBUSDT"]})["identity"])
+
     def call(self, market=None, at=MARKET_DAY, selection=None, lifecycle_bundle=None, window=LINE_WINDOW):
         with seams.use(market=lambda profile: profile):
             return inputs.market_inputs(market or self.market, at, window,

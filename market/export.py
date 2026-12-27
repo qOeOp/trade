@@ -340,7 +340,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
                     tracks: tuple[str, ...] = (), split_halts: bool = True, terms_day: str | None = None,
-                    settlements: Mapping[str, tuple[int, str]] | None = None) -> dict:
+                    settlements: Mapping[str, tuple[int, str]] | None = None,
+                    notices: Mapping[str, int] | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
     `tracks` (market.tracks) adds to the bars, marks, funding and klines what it names, each with its count: the inferred
@@ -351,7 +352,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
     the export's day, as a Live run trades on its manifest's terms (live.compare): an
     old day's export then stays the same at every later market day; all other inputs are unchanged.
     `settlements` ends each contract it names at the time (ns) and price a Paper run settled it at (engine.settlement),
-    for that run's comparison only: always a fresh export.
+    and `notices` gives each its PRE_CLOSE when a Paper or Live run did (engine.delisting), for that run's comparison
+    only: always a fresh export of whole contracts.
     """
     step = MINUTE * 1_000_000
     if type(start_ns) is not int or type(end_ns) is not int or start_ns >= end_ns or start_ns % step or end_ns % step:
@@ -368,8 +370,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if terms_day > market_day:
             raise refuse("MARKET_DAY_UNRESOLVED", f"terms day {asked} is after the export's market day {market_day}",
                          missing=(asked,))
-    if settlements and (episodes or not fresh):
-        raise refuse("EPISODE_SHAPE", "a run's settlements go with a fresh export without a lifecycle bundle")
+    if settlements and (episodes or not fresh) or notices and (episodes or not fresh or split_halts):
+        raise refuse("EPISODE_SHAPE", "a run's settlements and notices go with a fresh export without a lifecycle bundle")
     if fresh:
         if root is not None:
             Path(root).mkdir(parents=True, exist_ok=True)
@@ -449,6 +451,9 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),
                                                                      start_ns, end_ns)
+                    if symbol in (notices or {}):  # a whole contract: at most one episode
+                        whole = job["episodes"] or [lifecycle.derived_episode(symbol, lifecycle.native_symbol(symbol), None)]
+                        job["episodes"] = [lifecycle.noticed_episode(whole[0], (notices or {})[symbol])]
                     job["history"], job["bars"] = stored[symbol], str(work / "bars")
                 for receipt in pool.map(export_episode, jobs):
                     receipts[receipt["symbol"]] = receipt

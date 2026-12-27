@@ -171,7 +171,8 @@ def evidence_at_head(profile: db.LedgerProfile, trial_id: int, output: dict) -> 
 
 
 def precheck_report(ledger, trial_id: int, at: str | None = None, *, directory: Path | None = None,
-                    reproduction: int | None = None, account: bool = False, exposures: bool = False) -> dict:
+                    reproduction: int | None = None, account: bool = False, exposures: bool = False,
+                    window: tuple[int | None, int | None] = (None, None)) -> dict:
     """Original technical facts plus optional verified cached native detail, never economic evidence.
 
 An original directory must match its original capture byte for byte. A regenerated directory
@@ -202,7 +203,7 @@ remain authoritative; regenerated diagnostics never replace the original executi
         directory = _verify_cache(profile, directory, {"run": {"trial_id": trial_id, "fingerprints": fingerprint},
                                                        "trial": trial, "capture": captured}, reproduction)
         pools.until_answered(native_reports.room(directory, "the table read"))
-        output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
+        output.update(reports=_reproduced(directory, account, exposures, window, positions=True), reports_verified=True,
                       directory=str(directory), reproduction_trial_id=reproduction)
         return output
 
@@ -288,7 +289,8 @@ def table_facts(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, dict, s
 
 
 def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, str], account: bool, exposures: bool,
-            directory: Path | None, reproduction: int | None) -> dict:
+            directory: Path | None, reproduction: int | None,
+            window: tuple[int | None, int | None] = (None, None)) -> dict:
     """The drill-down tables of a passed run with economic evidence (`read`: table_facts): its position cycles and daily
     series from the ledger, and, from a verified `directory` (the one replay.run kept, matching the run's own capture
     byte for byte, or with `reproduction` the one replay.reproduce wrote and the trial ID it returned), its native
@@ -330,7 +332,8 @@ def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, 
             for name, expected in recovered.items():
                 if original.get(name) is not None and original[name] != expected:
                     raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
-        found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
+        found.update(_reproduced(directory, account, exposures, window, reports=reports, cycles=cycles),
+                     reproduction=reproduction,
                      positions=_typed_cycles(native))
     found["null_reasons"] = _native_null_reasons(found, trial_id, account, exposures, directory is not None)
     found["limitations"] = dedupe(limitations)
@@ -442,11 +445,18 @@ def verify_reproduction(conn: db.LedgerConnection, directory: Path, facts: Mappi
                         + ", ".join(differs[:5]), *differs)
 
 
-def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False,
-                reports: native_reports.Reports | None = None, cycles: list | None = None) -> dict:
+def _reproduced(directory: Path, account: bool, exposures: bool, window: tuple[int | None, int | None] = (None, None),
+                *, positions: bool = False, reports: native_reports.Reports | None = None,
+                cycles: list | None = None) -> dict:
     """The native tables of a verified directory; `reports` and `cycles` are its load_directory and metrics.cycles
     when the caller has read them already. The fill, account, exposure and order event rows are Listed: given one
-    at a time from the directory's files, which a reader keeps unchanged until it has printed them."""
+    at a time from the directory's files, which a reader keeps unchanged until it has printed them. Of the exposure
+    rows, one per open position per bar and so hundreds of MiB to GiB for a pool run, `window` (UTC ns, None open)
+    keeps those labelled from its start to before its end (#6518)."""
+    since, until = window
+
+    def labelled(row) -> bool:
+        return (since is None or since <= int(row["ts_event_ns"])) and (until is None or int(row["ts_event_ns"]) < until)
     reports = load_directory(directory) if reports is None else reports
     found = metrics.cycles(reports.positions, reports.fills) if cycles is None else cycles
     position_of = {event_id: row.get("position_id") for row, cycle in zip(reports.positions, found, strict=True)
@@ -455,7 +465,7 @@ def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: b
     detail = {"orders": reports.orders,
               "fills": listed(reports.fills, lambda fill: {**fill, "cycle_position_id": position_of.get(fill.get("event_id"))}),
               "account": _account(reports.account) if account else None,
-              "exposures": listed(reports.exposures or ()) if exposures else None,
+              "exposures": listed(reports.exposures or (), keep=labelled) if exposures else None,
               "order_events": None if reports.order_events is None else listed(reports.order_events)}
     if positions:
         detail["positions"] = reports.positions
@@ -467,7 +477,7 @@ def _account(rows) -> native_reports.Listed:
     of every contract held, 0.1 to 15 KiB a row that nothing reads, which made the table of a pool run 100 MiB to
     2.7 GiB, past what the MCP service answers (#6518)."""
     kept = native_reports.AccountRows.KEPT
-    return native_reports.Listed(rows, lambda row: {name: row[name] for name in kept if name in row})
+    return native_reports.Listed(rows, lambda row: {name: row[name] for name in kept})
 
 
 def load_directory(directory: Path) -> native_reports.Reports:

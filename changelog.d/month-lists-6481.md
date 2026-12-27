@@ -1,1 +1,0 @@
-- Changed — Paper and Live: a run's host computes each next month's contract list itself, from Binance's public daily klines and before the month begins. Before, the list came from the market directory hours into the month, and a remote Live run never got one, so it opened no new position from then on. `paper months` no longer takes `--market` (#6481).

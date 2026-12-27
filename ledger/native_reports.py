@@ -131,15 +131,17 @@ class ExposureRows:
 
 
 class Listed:
-    """Rows a read lists without holding them: `rows` iterated anew each time this is (each row through `each`), so
-    a table of millions of rows is printed one row at a time (cli.common._print). It answers only what iterating
-    them answers: its rows, whether there are any, their count and whether they equal a list."""
+    """Rows a read lists without holding them: `rows` iterated anew each time this is (those `keep` passes, each
+    through `each`), so a table of millions of rows is printed one row at a time (cli.common._print). It answers only
+    what iterating them answers: its rows, whether there are any, their count and whether they equal a list."""
 
-    def __init__(self, rows: Iterable, each: Callable[[Any], Any] | None = None):
-        self._rows, self._each = rows, each
+    def __init__(self, rows: Iterable, each: Callable[[Any], Any] | None = None,
+                 keep: Callable[[Any], bool] | None = None):
+        self._rows, self._each, self._keep = rows, each, keep
 
     def __iter__(self):
-        return iter(self._rows) if self._each is None else map(self._each, self._rows)
+        rows = iter(self._rows) if self._keep is None else filter(self._keep, self._rows)
+        return rows if self._each is None else map(self._each, rows)
 
     def __bool__(self) -> bool:
         return next(iter(self), self) is not self
