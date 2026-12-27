@@ -14,6 +14,7 @@ from unittest.mock import patch
 from deploy.live_configuration import EXECUTION
 from engine.membership import RETRY_SECONDS, Tries
 from live import control, dossier, passphrase, runs, serve, state
+from shared.errors import Refusal
 from tests.live.authority_fixture import (ask, fake_host, fake_image, inject_cli, install, runner, serve_control,
                                           stage)
 
@@ -104,7 +105,7 @@ class ExecutionOnlyTests(unittest.TestCase):
         runtime = self.config.runtime
         old = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
         cases = {  # A1, A2, A3, A11, A12, and a request the material is not of (LIVE_CONFIG)
-            "LIVE_IDENTITY_CHANGED": [{"source_text": SOURCE + "# changed\n"}, {"runtime": runtime[:-1] + "c"}],
+            "LIVE_IDENTITY_CHANGED": [{"source_text": SOURCE + "# changed\n"}],
             "LIVE_SOURCE_MISSING": [{"source_text": "class Other: pass\n", "source": {
                 "source_sha256": hashlib.sha256(b"class Other: pass\n").hexdigest(), "entry_class": "Example"}},
                                     {"source_text": "\ud800"}],
@@ -128,6 +129,32 @@ class ExecutionOnlyTests(unittest.TestCase):
                                                        "leverage": "3", "drawdown_brake": "0.15"}}
         self.assertEqual(self.execute("prepare", None, body)[1]["error"]["code"], "LIVE_CONFIG")  # A8
         self.assertEqual(state.listed(self.root), [])
+        self.assertEqual(list((self.root / "staging").glob("*")), [])
+
+    def test_material_read_for_another_version_is_refused_and_another_cpus_image_of_this_one_is_not(self):
+        """A2: a Mac names its version's image by another digest than an amd64 host does."""
+        host = self.config.runtime
+        identity, other = runs.image.resolve(host), host[:-1] + "c"
+
+        def prepared(run_id, built, named=other):
+            def resolve(reference, **_):
+                if isinstance(built, Exception) and reference == named:
+                    raise built
+                return {**identity, "image_ref": reference, "build_revision": identity["build_revision"] if reference == host else built}
+            with patch.object(runs.image, "resolve", side_effect=resolve):
+                status, body = self.prepare(run_id, dossier=material(named, evidence=material(host)["evidence"]))
+            return status, (body.get("error") or {}).get("code")
+
+        self.assertEqual(prepared("same", identity["build_revision"]), (200, None))
+        manifest = json.loads((state.directory(self.root, "same") / "inputs" / "manifest.json").read_bytes())
+        self.assertEqual(manifest["runtime"]["image_ref"], host)  # the run is the host's own image's
+        unread = Refusal("RUNTIME_UNAVAILABLE", "not pulled", ())
+        for name, built, named in (("later", "b" * 40, other), ("unlabelled", None, other), ("unread", unread, other),
+                                   ("tag", identity["build_revision"], "ghcr.io/qoeop/trade-runtime:exec-main"),
+                                   ("elsewhere", identity["build_revision"], "ghcr.io/other/trade-runtime@sha256:" + "c" * 64)):
+            with self.subTest(name):
+                self.assertEqual(prepared(name, built, named), (400, "LIVE_IDENTITY_CHANGED"))
+        self.assertEqual(state.listed(self.root), ["same"])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
 
     def test_evidence_on_other_replay_code_backs_nothing_as_on_a_full_control(self):
@@ -300,7 +327,7 @@ class SameMaterialTests(unittest.TestCase):
                 path = stage(root, "same", object(), "a" * 32, "example@1", ["BTCUSDT"], universe, root / "c",
                              runtime, market_root=root, **settings)
             else:
-                checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", runtime, datetime.now(UTC))
+                checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", datetime.now(UTC))
                 path = runs.stage(root, "same", state.encode(checked["universe"]), ["BTCUSDT"], root / "c",
                                   runtime, lambda _: checked, **settings)
             staged[name] = path / "inputs"

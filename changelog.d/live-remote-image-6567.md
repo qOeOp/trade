@@ -1,0 +1,1 @@
+- Fixed — Live: a run can be prepared on a remote machine again when this computer names the version's runtime image by another digest than the machine does, as every released version has it. Preparing always failed with `LIVE_IDENTITY_CHANGED`. Material read for another version is still refused (#6567).
