@@ -194,6 +194,18 @@ def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | N
     return tuple(found)
 
 
+def noticed(episode: Mapping | None) -> int | None:
+    """When the Paper or Live run a comparison replays gave its source the PRE_CLOSE: the one a derived episode holds."""
+    if not episode or episode.get("sources") != []:
+        return None
+    return next((event["ts_event"] for event in episode["events"] if event.get("action") == "PRE_CLOSE"), None)
+
+
+def source_membership(intervals, episode) -> tuple[tuple[int, int], ...]:
+    """What a source is given of episode_membership: with a run's notice the pool's own, which Noticed cuts when it comes."""
+    return episode_membership(intervals, episode if noticed(episode) is None else None)
+
+
 class Noticed(Sequence):
     """A contract's `universe_membership` in the replay of a Paper or Live run that gave its source a PRE_CLOSE at `at_ns`
     (derived_instruments): `intervals` until then, as the run knew no better, and cut there from then on. `now`:
@@ -213,6 +225,11 @@ class Noticed(Sequence):
 
     def __len__(self) -> int:
         return len(self._held())
+
+
+def given_membership(intervals, noticed_ns: int | None) -> Sequence:
+    """The `universe_membership` a source is built with."""
+    return tuple(tuple(interval) for interval in intervals) if noticed_ns is None else Noticed(intervals, noticed_ns)
 
 
 def run_end(coverage: Mapping, symbol: str, end: int) -> int:
