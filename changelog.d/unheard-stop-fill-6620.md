@@ -1,0 +1,1 @@
+- Fixed — Live: a protective stop that filled while the user stream was down is now booked when the run holds other positions too: the run asks Binance for the stop, its position closes and entries open again. They stayed closed until the run was stopped (#6620).

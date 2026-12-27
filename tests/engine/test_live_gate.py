@@ -169,18 +169,18 @@ class GateTests(unittest.TestCase):
                                    ("listed between", [gone, {}, gone], 0),
                                    ("an incomplete read between", [gone, {"response": ["LIVE_ACCOUNT_RESPONSE"]}, gone], 1),
                                    ("another order", [{"native_only": {SYMBOL: ["70"]}}, gone], 0),
-                                   ("its fill is on the way", [gone, gone | moved], 0)):
+                                   ("the position differs too", [gone, gone | moved], 1)):
             with self.subTest(name), mock.patch.object(live_connection.Strategy, "query_order") as query:
                 self.session.connection = live_connection.Connection()
                 for found in reads:
                     with mock.patch.object(live_connection, "compare", return_value=dict(found)):
                         live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
-                # Coverage of the leg Binance holds stops counting it even where its fill may be on the way.
-                self.assertEqual(self.session.missing, {(SYMBOL, "LONG"): {"71"}} if asked or "way" in name else {})
+                self.assertEqual(self.session.missing, {(SYMBOL, "LONG"): {"71"}} if asked else {})
         for held, uncovered in (("0.001", {}), ("0", {}), ("0.002", {(SYMBOL, "LONG"): {"71"}})):  # the other covers 0.001
             self.snapshot["positions"][0]["positionAmt"] = held
-            with self.subTest(held=held), mock.patch.object(live_connection, "compare", return_value=gone | moved):
+            with self.subTest(held=held), mock.patch.object(live_connection.Strategy, "query_order"), \
+                    mock.patch.object(live_connection, "compare", return_value=gone | moved):
                 live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
                 self.assertEqual(self.session.missing, uncovered)
 

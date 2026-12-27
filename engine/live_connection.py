@@ -633,8 +633,8 @@ def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
     stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
     longer counts as coverage (Session.check_protection) of a leg that Binance holds and the run's other stops do not
     cover, until a read lists it again: a position closed there needs none, whatever the cache holds of it. Binance is
-    asked for each natively, again at each read until the answer ends it in the cache; not on a contract whose position
-    differs, where a fill may be on its way."""
+    asked for each natively, again at each read until the answer ends it in the cache. The answer also books what a stop
+    filled unheard: it fills under a new ID, and rc7's position check drops trades whose ID it does not know."""
     if "response" in found:
         return  # says nothing about orders
     state = session.connection
@@ -642,7 +642,6 @@ def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
     missing = {symbol: both for symbol, ids in state.native_only.items()
                if (both := set(ids).intersection(previous.get(symbol, ())))}
     session.missing, legs = {}, venue_legs(snapshot)
-    differing = {row["symbol"] for row in found.get("positions", ())}
     for symbol, ids in missing.items():
         strategy_id = strategy_ids(session.manifest)[symbol]
         working = [order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
@@ -651,7 +650,7 @@ def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
         for side, sign in (("LONG", 1), ("SHORT", -1)):
             if (symbol, side) in legs and not protection.covered(sign * legs[symbol, side], listed):
                 session.missing[symbol, side] = ids
-        for order in working if symbol not in differing else ():
+        for order in working:
             if str(order.venue_order_id) in ids:
                 Strategy.query_order(session.owner(strategy_id), order)
 
