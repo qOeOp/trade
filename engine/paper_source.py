@@ -377,7 +377,7 @@ def paper_callbacks(strategy_class: type) -> dict:
         status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
         releases no held callback, as a fed row (on_data above)."""
         paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status),
-                              source="delisting")
+                              source="delisting", action=status.action.name, ts_event=status.ts_event)
         if found.get("on_instrument_status"):
             _hold(self, found["on_instrument_status"], status, status, release=False)
 

@@ -201,7 +201,7 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None,
-                  settlements: Mapping[str, tuple[int, str]] | None = None) -> dict:
+                  settlements: Mapping[str, tuple[int, str]] | None = None, notices: Mapping[str, int] | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
@@ -213,8 +213,9 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     gives the strategy the membership its Paper or Live run had (crosscheck.rerun.replay), whose contracts also
     stay whole across a halt, as the run traded them; `terms_day` the market day whose contract terms the instruments
     take (market.export_catalogs), a Live run's own; `settlements` the contracts a Paper run settled itself, each at its
-    time and price (market.export_catalogs), which the identity names (run_settlements): the engine and the audit take
-    an inferred price from nowhere else (engine.load.derived_instruments). The export receipts stay under root (<symbol>/RECEIPT).
+    time and price, and `notices` when a run gave each contract's PRE_CLOSE (market.export_catalogs), which the identity
+    names (run_settlements, run_notices): the engine and the audit take an inferred price, or a PRE_CLOSE without a
+    lifecycle bundle, from nowhere else (engine.load.derived_instruments). The export receipts stay under root (<symbol>/RECEIPT).
     """
     universe = isinstance(selection, Mapping) and selection.get("universe") is True
     symbols = selection.get("symbols") if isinstance(selection, Mapping) else None
@@ -241,7 +242,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     assert symbols is not None  # the selection check above refused a selection without universe or symbols
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
                                        lifecycle_files, fresh, tracks=tracks,
-                                       split_halts=membership_end is None, terms_day=terms_day, settlements=settlements)
+                                       split_halts=membership_end is None, terms_day=terms_day, settlements=settlements,
+                                       notices=notices)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}
     try:
         receipts = exported["receipts"]
@@ -270,5 +272,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         identity["lifecycle_bundle"] = lifecycle_bundle
     if settlements:
         identity["run_settlements"] = {symbol: [at_ns, price] for symbol, (at_ns, price) in sorted(settlements.items())}
+    if notices:
+        identity["run_notices"] = dict(sorted(notices.items()))
     # Every byte as exported: a sealed replay compares the export with it once its stages ran (replay.entry.seal).
     return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh, "export_bytes_sha256": raw}

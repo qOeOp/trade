@@ -146,7 +146,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
-            "ended": delistings.of(read),
+            "ended": delistings.of(read), "noticed": {symbol_of(iid): at for iid, at in read.noticed.items()},
             "delisted": {order: line["termination_ns"] for line in read.settlements.values()
                          for order in line.get("orders") or ()},
             "equity": run_journal.equity_path(read, settled)[0],

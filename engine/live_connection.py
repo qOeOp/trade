@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+import functools
 import re
 import time
 from typing import Any
@@ -501,7 +502,7 @@ def tick(session, observer, now: float) -> None:
         if live_settlement.due(session, symbol):
             halt(session, symbol, None)
     if session.delisting is not None:  # sooner than the next account read (contract)
-        session.delisting.tick(lambda source, status: source.on_instrument_status(status))
+        session.delisting.tick(functools.partial(hand, session))
     live_settlement.follow(session, observer.cache)
     if live_settlement.unbookable(session) and not session.gaps.since:
         session.interrupt_requested.set()  # nothing is closed: the next start holds around the other positions
@@ -549,6 +550,14 @@ def halt(session, symbol: str, status: str | None) -> None:
         deny_staged(session, "contract_status", symbol)
 
 
+def hand(session, source, status) -> None:
+    """A PRE_CLOSE the runner hands the source (engine.delisting), journalled first: `live compare` gives it to the replay at
+    this instant."""
+    session.event("instrument_status", strict=False, symbol=symbol_of(status.instrument_id), action=status.action.name,
+                  ts_event=status.ts_event, reason=status.reason)
+    source.on_instrument_status(status)
+
+
 def contract(session, snapshot: dict) -> None:
     """Binance's status of each contract of the run, from a comparison's read or an entry's own (the user,
     2026-11-13): not TRADING closes entries on that contract alone, and an entry on it is then denied natively and the
@@ -579,7 +588,7 @@ def contract(session, snapshot: dict) -> None:
             if holdable(session):
                 hold_queued(session)
     delisting.announce(lambda instrument_id: rows.get(symbol_of(instrument_id)), time.time_ns(),
-                       lambda source, status: source.on_instrument_status(status))
+                       functools.partial(hand, session))
 
 
 def settle_stale(state: Connection, found: dict) -> None:

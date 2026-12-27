@@ -210,7 +210,8 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
            start: int, end: int, leverage: str, starting_balance: str, output: Path, name: str,
            timeout: float | None, received: Mapping[str, Mapping[str, Mapping]],
            memory: int | None = None, terms_day: str | None = None,
-           held: Path | None = None, settlements: Mapping[str, tuple[int, str]] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
+           held: Path | None = None, settlements: Mapping[str, tuple[int, str]] | None = None,
+           notices: Mapping[str, int] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
@@ -218,7 +219,8 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
     runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's). With
     `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held). `settlements`: the
-    contracts a Paper run settled at a delisting, at this time and price (engine.settlement), which the replay closes them at."""
+    contracts a Paper run settled at a delisting, at this time and price (engine.settlement), which the replay closes them at. `notices`:
+    when the run gave its source each contract's PRE_CLOSE (engine.delisting), which the replay gives it too."""
     from engine.membership import month_end_ns
     from replay import entry, held as holding
 
@@ -226,7 +228,7 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
         given = entry.Unrecorded(market=market, at=market_day, source=source, entry_class=entry_class,
                                  runtime=image_ref, argv=argv, name=name, timeout=timeout,
                                  membership_end=month_end_ns(end - 1), memory=memory, terms_day=terms_day,
-                                 settlements=settlements)
+                                 settlements=settlements, notices=notices)
         return entry.replay_unrecorded(given, path) if kept is None else holding.replay(given, path, kept)
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
@@ -275,7 +277,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
                                        terms_day, held=held, settlements={
                                            symbol: (at, price) for symbol, (at, price) in (run.get("ended") or {}).items()
-                                           if price is not None} or None)
+                                           if price is not None} or None, notices=run.get("noticed") or None)
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_rows=archived_rows, archived_marks=marks,
