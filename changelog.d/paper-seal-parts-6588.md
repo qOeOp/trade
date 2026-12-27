@@ -1,0 +1,1 @@
+- Fixed — Paper: sealing a pool run of about five weeks no longer runs the ledger service of a remote host out of memory. The run's journal went to the ledger as one file in one statement; it now goes, and is read back, in files of about 16 MiB (#6588).

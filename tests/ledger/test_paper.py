@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -462,10 +463,20 @@ class ReadingTests(unittest.TestCase):
             with mock.patch.object(run_journal, "_Gzip", wraps=run_journal._Gzip) as compress:
                 files = run_journal.capture(ROW, root, root / "missing", None, 1)
             journals = {key: value for key, value in files.items() if key.startswith("events/")}
-            self.assertEqual(list(journals), ["events/native.jsonl.gz"])
+            self.assertEqual(list(journals), ["events/native-000001.jsonl.gz"])
             self.assertEqual(compress.call_count, 1, "CF-24: no per-day journal is encoded only to be dropped")
-            self.assertEqual(journals["events/native.jsonl.gz"], gzip.compress(raw, mtime=0))
+            self.assertEqual(journals["events/native-000001.jsonl.gz"], gzip.compress(raw, mtime=0))
             self.assertEqual(json.loads(files["seal.json"])["unreadable_journal_lines"], 1)
+            # #6588: a long journal goes on in further files, cut between lines, the same bytes in path order.
+            raw = b"".join(b'{"kind": "bar", "wall_ns": %d, "x": "%s"}\n' % (
+                START + index, hashlib.sha256(b"%d" % index).hexdigest().encode()) for index in range(3000)) + b'{"partial":'
+            (root / "events.jsonl").write_bytes(raw)
+            with mock.patch.multiple(run_journal, JOURNAL_BLOCK_BYTES=4096, JOURNAL_FILE_BYTES=1024):
+                files = run_journal.capture(ROW, root, root / "missing", None, 1)
+            parts = [gzip.decompress(files[name]) for name in sorted(files) if name.startswith("events/")]
+            self.assertGreater(len(parts), 2)
+            self.assertEqual((b"".join(parts), [part[-1:] for part in parts[:-1]]), (raw, [b"\n"] * (len(parts) - 1)))
+            self.assertEqual([item["wall_ns"] - START for item in run_journal.JournalFile(files)], list(range(3000)))
 
     def test_the_capture_keeps_the_journal_by_utc_day_with_the_same_bytes_each_time(self):
         with tempfile.TemporaryDirectory() as root:
@@ -629,6 +640,15 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(paper.paper_file_part(self.conn, opened["paper_id"], "runner.log", 9, 2), (b"", 3))
         with self.assertRaises(KeyError):
             paper.paper_file_part(self.conn, opened["paper_id"], "egress.log", 0, 2)
+        # #6588: each file is a statement of its own, so a run deleted between two is refused, never read in part.
+        rows, read = self.conn.rows, []
+
+        def deleted_after_one(statement, params=None):
+            read.append(params)
+            return rows(statement, params) if len(read) == 1 else []
+        with mock.patch.object(self.conn, "rows", deleted_after_one):
+            self.assertEqual(refused(paper.paper_files, self.conn, opened["paper_id"], "events/").code, "PAPER_RUN_UNKNOWN")
+        self.assertEqual(read, [(opened["paper_id"], f"events/2026-01-0{day}.jsonl.gz") for day in (1, 2)])
 
     def test_only_copied_sources_run_and_only_declared_runs_seal(self):
         self.assertEqual(refused(self.open, source_sha256="f" * 64).code, "UNKNOWN_CANDIDATE")
