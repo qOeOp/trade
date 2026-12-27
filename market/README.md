@@ -49,9 +49,9 @@ observed before the end of D + 1 (a day's data is imported the next day).
   never changes. A later one is `MARKET_DAY_UNRESOLVED`.
 - A contract's metrics are followed when it holds a metrics file in the table's newest month or the one before, whatever
   imported it, and still trades. `market follow` keeps every followed contract current, so a manual `market import-metrics`
-  of another contract holds the latest day back only until its next round. A contract holds back no day before its first month
-  in the universe, at which no replay of the pool reads it: one that was never a member, named or imported by hand too, may
-  get its rows of a market day after that day is named.
+  of another contract holds the latest day back only until its next round. A contract holds back no day before the eve of its
+  first month in the universe, the first market day whose members it is among: until then, named or imported by hand too, it
+  may get its rows of a market day after that day is named. A member that halted and trades again holds the day back as before.
 - The premium index and index price hold the latest day back for at most `SETTLE_DAYS` (3) per contract. A listed contract
   that is no member is known by its klines: while their import fails it is not waited for, and a replay trading it is refused
   (`PREMIUM_INDEX_MISSING`, `INDEX_PRICE_MISSING`).
