@@ -1,0 +1,1 @@
+- Fixed — Paper: the comparison of a running run with its replay just after the first midnight of a month no longer fails with `UNIVERSE_NOT_COVERING_WINDOW` until the market has imported that month. The comparison takes the month's members of the run's own contracts from Binance's daily klines by the same rule, as the run itself does (#6554).

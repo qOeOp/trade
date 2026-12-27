@@ -21,12 +21,13 @@ import numpy as np
 
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine.metrics import PUBLISHED_NS
-from market import export, files, index_klines, kline_flow, klines, read, series, sources
+from market import export, files, index_klines, kline_flow, klines, read, series, sources, universe
 from paper import comparisons
 from registration import seams as registration_seams
 from crosscheck import fed, preliminary, rerun
+from shared import clock
 from shared.errors import Refusal
-from tests.helpers import refused
+from tests.helpers import assert_refused, refused
 from tests.market import directory
 
 DAY_MS = int(np.datetime64("2026-11-01T00:00:00", "ms").astype(np.int64))
@@ -181,6 +182,37 @@ class Overlay(unittest.TestCase):
             # A month's last day waits for the next month's members, and a market that holds later days names them.
             for through, named in (("2026-11-30", "2026-11-30"), ("2026-10-31", "2026-11-01")):
                 self.assertEqual(files.latest_market_day(files.open_market({**profile, "through": through}, "reader")), named)
+
+    def test_a_window_into_a_month_the_market_holds_no_members_of_has_the_runs_own_there(self):
+        """#6554: Gate B on the first day of a month, before the import of its members."""
+        (Path(self.market["root"]) / "universe_month" / "2026-12.parquet").unlink()
+        first, before = date(2026, 12, 1), digests(Path(self.market["root"]))
+        end, traded, asked = clock.day_ns(first) + 9 * MINUTE_NS, {"BTCUSDT", "HELDUSDT"}, []
+
+        def daily(price_type, symbol, interval, start_ms, end_ms, now_ms=None, patient=True):
+            if interval != "1d":
+                return rest_rows(price_type, symbol, interval, start_ms, end_ms, now_ms, patient)
+            asked.append((symbol, start_ms, end_ms, patient))
+            return [(at, "1", "1", "1", "1", "2" if symbol in traded else "0") for at in range(start_ms, end_ms, DAY)]
+        for symbols, held in ((["GONEUSDT", "HELDUSDT"], {"BTCUSDT", "HELDUSDT"}), (["GONEUSDT"], {"BTCUSDT"})):
+            asked.clear()
+            with self.subTest(symbols=symbols), tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(sources, "rest_klines", daily), mock.patch.object(sources, "rest_funding", return_value=[]), \
+                    mock.patch.object(sources, "rest_funding_all", return_value={}):
+                profile, _ = preliminary.overlay(self.market, symbols, end - 20 * MINUTE_NS, end, [], Path(temporary) / "market")
+                found = universe.membership_path(files.open_market(profile, "reader"), "2026-12-01", end)["membership"]
+                self.assertEqual({symbol for symbol, intervals in found.items() if intervals[-1][1] > end}, held)
+                self.assertEqual(asked, [(symbol, DAY_MS, DAY_MS + 30 * DAY, False) for symbol in sorted({*symbols, "BTCUSDT"})])
+        self.assertEqual(digests(Path(self.market["root"])), before)
+        # The market itself, or one that holds no month at all, is refused as before.
+        assert_refused(self, "UNIVERSE_NOT_COVERING_WINDOW", universe.membership_path,
+                       files.open_market({**self.market, "through": "2026-12-01"}, "reader"), "2026-12-01", end)
+        (Path(self.market["root"]) / "universe_month" / "2026-11.parquet").unlink()
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", daily), \
+                mock.patch.object(sources, "rest_funding", return_value=[]):
+            profile, _ = preliminary.overlay(self.market, ["HELDUSDT"], end - 20 * MINUTE_NS, end, [], Path(temporary) / "market")
+            assert_refused(self, "UNIVERSE_EMPTY_AT_DAY", universe.membership_path, files.open_market(profile, "reader"),
+                           "2026-12-01", end)
 
     def test_a_contract_the_market_holds_through_the_window_asks_rest_for_nothing(self):
         with tempfile.TemporaryDirectory() as temporary, \
