@@ -1,1 +1,0 @@
-- Fixed — Distribution: with the research tools present, the atelier plugin's skill starts a session with the status tool. It checks Docker only when that tool is missing or does not answer, and looks outside a GUI app's PATH in the same command, so a session no longer opens with `command not found: docker`. The plugin holds this text: update the plugin to get it (#6526).

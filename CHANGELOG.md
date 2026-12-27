@@ -16,6 +16,16 @@ lines here. A pull request that changes behavior or an interface adds one file n
 starts with `- Breaking`, and one that changes Paper names Paper in it: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
+## 0.9.7 (2026-12-27)
+
+- Fixed — Distribution: with the research tools present, the atelier plugin's skill starts a session with the status tool. It checks Docker only when that tool is missing or does not answer, and looks outside a GUI app's PATH in the same command, so a session no longer opens with `command not found: docker`. The plugin holds this text: update the plugin to get it (#6526).
+- Added — Research: `replay report --exposures` takes `--exposures-from` and `--exposures-to` (UTC), which keep the exposure rows labelled from the first to before the second. The table holds one row for each open position at each bar, 347 MiB to 6.5 GiB for a pool run, so over MCP it could not be answered at all (`TOOL_FAILED: its answer passed 33554432 bytes; narrow the call`) and nothing narrowed it; a window of minutes or a day now answers. Without a window the table is as before (#6518).
+- Fixed — Skills: in an app where only the user can start a Goal (`/goal`, such as the Gemini desktop app), research-start ends its offer with the exact command of every option as the way to choose, and starts no work after a bare option number until the Goal is active (#6530).
+- Fixed — replay, live: a contract that listed only after a replay's window no longer fails the audit as missing data, so Replay at wallet works on a pool with newer contracts. The market directory now holds each contract's listing time, filled in by the next import.
+- Fixed — paper, live: the replay a run is compared with now hears of a contract's delisting at the moment the run's strategy did. Before, a strategy that left the contract at the notice differed from its replay for no known cause. Runs started by an earlier version are compared as before.
+- Changed — paper, live: once Binance schedules a contract's delisting, the run sends no new entry on it; exits go on, and entries reopen if Binance withdraws the delisting. A strategy still cancels its own resting entries.
+- Fixed — live: two account comparisons in a row that disagree for a moment on different contracts no longer close entries, which could end the run; a second one on the same contract, or a third in a row, still does. The journal's `comparison` rows name `in_flight` and `native_only` orders by contract.
+
 ## 0.9.6 (2026-12-27)
 
 - Breaking — Remote execution: several remote machines can be registered, each under its own name with its own host key and login key in `$TRADE_DATA/remote/<name>/`. Registering goes through the workstation's own page service instead of `python3 -m deploy.exec_register`, which is removed, and a machine counts only once the fingerprint it printed itself is the key read here (deploy/README.md, Remote machines). The single registration of earlier versions, directly in `$TRADE_DATA/remote/`, is no longer read: register the machine again. Requests name the machine (`/api/exec/remote/<name>/…`), `/api/exec/machines` lists all of them without waiting for any, and a start on the real account is refused while another registered machine holds it (`EXEC_ACCOUNT_BUSY`) (#6481).
