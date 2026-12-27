@@ -1,0 +1,1 @@
+- Fixed — Paper: a pause that falls on a minute's close no longer ends the run. It now waits, within the ten seconds it already had, until that minute's bars have reached the strategy. Before, a bar that came in the last tenth of a second made the checkpoint unusable, and the run was sealed instead of resumed (#6637).

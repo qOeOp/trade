@@ -303,11 +303,12 @@ class Recorder(DataActor):
         # A pause keeps the working orders but waits for those in flight: Sandbox `stop()` refuses the commands still
         # queued, and a checkpoint cannot hold an order the venue has not answered (engine.paper_session.unrestorable).
         # It also waits for the kline of a declared period whose bucket has ended, and for what engine.boundary holds:
-        # the final cut cannot be published before they reached the source (engine.paper_session.Session.due).
+        # the final cut cannot be published before they reached the source (engine.paper_session.Session.due); and for the
+        # bars of a minute that closes now (Session.arriving).
         pending = (any(strategy._paper_held or boundary.pending(strategy)
                        for strategy in strategy_runtime.STRATEGIES.values())
                    or bool(paper_terms.QUEUE) or self._settling() or any(in_flight(order) for order in unclosed(self.cache, {}))
-                   or bool(session.ready and session.due(self.cache, time.time_ns()))
+                   or bool(session.ready and (session.due(self.cache, now := time.time_ns()) or session.arriving(now)))
                    ) if paper_journal.pausing() else open_orders or self._settling()
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:
             return

@@ -118,6 +118,26 @@ class SessionTests(unittest.TestCase):
                 session = self.session(cls)
                 self.assertEqual((session.declared, session.supported), (expected, expected))
 
+    def test_a_pause_waits_out_a_minutes_close_until_its_bars_and_marks_came(self):
+        """#6637. Close 10: from a second before it until both contracts have its bar and a MARK after it."""
+        session, second, ms = self.session(warm_at=5 * MINUTE_NS), 10**9, 10**6
+        close = 10 * MINUTE_NS
+        both = {"BTC": close - ms, "ETH": close - ms}
+        marks = {"BTC": (close + second, None), "ETH": (close, None)}
+        session.ended = frozenset({"GONE"})
+        for name, now, bars, seen, expected in (
+                ("just before the close", close - second, {}, {}, True),
+                ("earlier, nothing came", close - second - 1, {}, {}, False),
+                ("no bar yet", close, {**both, "BTC": close - MINUTE_NS - ms}, marks, True),
+                ("no mark yet", close + second, both, {**marks, "ETH": (close - 1, None)}, True),
+                ("all came", close + second, both, marks, False),
+                ("its feed stalled a minute ago", close + second, {**both, "ETH": close - 2 * MINUTE_NS - ms}, marks, False),
+                ("delisted", close + second, {**both, "GONE": close - MINUTE_NS - ms}, marks, False),
+                ("the first close of a start", 6 * MINUTE_NS, {}, {}, True)):
+            with self.subTest(name):
+                session.recorder = SimpleNamespace(instrument_ids=["BTC", "ETH", "GONE"], last_bar=bars, marks=seen)
+                self.assertIs(session.arriving(now), expected)
+
     def test_an_error_from_the_native_cache_defers_the_cut_and_never_escapes_the_timer(self):
         """A killed cache child gives RuntimeError: broken pipe. Out of the timer callback it stopped rc7's dispatch for
         good (finding 20261114-34); it is a deferred cut, logged once it has lasted DEFER_SHOWN_S, once per message."""

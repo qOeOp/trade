@@ -661,7 +661,7 @@ class PauseTests(unittest.TestCase):
         self.orders.extend([self.working("ACCEPTED"), self.working("SUBMITTED")])
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
-                                  due=mock.Mock(return_value=None))
+                                  due=mock.Mock(return_value=None), arriving=mock.Mock(return_value=False))
         handle = self.recorder.handle
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
@@ -679,7 +679,7 @@ class PauseTests(unittest.TestCase):
         self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
-                                  due=mock.Mock(return_value=None))
+                                  due=mock.Mock(return_value=None), arriving=mock.Mock(return_value=False))
         handle = self.recorder.handle
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
@@ -696,7 +696,8 @@ class PauseTests(unittest.TestCase):
         due = mock.Mock(side_effect=["the 15-MINUTE bar of the bucket ending at 12:15 has not reached the source",
                                      None])
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
-                                  supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(), due=due)
+                                  supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(), due=due,
+                                  arriving=mock.Mock(return_value=False))
         handle = self.recorder.handle
         with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
@@ -799,7 +800,7 @@ class PauseTests(unittest.TestCase):
         return SimpleNamespace(**{"backend": SimpleNamespace(health=mock.Mock()), "ready": True, "refused": None,
                                   "held": False, "holding": False, "supported": False, "saved": None,
                                   "before_stop": mock.Mock(), "try_cut": mock.Mock(),
-                                  "due": mock.Mock(return_value=None), **fields})
+                                  "due": mock.Mock(return_value=None), "arriving": mock.Mock(return_value=False), **fields})
 
     def test_a_source_without_the_protocol_pauses_on_sigterm_only_while_it_holds_a_position(self):
         """It is then held after the interruption (engine.paper_session): its stops and targets must not be
