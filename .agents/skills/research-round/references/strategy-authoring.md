@@ -34,7 +34,9 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   each history once, every bar stamped 1 ms before its bucket ends, and only after that `on_start`
   runs, where the file subscribes; it sees nothing earlier and cannot order before. `"FUNDING": n`
   gives `on_historical_funding_rates` the last n settlements at or before the start, each stamped
-  at its settlement. Seed indicators there and never call `request_*`. Longer histories are
+  at its settlement. Seed indicators there, not through the source's own `on_bar`, `on_data` or
+  `on_funding_rate`, which silently drop what is stamped before the start; never call `request_*`.
+  Longer histories are
   Binance's own klines of that period from the contract's start; 3m and 5m are imported on demand
   (`KLINE_INTERVAL_NOT_HELD` names the import). Funding and `1-MINUTE` histories come from the
   window, so they hold only once `--start` is that far back; `--start` is part of the input
