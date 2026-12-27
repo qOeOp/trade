@@ -228,12 +228,6 @@ class PaperPauseTests(unittest.TestCase):
         self.paused_at(-800, late=True)
 
     # Proof only, removed before the merge.
-    def test_sweep_before(self):
-        self.paused_at(-1_500)
-
-    def test_sweep_after(self):
-        self.paused_at(300)
-
 
 @needs_redis
 class PaperNoticeTests(unittest.TestCase):

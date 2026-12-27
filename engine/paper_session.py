@@ -83,7 +83,6 @@ CUT_SHARE = 10
 # attempt after a minute bar often finds a callback still pending and the next one publishes; logging each of those put
 # one identical line a minute in the runner log, all the Paper page shows of it (#5037).
 DEFER_SHOWN_S = 60
-STOP_LEAD_NS = 10**9  # a pause stops no node this shortly before a minute's close (Session.arriving)
 
 
 def _name(value) -> str | None:
@@ -616,23 +615,6 @@ class Session:
                 if latest is None or self.bucket_end(latest) < end:
                     return f"the {iid} {period} bar of the bucket ending at {history.utc(end)} has not reached the source"
         return None
-
-    def arriving(self, now: int) -> bool:
-        """Whether a minute's bars may come in the moment the node takes to stop, which a pause waits out: rc7 looks at the
-        stop every 100 ms and dispatches on until then, so a bar would stay held (engine.paper_source._hold) and refuse the
-        final cut (#6637). True from STOP_LEAD_NS before a close until every contract that had the bar and a MARK of the
-        minute before has this one's, and one that settles at the close its next settlement: Binance's first MARK after the
-        hour still names the old one. A contract whose feed stalled earlier is not waited for."""
-        close = now // MINUTE_NS * MINUTE_NS
-        if now + STOP_LEAD_NS >= close + MINUTE_NS:
-            return True
-        for iid in map(str, self.recorder.instrument_ids):
-            bar = max(self.recorder.last_bar.get(iid, 0) + warmup.MILLISECOND_NS, self.warm_at)
-            mark = self.recorder.marks.get(iid, (0, None))[0] // MINUTE_NS * MINUTE_NS
-            settles = self.recorder.cadence[iid].next_funding_ns if iid in self.recorder.cadence else None
-            if iid not in self.ended and (close - MINUTE_NS in (bar, mark) or settles == close):
-                return True
-        return False
 
     def try_cut(self, cache) -> None:
         """The account report and purge (engine.paper_account) and the running cut, on the stop timer's every tick; the
