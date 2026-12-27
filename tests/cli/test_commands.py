@@ -533,6 +533,14 @@ class CommandTests(unittest.TestCase):
                       ("--reproduction", str(empty)), ("--reproduction-trial", "0")):
             with self.subTest(flags=flags):
                 self.refused("USAGE_ERROR", "replay", "report", "--directory", str(empty), *flags, env=env)
+        bound = self.refused("USAGE_ERROR", "replay", "report", "--directory", str(empty), "--exposures-to",
+                             "2026-01-02T00:00:00Z", env=env)
+        self.assertIn("--exposures-to read a sealed run", bound["message"], "the bound reaches the report (#6518)")
+        for value in ("1767225600000", "2026-01-02", "2026-01-02T00:00:00", "2026-01-02T08:00:00+08:00"):
+            with self.subTest(value=value):  # UTC with Z only: a bare number would be read as nanoseconds
+                self.assertIn("--exposures-from", self.refused(
+                    "USAGE_ERROR", "replay", "report", "--trial-id", "1", "--exposures", "--exposures-from", value,
+                    env=env)["message"])
         for argv in (("stop", "--ledger", "no-such-profile", "--port", "9999"),
                      ("status", "--ledger", "no-such-profile", "--service-root", str(empty)),
                      ("start", "--ledger", "no-such-profile", "--controllers", str(empty)),
