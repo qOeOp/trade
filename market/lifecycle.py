@@ -11,7 +11,8 @@ price, an InstrumentClose of type CONTRACT_EXPIRED that the engine settles at. N
 The one price that is not published is the one a Paper run inferred and settled at (engine.settlement): the replay
 its comparison makes, and no other, settles at it (`derived_episode` with a price).
 A contract no bundle lists whose stored trades stopped gets a derived episode: only a CLOSE status at its last traded
-minute's close; one that stopped and traded again inside the window gets one per span of trading.
+minute's close; one that stopped and traded again inside the window gets one per span of trading. One that listed after
+the window gets one from its recorded listing, with no event.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
 from engine.config import SYMBOL, instrument_id
-from market.sources import MINUTE
+from market.sources import DAY, MINUTE
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -66,7 +67,7 @@ def derived_episode(symbol: str, instrument_id: str, stop_ns: int | None, start_
     """market.derived_episode: a contract's termination without evidence, at the close of its last traded minute
     (market.trade_halts): one InstrumentStatus CLOSE, no settlement price, no listing clock and
     no source. Every episode of an evidence bundle cites a source, so an empty `sources` marks a derived one. After a
-    halt `start_ns` is the first trade's minute; without `stop_ns` it trades on and has no event. `price`: a Paper run
+    halt `start_ns` is the first trade's minute, and of a contract listed after the window its listing; without `stop_ns` it trades on and has no event. `price`: a Paper run
     settled the contract at it at `stop_ns` (engine.settlement), and the comparison's replay does."""
     settled = [] if price is None else [{"type": "InstrumentClose", "instrument_id": instrument_id, "close_price": price,
                                          "close_type": "CONTRACT_EXPIRED", "ts_event": stop_ns, "ts_init": stop_ns}]
@@ -279,6 +280,16 @@ def trading_spans(symbol: str, halts: list[tuple[int, int]], stop: int | None, s
                                       None if high is None else high * 1_000_000,
                                       low * 1_000_000 if low >= month else 0)
             for index, (low, high) in enumerate(inside, start=1)], inside
+
+
+def listed_later(firsts: Mapping[str, int | None], listings: Mapping[str, int], end_ms: int) -> dict[str, int]:
+    """market.listed_later: {symbol: listing (ms)} of the contracts that listed at or after a window's end, which holds
+    no bar of them: `listings` are the recorded ones (instrument.listings) and `firsts` each contract's first stored
+    LAST minute. MARK does not count, since Binance publishes it before a listing. A contract with a stored trade
+    minute before the end, or one more than a day before its listing (a relisted contract's onboardDate is its latest),
+    is not one of them: its missing bars are a hole."""
+    return {symbol: at for symbol, at in listings.items() if symbol in firsts and at >= end_ms
+            and ((first := firsts[symbol]) is None or first >= max(end_ms, at - DAY))}
 
 
 def listed_spans(symbol: str, listed: list[dict], halts: list[tuple[int, int | None]]) -> list[dict]:

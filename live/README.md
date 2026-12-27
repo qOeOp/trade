@@ -48,7 +48,7 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
   over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
   the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
   the closing test judged passing is replayed, its line closed or not. A contract that only listed after that window
-  has no bar in it, and the replay fails its audit (`DATA_ENDS_WITHOUT_TERMINATION`): Live then needs contracts without it. The replay shows that this image trades
+  has no bar in it and takes no part in the replay. The replay shows that this image trades
   these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
   `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and

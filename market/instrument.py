@@ -10,6 +10,7 @@ receipt, from which the replay takes the venue's maker and taker rates.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import json
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -32,6 +33,18 @@ def history(market: files.Market, symbol: str) -> list[dict]:
     exchangeInfo no longer lists has one row computed at use (`inferred`)."""
     rows = [row for batch in files.read_table(market, None, "instrument", [symbol]) for row in batch.to_pylist()]
     return universe.coin_rows(symbol, rows) or inferred(market, symbol)
+
+
+def listings(market: files.Market, symbols: list[str]) -> dict[str, int]:
+    """The earliest listing time (exchangeInfo's onboardDate, ms) recorded of each contract of `symbols`, at any time:
+    a listing is no less a fact for a market day before it was read. None for a contract with no recorded one."""
+    found: dict[str, int] = {}
+    for batch in files.read_table(market, None, "instrument", symbols):
+        for row in batch.to_pylist():
+            stated = json.loads(row["classification"] or "{}")
+            if stated.get("underlying_type") in ("COIN", "PREMARKET") and "onboard_date" in stated:
+                found[row["symbol"]] = min(stated["onboard_date"], found.get(row["symbol"], stated["onboard_date"]))
+    return found
 
 
 def inferred(market: files.Market, symbol: str) -> list[dict]:

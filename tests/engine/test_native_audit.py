@@ -623,7 +623,7 @@ class LifecycleAuditTests(unittest.TestCase):
                 "trading_event": None, "is_trading": None, "is_quoting": None, "is_short_sell_restricted": None}
 
     def run_audit(self, events, counts=None, bundle="lifecycle-x", values=None, receipt_counts=None, last_bar=None,
-                  sources=("notice.txt",), **coverage):
+                  sources=("notice.txt",), listed=None, **coverage):
         values = values or reports()
         counted = {"instrument_status": sum(item["type"] == "InstrumentStatus" for item in events),
                    "instrument_close": sum(item["type"] == "InstrumentClose" for item in events)}
@@ -637,6 +637,9 @@ class LifecycleAuditTests(unittest.TestCase):
                                "counts": receipt_counts or counted, "last_bar_ns": last,
                                "episode": ({"symbol": "BTCUSDT", "instrument_id": SCOPE["instrument_id"], "start_ns": 0,
                                             "events": events, "sources": list(sources)} if bundle or events else None)}]}
+        if listed is not None:  # a derived episode from the contract's listing on
+            receipt["pieces"][0]["episode"] = {"symbol": "BTCUSDT", "instrument_id": SCOPE["instrument_id"], "events": [],
+                                               "start_ns": pd.Timestamp(listed).value, "sources": []}
         receipt_file = {"format": "execution-input-coverage-v1",
                         "membership": {"market_day": self.COMMIT, "membership": {"BTCUSDT": [[0, 10**20]]}},
                         "effective_config": {"start": "2026-01-01T00:00:00Z", "trade_start": "2026-01-01T00:00:00Z",
@@ -716,6 +719,9 @@ class LifecycleAuditTests(unittest.TestCase):
         empty = self.run_audit([], bundle=None, last_bar="none")  # a contract with no bar in the input window
         self.assertEqual(codes(empty), {"DATA_ENDS_WITHOUT_TERMINATION"})
         self.assertIn("the input holds no bar of it, the window end is", empty["findings"][0])
+        for listed, missing in (("2026-01-02T00:00:00Z", set()), ("2026-01-01T23:59:00Z", {"DATA_ENDS_WITHOUT_TERMINATION"})):
+            found = self.run_audit([], bundle=None, last_bar="none", listed=listed)  # listed at the window's end, before it
+            self.assertEqual(codes(found) & {"DATA_ENDS_WITHOUT_TERMINATION"}, missing)
         # a trailing hole within the MARK carry limit is a hole, not an end
         self.assertTrue(self.run_audit([], bundle=None, last_bar="2026-01-01 23:30:00+00:00")["passed"])
         terminated = [self.status("CLOSE", "2026-01-01 18:20:00+00:00")]
