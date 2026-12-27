@@ -6,15 +6,18 @@ executes.
 """
 
 import ast
+from importlib import metadata
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS
+from replay.analysis import LIBRARIES
 from tests.helpers import load_script
 
 
@@ -93,6 +96,41 @@ audit = audited_replay(Path(output))
 assert audit["passed"], audit
 """
 
+# Import each of `modules` as an analysis script would (replay.analysis), where `absent` are the packages the
+# image does not install and `held` the first-party modules it holds; print the ones that do not load.
+ANALYSIS_CHECK = """
+import importlib, sys
+
+class OutsideTheImage:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        top = name.partition(".")[0]
+        if top in absent or top in first_party and top not in libraries and name not in held:
+            raise ModuleNotFoundError(f"an analysis container does not hold {name}")
+
+root, *lists = sys.argv[1:]
+libraries, first_party, held, absent, modules = (text.split() for text in lists)
+sys.path.insert(0, root)
+sys.meta_path.insert(0, OutsideTheImage)
+for module in modules:
+    try:
+        importlib.import_module(module)
+    except ImportError as error:
+        print(f"{module}: {error}")
+"""
+
+
+def not_installed() -> set[str]:
+    """The top-level names of this environment's packages that the image, installed --no-dev from uv.lock, lacks."""
+    locked = {package["name"]: package for package in tomllib.loads((ROOT / "uv.lock").read_text())["package"]}
+    seen, pending = set(), ["trade-research"]
+    while pending:
+        if (name := pending.pop()) not in seen:
+            seen.add(name)
+            pending.extend(needed["name"] for needed in locked[name].get("dependencies", ()))
+    return {top for top, owners in metadata.packages_distributions().items()
+            if not seen & {re.sub(r"[-_.]+", "-", owner).lower() for owner in owners}}
+
 
 REPLAY_CHANGED, CI_PATHS = (load_script(f".github/scripts/{name}.py") for name in ("replay-changed", "ci-paths"))
 
@@ -121,6 +159,20 @@ class ReplayClosureTests(unittest.TestCase):
                                    " ".join(FIRST_PARTY), " ".join(held)], cwd=temp, capture_output=True, text=True,
                                   timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_analysis_script_can_import_market_and_shared(self):
+        """If this fails, `replay analyze` cannot load the module, nor scenarios.py what it needs of it (#6572). An
+        import only a container with a network reaches belongs in the function that makes the request."""
+        held = [path.removesuffix(".py").replace("/", ".").removesuffix(".__init__") for path in closure()]
+        modules = {".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__")
+                   for library in LIBRARIES for path in (ROOT / library).rglob("*.py")}
+        modules.remove("shared.version")  # the product's version: it reads pyproject.toml and deploy, which are not copied
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", ANALYSIS_CHECK, str(ROOT),
+                                   *(" ".join(sorted(names)) for names in (LIBRARIES, FIRST_PARTY, held, not_installed(),
+                                                                           modules))],
+                                  cwd=temp, capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
 
     def test_fresh_install_waits_for_a_replay_image_only_when_the_replay_inputs_changed(self):
         """ide-image's fresh-install replays on this commit's replay image when its replay inputs changed, else on
