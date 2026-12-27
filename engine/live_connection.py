@@ -638,32 +638,36 @@ def settle_stale(state: Connection, found: dict) -> None:
             found.setdefault(name, {}).setdefault(symbol, []).append(row)
 
 
-def missing_orders(session, cache, snapshot: dict, found: dict) -> None:
+def missing_orders(session, cache, found: dict) -> None:
     """The run's working orders that two complete reads in a row did not list (#6603): an order that ended while the user
     stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
-    longer counts as coverage (Session.check_protection) of a leg that Binance holds and the run's other stops do not
-    cover, until a read lists it again: a position closed there needs none, whatever the cache holds of it. Binance is
-    asked for each natively, again at each read until the answer ends it in the cache; not on a contract whose position
-    differs, where a fill may be on its way."""
+    longer counts as coverage (Session.check_protection), until a read lists it again. Binance is asked for each natively,
+    again at each read until the answer ends it in the cache. The answer also books what a stop filled unheard: it fills
+    under a new ID, and rc7's position check drops trades whose ID it does not know. A canceled one's books nothing, so a
+    position closed at Binance too stays in the cache: it needs no stop while the others cover what Binance holds."""
     if "response" in found:
         return  # says nothing about orders
     state = session.connection
     previous, state.native_only = state.native_only, found.get("native_only", {})
-    missing = {symbol: both for symbol, ids in state.native_only.items()
-               if (both := set(ids).intersection(previous.get(symbol, ())))}
-    session.missing, legs = {}, venue_legs(snapshot)
-    differing = {row["symbol"] for row in found.get("positions", ())}
-    for symbol, ids in missing.items():
-        strategy_id = strategy_ids(session.manifest)[symbol]
-        working = [order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
-                   if order.strategy_id == strategy_id]
-        listed = [protection.native(order, session.matching) for order in working if str(order.venue_order_id) not in ids]
+    session.missing = {symbol: both for symbol, ids in state.native_only.items()
+                       if (both := set(ids).intersection(previous.get(symbol, ())))}
+    strategies, before, session.closed_at_venue = strategy_ids(session.manifest), session.closed_at_venue, set()
+    for row in found.get("positions", ()) if session.missing or before else ():
+        scope = {"instrument_id": contract_id(row["symbol"]), "strategy_id": strategies[row["symbol"]]}
+        gone = session.missing.get(row["symbol"], ())
+        listed = [protection.native(order, session.matching) for order in unclosed(cache, scope)
+                  if str(order.venue_order_id) not in gone]
         for side, sign in (("LONG", 1), ("SHORT", -1)):
-            if (symbol, side) in legs and not protection.covered(sign * legs[symbol, side], listed):
-                session.missing[symbol, side] = ids
-        for order in working if symbol not in differing else ():
+            held = Decimal(row["venue"][side])
+            if held < Decimal(row["native"][side]) and protection.covered(sign * held, listed):
+                session.closed_at_venue |= {str(position.id) for position in cache.positions_open(**scope)
+                                            if position.side.name == side and (str(position.id) in before or any(
+                                                str(order.venue_order_id) in gone
+                                                for order in protection.orders_of(cache, position.id)))}
+    for symbol, ids in session.missing.items():
+        for order in unclosed(cache, {"instrument_id": contract_id(symbol), "strategy_id": strategies[symbol]}):
             if str(order.venue_order_id) in ids:
-                Strategy.query_order(session.owner(strategy_id), order)
+                Strategy.query_order(session.owner(strategies[symbol]), order)
 
 
 def judge(session, cache, snapshot: dict) -> None:
@@ -676,7 +680,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
-    missing_orders(session, cache, snapshot, found)
+    missing_orders(session, cache, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
     rewarming = rewarm_pending(session, cache)

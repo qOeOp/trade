@@ -130,9 +130,10 @@ class Session:
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
-    # A leg not covered at Binance (contract, side) -> the contract's orders that the last two comparisons did not list
-    # (engine.live_connection.missing_orders).
-    missing: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    # Contract -> its working orders that the last two comparisons did not list, and the positions such an order was to
+    # protect that Binance no longer holds (engine.live_connection.missing_orders).
+    missing: dict[str, set[str]] = field(default_factory=dict)
+    closed_at_venue: set[str] = field(default_factory=set)
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
@@ -267,10 +268,12 @@ class Session:
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
+                if str(position.id) in self.closed_at_venue:
+                    continue
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
                 orders = protection.of_position(cache, position, self.matching)
-                gone = self.missing.get((symbol_of(position.instrument_id), position.side.name), ())
+                gone = self.missing.get(symbol_of(position.instrument_id), ())
                 listed = [protection.native(order, self.matching) for order in protection.orders_of(cache, position.id)
                           if order.instrument_id == position.instrument_id and str(order.venue_order_id) not in gone] \
                     if gone else orders
