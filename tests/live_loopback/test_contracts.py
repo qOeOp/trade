@@ -4,8 +4,10 @@ contract, a stop ends every contract flat, and a start again holds all six legs 
 filled."""
 
 from decimal import Decimal
+import time
 import unittest
 
+from engine import rest_pace
 from tests.live_loopback.harness import TERMS, Loopback, needs_redis
 
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT")
@@ -78,12 +80,23 @@ class ContractsTests(unittest.TestCase):
 
     def test_twelve_entries_beside_a_spent_warm_up_wait_for_room_and_are_all_sent(self):
         """An entry on each of twelve contracts in the minute a warm-up spent its half of Binance's minute: their
-        account reads pass 2 400 a minute, so the later ones wait for room, and their 30 s count from their first read
-        (#4682, #4713)."""
+        account reads pass their share of it, so the later ones wait for room, and their 30 s count from their first read
+        (#4682, #4713). With Nautilus's own reads, which no budget counts, they stay within the minute (#6596)."""
+        asked: list[tuple[float, int]] = []  # (when, Binance's weight)
         with Loopback(wallet="2000", symbols=TWELVE) as run:
+            answer = run.venue.answer
+
+            def weighed(method, path, params):
+                if method == "GET":
+                    asked.append((time.monotonic(), rest_pace.kline_weight(int(params.get("limit", 500)))
+                                  if path in rest_pace.KLINE_PATHS else rest_pace.weight(path, "symbol" in params)))
+                return answer(method, path, params)
+
+            run.venue.answer = weighed
             run.start()
             run.ready()
             run.spend_warm_up()
+            asked.append((time.monotonic(), rest_pace.WEIGHT_PER_MINUTE))  # the warm-up's, which sent nothing
             for symbol in TWELVE:
                 run.venue.bar(symbol, TERMS["price"], volume=2)
             run.wait(lambda: len(run.venue.open_algos()) == len(TWELVE) or run.named("entry_refused"), timeout=240,
@@ -94,6 +107,7 @@ class ContractsTests(unittest.TestCase):
             run.stop()
             self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
             self.assertEqual(run.events()[-1]["event"], "clean_stop")
+        self.assertLessEqual(max(sum(weight for at, weight in asked if begin <= at < begin + 60) for begin, _ in asked), 2400)
 
 
 if __name__ == "__main__":
