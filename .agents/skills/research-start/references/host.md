@@ -2,8 +2,7 @@
 
 ## Goal
 
-1. If no Goal tool exists but the host has a `/goal` command, ask the user to activate the exact
-   `/goal <objective>` command, written out in full for every option offered, and verify activation
+1. With only a `/goal` command, the user activates the Goal by sending it: verify that it is active
    before research. A host with neither keeps the objective as this session's goal: say so in one line.
 2. Never set a token budget unless requested. Confirm the active Goal in one line; do not mark it
    complete while the line can continue.
