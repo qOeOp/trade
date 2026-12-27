@@ -166,6 +166,21 @@ def bar_volumes(row: dict, period: str):
     return stamps[order], volumes[order], int(tables[0].schema.metadata[b"size_precision"])
 
 
+def untraded(row: dict, month: str) -> bool:
+    """Whether the export shows that its contract did not trade in the UTC month ("YYYY-MM"), whose metrics market.metrics.due
+    then leaves out (#6601): no member month, and every minute of it the market day holds is in the window, none missing and
+    none with volume. A month with no minutes, or not all in the window, may have traded."""
+    import numpy as np
+    stored, end = row["receipt"]["coverage"], row["receipt"]["end_ns"]
+    bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
+    low, high = (int((np.datetime64(month) + step).astype("datetime64[ns]").astype(np.int64)) for step in (0, 1))
+    if f"{month}-01" in stored["member_months"] or bounds is None or high > end <= bounds["last_open_ms"] * MILLISECOND_NS:
+        return False
+    stamps, volumes, _ = bar_volumes(row, "1-MINUTE")
+    inside = (stamps >= low) & (stamps < high)
+    return int(inside.sum()) * MINUTE_NS == min(high, end) - low and not volumes[inside].any()
+
+
 def bucket_start(at_ns: int, period: str) -> int:
     """floor(at, P): the start of the bucket holding `at` (every period divides a UTC day)."""
     step = period_ns(period)

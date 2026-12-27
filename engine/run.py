@@ -613,9 +613,9 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else
-    its <code>_MISSING (engine.tracks); the days of an imported month without rows are a limitation. Of kline_flow, the
-    klines of the declared periods it reads hold their row or are listed as a limitation; a month not imported to its
-    end is KLINE_FLOW_MISSING. volume_short's are listed too."""
+    its <code>_MISSING (engine.tracks), but the metrics of a month without a trade (warmup.untraded); the days of an
+    imported or such month without rows are a limitation. Of kline_flow, the klines of the declared periods it reads hold
+    their row or are listed; a month not imported to its end is KLINE_FLOW_MISSING. volume_short's are listed too."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
@@ -631,9 +631,9 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         for row, trade_start in planned:
             if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
-            months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
-            if months:
-                missing.append(f"{row['symbol']} {', '.join(months)}")
+            months = [month for month in months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
+                      if name != "metrics" or not warmup.untraded(row, month)]
+            missing += [f"{row['symbol']} {', '.join(months)}"] if months else []
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
                                                    f"trading window: {'; '.join(missing)}")
