@@ -76,6 +76,7 @@ class Connection:
     observation: Any = None  # engine.live_observation.AccountObservation for a comparison
     agreed: int | None = None  # the observed_ns of the current check's first agreeing comparison
     suspect: bool = False  # a periodic comparison disagreed; the next one comes soon
+    disputes: list[set[str] | None] = field(default_factory=list)  # `disputed` of each disagreeing one since the last agreed
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
     last_compare: float | None = None
     bars: dict[str, int] = field(default_factory=dict)  # external bar type -> the latest bar's ts_event
@@ -469,7 +470,7 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
                 continue
             if order.status in IN_FLIGHT or current is None:
                 in_flight.update({str(order.client_order_id), current or ""} - {""})
-                found.setdefault("in_flight", []).append(str(order.client_order_id))
+                found.setdefault("in_flight", {}).setdefault(symbol, []).append(str(order.client_order_id))
                 continue
             if order.strategy_id != strategy:
                 found.setdefault("foreign", []).append(str(order.client_order_id))
@@ -488,8 +489,16 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
                 symbol, []).append(sorted(row))
         missing = sorted(ids - set().union(*(row for row, _ in at_venue[symbol])))
         if missing:
-            found.setdefault("native_only", []).extend(missing)
+            found.setdefault("native_only", {})[symbol] = missing
     return found
+
+
+def disputed(found: dict) -> set[str] | None:
+    """The contracts a disagreement is about; None when any of it is about the read or the account."""
+    by_contract = [found.get(name, {}) for name in ("in_flight", "native_only", "stale_orders")]
+    if len(found) > sum(map(bool, by_contract)) + ("positions" in found):
+        return None
+    return {row["symbol"] for row in found.get("positions", ())}.union(*by_contract)
 
 
 def tick(session, observer, now: float) -> None:
@@ -638,7 +647,8 @@ def judge(session, cache, snapshot: dict) -> None:
     session.event("comparison", strict=False, agreed=not found, found=found, observation=observation,
                   entries=gate_reason(session))
     if not found:
-        state.suspect, state.phantom_ns = False, None
+        # After two about different contracts one agreement does not end the watch: a silent stream can agree in between.
+        state.suspect, state.phantom_ns, state.disputes = len(state.disputes) > 1, None, []
         orphans(session, cache, snapshot["observed_ns"])
         if not checking:
             return
@@ -674,9 +684,14 @@ def judge(session, cache, snapshot: dict) -> None:
         if reason in found:
             close_entries(session, reason)
     if entries_open(session):
-        # An order or fill in flight disagrees for a moment: a second disagreeing read, soon after, closes entries.
-        if state.suspect:
+        # An order or fill in flight disagrees for a moment: a second disagreeing read, soon after, closes entries,
+        # whatever each found on the contract (one fault can show as an order in flight, then as a position). Two reads
+        # about different contracts can be two such moments (#6538): then the third in a row closes, whatever it is about.
+        contracts = disputed(found)
+        if len(state.disputes) > 1 or any(contracts is None or earlier is None or contracts & earlier
+                                          for earlier in state.disputes):
             close_entries(session, "unverified")
+        state.disputes.append(contracts)
         state.suspect = True
     elif "stale_orders" in found:
         state.suspect = True  # the next read settles it soon, whatever holds entries closed
