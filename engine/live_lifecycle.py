@@ -29,8 +29,8 @@ ACCOUNT_QUERY_SECONDS = 60
 # second that is 100 closes in 10 s, and a stop with N positions flattens in about N/5 seconds. An order over the rate
 # is denied locally and never sent; a close denied so is submitted again (engine.live_source).
 CLOSES_PER_TICK = 5
-# The read before the first close, its wait for room in Binance's minute included, is given up after this long: a stop
-# matters more than what the read would save, a rejected close of a leg already gone (#6580).
+# The first close waits this long for the read before it, its wait for room in Binance's minute included, then goes from
+# the cache (#6580).
 STOP_READ_SECONDS = 10
 # The connected read failed or did not end in time: it says nothing about the account.
 UNREAD = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE"})
@@ -283,7 +283,9 @@ class Observer(Strategy):
         if not entries and not closing and held is not None:
             for position in [found for found in positions if str(found.id) not in session.exits and (
                     session.mode != "finish" or priced(self, found.instrument_id, now))][:CLOSES_PER_TICK]:
-                session.stop_at = now  # the grace is for the last close: many positions take many ticks
+                if str(position.id) not in session.closed:  # many positions take many ticks; a close sent again gives no more time
+                    session.stop_at = now
+                    session.closed.add(str(position.id))
                 close_held(session, position, held)
                 closing.append(position)
         # What Binance no longer holds of a position (closed outside the run: by hand, a liquidation) is not closed again;
@@ -324,9 +326,9 @@ def venue_held(session, positions: list) -> dict | None:
     """How much of each of `positions` Binance still holds, read once before the STOP path's first close (re-judge
     C-140, doctor 20261114-25): a leg closed outside the run (by hand, a liquidation) is still open in the native
     cache, and a close of it from there can only be rejected. The run's positions on a contract and side take
-    Binance's quantity there in turn. None while the read is outstanding; {} when it failed, could not be read or took
-    longer than STOP_READ_SECONDS, which leaves every close to the cache. The run is never released on this read
-    (engine.live start)."""
+    Binance's quantity there in turn. None while the read is outstanding, for STOP_READ_SECONDS; {} from then on, or when
+    it failed or could not be read, which leaves every close to the cache. A later answer still counts: a position it
+    shows smaller is closed again, for what Binance holds. The run is never released on this read (engine.live start)."""
     if session.stop_read is not None:
         return session.stop_held
     try:
@@ -335,9 +337,7 @@ def venue_held(session, positions: list) -> dict | None:
             session.stop_at = time.monotonic()  # the entries' cancels had the grace until here
         snapshot = live_observation.observed_account(session, "stop")
         if snapshot is None:
-            if time.monotonic() - session.account_observation.asked <= STOP_READ_SECONDS:
-                return None
-            raise TimeoutError("the read before the first close took too long")
+            return None if time.monotonic() - session.account_observation.asked <= STOP_READ_SECONDS else {}
         legs = live_connection.venue_legs(snapshot)
         held = {}
         for position in positions:
@@ -351,6 +351,7 @@ def venue_held(session, positions: list) -> dict | None:
         return {}
     live_connection.discard_observation(session)
     session.stop_read, session.stop_held = snapshot, held
+    session.exits -= {str(position.id) for position in positions if held[str(position.id)] < position.quantity.as_decimal()}
     return held
 
 

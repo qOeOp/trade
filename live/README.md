@@ -208,8 +208,9 @@ transfer or trade by hand during a run.**
 for their final states and closes owned positions through Nautilus, keeping protective orders until flat.
 
 - Before its first close it reads Binance once and closes only what Binance still holds (`venue_closed` for the rest); a whole
-  account found flat ends the run `venue_flat`. If that read fails or takes over 10 seconds, closes go from the cache.
-- It submits at most five closes a second (`engine.config.MAX_ORDER_SUBMIT_RATE`) and waits up to 30 seconds after the last. A close that rate denies was never sent and
+  account found flat ends the run `venue_flat`. If that read fails, or after 10 seconds without its answer, closes go from the cache; an
+  answer that comes later still counts.
+- It submits at most five closes a second (`engine.config.MAX_ORDER_SUBMIT_RATE`) and waits up to 30 seconds after the last position's first one. A close that rate denies was never sent and
   is submitted again; one Binance certainly did not take is sent again at most three times (`close_resent`). A close rejected
   more often, or one whose outcome could not be learned (`INFLIGHT_TIMEOUT`: Binance may have filled it), is not retried: the
   node stops **with the position open and possibly no stop on the venue**, and `status` says `unresolved`

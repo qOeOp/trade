@@ -62,7 +62,6 @@ class ContractsTests(unittest.TestCase):
             with run.venue.lock:
                 run.venue.faults.clear()
             self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
-            self.assertEqual([row["failure_type"] for row in run.named("stop_read_failed")], ["TimeoutError"])
             self.assertEqual((run.events()[-1]["event"], run.named("unresolved")), ("clean_stop", []))
 
     @needs_redis

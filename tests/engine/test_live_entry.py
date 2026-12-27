@@ -588,6 +588,15 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.read_events("unresolved"), [])
         self.assertTrue(self.session.native_flat)
 
+    @with_submit_rate("2/01:00:00")
+    def test_closes_sent_again_do_not_extend_a_stop_without_end(self):
+        self.positions(2)
+        clock = Mock(side_effect=lambda: time.monotonic() + 10 * self.ts // 1_000_000_000)
+        self.session.stopping, self.session.stop_at = True, clock()
+        with patch.object(live_lifecycle, "time", SimpleNamespace(monotonic=clock)):
+            self.assertEqual(self.stop_ticks(8)[-1], 2)  # the entries spent the rate: every close is denied and sent again
+        self.assertEqual(self.read_events("unresolved")[0]["reason"], "native_exit_timeout")
+
     @with_submit_rate("10/00:00:01")  # a small window, so a dozen positions spend it
     def test_a_close_the_submit_rate_denied_is_submitted_again_and_the_run_stays_failed(self):
         limit = int(str(self.live_risk.max_order_submit_rate).split("/")[0])
