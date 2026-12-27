@@ -80,8 +80,9 @@ class ReportTests(unittest.TestCase):
                           control_trial_id=cls.control["trial_id"], duties=["F3"],
                           prediction={"mechanism": mechanism, "outcomes": dict(OUTCOMES)})
         cls.child_registration = world.register(body)["registration_id"]
-        world.scenario = {"returns": CANDIDATE_RETURNS}
-        cls.candidate = cls.replay(cls.child_ref, cls.child_registration)
+        # the candidate's position stays open over three daily bar closes: three exposure rows
+        world.scenario = {"returns": CANDIDATE_RETURNS, "held_notional": [1000, 1100, 1200]}
+        cls.candidate = cls.replay(cls.child_ref, cls.child_registration, output=world.output("candidate-kept"))
         world.judge("interpretation", subjects=[{"role": "about", "trial_id": cls.candidate["trial_id"]}])
         world.scenario = {}
         # A passed run without economic evidence: a later independent review fails its source.
@@ -268,6 +269,31 @@ class ReportTests(unittest.TestCase):
                       reproduction=done["reproduction_trial_id"])
         self.assertEqual((exc.code, exc.missing), ("REPRODUCTION_MISMATCH", ("reports/fills.csv",)))
 
+    def test_a_window_keeps_the_exposure_rows_labelled_in_it_and_reads_nothing_else(self):
+        # one row for each open position at each bar: 347 MiB to 6.5 GiB for a pool run, past an MCP answer (#6518)
+        minute = 60 * 10**9
+        rows = [{"ts_event_ns": str(k * minute), "position_id": "P", "notional_value": "1 USDT"} for k in range(5)]
+        reports = mock.Mock(positions=[], fills=[], orders=[], account=[], exposures=rows, order_events=None)
+        for window, kept in (((None, None), rows), ((2 * minute, 4 * minute), rows[2:4]), ((None, minute), rows[:1]),
+                             ((3 * minute, None), rows[3:]), ((5 * minute, None), [])):
+            detail = runs._reproduced(Path("unread"), False, True, window, reports=reports, cycles=[])
+            self.assertEqual((type(detail["exposures"]), detail["exposures"]), (native_reports.Listed, kept), window)
+        self.assertIsNone(runs._reproduced(Path("unread"), False, False, (0, minute), reports=reports, cycles=[])["exposures"])
+        kept = self.world.output("control-kept")
+        for asked in ({"window": (0, minute)}, {"exposures": True, "window": (minute, minute)},
+                      {"exposures": True, "window": (minute, 0)}):  # no row would read as bars that ended flat
+            self.assertEqual(refused(self.tables, self.control["trial_id"], directory=kept, **asked).code, "USAGE_ERROR",
+                             "a bound without the table it bounds, or that bounds nothing, is refused")
+        self.assertEqual(refused(single.report, None, None, str(kept), window=(0, None)).code, "USAGE_ERROR")
+        # through the command's own entry, on a run that held a position over three daily bar closes
+        run = self.candidate
+        whole = list(self.tables(run["trial_id"], directory=self.world.output("candidate-kept"), exposures=True)["exposures"])
+        self.assertEqual(len(whole), 3)
+        second = int(whole[1]["ts_event_ns"])
+        for window, rows in (((second, second + 1), whole[1:2]), ((None, second), whole[:1]), ((second, None), whole[1:])):
+            detail = self.tables(run["trial_id"], directory=self.world.output("candidate-kept"), exposures=True, window=window)
+            self.assertEqual(detail["exposures"], rows, window)
+
     def test_the_directory_a_run_kept_reads_as_its_original_cache_and_a_changed_copy_is_refused(self):
         trial_id, directory = self.control["trial_id"], self.world.output("control-kept")
         self.assertEqual(self.control["path"], str(directory.resolve()))
@@ -287,6 +313,8 @@ class ReportTests(unittest.TestCase):
         listed = {name: detail[name] for name in ("fills", "account", "exposures", "order_events")}
         self.assertEqual([type(rows) for rows in listed.values()], [native_reports.Listed] * 4,
                          "rows are given as they are printed, never held: its exposure rows alone were 6.6 million")
+        self.assertEqual({name for row in detail["account"] for name in row}, {"ts_event", "total", "locked"},
+                         "#6518: a row's margin of every contract held made a pool run's table 100 MiB and more")
         answer = {"trial_id": trial_id, 1: listed, "tables": listed, "after": [Decimal("1.5"), {"é": None}], "1": 2}
         common._print(printed := io.StringIO(), answer)
         self.assertEqual(printed.getvalue(), json.dumps(

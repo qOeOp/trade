@@ -105,9 +105,9 @@ positions = [{"position_id": iid + "-P", "events": repr(events), "adjustments": 
               "opening_order_id": "O-1", "closing_order_id": "O-2", "entry": "BUY", "side": "FLAT", "multiplier": "1",
               "is_inverse": "False", "ts_opened": iso(buy), "ts_last": str(sell), "ts_closed": iso(sell),
               "realized_pnl": realized + " USDT", "commissions": repr(["0.20000000 USDT"]), "is_snapshot": "False"}]
-account = [{"ts_event": iso(ns(start)), "total": "100000.00000000", "locked": "0"},
-           {"ts_event": iso(buy), "total": "99999.90000000", "locked": "100"},
-           {"ts_event": iso(sell), "total": "100009.80000000", "locked": "0"}]
+account = [{"ts_event": iso(ns(start)), "total": "100000.00000000", "locked": "0", "margins": "[]"},
+           {"ts_event": iso(buy), "total": "99999.90000000", "locked": "100", "margins": "[{'initial': '100'}]"},
+           {"ts_event": iso(sell), "total": "100009.80000000", "locked": "0", "margins": "[]"}]
 day = 86400 * 10**9
 daily = scenario.get("returns")  # the trade-window daily returns; the final equity compounds them
 returns = [(ts, 0.0 if ts < t0 else (0.000098 if ts == t0 else 0.0)) for ts in range(ns(start), ns(end), day)]
