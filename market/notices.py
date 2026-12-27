@@ -65,7 +65,7 @@ DELIVERIES = "deliveries"  # the name exchangeInfo's delisting times are read un
 CODE = re.compile(r"[0-9a-f]{32}")
 FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
-LIMITED_S = 15 * 60  # the longest one read waits for Binance's rate limits; those of 2026-12-27 ended within 210 s
+LIMITED_S = 15 * 60  # the longest one read waits as Binance's answers ask; those of 2026-12-27 ended within 210 s
 LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
 LATE_MS = 24 * 60 * 60_000  # a settlement after the stored data end lies at most this long after it
 NOTICE_MS = 30 * LATE_MS  # a delisting is announced at most this long before it, to tell whether its notice was read
@@ -100,8 +100,8 @@ def fetch_deliveries() -> bytes:
 
 
 def _get(url: str, what: str, name: str) -> bytes:
-    """Read as the imports read Binance: a rate limit is waited out as it asks, up to LIMITED_S in all, and a dropped
-    connection or a server error is asked again."""
+    """Read as the imports read Binance: a rate limit (418, 429) or a server error is waited out as it asks, up to
+    LIMITED_S in all, and a dropped connection is asked again."""
     try:
         return sources._get(url, longest=LIMITED_S)
     except sources._NotPublished as exc:
@@ -215,7 +215,7 @@ def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.slee
             except Refusal as exc:
                 with contextlib.suppress(OSError):
                     atomic_write(refused, json.dumps({"code": exc.code, "message": exc.message}).encode("utf-8"))
-            except Exception as exc:  # a full disk, or what urllib raises past fetch_notice: asked again next poll
+            except Exception as exc:  # a full disk, or what fetch_notice does not refuse: asked again next poll
                 log(f"notice {code} not fetched: {type(exc).__name__}: {exc}")
             for earlier in cache.glob(f"binance-{code}-*.json"):
                 if earlier.name.split("-")[2].split(".")[0] != str(attempt):

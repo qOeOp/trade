@@ -302,7 +302,8 @@ class RateLimitTests(unittest.TestCase):
 
     def setUp(self):
         self.asked: list[str] = []
-        self.limits: dict[str, list[str | None]] = {}  # code -> the Retry-After of each 429 before its answer
+        self.limits: dict[str, list[str | None]] = {}  # code -> the Retry-After of each refusal before its answer
+        self.status = 429
         case = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -311,7 +312,7 @@ class RateLimitTests(unittest.TestCase):
                 case.asked.append(code)
                 limits = case.limits.get(code)
                 stated, body = (limits.pop(0), b"") if limits else (None, answer(code))
-                self.send_response(200 if body else 429)
+                self.send_response(200 if body else case.status)
                 if stated is not None:
                     self.send_header("Retry-After", stated)
                 self.send_header("Content-Length", str(len(body)))
@@ -342,7 +343,9 @@ class RateLimitTests(unittest.TestCase):
 
     def test_a_limit_past_the_longest_wait_is_refused_naming_the_notice(self):
         a, b, c = "a" * 32, "b" * 32, "c" * 32
-        for limits, waited in ((["86400"], []), ([None] * 9, [60, 120, 240, 480])):
+        for status, limits, waited in ((429, ["86400"], []), (429, [None] * 9, [60, 120, 240, 480]),
+                                       (503, ["86400"], []), (403, [None], [])):  # a 403 may be for good
+            self.status = status
             self.asked.clear()
             self.waited.clear()
             self.limits = {b: limits}

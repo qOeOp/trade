@@ -96,10 +96,11 @@ def _get(url: str, path: Path | None = None, patient: bool = True, longest: floa
     """GET with backoff on throttling, server errors and dropped connections. 404 is _NotPublished,
     400 from REST is SOURCE_UNKNOWN_SYMBOL, exhaustion is SOURCE_UNREACHABLE. With `path`, a 200 body
     goes to that file in bounded chunks instead of memory. Not `patient`: Binance's rate limits (403, 418,
-    429) are SOURCE_UNREACHABLE at once, not waited out; so is one whose waits would pass `longest` seconds in all."""
+    429) are SOURCE_UNREACHABLE at once, not waited out. With `longest`, so is a 403 (it may be for good:
+    Binance refuses some regions) and any answer whose waits would pass that many seconds in all."""
     parts = urllib.parse.urlsplit(url)
     target = parts.path + (f"?{parts.query}" if parts.query else "")
-    delay, limited = 1.0, 0.0
+    delay, waited = 1.0, 0.0
     for attempt in range(ATTEMPTS):
         try:
             connection = _connection(parts.netloc)
@@ -133,9 +134,9 @@ def _get(url: str, path: Path | None = None, patient: bool = True, longest: floa
         retry_after = headers.get("Retry-After")
         wait = max(delay, float(retry_after) if retry_after and retry_after.isdigit()
                    else 60.0 * 2 ** attempt if throttled else delay)
-        limited += wait if throttled else 0.0
+        waited += wait
         if not (throttled or status in (500, 502, 503, 504)) or attempt == ATTEMPTS - 1 or (
-                throttled and (not patient or limited > longest)):
+                throttled and not patient) or waited > longest or status == 403 and longest < math.inf:
             raise refuse("SOURCE_UNREACHABLE", f"{url}: HTTP {status}", missing=(url,))
         time.sleep(wait)
         delay = min(delay * 2, 60)
