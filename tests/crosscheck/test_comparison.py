@@ -520,6 +520,9 @@ class Attribution(unittest.TestCase):
         group = self.replay_only(gate={"refused": [close_of(5) + 2 * 10**9]})
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("entry_gate", False))
         self.assertEqual(self.replay_only(gate={"refused": [close_of(9)]})["cause"], "unexplained")
+        # Paper names the contract: another's entry it did not send at that moment explains nothing here.
+        for contract, cause in ((BTC, "entry_gate"), ("ETHUSDT-PERP.BINANCE", "unexplained")):
+            self.assertEqual(self.replay_only(gate={"unsent": [(contract, close_of(5))]})["cause"], cause)
 
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger

@@ -1062,7 +1062,7 @@ class NativeEntryTests(unittest.TestCase):
 
     def month_begun(self):
         """The run's market day is last month's: this month's membership comes only from its month file."""
-        membership = self.source._live_membership
+        membership = self.source._runner_membership
         now = time.time_ns()
         moment = datetime.fromtimestamp(now // 10**9, UTC)
         begun = int(datetime(moment.year, moment.month, 1, tzinfo=UTC).timestamp()) * 10**9
@@ -1070,7 +1070,7 @@ class NativeEntryTests(unittest.TestCase):
         return self.root / "membership" / f"{moment:%Y-%m}.json"
 
     def test_the_universe_gives_membership_to_the_end_of_the_market_days_month_and_month_files_follow(self):
-        membership = self.source._live_membership
+        membership = self.source._runner_membership
         day = datetime.fromisoformat(self.manifest["market"]["market_day"]).replace(tzinfo=UTC)
         self.assertEqual(membership.known_until_ns, month_end_ns(int(day.timestamp()) * 10**9))
         self.assertEqual(membership._months, self.root / "membership")
@@ -1111,7 +1111,7 @@ class NativeEntryTests(unittest.TestCase):
         path.write_text(json.dumps({"market_day": "x", "members": ["BTCUSDT"]}))
         self.submit_pending(self.limit(price="95.00"))
         self.assertEqual(self.read_events("entry_denied"), [])
-        self.assertEqual(self.source._live_membership[-1][1], month_end_ns(time.time_ns()))
+        self.assertEqual(self.source._runner_membership[-1][1], month_end_ns(time.time_ns()))
         [month] = self.read_events("membership")
         self.assertTrue(month["member"])
 

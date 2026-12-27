@@ -91,7 +91,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = inputs.input_start_ns
         self._paper_instrument_id = inputs.instrument_id
-        self._paper_membership = inputs.universe_membership
+        self._runner_membership = inputs.universe_membership
         self._paper_entry_terms = inputs.entry_terms
         self._paper_cadence: dict[str, Cadence] = {}  # instrument ID -> its updates'
         self._paper_held: list = []  # data callbacks waiting for the execution their data caused (release_before)
@@ -112,7 +112,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
             return super().submit_order(order, position_id, client_id, params)  # the order rules report it
         if self._paper_ended("order", order):
             return None
-        if not order.is_reduce_only and not self._paper_membership.member_at(now):
+        if not order.is_reduce_only and not self._runner_membership.member_at(now):
             paper_journal.journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
                     client_order_id=str(order.client_order_id), ts_ns=now)
             return None

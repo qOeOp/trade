@@ -40,7 +40,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_settlement
+from engine import delisting, live_observation, live_settlement, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -503,6 +503,7 @@ def tick(session, observer, now: float) -> None:
             halt(session, symbol, None)
     if session.delisting is not None:  # sooner than the next account read (contract)
         session.delisting.tick(functools.partial(hand, session))
+        deny_scheduled(session)
     live_settlement.follow(session, observer.cache)
     if live_settlement.unbookable(session) and not session.gaps.since:
         session.interrupt_requested.set()  # nothing is closed: the next start holds around the other positions
@@ -550,6 +551,15 @@ def halt(session, symbol: str, status: str | None) -> None:
         deny_staged(session, "contract_status", symbol)
 
 
+def deny_scheduled(session) -> None:
+    """The entries waiting to be sent on a contract whose delisting Binance has scheduled are denied like a new one."""
+    for instrument_id in {str(pending.order.instrument_id) for pending in session.pending_entries}:
+        source = strategy_runtime.STRATEGIES.get(instrument_id)
+        membership = getattr(source, "_runner_membership", None)
+        if membership is not None and membership.scheduled:
+            deny_staged(session, "not_a_member", symbol_of(instrument_id))
+
+
 def hand(session, source, status) -> None:
     """A PRE_CLOSE the runner hands the source (engine.delisting), journalled first: `live compare` gives it to the replay at
     this instant."""
@@ -563,8 +573,9 @@ def contract(session, snapshot: dict) -> None:
     2026-11-13): not TRADING closes entries on that contract alone, and an entry on it is then denied natively and the
     run goes on; working entries and positions with their exchange stops stay. Back at TRADING, the run's entries
     reopen once the account check passes; entries waiting to be sent are held until then, and each is read again. A
-    contract still TRADING whose delisting Binance has scheduled is PRE_CLOSE to the sources that follow its status
-    (engine.delisting), as a replay's lifecycle gives it; its entries stay open, as there."""
+    contract still TRADING whose delisting Binance has scheduled leaves the pool and is PRE_CLOSE to the sources that
+    follow its status (engine.delisting.listed), as a replay's lifecycle gives it: entries on it are denied from then on,
+    those waiting to be sent too; a resting one is the source's to cancel, as there."""
     rows = {}
     for symbol in session.manifest["symbols"]:
         try:
@@ -587,8 +598,9 @@ def contract(session, snapshot: dict) -> None:
                           status=status)
             if holdable(session):
                 hold_queued(session)
-    delisting.announce(lambda instrument_id: rows.get(symbol_of(instrument_id)), time.time_ns(),
-                       functools.partial(hand, session))
+    delisting.listed(lambda instrument_id: rows.get(symbol_of(instrument_id)), time.time_ns(),
+                     functools.partial(hand, session))
+    deny_scheduled(session)
 
 
 def settle_stale(state: Connection, found: dict) -> None:

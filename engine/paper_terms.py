@@ -3,7 +3,9 @@ day, on the instrument the loader gave at start and on Binance's terms read for 
 (engine.live_venue.require_admission): rc7 does not reload a loaded instrument mid-run (C-172). The same read admits an
 entry only on an active USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and
 the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
-LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract.
+LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract. A read that
+shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER), before the runner's own read ends its
+membership (engine.delisting.listed) or a resumed run has made one.
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
@@ -25,6 +27,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import klines, unsent
 from engine.contract_terms import terms_changed, venue_inactive, venue_terms
+from engine.delisting import scheduled_ms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
@@ -68,8 +71,8 @@ def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> tuple[st
     try:
         row = klines.contract(rows, instrument_id)
         inactive = venue_inactive(row)
-        if inactive:
-            return inactive, []
+        if inactive or scheduled_ms(row) is not None:
+            return inactive or SCHEDULED, []
         return None, terms_changed(market_terms[klines.symbol(instrument_id)], venue_terms(row))
     except Exception as exc:  # an answer without the contract, its fields or filters
         return None, [f"Binance's terms were not read ({type(exc).__name__}: {exc})"]
@@ -98,6 +101,7 @@ class Entry:
         self.reading = Reading(self.instrument_id)
 
 
+SCHEDULED = "Binance has scheduled the contract's delisting"  # it left the pool (engine.membership.Membership.listed)
 QUEUE: list[Entry] = []
 Read = Callable[[list[str]], list[tuple[str | None, list[str]]]]  # `entries` with the market's terms bound
 PENDING: list[tuple[Read, Reading]] = []  # reads not begun, in the order their entries came
@@ -150,7 +154,7 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
 def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False) -> None:
     """On the node's thread, the queued entries whose read is done (every one when `final`), in order: on other terms
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
-    that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT); else it is sent. One its source
+    that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT, PAPER_NOT_A_MEMBER); else it is sent. One its source
     cancelled is ended natively instead of any of these."""
     while QUEUE and (final or QUEUE[0].reading.done.is_set()):
         item = QUEUE.pop(0)
@@ -166,6 +170,8 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
             pass  # refused
         elif stopping or changed is None:
             record("entry_not_sent", reason="the run is stopping", **fields)
+        elif inactive == SCHEDULED:  # ts_ns: when the source decided it, as an entry outside its membership
+            record("entry_not_sent", code="PAPER_NOT_A_MEMBER", reason=inactive, ts_ns=item.order.ts_init, **fields)
         elif inactive:
             record("entry_not_sent", code="PAPER_INSTRUMENT", reason=inactive, **fields)
         else:

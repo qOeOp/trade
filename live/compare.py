@@ -315,9 +315,12 @@ def delisted(pack: Mapping) -> dict[str, int]:
 
 
 def noticed(events: list[dict]) -> dict[str, int]:
-    """{symbol: when (ns) the process first gave its source the contract's PRE_CLOSE} (engine.live_connection.hand)."""
-    return {row["symbol"]: row["ts_event"] for row in reversed(events)
-            if row.get("event") == "instrument_status" and row.get("action") == "PRE_CLOSE"}
+    """{symbol: when (ns) the process first gave its source the contract's PRE_CLOSE (engine.live_connection.hand) or, never
+    given, the contract left the pool for its delisting (engine.membership.Membership.listed)}."""
+    left = {row["symbol"]: row["ts_event"] for row in reversed(events)
+            if row.get("event") == "delisting_scheduled" and row.get("scheduled_ms") is not None}
+    return left | {row["symbol"]: row["ts_event"] for row in reversed(events)
+                   if row.get("event") == "instrument_status" and row.get("action") == "PRE_CLOSE"}
 
 
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:

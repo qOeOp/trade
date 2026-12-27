@@ -13,6 +13,8 @@ position (engine.settlement), and this module hands the CLOSE too. The upgrade t
 with #5691 deletes all of this module but Paper's Poll and the two constants engine.settlement reads, and Live's Poll
 (Session.delisting), or the source hears PRE_CLOSE twice.
 
+The same reads end the contract's membership (engine.membership.Membership.listed), before the source hears.
+
 What differs from a replay, by construction: the replay stamps PRE_CLOSE at the first official notice's publication;
 here it comes when a read first shows the deliveryDate (every POLL_SECONDS; in Live also at its account reads,
 engine.live_connection.contract), and its stamp is that moment. A restarted process hands it again.
@@ -92,6 +94,15 @@ def announce(row_of: Callable[[str], Any], now_ns: int, deliver: Callable[[Any, 
                 deliver(source, status)
 
 
+def listed(row_of: Callable[[str], Any], now_ns: int, deliver: Callable[[Any, InstrumentStatus], None]) -> None:
+    """A read of Binance's contract list: every source's membership takes its contract's row, then announce."""
+    for instrument_id, source in list(strategy_runtime.STRATEGIES.items()):
+        membership = getattr(source, "_runner_membership", None)
+        if membership is not None:
+            membership.listed(row_of(instrument_id))
+    announce(row_of, now_ns, deliver)
+
+
 def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
     """`row_of` for announce from exchangeInfo contract rows."""
     found = {row.get("symbol"): row for row in rows if isinstance(row, dict)}
@@ -99,7 +110,7 @@ def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
 
 
 class Poll:
-    """The exchangeInfo read of Paper and Live, for announce and Paper's engine.settlement, on the shared reader threads
+    """The exchangeInfo read of Paper and Live, for listed and Paper's engine.settlement, on the shared reader threads
     (engine.warmup_venue.POOL); `tick` runs on the node's thread. `closes`: it hands the CLOSE too (Paper)."""
 
     def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic, *, closes: bool = True):
@@ -119,7 +130,7 @@ class Poll:
             except Exception:  # the network, or an answer without its contracts: the next read tries again
                 return None
             row_of, now_ns = rows_by_instrument(rows), time.time_ns()
-            announce(row_of, now_ns, deliver)
+            listed(row_of, now_ns, deliver)
             if self.closes:
                 announce(row_of, now_ns, deliver, MarketStatusAction.CLOSE, lambda row: delisted_ms(row, now_ns))
             return rows
