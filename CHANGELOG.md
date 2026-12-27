@@ -16,6 +16,13 @@ lines here. A pull request that changes behavior or an interface adds one file n
 starts with `- Breaking`, and one that changes Paper names Paper in it: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
+## 0.9.8 (2026-12-27)
+
+- Fixed — Paper: the comparison of a running run with its replay just after a UTC midnight no longer fails with `COMPARE_UNCOVERED` when the strategy reads the premium index or the index price. Those series reach only 23:55 of the day before by then, and the comparison took that day as the last it could read, and on a month's last day it fails for no strategy any more (#6552).
+- Fixed — Paper: on Docker Desktop, comparing a running run with its replay no longer opens a host file for each file of the market. The comparison's working copy of the market, about 87,000 links for the whole pool, lay in the folder shared with the computer and stayed there after it; beside other work the computer ran out of open files, and another running Paper run stopped for good with `PAPER_JOURNAL_WRITE_FAILED`. The copy now lies in the service's own file system and goes when the comparison ends (#6550).
+- Fixed — Skills: when you leave the switch of research line to the Agent, research-start no longer takes over another open line, and seldom asks you whether to close the old one (3 of 111 test answers, 18 before) (#6539).
+- Fixed — market import: its status is written again as each step of a round begins, and a contract that stopped trading no longer reads as lagging after a restart, so an upgrade or a newly followed pool leaves the service unhealthy only while data is really behind (#6548). After a restart the older months of the premium index and the index price wait while another back-fill uses up its hour, which they used to delay by up to two hours a round (#6549), and the log names only the contracts a round asked for and says how many it left (#6547).
+
 ## 0.9.7 (2026-12-27)
 
 - Fixed — Distribution: with the research tools present, the atelier plugin's skill starts a session with the status tool. It checks Docker only when that tool is missing or does not answer, and looks outside a GUI app's PATH in the same command, so a session no longer opens with `command not found: docker`. The plugin holds this text: update the plugin to get it (#6526).

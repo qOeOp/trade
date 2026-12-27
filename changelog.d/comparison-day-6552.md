@@ -1,1 +1,0 @@
-- Fixed — Paper: the comparison of a running run with its replay just after a UTC midnight no longer fails with `COMPARE_UNCOVERED` when the strategy reads the premium index or the index price. Those series reach only 23:55 of the day before by then, and the comparison took that day as the last it could read, and on a month's last day it fails for no strategy any more (#6552).
