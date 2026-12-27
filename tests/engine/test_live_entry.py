@@ -790,6 +790,7 @@ class NativeEntryTests(unittest.TestCase):
                 ("the same order, triggered", stale, {"stale_orders": {"BTCUSDT": [["77", "9"]]}}, True),
                 ("another order", stale, {"stale_orders": {"BTCUSDT": [["10"]]}}, False),
                 ("an unknown order", leg("1", "2"), unknown, True),
+                ("an unknown order, then another difference", unknown, leg("1", "2"), True),
                 ("two unknown orders", {"unknown_orders": {"BTCUSDT": [["4"]]}}, unknown, True)):
             with self.subTest(name):
                 self.assertIs(live_connection.lasting(before, now), lasts)
