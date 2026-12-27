@@ -293,19 +293,18 @@ def traded_after(market: Market, days: dict[str, date]) -> set[str]:
 
 
 def _metrics_day(market: Market) -> date | None:
-    """The last complete day of the followed metrics: the earliest last day of their contracts in the newest universe month (of
-    all while none is), but of one more than SETTLE_DAYS behind the newest, whose archives have not come: neither it nor a
-    contract that is not yet a member holds the market back."""
+    """The last complete day of the followed metrics: the earliest of their contracts' last days, but of one more than
+    SETTLE_DAYS behind the newest, whose archives have not come: it holds the market back no longer. Nor does a contract hold
+    back a day before its first month as a member, which no replay of the pool reads it at, unless none followed is one."""
     followed = followed_metrics(market)
-    months = entries(market, "universe_month")
-    members = _month_members(market, clock.ms_day(months[-1].start_ms)) if months else set()
-    days = [day for symbol, day in followed.items() if symbol in members] or list(followed.values())
-    return min((day for day in days if day >= max(days) - timedelta(days=SETTLE_DAYS)), default=None)
-
-
-def _month_members(market: Market, month: date) -> set[str]:
-    return {symbol for batch in read_table(market, None, "universe_month", None, clock.day_ms(month), clock.day_ms(month) + DAY)
-            for symbol in batch.column("symbol").to_pylist()}
+    since: dict[str, date] = {}
+    for batch in read_table(market, None, "universe_month") if len(set(followed.values())) > 1 else ():
+        for month, symbol in zip(batch.column("month").to_pylist(), batch.column("symbol").to_pylist(), strict=True):
+            since.setdefault(symbol, month)  # in month order
+    followed = {symbol: day for symbol, day in followed.items() if symbol in since} or followed
+    newest = max(followed.values(), default=None)
+    return newest and min(newest, *(late for symbol, day in followed.items() if (
+        late := max(day, since.get(symbol, day) - timedelta(days=1))) >= newest - timedelta(days=SETTLE_DAYS)))
 
 
 def pool_latest(market: Market, table: str) -> dict[str, date]:
@@ -330,7 +329,9 @@ def _pool_day(market: Market, table: str, bars: date) -> date | None:
         return None
     newest = max(latest.values())
     settled = newest - timedelta(days=SETTLE_DAYS)
-    members = {month: _month_members(market, month) for month in {settled.replace(day=1), newest.replace(day=1)}}
+    members = {month: {symbol for batch in read_table(market, None, "universe_month", None, clock.day_ms(month), clock.day_ms(month) + DAY)
+                       for symbol in batch.column("symbol").to_pylist()}
+               for month in {settled.replace(day=1), newest.replace(day=1)}}
     late = {}
     for month, names in members.items():
         klines = {str(entry.symbol): entry for entry in entries(market, "kline", None, clock.day_ms(month), clock.day_ms(month) + DAY)}

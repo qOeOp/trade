@@ -984,6 +984,9 @@ class RoundTests(unittest.TestCase):
             if today == FEB:
                 self.assertEqual((kept["NEWUSDT"]["state"], kept["NEWUSDT"]["missing_from"], kept["NEWUSDT"]["unpublished"]),
                                  (state, "2025-01-30", unpublished))
+                # February's universe, with NEWUSDT in it, moves the newest day back no more than its absence did.
+                seed(profile, month="2025-02", through="2025-02-02", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT"), (FEB, "NEWUSDT")])
+                self.assertEqual(files._metrics_day(market), date(2025, 1, 31))
 
     def test_a_replay_of_the_pool_runs_from_before_its_contracts_are_members(self):
         """#6576: BTCUSDT is January's, February's and March's member. NEWUSDT, listed on January 20, and HOLEUSDT, on the 25th and

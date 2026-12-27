@@ -591,7 +591,7 @@ def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, sp
         for month, days in metrics.missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
             store = waiting = False
             try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
-                store, waiting, newest = metrics.fetched(cache, symbol, days, first, today, memory.unpublished, newest, log)
+                store, waiting, newest = metrics.fetched(cache, symbol, days, not listing["metrics"][symbol] and first, today, memory.unpublished, newest, log)
                 if store:
                     entry["rows"] += metrics.import_month(profile, month, cache, [symbol], log=log, first=first)["rows"]
             except Exception as exc:

@@ -49,8 +49,9 @@ observed before the end of D + 1 (a day's data is imported the next day).
   never changes. A later one is `MARKET_DAY_UNRESOLVED`.
 - A contract's metrics are followed when it holds a metrics file in the table's newest month or the one before, whatever
   imported it, and still trades. `market follow` keeps every followed contract current, so a manual `market import-metrics`
-  of another contract holds the latest day back only until its next round. One that is not in the newest month's universe
-  holds nothing back while any followed contract is.
+  of another contract holds the latest day back only until its next round. A contract holds back no day before its first month
+  in the universe, at which no replay of the pool reads it: one that was never a member, named or imported by hand too, may
+  get its rows of a market day after that day is named.
 - The premium index and index price hold the latest day back for at most `SETTLE_DAYS` (3) per contract. A listed contract
   that is no member is known by its klines: while their import fails it is not waited for, and a replay trading it is refused
   (`PREMIUM_INDEX_MISSING`, `INDEX_PRICE_MISSING`).
@@ -151,7 +152,7 @@ uv run --frozen python -m cli.main market import-metrics --month 2025-10 --symbo
 ```
 
 Each call adds, for each contract (default: every contract due in the month, below), the closed days of the month its file does not
-hold (`MONTH_EXISTS` once all are held). A day closed within `SETTLE_DAYS` (3) without a usable archive holds the contract's
+hold (`MONTH_EXISTS` once all are held, without `--symbols` by every contract). A day closed within `SETTLE_DAYS` (3) without a usable archive holds the contract's
 later days back (`ARCHIVE_NOT_PUBLISHED` when nothing lands); older than that it is a hole, listed in `unpublished`, which
 still fills in if the archive appears. Identical repeats of a row are merged (`repeated_rows`). A row that cannot be used,
 one without open interest (empty or 0) included, is left out alone (`dropped_rows`); REST gives no row there either, so Paper

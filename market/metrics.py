@@ -207,6 +207,7 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                              f"{month:%Y-%m} has no universe members or traded klines in the market; import its bars first or name "
                              "--symbols", missing=(f"{month:%Y-%m}",))
         per_symbol: dict[str, dict] = {}
+        whole: Refusal | None = None  # of the contracts nobody named, one that holds every day already
         queue = list(scope)
         for at, symbol in enumerate(queue):  # grows by the contracts without a usable archive: last, once others hold the month
             try:
@@ -215,7 +216,12 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                 if exc.code == "ARCHIVE_NOT_PUBLISHED" and at < len(scope):
                     queue.append(symbol)
                     continue
+                if exc.code == "MONTH_EXISTS" and symbols is None:
+                    whole = exc
+                    continue
                 importers.reraise_naming(exc, symbol, list(per_symbol))
+        if whole and not per_symbol:
+            raise whole
         return {"per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, bounds, run, "the market holds no bars yet")
 
@@ -338,9 +344,9 @@ def rest_metrics(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
             for created, values in sorted(found.items()) if "sum_open_interest" in values]
 
 
-def fetched(cache: Path, symbol: str, days: list[date], first: date, today: date, unpublished: set[tuple[str, date]],
+def fetched(cache: Path, symbol: str, days: list[date], first: date | bool, today: date, unpublished: set[tuple[str, date]],
             newest: date | None, log) -> tuple[bool, bool, date | None]:
-    """Download the archives of `days`, a month's of a contract due from `first`, into the cache outside the import lock, so
+    """Download the archives of `days`, a month's of a contract due from `first` (False: one holding rows), into the cache outside the import lock, so
     that retries and back-off never hold it; import_month then reads them from the cache. (whether an import may have something to store, whether a day may still come,
     `newest` with these days).
     A day closed longer ago than SETTLE_DAYS with nothing usable is `unpublished`, not asked for again until the process

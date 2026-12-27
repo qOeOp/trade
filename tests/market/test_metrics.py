@@ -299,11 +299,16 @@ class ImportTests(unittest.TestCase):
             self.assertEqual({symbol: (entry["from"], entry["rows"]) for symbol, entry in found.items()},
                              {"NEWUSDT": ("2025-01-25", 7 * 288), "HOLEUSDT": ("2025-01-25", 0)})
             self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, ["NEWUSDT"], log=lambda _: None).code, "MONTH_EXISTS")
-        profile, exchange = self.pool()
+        # A whole contract keeps none of the others from an import that names none.
+        profile = self.market()
         seed_klines(profile, "NEWUSDT", january[24:])
+        for day in january:
+            put(exchange, day, day_text(day))
+        every = lambda *symbols: metrics.import_month(profile, JAN, self.cache, list(symbols) or None, log=lambda _: None)  # noqa: E731
         with serving(exchange):
-            self.assertEqual(sorted(metrics.import_month(profile, JAN, self.cache, None, log=lambda _: None)["per_symbol"]),
-                             ["BTCUSDT", "ETHUSDT", "NEWUSDT", "SOLUSDT"])
+            every("BTCUSDT")
+            self.assertEqual({symbol: entry["rows"] for symbol, entry in every()["per_symbol"].items()}, {"NEWUSDT": 7 * 288})
+            self.assertEqual(refused(every).code, "MONTH_EXISTS")
 
     def test_an_absent_month_stays_not_imported_unless_binance_published_others_of_it(self):
         profile, _ = self.pool()
