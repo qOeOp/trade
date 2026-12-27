@@ -1,0 +1,1 @@
+- Fixed — Skills: when you leave the switch of research line to the Agent, research-start no longer takes over another open line, and seldom asks you whether to close the old one (3 of 111 test answers, 18 before) (#6539).
