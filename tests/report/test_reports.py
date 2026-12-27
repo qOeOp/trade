@@ -287,6 +287,9 @@ class ReportTests(unittest.TestCase):
         listed = {name: detail[name] for name in ("fills", "account", "exposures", "order_events")}
         self.assertEqual([type(rows) for rows in listed.values()], [native_reports.Listed] * 4,
                          "rows are given as they are printed, never held: its exposure rows alone were 6.6 million")
+        row = {"ts_event": "2026-01-01 00:00:00+00:00", "total": "1", "locked": "0"}
+        self.assertEqual(runs._account([{**row, "free": "1", "margins": "[{'type': 'MarginBalance'}]"}]), [row],
+                         "#6518: a row's margin of every contract held made a pool run's table 100 MiB and more")
         answer = {"trial_id": trial_id, 1: listed, "tables": listed, "after": [Decimal("1.5"), {"é": None}], "1": 2}
         common._print(printed := io.StringIO(), answer)
         self.assertEqual(printed.getvalue(), json.dumps(

@@ -185,7 +185,8 @@ COMMANDS = [
                    help="add the drill-down tables (a passed run with economic evidence)"),
          option("--reproduction", help="the directory `replay reproduce` wrote"),
          option("--reproduction-trial", type=int, help="the reproduction_trial_id `replay reproduce` returned"),
-         option("--account", action="store_true", help="add the native account table"),
+         option("--account", action="store_true", help="add the native account table: each row's ts_event, total "
+                                                              "and locked"),
          option("--exposures", action="store_true", help="add the capital exposures table"),
          option("--review", help="with a precheck's --trial-id and --directory: write the directory its source "
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "

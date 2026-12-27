@@ -454,12 +454,20 @@ def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: b
     listed = native_reports.Listed  # read again as it is printed, never held (#6277)
     detail = {"orders": reports.orders,
               "fills": listed(reports.fills, lambda fill: {**fill, "cycle_position_id": position_of.get(fill.get("event_id"))}),
-              "account": listed(reports.account) if account else None,
+              "account": _account(reports.account) if account else None,
               "exposures": listed(reports.exposures or ()) if exposures else None,
               "order_events": None if reports.order_events is None else listed(reports.order_events)}
     if positions:
         detail["positions"] = reports.positions
     return detail
+
+
+def _account(rows) -> native_reports.Listed:
+    """The account table: of each row the columns the metrics read (AccountRows.KEPT). A row's others list the margin
+    of every contract held, 0.1 to 15 KiB a row that nothing reads, which made the table of a pool run 100 MiB to
+    2.7 GiB, past what the MCP service answers (#6518)."""
+    kept = native_reports.AccountRows.KEPT
+    return native_reports.Listed(rows, lambda row: {name: row[name] for name in kept if name in row})
 
 
 def load_directory(directory: Path) -> native_reports.Reports:
@@ -556,6 +564,6 @@ def directory_report(directory: Path, account: bool = False) -> dict:
                       slices=slices_of(derived, duties.measure_catalogue()), drawdown=sealed["drawdown"],
                       capital=sealed["capital"], cost_basis=cost_basis(facts))
     if account:
-        output["account"] = native_reports.Listed(reports.account)
+        output["account"] = _account(reports.account)
     output["limitations"] = dedupe(metrics.runner_limitations(reports.summary), sealed["limitations"], [UNVERIFIED])
     return availability.mask(output, value)
