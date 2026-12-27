@@ -466,15 +466,17 @@ def _index_behind(profile: dict, listing: dict) -> dict[str, date]:
 
 
 def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
-    """The contracts whose first missing metrics day is after their last trade: none is due (files.followed_metrics). The
-    bars must reach more than SETTLE_DAYS past the day before it, else they do not say."""
-    if not listing["bars"]:
-        return set()
-    bars = max(listing["bars"].values()) - timedelta(days=1)
+    """The contracts whose first missing metrics day is after their last trade: none is due (files.followed_metrics). Their
+    own stored minutes say so, reaching more than SETTLE_DAYS past the day before it: a contract the bars lack may trade on."""
     held = {symbol: next(iter(left.values()))[0] - timedelta(days=1) for symbol, first in _metrics_from(listing, scope).items()
             if (left := missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol)))}
-    held = {symbol: day for symbol, day in held.items() if day < bars - timedelta(days=sources.SETTLE_DAYS)}
-    return set(held) - files.traded_after(files.open_market(profile, "reader"), held) if held else set()
+    settled = max(listing["bars"].values(), default=date.min + timedelta(days=9)) - timedelta(days=1 + sources.SETTLE_DAYS)
+    if not (held := {symbol: day for symbol, day in held.items() if day < settled}):
+        return set()
+    market = files.open_market(profile, "reader")
+    ends = klines.bar_contracts(market, max(listing["bars"]))
+    held = {symbol: day for symbol, day in held.items() if ends.get(symbol, 0) > clock.day_ms(day + timedelta(days=sources.SETTLE_DAYS + 1))}
+    return set(held) - files.traded_after(market, held)
 
 
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
@@ -675,7 +677,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             begun = {kind: {key: dict(entry) for key, entry in kinds[kind].items()} for kind in KINDS
                      if kind not in WHOLE or kind in finished}
             begun["metrics"] = {**{symbol: {"rows": 0} for symbol in _metrics_from(now_held, scope)}, **begun["metrics"]}
-            begun.update({kind: {"*": {name: value for name, value in last[kind]["*"].items() if name != "missing_from"}}
+            begun.update({kind: {"*": {name: value for name, value in last[kind]["*"].items() if name not in ("missing_from", "refusal")}}
                           for kind in index_klines.SERIES if "*" in last.get(kind, {})})
             _states(now_held, scope, memory, now, begun)
             write_status(running[0], {**running[1], "kinds": {**last, **begun}})

@@ -506,7 +506,7 @@ class AdditionTests(unittest.TestCase):
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
-                patch.object(follow, "_round_index_klines"), patch.object(files, "traded_after", return_value={"ETHUSDT"}), \
+                patch.object(follow, "_round_index_klines"), patch.object(klines, "bar_contracts", return_value={}), \
                 patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes"):
             path = Path(temp) / "status.json"
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
@@ -1068,8 +1068,9 @@ class RoundTests(unittest.TestCase):
 
     def test_a_contract_that_stopped_trading_is_not_lagging_after_a_restart_and_one_still_trading_is(self):
         """#6548: a restart forgets the days with no archive. ETHUSDT trades on no day after its
-        metrics end, though Binance goes on giving its minutes; #6354: BTCUSDT trades on, and lacks the same days."""
-        profile, today = self.market(), date(2025, 2, 9)
+        metrics end, though Binance goes on giving its minutes; #6354: BTCUSDT trades on, and SOLUSDT has no bars that say, and both lack the same days."""
+        symbols = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+        profile, today = self.market(symbols), date(2025, 2, 9)
         feb = [day_ms(day) for day in sorted(days_of(FEB, today))]
         seed(profile, month="2025-02", through=today.isoformat(), terms=[], members=[(FEB, "BTCUSDT")], bars={
             (symbol, "LAST"): {"ts_open": feb, **{name: [1] * len(feb) for name in ("open", "high", "low", "close")}, "volume": [volume] * len(feb)}
@@ -1077,11 +1078,11 @@ class RoundTests(unittest.TestCase):
         path, seen = self.cache / "status.json", []
         with serving(Exchange(START)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
                 patch.object(follow, "_round_metrics", side_effect=lambda *_: seen.append(json.loads(path.read_text())["kinds"]["metrics"])):
-            status = follow.run_round(profile, scope(("BTCUSDT", "ETHUSDT")), self.cache, follow.Memory(), at(today), lambda _: None,
+            status = follow.run_round(profile, scope(symbols), self.cache, follow.Memory(), at(today), lambda _: None,
                                       (path, {"at": at(today).isoformat(), "running_since": at(today).isoformat()}))
         for metrics_ in (seen[0], status["kinds"]["metrics"]):
             self.assertEqual({symbol: (entry["state"], entry["missing_from"]) for symbol, entry in metrics_.items()},
-                             {"BTCUSDT": ("lagging", "2025-01-31"), "ETHUSDT": ("caught_up", None)})
+                             {"BTCUSDT": ("lagging", "2025-01-31"), "ETHUSDT": ("caught_up", None), "SOLUSDT": ("lagging", "2025-01-31")})
 
     def test_metrics_a_round_has_imported_no_longer_read_lagging_while_it_runs(self):
         """#6548: a pool turned on read lagging, contract by contract, for the hours the round then went on."""
@@ -1093,11 +1094,12 @@ class RoundTests(unittest.TestCase):
                     json.loads(path.read_text())["kinds"])):
             follow.run_round(profile, scope(("BTCUSDT",)), self.cache, follow.Memory(), at(date(2025, 2, 6)), lambda _: None,
                              (path, {"at": at(FEB).isoformat(), "running_since": at(FEB).isoformat(),
-                                     "kinds": {"premium_index": {"*": {"state": "lagging", "missing_from": "2025-01-05", "left": 3}},
+                                     "kinds": {"premium_index": {"*": {"state": "stopped", "missing_from": "2025-01-05", "left": 3, "refusal": {"code": "SOURCE_SHAPE"}}},
                                                "kline_flow": {"*": {"state": "waiting", "left": 2}}}}))
         self.assertEqual([kinds["metrics"]["BTCUSDT"]["state"] for kinds in seen], ["caught_up", "caught_up"])
         self.assertEqual([kinds["kline_flow"]["*"]["state"] for kinds in seen], ["waiting", "caught_up"], "a kind's own pass")
         self.assertEqual({kinds["premium_index"]["*"]["state"] for kinds in seen}, {"lagging"}, "a lag nobody filled stays (#6354)")
+        self.assertTrue(all("refusal" not in kinds["premium_index"]["*"] for kinds in seen), "a stop the round does not have")
 
     def test_an_index_history_waits_only_while_a_backfill_before_it_uses_up_its_hour(self):
         """#6549: after a restart it asks again, for hours, for days no source gives."""
