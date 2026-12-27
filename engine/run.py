@@ -645,7 +645,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
                                                    f"trading window: {'; '.join(missing)}")
     limitations += volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
-    noticed = {row["symbol"]: event["ts_event"] for row, _ in planned if row["episode"] and row["episode"]["sources"] == []
+    noticed = {row["symbol"]: event["ts_event"] for row, _ in planned if (row["episode"] or {}).get("sources") == []
                for event in row["episode"]["events"] if event.get("action") == "PRE_CLOSE"}
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
