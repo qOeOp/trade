@@ -277,8 +277,10 @@ def traded_after(market: Market, days: dict[str, date]) -> set[str]:
         return set()
     since = clock.day_ms(min(days.values()) + timedelta(days=1))
     found: set[str] = set()
-    for entry in entries(market, "bar", None, since):
-        for batch in file_batches(file_source(market, entry), schema.BAR, sorted(days), since, None,
+    for entry in reversed(entries(market, "bar", None, since)):  # newest first: one still trading is found in its first file
+        if not (left := sorted(set(days) - found)):
+            break
+        for batch in file_batches(file_source(market, entry), schema.BAR, left, since, None,
                                   ["symbol", "ts_open", "volume"]):
             last = pa.table(batch.filter(pc.greater(batch.column("volume"), 0))).group_by("symbol").aggregate(
                 [("ts_open", "max")])

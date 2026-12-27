@@ -465,6 +465,18 @@ def _index_behind(profile: dict, listing: dict) -> dict[str, date]:
             for table in index_klines.SERIES}
 
 
+def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
+    """The contracts whose first missing metrics day is after their last trade: none is due (files.followed_metrics). The
+    bars must reach more than SETTLE_DAYS past the day before it, else they do not say."""
+    if not listing["bars"]:
+        return set()
+    bars = max(listing["bars"].values()) - timedelta(days=1)
+    held = {symbol: next(iter(left.values()))[0] - timedelta(days=1) for symbol, first in _metrics_from(listing, scope).items()
+            if (left := missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol)))}
+    held = {symbol: day for symbol, day in held.items() if day < bars - timedelta(days=sources.SETTLE_DAYS)}
+    return set(held) - files.traded_after(files.open_market(profile, "reader"), held) if held else set()
+
+
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
     """{contract: first day due} of the metrics a round keeps."""
     return {**{symbol: scope.metrics_from for symbol in scope.symbols}, **listing.get("metrics_from", {})}
@@ -495,7 +507,7 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif kind == "metrics":
                 first = _metrics_from(listing, scope).get(symbol, today)
                 left = missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol))
-                flat = [day for days in left.values() for day in days]
+                flat = [] if symbol in listing.get("ended", ()) else [day for days in left.values() for day in days]
                 entry["missing_from"], entry["missing_days"] = (flat[0].isoformat() if flat else None), len(flat)
                 entry["unpublished"] = sorted(day.isoformat() for day in _passed(memory, symbol))
                 entry["state"] = ("caught_up" if not flat else "lagging" if flat[0] < lag else "waiting")
@@ -504,6 +516,11 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["next_month"] = f"{due:%Y-%m}"
                 closed = clock.next_month(due)
                 entry["state"] = ("caught_up" if closed > today else "lagging" if closed < lag else "waiting")
+        for symbol, entry in entries.items() if kind == "trades" else ():
+            entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get(("trades", symbol), ())]
+        if kind in WHOLE and "*" in entries:
+            entries["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (own, symbol), months in memory.skipped.items()
+                                             if own == kind for month in months)
 
 
 def _contract_failed(kind: str, key: str, exc: BaseException, memory: Memory, entry: dict) -> None:
@@ -570,10 +587,10 @@ def _round_metrics_history(profile, listing, scope, cache, memory, today, log, k
                   cache, memory.unpublished)
 
 
-def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend, **more) -> None:
     for table in index_klines.SERIES:
         _backfill(table, memory, kinds, log, lambda table, *given: index_klines.keep(
-            profile, table, index_klines.due(profile, listing["members"], today, newest), today, cache, memory.absent, *given), table)
+            profile, table, index_klines.due(profile, listing["members"], today, newest), today, cache, memory.absent, *given, **more), table)
 
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
@@ -615,8 +632,9 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
     """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index and index price, then
     each contract's aggTrades (a refusal of one never keeps another from importing), the holes once a month, what kline_flow
-    lacks, the metrics pool's history, theirs, and the status. `running`: (the status file, follow()'s running
-    status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
+    lacks, the metrics pool's history, theirs, and the status. Their history waits while one before it uses up its hour: a
+    restart forgets which days no source gives, and asking again takes hours that gain nothing (#6549). `running`: (the
+    status file, follow()'s running status), which takes each kind's state as each step begins (show)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
@@ -641,33 +659,52 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         status["round_refusal"] = _refusal(exc)
         if sort("bars", exc) == "all":
             memory.stopped["*"] = status["round_refusal"]
-    if listing is not None and running:  # #5887; the metrics also of the contracts the round keeps (_round_metrics)
-        start = {kind: {key: {"rows": 0} for key in ([*entries, *_metrics_from(listing, scope)] if kind == "metrics"
-                                                     else entries)} for kind, entries in kinds.items() if kind not in WHOLE}
+    finished: list[str] = []  # the WHOLE kinds whose step of this round has ended
+
+    def show() -> None:
+        """The running status (#5887, #6548): the state of each kind now, the metrics also of the contracts the round keeps
+        (_round_metrics). A WHOLE kind's is of its own pass: the last round's until this one's ends, but an index series'
+        lag, which the market shows."""
+        if not running:
+            return
         try:
-            _states({**listing, "lacking": _lacking(profile, listing, scope, memory)}, scope, memory, now, start)
-            write_status(running[0], {**running[1], "kinds": {**running[1].get("kinds", {}), **start}})
+            now_held = _listings(profile, scope)
+            now_held.update(lacking=_lacking(profile, now_held, scope, memory), index_behind=_index_behind(profile, now_held),
+                            ended=_ended(profile, now_held, scope, memory, today))
+            last = running[1].get("kinds", {})
+            begun = {kind: {key: dict(entry) for key, entry in kinds[kind].items()} for kind in KINDS
+                     if kind not in WHOLE or kind in finished}
+            begun["metrics"] = {**{symbol: {"rows": 0} for symbol in _metrics_from(now_held, scope)}, **begun["metrics"]}
+            begun.update({kind: {"*": {name: value for name, value in last[kind]["*"].items() if name != "missing_from"}}
+                          for kind in index_klines.SERIES if "*" in last.get(kind, {})})
+            _states(now_held, scope, memory, now, begun)
+            write_status(running[0], {**running[1], "kinds": {**last, **begun}})
         except Exception as exc:  # a view: never fails the round
             log(f"running status: {exc}")
-    for step in (_round_bars, _round_klines, _round_metrics, functools.partial(_round_index_klines, True), _round_trades,
-                 _round_kline_flow, _round_metrics_history, functools.partial(_round_index_klines, False)) if listing is not None else ():
+
+    hours, hurried = {"kline_flow": kline_flow, "metrics_history": metrics}, False
+    steps = ((None, _round_bars), ("klines", _round_klines), (None, _round_metrics), (None, functools.partial(_round_index_klines, True)),
+             (None, _round_trades), ("kline_flow", _round_kline_flow), ("metrics_history", _round_metrics_history),
+             (None, lambda *given: _round_index_klines(False, *given, **({"seconds": 0} if hurried else {}))))
+    for whole, step in steps if listing is not None else ():
         if "*" in memory.stopped:
             break
+        show()
+        begun = time.monotonic()
         step(profile, listing, scope, cache, memory, today, log, kinds, spend)
+        if whole:
+            finished.append(whole)
+            hurried = hurried or whole in hours and time.monotonic() - begun >= hours[whole].SECONDS
     try:
         listing = _listings(profile, scope)
         listing["lacking"], listing["index_behind"] = _lacking(profile, listing, scope, memory), _index_behind(profile, listing)
+        listing["ended"] = _ended(profile, listing, scope, memory, today)
     except Exception as exc:
         status["round_refusal"] = status["round_refusal"] or _refusal(exc)
         listing = None
     if listing is not None:
         spend()
     _states(listing, scope, memory, now, kinds)
-    for symbol, entry in kinds["trades"].items():
-        entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get(("trades", symbol), ())]
-    for own in WHOLE:
-        kinds[own]["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (kind, symbol), months in memory.skipped.items()
-                                            if kind == own for month in months)
     # The bar import waits for the newest closed day's archives however far behind it is (_bars_ready), and Binance
     # publishes them hours after the metrics: bars behind keep the rounds hourly, else they never import. An index series
     # behind is filled for an hour a round, so it is asked for hourly too.

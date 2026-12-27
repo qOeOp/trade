@@ -303,6 +303,23 @@ class KeepTests(unittest.TestCase):
         self.assertEqual({key: status["kinds"][TABLE]["*"][key] for key in ("rows", "left", "state", "skipped")},
                          {"rows": 50 * 288, "left": 0, "state": "caught_up", "skipped": []})
 
+    def test_no_time_asks_for_nothing_and_counts_what_is_left(self):
+        """#6549: a history put off still reads as waiting; #6547: a month cut short logs the contracts it asked for."""
+        said: list[str] = []
+        def keep(**more):
+            entry = {"rows": 0}
+            with self.served():
+                index_klines.keep(self.profile, TABLE, {FEB: ["BTCUSDT", "ETHUSDT"], JAN: ["BTCUSDT"]}, date(2025, 2, 20), self.cache, set(), {},
+                                  said.append, entry, follow._backfill_failed(TABLE, self.memory), lambda: False, **more)
+            return entry
+        self.assertEqual((keep(seconds=0), self.asked, self.exchange.requests, said), ({"rows": 0, "left": 3}, [], [], []))
+        for symbol in ("BTCUSDT", "ETHUSDT"):
+            self.days(symbol, days_of(FEB, date(2025, 2, 20)))
+        ticks = iter([0, 0, 0, 2])  # the start, two groups in time, and the hour is over
+        with patch.object(index_klines, "GROUP", 1), patch.object(index_klines.time, "monotonic", side_effect=lambda: next(ticks, 2)):
+            self.assertEqual(keep(seconds=1)["left"], 1)
+        self.assertEqual([line.split(",")[0] for line in said if "asked for" in line], [f"{TABLE} 2025-02: 2 of 2 contracts asked for"])
+
     def test_a_series_no_contract_holds_for_days_is_lagging_and_one_contracts_failure_is_not(self):
         """#6354: a source refused every round, or one that answers with nothing, read `waiting` for good and health stayed 0."""
         held, down = days_of(JAN, date(2025, 2, 13)), Refusal("SOURCE_UNREACHABLE", "down", ())

@@ -386,7 +386,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
         return action in ("retry", "contract")
 
     for month in sorted((at for at in members if first < clock.next_month(at) and at != latest), reverse=True):
-        whole, due = clock.month_days(month), {}
+        whole, due, asked = clock.month_days(month), {}, 0
         others = any(months.get(month) for months in stored.values())
         for symbol in sorted(members[month]):
             held = stored.get(symbol, {}).get(month, set())
@@ -398,6 +398,7 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
             if time.monotonic() >= until or superseded():
                 entry["left"] += len(wanted)
                 continue
+            asked += len(wanted)
             found, ready = _download(cache, wanted, log), {}
             newest = max([day for (_, day), usable in found.items() if usable is True] + ([newest] if newest else []), default=None)
             for symbol, days in wanted.items():
@@ -432,8 +433,10 @@ def backfill(profile: dict, members: dict[date, list[str]], first: date, today: 
                     unpublished.difference_update((symbol, day) for day in whole)
                     if not refused(symbol, exc):
                         return
-        if due:
-            log(f"metrics history {month:%Y-%m}: {len(due)} contracts asked for, {entry['rows']} rows this round")
+        if asked:
+            log(f"metrics history {month:%Y-%m}: {asked} of {len(due)} contracts asked for, {entry['rows']} rows this round")
+    if entry["left"]:
+        log(f"metrics history: {entry['left']} contract months left to a later round")
 
 
 def _import_group(profile: dict, month: date, cache: Path, ready: dict[str, set[date]], first: date, entry: dict,
