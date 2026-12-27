@@ -197,7 +197,8 @@ class Overlay(unittest.TestCase):
         for symbols, held in ((["GONEUSDT", "HELDUSDT"], {"BTCUSDT", "HELDUSDT"}), (["GONEUSDT"], {"BTCUSDT"})):
             asked.clear()
             with self.subTest(symbols=symbols), tempfile.TemporaryDirectory() as temporary, \
-                    mock.patch.object(sources, "rest_klines", daily), mock.patch.object(sources, "rest_funding", return_value=[]):
+                    mock.patch.object(sources, "rest_klines", daily), mock.patch.object(sources, "rest_funding", return_value=[]), \
+                    mock.patch.object(sources, "rest_funding_all", return_value={}):
                 profile, _ = preliminary.overlay(self.market, symbols, end - 20 * MINUTE_NS, end, [], Path(temporary) / "market")
                 found = universe.membership_path(files.open_market(profile, "reader"), "2026-12-01", end)["membership"]
                 self.assertEqual({symbol for symbol, intervals in found.items() if intervals[-1][1] > end}, held)
