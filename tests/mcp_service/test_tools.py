@@ -495,6 +495,34 @@ class WorkspacePathTests(unittest.TestCase):
         with patch.object(tools, "INPUT_BYTES", 10), self.assertRaises(tools.Refusal):
             self.stage("big.md")
 
+    def test_only_the_directory_a_report_reads_holds_a_file_over_the_input_limit(self) -> None:
+        # a pool run's account report alone is over INPUT_BYTES, and replay_report reads the directory it is in (#6514)
+        (self.workspace / "run" / "reports").mkdir(parents=True)
+        (self.workspace / "run" / "reports" / "account.csv").write_bytes(b"x" * 11)
+        read = ("import json, pathlib, sys; value = next(a for a in sys.argv[1:] if a.startswith('--directory='))[12:]; "
+                "print(json.dumps({'read': pathlib.Path(value, 'reports', 'account.csv').stat().st_size, "
+                "'copy': not value.startswith(sys.argv[1])}))")
+        report, given = registry()["replay_report"], {"trial_id": 7, "directory": "run"}
+        with patch.object(tools, "INPUT_BYTES", 10), \
+                patch.object(tools, "command", lambda line: [sys.executable, "-c", read, str(self.workspace), *line]):
+            self.assertEqual(tools.call(report, given, self.workspace), ({"read": 11, "copy": True}, False))
+            for tool, arguments in (("replay_report", {"trial_id": 7, "directory": "run", "reproduction": "run"}),
+                                    ("evidence_add", {"bundle": "x", "file": ["run"]})):
+                answer, error = tools.call(registry()[tool], arguments, self.workspace)
+                self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), tool)
+                self.assertIn("account.csv is over 10 bytes", answer["message"])
+            with patch.object(tools, "TASK_BYTES", 10):  # all a task copies
+                answer, error = tools.call(report, given, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+            (self.workspace / "run" / "reports" / "fills.csv").symlink_to(self.root / "outside.csv")
+            answer, error = tools.call(report, given, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+            self.assertIn("a link is refused", answer["message"])
+            (self.workspace / "out").symlink_to(self.root)
+            answer, error = tools.call(report, {"trial_id": 7, "directory": "out"}, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+            self.assertIn("is not in the workspace", answer["message"])
+
     def test_a_call_removes_its_copies(self) -> None:
         (self.workspace / "s.md").write_text("summary")
         script = ("import json, os, sys; read = next(a for a in sys.argv[1:] if a.startswith('--summary='))[10:]; "
