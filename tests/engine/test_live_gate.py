@@ -162,9 +162,8 @@ class GateTests(unittest.TestCase):
         for one in (stop, other):
             one.order_type, one.side, one.is_reduce_only = OrderType.STOP_MARKET, OrderSide.SELL, True
             one.leaves_qty, one.filled_qty = Quantity.from_str("0.001"), Quantity.from_str("0.000")
-        self.snapshot["positions"] = [{"symbol": SYMBOL, "positionSide": "LONG", "positionAmt": "0.002"},
-                                      {"symbol": SYMBOL, "positionSide": "SHORT", "positionAmt": "0"}]
-        gone, moved = {"native_only": {SYMBOL: ["71"]}}, {"positions": [{"symbol": SYMBOL}]}
+        gone = {"native_only": {SYMBOL: ["71"]}}
+        moved = {"positions": [{"symbol": SYMBOL, "native": {"LONG": "0.002", "SHORT": "0"}, "venue": {"LONG": "0.001", "SHORT": "0"}}]}
         for name, reads, asked in (("one read", [gone], 0), ("two", [gone, gone], 1), ("until it is settled", [gone] * 4, 3),
                                    ("listed between", [gone, {}, gone], 0),
                                    ("an incomplete read between", [gone, {"response": ["LIVE_ACCOUNT_RESPONSE"]}, gone], 1),
@@ -176,13 +175,36 @@ class GateTests(unittest.TestCase):
                     with mock.patch.object(live_connection, "compare", return_value=dict(found)):
                         live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
-                self.assertEqual(self.session.missing, {(SYMBOL, "LONG"): {"71"}} if asked else {})
-        for held, uncovered in (("0.001", {}), ("0", {}), ("0.002", {(SYMBOL, "LONG"): {"71"}})):  # the other covers 0.001
-            self.snapshot["positions"][0]["positionAmt"] = held
-            with self.subTest(held=held), mock.patch.object(live_connection.Strategy, "query_order"), \
-                    mock.patch.object(live_connection, "compare", return_value=gone | moved):
-                live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
-                self.assertEqual(self.session.missing, uncovered)
+                self.assertEqual(self.session.missing, {SYMBOL: {"71"}} if asked else {})
+
+    def test_a_position_closed_at_binance_needs_no_stop_while_the_others_cover_what_binance_holds(self):
+        """Its stop ended unheard and was canceled, so the answer closes nothing in the cache, and healthy positions of
+        the run would be closed for it. One whose stop's end was heard is judged as ever."""
+        self.session.sources = {SYMBOL: mock.Mock()}
+        self.session.cancel_entries = mock.Mock()
+        stops = {"P-1": order("71", strategy=self.strategy), "P-2": order("72", strategy=self.strategy)}
+        for one in stops.values():
+            one.order_type, one.side, one.is_reduce_only = OrderType.STOP_MARKET, OrderSide.SELL, True
+            one.leaves_qty, one.filled_qty = Quantity.from_str("0.001"), Quantity.from_str("0.000")
+        positions = [SimpleNamespace(id=name, side=PositionSide.LONG) for name in stops]
+
+        def read(held, missed, working):
+            found = {"positions": [{"symbol": SYMBOL, "native": {"LONG": "0.002", "SHORT": "0"},
+                                    "venue": {"LONG": held, "SHORT": "0"}}]} if held != "0.002" else {}
+            found |= {"native_only": {SYMBOL: missed}} if missed else {}
+            with mock.patch.object(live_connection, "compare", return_value=found), \
+                    mock.patch.object(live_connection.protection, "orders_of", side_effect=lambda _, name: [stops[name]]), \
+                    mock.patch.object(live_connection.Strategy, "query_order"):
+                live_connection.judge(self.session, Cache(positions, [stops[name] for name in working]), dict(self.snapshot))
+            return self.session.closed_at_venue
+        both, answered = ("P-1", "P-2"), ("P-2",)
+        self.assertEqual(read("0.001", ["71"], both), set(), "one read")
+        self.assertEqual(read("0.001", ["71"], both), {"P-1"})
+        self.assertEqual(read("0.001", [], answered), {"P-1"}, "after the answer")
+        self.assertEqual(read("0.0015", [], answered), set(), "Binance holds more than the other stop covers")
+        self.assertEqual(read("0.001", [], answered), set(), "heard, as this read finds it")
+        read("0.002", ["71"], both)
+        self.assertEqual(read("0.002", ["71"], both), set(), "Binance holds both")
 
     def test_a_stale_order_must_show_in_two_reads_running_and_a_rejected_one_is_unknown_at_once(self):
         self.session.sources = {SYMBOL: mock.Mock()}
