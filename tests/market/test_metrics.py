@@ -15,7 +15,7 @@ import pyarrow.compute as pc
 
 from cli import main
 from market import coverage, files, metrics, sources
-from tests.market.directory import directory, read, seed
+from tests.market.directory import directory, read, seed, seed_klines
 from tests.market.exchange import Exchange, day_ms, serving, zipped
 from shared import clock
 from shared.refusals import refuse
@@ -236,7 +236,7 @@ class ImportTests(unittest.TestCase):
         members = {JAN: ["BTCUSDT", "ETHUSDT", "SOLUSDT"], date(2025, 2, 1): ["BTCUSDT"]}
         failed = lambda exc: "retry" if exc.code == "SOURCE_UNREACHABLE" else "contract"  # noqa: E731
         with serving(exchange):
-            metrics.backfill(profile, members, first, date(2025, 2, 20), self.cache, unpublished, skipped, lambda _: None, entry, failed,
+            metrics.backfill(profile, metrics.due(files.open_market(profile, "reader"), members, first), first, date(2025, 2, 20), self.cache, unpublished, skipped, lambda _: None, entry, failed,
                              superseded)
         return entry
 
@@ -255,6 +255,55 @@ class ImportTests(unittest.TestCase):
         put(exchange, date(2025, 1, 5), day_text(date(2025, 1, 5), "ETHUSDT"), "ETHUSDT")
         self.assertEqual(self.backfill(profile, exchange, set(), skipped), {"rows": 288, "left": 0})
         self.assertEqual(metrics.held_days(files.open_market(profile, "reader"), "ETHUSDT"), {date(2025, 1, 5)})
+
+    def test_a_contract_is_due_from_its_first_traded_day_before_it_is_a_member(self):
+        """#6576: a replay trades a contract from its listing on. NEWUSDT listed on January 20 and HOLEUSDT, without an archive,
+        on the 25th; Binance goes on giving klines of GONEUSDT, delisted, without volume."""
+        profile, exchange = self.pool()
+        january = clock.month_days(JAN)
+        for symbol, days, volume in (("NEWUSDT", january[19:], 1), ("HOLEUSDT", january[24:], 1), ("GONEUSDT", january, 0)):
+            seed_klines(profile, symbol, days, volume)
+        seed_klines(profile, "NEWUSDT", january[:19], 0)
+        for day in january:  # archives of days nobody trades on are never asked for
+            put(exchange, day, day_text(day, "NEWUSDT"), "NEWUSDT")
+            put(exchange, day, day_text(day, "GONEUSDT"), "GONEUSDT")
+        market = files.open_market(profile, "reader")
+        found = metrics.due(market, {JAN: ["BTCUSDT"]}, JAN)
+        self.assertEqual(found, {JAN: {"BTCUSDT": JAN, "NEWUSDT": january[19], "HOLEUSDT": january[24]}})
+        asked, original = set(), sources.published
+        with patch.object(sources, "published", side_effect=lambda cache, key: asked.add(key) or original(cache, key)):
+            unpublished: set = set()
+            self.assertEqual(self.backfill(profile, exchange, unpublished, {}), {"rows": 42 * 288, "left": 0})
+            stored = metrics.stored_days(market)
+            self.assertEqual((stored["NEWUSDT"], stored["HOLEUSDT"], "GONEUSDT" in stored), ({JAN: set(january[19:])}, {JAN: set()}, False))
+            self.assertEqual({key for key in asked if "GONE" in key or "NEWUSDT" in key},
+                             {sources.metrics_key("NEWUSDT", day.isoformat()) for day in january[19:]})
+            # After a restart only what is missing from the first traded day on is asked for again.
+            asked.clear()
+            self.assertEqual(self.backfill(profile, exchange, set(), {}), {"rows": 0, "left": 0})
+            self.assertEqual({key for key in asked if "NEW" in key or "HOLE" in key},
+                             {sources.metrics_key("HOLEUSDT", day.isoformat()) for day in january[24:]})
+
+    def test_an_import_takes_every_contract_due_and_starts_a_new_one_at_its_first_traded_day(self):
+        profile, exchange = self.pool()
+        january = clock.month_days(JAN)
+        for symbol in ("NEWUSDT", "HOLEUSDT"):
+            seed_klines(profile, symbol, january[24:])
+        for day in january[24:]:
+            put(exchange, day, day_text(day, "NEWUSDT"), "NEWUSDT")
+        with serving(exchange):  # from a day after its first traded one, a month without archives is not recorded
+            metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
+            self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, ["HOLEUSDT"], log=lambda _: None, first=january[25]).code,
+                             "ARCHIVE_NOT_PUBLISHED")
+            found = metrics.import_month(profile, JAN, self.cache, ["NEWUSDT", "HOLEUSDT"], log=lambda _: None)["per_symbol"]
+            self.assertEqual({symbol: (entry["from"], entry["rows"]) for symbol, entry in found.items()},
+                             {"NEWUSDT": ("2025-01-25", 7 * 288), "HOLEUSDT": ("2025-01-25", 0)})
+            self.assertEqual(refused(metrics.import_month, profile, JAN, self.cache, ["NEWUSDT"], log=lambda _: None).code, "MONTH_EXISTS")
+        profile, exchange = self.pool()
+        seed_klines(profile, "NEWUSDT", january[24:])
+        with serving(exchange):
+            self.assertEqual(sorted(metrics.import_month(profile, JAN, self.cache, None, log=lambda _: None)["per_symbol"]),
+                             ["BTCUSDT", "ETHUSDT", "NEWUSDT", "SOLUSDT"])
 
     def test_an_absent_month_stays_not_imported_unless_binance_published_others_of_it(self):
         profile, _ = self.pool()

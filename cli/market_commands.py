@@ -235,8 +235,8 @@ COMMANDS = [
         "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
          month("a month with a closed UTC day not yet held (at least one day published)"),
-         option("--symbols", nargs="+", help="contracts (default: the month's universe members, which the market "
-                                             "must know)"), CACHE,
+         option("--symbols", nargs="+", help="contracts (default: the month's universe members and every other "
+                                             "contract whose stored klines have volume in it, from its first such day)"), CACHE,
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
                 "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
                 "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
@@ -276,8 +276,8 @@ COMMANDS = [
                 "(default: none, bars only); it needs the two options below"),
          option("--metrics-from", type=_day_arg, help="first day of the metrics, YYYY-MM-DD"),
          option("--metrics-pool", action="store_true",
-                help="also keep the metrics of the newest month's universe members from that month's first day and, "
-                     "with --metrics-from, fill every earlier month's members' from that day"),
+                help="also keep the metrics of the newest month's universe members and of the contracts that trade in it before "
+                     "they are members and, with --metrics-from, fill every earlier month's from that day"),
          option("--trades-from", type=_month_arg, help="first month of the aggTrades, YYYY-MM"), CACHE,
          option("--status", help="status file rewritten every round (default: market-import/status.json "
                                  "in the temporary directory)"),

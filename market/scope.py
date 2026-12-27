@@ -23,7 +23,7 @@ class Scope:
     metrics_from: date | None  # None: no contract named, and of the pool only the newest month on
     trades_from: date
     bar_symbols: list[str] | None = None
-    metrics_pool: bool = False  # also the metrics of the universe's members: the newest month's, and every month's from metrics_from
+    metrics_pool: bool = False  # also the metrics of every contract due (metrics.due): the newest month's, and every month's from metrics_from
 
 
 def scope_of(bars_from: date, symbols: list[str], metrics_from: date | None, trades_from: date | None,

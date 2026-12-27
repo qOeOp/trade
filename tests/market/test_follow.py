@@ -3,6 +3,7 @@ and the healthcheck; importers stood in for, or throwaway market directories; no
 active market or real network."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -11,13 +12,17 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from market import archives, files, follow, health, kline_flow, klines, metrics, scope as ranges, sources, store, tradeimport
+from engine import load, run
+from engine.config import Refusal as RunnerRefusal, parse_window, utc_text
+from market import (archives, export, files, follow, health, kline_flow, klines, metrics, scope as ranges, sources, store,
+                    tradeimport, universe)
 from shared import clock
 from shared.errors import Refusal
-from tests.market.directory import directory, read, seed
+from tests.market.directory import directory, read, seed, seed_klines
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
 from tests.market.test_gapfill import raw_archive
@@ -960,6 +965,63 @@ class RoundTests(unittest.TestCase):
             self.assertEqual((kinds["metrics_history"]["*"]["rows"], kinds["metrics_history"]["*"]["state"]), (rows, "caught_up"))
             self.assertEqual((sorted(kinds["metrics"]), kinds["metrics"]["ETHUSDT"]["state"]), (["ETHUSDT"], "caught_up"))
         self.assertIsNone(ranges.scope_of(JAN, [], JAN, None).metrics_from)
+
+    def test_the_pool_keeps_a_contract_not_yet_a_member_from_its_first_traded_day_and_it_holds_nothing_back(self):
+        """#6576. NEWUSDT, listed on January 28, is no member; its archive of the 30th is late. GONEUSDT has klines, no volume."""
+        profile, memory = self.market(("BTCUSDT",)), follow.Memory()
+        seed_klines(profile, "NEWUSDT", [date(2025, 1, n) for n in range(28, 32)])
+        seed_klines(profile, "GONEUSDT", sorted(days_of(JAN, FEB)), 0)
+        days = {"BTCUSDT": sorted(days_of(JAN, FEB)), "NEWUSDT": [date(2025, 1, 28), date(2025, 1, 29), date(2025, 1, 31)]}
+        for today, held, state, unpublished in ((FEB, 2, "waiting", []), (date(2025, 2, 4), 3, "caught_up", ["2025-01-30"])):
+            with self.subTest(today=today), serving(self.exchange(days)), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), \
+                    patch.object(follow, "_holes"), patch.object(follow, "_round_klines"), patch.object(follow, "_round_index_klines"), \
+                    patch.object(follow, "_lacking", return_value={}), patch.object(metrics, "datetime", wraps=datetime) as clocked:
+                clocked.now.return_value = at(today)
+                kept = follow.run_round(profile, scope((), metrics_pool=True), self.cache, memory, at(today), lambda _: None)["kinds"]["metrics"]
+            self.assertEqual(sorted(kept), ["BTCUSDT", "NEWUSDT"])
+            market = files.open_market(profile, "reader")
+            self.assertEqual((len(metrics.held_days(market, "NEWUSDT")), files._metrics_day(market)), (held, date(2025, 1, 31)))
+            if today == FEB:
+                self.assertEqual((kept["NEWUSDT"]["state"], kept["NEWUSDT"]["missing_from"], kept["NEWUSDT"]["unpublished"]),
+                                 (state, "2025-01-30", unpublished))
+
+    def test_a_replay_of_the_pool_runs_from_before_its_contracts_are_members(self):
+        """#6576: BTCUSDT is January's, February's and March's member. NEWUSDT, listed on January 20, and HOLEUSDT, on the 25th and
+        without an archive, are March's; the runner starts each two daily klines after its listing."""
+        profile, today = directory(self.addCleanup), date(2025, 3, 5)  # February 28 has settled
+        listed = {"BTCUSDT": JAN, "NEWUSDT": date(2025, 1, 20), "HOLEUSDT": date(2025, 1, 25)}
+        bars = {}
+        for symbol, first in listed.items():
+            opens = [day_ms(day) for day in sorted(days_of(first, date(2025, 3, 2)))]
+            for kind, volume in (("LAST", 10**8), ("MARK", 0)):
+                bars[symbol, kind] = {"ts_open": opens, **{name: [100 * 10**8] * len(opens) for name in ("open", "high", "low", "close")},
+                                      "volume": [volume] * len(opens)}
+            seed_klines(profile, symbol, sorted(days_of(first, date(2025, 3, 2))))
+        members = [*((month, "BTCUSDT") for month in (JAN, FEB, MAR)), (MAR, "NEWUSDT"), (MAR, "HOLEUSDT")]
+        market_day = seed(profile, month="2025-03", through="2025-03-02", bars=bars, members=members,
+                          funding={"BTCUSDT": [(day_ms(month), Decimal("0.0001")) for month in (JAN, FEB, MAR)]},
+                          terms=[(symbol, {"price_increment": "0.01", "size_increment": "0.001"}) for symbol in listed])
+        exchange = self.exchange({symbol: sorted(days_of(listed[symbol], date(2025, 3, 2))) for symbol in ("BTCUSDT", "NEWUSDT")})
+        with serving(exchange), patch.object(follow, "_bars"), patch.object(follow, "_round_klines"), patch.object(follow, "_round_index_klines"), \
+                patch.object(follow, "_round_kline_flow"):
+            kinds = follow.run_round(profile, ranges.scope_of(JAN, [], JAN, None, metrics_pool=True), self.cache, follow.Memory(), at(today),
+                                     lambda _: None)["kinds"]
+        self.assertEqual((kinds["metrics_history"]["*"]["state"], kinds["metrics_history"]["*"]["left"]), ("caught_up", 0))
+        start, end = day_ms(date(2025, 1, 10)) * 10**6, day_ms(date(2025, 3, 2)) * 10**6
+        window = parse_window(*map(utc_text, (start, start, end)))
+        source = SimpleNamespace(warmup=(("1-DAY", 2),), funding=0)
+
+        def planned():
+            pool = universe.membership_path(files.open_market(profile, "reader"), market_day, end)["membership"]
+            done = export.export_catalogs(profile, market_day, sorted(pool), start, end, root=self.cache / "exports", workers=1, tracks=("metrics",))
+            return run.plan(load.read_market(Path(done["root"]), sorted(pool), market_day, start, end), window, source, pool, False, ("metrics",))
+        inputs, limitations, _, _ = planned()
+        self.assertEqual({row["symbol"]: clock.ms_day(given.trade_start_ns // 10**6) for row, given in inputs},
+                         {"BTCUSDT": date(2025, 1, 10), "NEWUSDT": date(2025, 1, 22), "HOLEUSDT": date(2025, 1, 27)})
+        self.assertIn("HOLEUSDT 34 (2025-01-27 to 2025-03-01)", " ".join(limitations))
+        (Path(profile["root"]) / files.relative_path("metrics", JAN, "NEWUSDT")).unlink()
+        caught = refused(planned, error=RunnerRefusal)
+        self.assertEqual((caught.code, "NEWUSDT 2025-01" in str(caught), "HOLEUSDT" in str(caught)), ("METRICS_MISSING", True, False))
 
     def test_a_month_never_published_is_stored_so_for_a_named_contract_and_once_it_settles(self):
         for symbols, rounds in ((["BTCUSDT"], [date(2025, 2, 10)]), ([], [date(2025, 2, 2), date(2025, 2, 10)])):

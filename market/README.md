@@ -49,7 +49,8 @@ observed before the end of D + 1 (a day's data is imported the next day).
   never changes. A later one is `MARKET_DAY_UNRESOLVED`.
 - A contract's metrics are followed when it holds a metrics file in the table's newest month or the one before, whatever
   imported it, and still trades. `market follow` keeps every followed contract current, so a manual `market import-metrics`
-  of another contract holds the latest day back only until its next round.
+  of another contract holds the latest day back only until its next round. One that is not in the newest month's universe
+  holds nothing back while any followed contract is.
 - The premium index and index price hold the latest day back for at most `SETTLE_DAYS` (3) per contract. A listed contract
   that is no member is known by its klines: while their import fails it is not waited for, and a replay trading it is refused
   (`PREMIUM_INDEX_MISSING`, `INDEX_PRICE_MISSING`).
@@ -149,12 +150,17 @@ start in others, with the same values (#6272). One rule serves both: a replay ha
 uv run --frozen python -m cli.main market import-metrics --month 2025-10 --symbols BTCUSDT ETHUSDT SOLUSDT
 ```
 
-Each call adds, for each contract (default: the month's universe members), the closed days of the month its file does not
+Each call adds, for each contract (default: every contract due in the month, below), the closed days of the month its file does not
 hold (`MONTH_EXISTS` once all are held). A day closed within `SETTLE_DAYS` (3) without a usable archive holds the contract's
 later days back (`ARCHIVE_NOT_PUBLISHED` when nothing lands); older than that it is a hole, listed in `unpublished`, which
 still fills in if the archive appears. Identical repeats of a row are merged (`repeated_rows`). A row that cannot be used,
 one without open interest (empty or 0) included, is left out alone (`dropped_rows`); REST gives no row there either, so Paper
 and Live see none. `market coverage` reports each month's rows, empty ratios and missing rows and days.
+
+A month's contracts due are its universe members, from its first day, and every other contract whose stored klines have
+volume in it, from the first such day: a replay of the pool trades a contract from its listing, or its resumption after a
+halt, before it is a member. A delisted contract's klines without volume make none due, and while the import of a contract's klines fails, its
+months as no member are not known to be due.
 
 ## Premium index and index price
 
@@ -244,14 +250,14 @@ Each round, in this order:
 |---|---|
 | bars | the `--bar-symbols` contracts (default every eligible one) from `--bars-from` through the last closed UTC day: first the stored months of a contract newly named, then back to `--bars-from`, then forward month by month. The last closed day waits until its daily archive is out for every contract that has the day before's (or 3 days), so a finished month never ends on REST minutes alone. A month missing between stored ones is `MONTH_INVALID`, which stops the bars |
 | klines | every bar month, oldest first: 15m to 1d and every other interval already held. One whose import would be refused again is skipped for that month until the process restarts |
-| metrics | the named contracts' days from `--metrics-from` still missing, and those of every other followed contract from the day after its last. With `--metrics-pool`, also each member of the newest stored month from its first day. A day closed more than 3 days ago with no archive is not asked for again until the process restarts (`unpublished`) |
+| metrics | the named contracts' days from `--metrics-from` still missing, and those of every other followed contract from the day after its last. With `--metrics-pool`, also every contract due in the newest stored month ("Open interest and long/short ratios"). A day closed more than 3 days ago with no archive is not asked for again until the process restarts (`unpublished`) |
 | premium index, index price | the newest month's closed days, before the aggTrades, since they hold the newest day back |
 | aggTrades | the named contracts' closed months after their latest (from `--trades-from`), once every daily archive is out. A month closed 40 days ago and still not out, or one whose next month is wholly out, is passed over (`skipped`) and stays a hole |
 | holes, in a month's first round | aggTrades months not held, when their archives are new or republished and hold no gap |
 | older history | what stored klines lack in `kline_flow`, then the metrics pool's earlier months, then the index series', each newest month first and for at most an hour a round (`left`). The index series' wait for a later round while either of the others uses up its hour |
 
 After each import and round the archive cache drops what the market holds and no later import reads (`market/archives.py`). A
-member's metrics month without a usable archive, while another contract holds rows of it, is a file without rows: a replay
+due contract's metrics month without a usable archive, while another contract holds rows of it, is a file without rows: a replay
 runs through it and counts those days in its limitations, while a month with no file refuses it (`METRICS_MISSING`). A day no
 contract has a usable archive of, or of any later day, stays missing (`lagging`) and the newest market day stays before it:
 the cause is then Binance's format or this import.

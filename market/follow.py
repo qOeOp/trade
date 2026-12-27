@@ -2,7 +2,7 @@
 through the last closed UTC day, Binance's own klines of every prepared interval and of every other interval the market
 holds over those bars (market.klines), each named contract's open interest and long/short ratios through the same day (and
 those of any contract the market's newest day waits for, from the day after its last, and with the metrics pool those
-of the newest month's universe members, from that month's first day, and last those each earlier month's members lack from the
+of the newest month's contracts due, members or not yet (metrics.due), and last those each earlier month's lack from the
 pool's first day), the premium index and the index price of every contract month the klines hold (market.index_klines) and each named contract's
 complete aggTrades by closed month, each imported once Binance publishes the archives. What is due is
 what the configured range lacks on disk. It adds no import rule; each refusal of an import is sorted into retrying next
@@ -426,7 +426,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     """What the market directory holds: bars {month: first day not held}, members {month: symbols}, metrics {symbol:
     days} of the scope's contracts and (the latest months') of the others a round keeps (metrics_from {symbol: first day due}): each
     contract whose metrics the newest day waits for (files.followed_metrics) from the day after its last and, with the
-    metrics pool, each other member of the newest month from that month's first day (earlier months: _round_metrics_history);
+    metrics pool, each other contract due in the newest month (metrics.due; earlier months: _round_metrics_history);
     trades {symbol: months}; klines (klines.held_months)."""
     symbols = scope.symbols
     market = files.open_market(profile, "reader")
@@ -434,7 +434,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     for month, symbol in universe.months_of(market, None):
         members.setdefault(month, []).append(symbol)
     newest = max(members, default=None)
-    pool = {symbol: newest for symbol in members[newest]} if scope.metrics_pool and newest is not None else {}
+    pool = metrics.due(market, {newest: members[newest]}, newest)[newest] if scope.metrics_pool and newest is not None else {}
     others = {**pool, **{symbol: last + timedelta(days=1)
                          for symbol, last in files.followed_metrics(market).items()}}
     others = {symbol: first for symbol, first in sorted(others.items()) if symbol not in symbols}
@@ -568,8 +568,8 @@ def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds,
 
 def _round_metrics_history(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
     if scope.metrics_pool and scope.metrics_from is not None:
-        _backfill("metrics_history", memory, kinds, log, metrics.backfill, profile, listing["members"], scope.metrics_from, today,
-                  cache, memory.unpublished)
+        _backfill("metrics_history", memory, kinds, log, lambda first, *given: metrics.backfill(profile, metrics.due(
+            files.open_market(profile, "reader"), listing["members"], first), first, *given), scope.metrics_from, today, cache, memory.unpublished)
 
 
 def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend, **more) -> None:
@@ -591,11 +591,11 @@ def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, sp
         for month, days in metrics.missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
             store = waiting = False
             try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
-                store, waiting, newest = metrics.fetched(cache, symbol, days, today, memory.unpublished, newest, log)
+                store, waiting, newest = metrics.fetched(cache, symbol, days, first, today, memory.unpublished, newest, log)
                 if store:
                     entry["rows"] += metrics.import_month(profile, month, cache, [symbol], log=log, first=first)["rows"]
             except Exception as exc:
-                # Nothing usable of a month that has its file, or of a contract not a member then: nothing to store.
+                # Nothing usable of a month that has its file, or of a contract not due then: nothing to store.
                 if not store or getattr(exc, "code", None) != "ARCHIVE_NOT_PUBLISHED":
                     _contract_failed("metrics", symbol, exc, memory, entry)
                     break
