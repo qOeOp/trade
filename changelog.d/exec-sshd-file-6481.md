@@ -1,1 +1,0 @@
-- Fixed — Deploy: `deploy/remote/install-exec.sh` no longer stops at its own sshd file: `PermitUserEnvironment` is not allowed inside a `Match` block, so sshd refused the file. The installer now checks that the setting is off for the `trade-exec` account instead (#6481).

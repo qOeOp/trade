@@ -1,1 +1,0 @@
-- Added — Research tools: the answer to a recorded recommendation carries `tell_user`, the line the message to the user needs: the trials behind it, both ends of the recommended run's deflated Sharpe, its development gate and the other lines whose windows overlap. Most messages left out one end or the other lines (#6450). Nothing is stored.

@@ -1,1 +1,0 @@
-- Changed — registration: a source that differs only in comments or layout from one that already ran on its contracts is refused `SOURCE_ALREADY_EXPOSED`, also when that one ran as an unpublished file; it counted as a source that never ran. Sources registered before the upgrade still run, reproduce and are retried (#6448).

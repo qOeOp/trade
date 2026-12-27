@@ -1,2 +1,0 @@
-- Fixed — research: a passing verdict's `judged_on` no longer names the veto years when each was too short to judge, and a precheck whose daily returns are unusable says why in `technical.limitations` (#6461).
-- Fixed — skills: closing a line first says that a single candidate can get no passing verdict; the buy-and-hold reference carries a stop; the margin bracket's source and each contract's own funding interest rate are named; Live's replay at the wallet comes before the line closes (#6461).
