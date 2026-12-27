@@ -196,7 +196,8 @@ native cache. A gap that outlasts 90 seconds from when it opened (or from the la
 the whole position), or a check that cannot run, marks the run failed and takes the STOP path. A STOP_MARKET left larger than
 its leg still covers it: Binance closes what the leg holds. A stop that ended while the user stream was down still counts
 until two comparisons in a row miss it at Binance: that opens the gap if Binance holds more there
-than the run's other stops cover, and the run asks Binance for the order.
+than the run's other stops cover, and the run asks Binance for the order. The answer also books what the stop
+filled (without its commission, which that answer does not carry).
 
 **Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)

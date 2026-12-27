@@ -21,9 +21,9 @@ class UnheardStopTests(unittest.TestCase):
             run.wait_exit(120)
             self.assertEqual(run.venue.position(SYMBOL, "LONG"), 0)
 
-    def test_filled_stops_leave_the_positions_that_other_stops_cover_open(self):
-        """The native position check may drop those fills, so the cache goes on holding what is closed at Binance: all of
-        one contract, and the first of two positions of the other."""
+    def test_stops_of_positions_closed_at_binance_leave_the_covered_position_open(self):
+        """The first of two positions of one contract is closed by its stop, which the native position check drops; the
+        other contract's position outside the run, its stop canceled, so no answer closes it in the cache."""
         other = "ETHUSDT"
         with Loopback(wallet="1000", symbols=(SYMBOL, other)) as run:
             run.start()
@@ -37,12 +37,14 @@ class UnheardStopTests(unittest.TestCase):
             both = run.venue.position(SYMBOL, "LONG")
             with run.venue.lock:
                 run.venue.drop_user_streams()
-                run.venue.trade_at(other, "74000")
+                next(stop for stop in run.venue.open_algos() if stop.symbol == other).status = "CANCELED"
+                run.venue.external_fill(other, "SELL", "LONG", str(run.venue.position(other, "LONG")))
                 run.venue.trade_at(SYMBOL, "75100")  # between the two stops
             self.assertEqual(len(run.venue.open_algos()), 1)
-            time.sleep(150)  # past two comparisons and the 90 seconds without a stop
+            time.sleep(150)  # past two comparisons, Binance's answers and the 90 seconds without a stop
             self.assertEqual(run.named("stopping"), [])
             self.assertEqual((run.venue.position(SYMBOL, "LONG") * 2, run.venue.position(other, "LONG")), (both, 0))
+            self.assertEqual([row["instrument_id"] for row in run.native("PositionClosed")], [f"{SYMBOL}-PERP.BINANCE"])
 
 
 if __name__ == "__main__":
