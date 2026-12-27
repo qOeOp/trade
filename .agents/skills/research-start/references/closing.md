@@ -27,8 +27,8 @@ When the user ends a line:
    The summary gives each line's number, or "not read" for one refused or older than the tool
    serves, never that none are known, and says the verdicts do not include them.
 5. Write the summary in the workspace as `line_close`'s `summary` argument describes, and call
-   `line_close`, after any replay at the wallet for Live (research-round's live-candidate.md): a closed
-   line refuses it. The summary follows research-round's rule for ledger text (English, structured).
+   `line_close`, after any `replay_explore` for Live at another leverage (research-round's
+   live-candidate.md): a closed line refuses it. The summary follows research-round's rule for ledger text (English, structured).
 6. When the user then picks a candidate, never offer one the closing history test falsified.
 
 This session then designs, offers and researches no line whose holdout starts before the closing

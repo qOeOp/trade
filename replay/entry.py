@@ -489,9 +489,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 class Unrecorded:
     """What a replay that is no trial replays, and how: a source's class on the image `runtime`, by the runner
     arguments `argv`, on `market` at market day `at`. `name` prefixes the stage containers; `membership_end` is where
-    the strategy's membership ends and `research` the research ledger a lifecycle bundle is read from
-    (registration.inputs.market_inputs), `terms_day` the market day of its contract terms (a Live run's own,
-    market.export_catalogs), `settlements` the contracts its Paper run settled, `notices` when its run gave each contract's PRE_CLOSE (the same); each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY) and
+    the strategy's membership ends (registration.inputs.market_inputs), `terms_day` the market day of its contract terms (a Live run's own,
+    market.export_catalogs), `settlements` the contracts its Paper run settled, `notices` when its run
+    gave each contract's PRE_CLOSE (the same); each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY) and
     `timeout` the seconds the stages have together."""
     market: Mapping
     at: str | None
@@ -502,7 +502,6 @@ class Unrecorded:
     name: str
     timeout: float | None = None
     membership_end: int | None = None
-    research: db.LedgerProfile | None = None
     memory: int | None = None
     terms_day: str | None = None
     settlements: Mapping[str, tuple[int, str]] | None = None
@@ -514,7 +513,7 @@ class Unrecorded:
     def export(self) -> dict:
         """Its inputs, exported fresh, so that they go with it (registration.inputs.cleanup): on the Paper host the
         temporary directory persists."""
-        return _export(self.market, self.at, self.argv, True, self.research, self.membership_end, self.terms_day,
+        return _export(self.market, self.at, self.argv, True, None, self.membership_end, self.terms_day,
                        self.settlements, self.notices)[1]
 
     def inspect(self, identity: Mapping, exported: Mapping) -> Mapping:
@@ -532,7 +531,7 @@ def replay_unrecorded(given: Unrecorded, output: Path) -> dict:
     inputs, probed configuration, coverage receipt, runner and auditor), but as no trial: nothing reaches a
     ledger. crosscheck.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
-    live.wallet_replay, with a sealed run's own arguments at another balance. A stage killed below the whole memory
+    live.wallet_replay, with a sealed run's window on a Live run's contracts and balance. A stage killed below the whole memory
     limit is replayed again at once at it, into `output`-full, as a research history test's segment is
     (replay.history). SIGTERM stops the running stage as SIGINT does."""
     try:
