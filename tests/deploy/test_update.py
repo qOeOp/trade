@@ -2,6 +2,7 @@
 from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta, UTC
 import io
+import itertools
 import json
 from pathlib import Path
 import shutil
@@ -182,6 +183,7 @@ class Workstation(Answers):
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.kept_here, self.refused = False, None  # whether that ledger is kept here, and its refusal
+        self.restarts = itertools.repeat(0)  # how often Docker started it again, at each look
         self.before = "healthy"  # the health of the ledger container an `up` finds
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
@@ -224,6 +226,8 @@ class Workstation(Answers):
             return "\n".join(sorted(self.volumes))
         if args[:2] == ("volume", "rm"):
             self.volumes.discard(args[2])
+        if args == ("inspect", "--format", "{{.RestartCount}}", LEDGER):
+            return f"{next(self.restarts)}\n"
         if args[0] == "inspect":
             health = self.health if self.started else self.before
             return f"{health}\n" if any("State.Health" in arg for arg in args) else "1000:1000\n"
@@ -714,6 +718,15 @@ class CutoverTests(unittest.TestCase):
         with patch.object(update, "ledger_health", gone), self.assertRaisesRegex(RuntimeError, "Cannot connect"):
             self.cutover.run(archived, ["compose"])
         self.assertEqual(self.cutover.pending(), archived)
+
+    def test_a_ledger_that_exits_again_and_again_ends_the_wait(self):
+        """Docker starts it again at once, so each look meets it starting."""
+        self.cutover.assess(self.running)
+        archived = {**self.cutover.begin({}), "phase": "archived"}
+        self.docker.health, self.docker.restarts = "starting", itertools.count(3)
+        with self.assertRaisesRegex(RuntimeError, "ledger is restarting after its wait"):
+            self.cutover.run(archived, ["compose"])
+        self.assertEqual(self.now, 5)
 
     def test_a_first_start_that_is_refused_ends_the_wait_and_says_why(self):
         self.cutover.assess(self.running)

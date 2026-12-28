@@ -115,6 +115,8 @@ class Engine:
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
         if args[:3] == ("inspect", "--format", "{{.State.Status}}"):
             return self.containers.get({PAPER: "paper", LEDGER: "ledger"}[args[3]], {}).get("state", "")
+        if args == ("inspect", "--format", "{{.RestartCount}}", LEDGER):
+            return "0"
         if args == ("inspect", "--format", "{{.Config.Image}}", RUNNER):
             return "ghcr.io/qoeop/trade-runtime" + DIGEST + "\n"
         if args[:2] == ("image", "ls"):
