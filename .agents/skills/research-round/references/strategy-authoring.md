@@ -73,10 +73,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `__new__`: the instrument, the bar type and its keywords). `candidate_publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
-  names them but fails the runner's check starts and is marked `Held on restart`. Neither tries the other two
-  conditions of a resume, without which the first interruption ends the run: the source never sets a timer or
-  alert on its clock, and `on_start` subscribes each instance to its contract's one-minute bars and the klines
-  of every period `WARMUP` declares, none dropped later. Without the protocol, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
+  names them but fails the runner's check starts and is marked `Held on restart`. Neither tries two more
+  conditions, without which the first interruption ends the run: the source never sets a timer or alert on its
+  clock; and `on_start` subscribes each instance to its contract's one-minute bars and the klines of every period
+  `WARMUP` declares, of other contracts to such klines alone, with no change later. Without the protocol, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
   stop not yet activated: its activation price), and is held as above if the interruption crossed a
@@ -137,7 +137,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   open when that differs from the previous close, else its first high or low leg), so a gap
   through the limit still fills, up to 59.999 s after a deadline inside the bar: through bars at an
   unchanged price the order keeps resting and counting toward the exposure limit, so cancel it on
-  that bar where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
+  the last bar stamped before the deadline where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
   deadline reports one bar late. Never add a
   target the source lacks.
 - The audit refuses a run in which a position is larger than its resting stops (reduce-only, closing

@@ -12,7 +12,7 @@
   with it, the shorter first, then the funding, metrics, premium index and index price due then. In Paper and Live
   `clock.timestamp_ns()` is the wall clock, so `now + 300 s` lands on either side of the bar it
   means: count a deadline from a bar's `ts_event`. Act on it in `on_bar`, on the first one-minute bar whose
-  `ts_event` reaches it, by when that bar's fills are in; a source that ever set a timer cannot be resumed on Paper.
+  `ts_event` reaches it (in replay and Paper its fills are in by then); a source that ever set a timer cannot be resumed on Paper.
 - Every input used to decide whether, how much or at what price to submit (signals, quantity
   inputs, specification-check prices, equity and account state included) must come from a
   completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its
