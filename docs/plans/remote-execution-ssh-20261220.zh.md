@@ -126,7 +126,6 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
 | T6 | `trade-exec` 试图拿 shell、转发、scp、sftp、写文件、连 docker.sock | 全部失败（主机验收） |
 | A1 | 本地材料的 `source_text` 与 `source_sha256` 不符 | `LIVE_IDENTITY_CHANGED`，不写运行 |
 | A2 | 材料的运行时镜像在远程 CPU 上不是远程配对的那一个 | `LIVE_IDENTITY_CHANGED` |
-| A2b | 材料的回放依据用的镜像不是本仓库按 digest 固定的运行时（#6570） | `LIVE_CONFIG`，不拉取也不运行任何镜像 |
 | A3 | 材料的历史检验不是 passed | `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED` |
 | A4 | 材料没有回放依据 | 可准备、可预检，启动 `LIVE_EVIDENCE_MISSING`（现有） |
 | A5 | 依据余额与钱包差超 10% | 运行器 `LIVE_EVIDENCE_BALANCE`（现有） |
