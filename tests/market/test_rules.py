@@ -345,7 +345,8 @@ class FundingSlotTests(ExchangeCase):
 
     def test_jittered_times_of_one_settlement_are_one_row(self):
         self.settle("0.0001")
-        found = store.funding(self.cache, "BTCUSDT", self.feb, T0 + DAY, trading=True)
+        found, unread = store.funding(self.cache, "BTCUSDT", self.feb, T0 + DAY, trading=True)
+        self.assertIsNone(unread)
         self.assertEqual(len(found), 28 * 3 + 3)
         self.assertEqual(found[-3:], [(T0 + 3, "0.0001"), (T0 + 8 * 3_600_000 + 3, "0.0001"),
                                       (T0 + 16 * 3_600_000 + 3, "0.0001")])  # the archive's times are kept

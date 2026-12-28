@@ -136,7 +136,8 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
         per_symbol: dict[str, dict] = {}
         for symbol in contracts:
             try:
-                per_symbol[symbol] = import_contract(market, month, cache, symbol, wanted, log)
+                per_symbol[symbol] = importers.reread(
+                    cache, month, partial(import_contract, market, month, cache, symbol, wanted, log), [symbol])
             except Refusal as exc:
                 importers.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
             if flow:

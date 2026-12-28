@@ -13,8 +13,10 @@ market-import names its contracts the same way (market.follow).
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -159,7 +161,7 @@ def _prepare(job: dict) -> dict:
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
     report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None,
-              "restated": 0, "placeholders_unsettled": 0}
+              "restated": 0, "daily_kept": 0, "placeholders_unsettled": 0}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -185,8 +187,8 @@ def _prepare(job: dict) -> dict:
                 series._flat(table) & ~rest & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
         if job["held"] is not None:
             n = int(np.count_nonzero(old))  # a prefix: the views let a kept minute stay as stored in `bars`
-            report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()},
-                                                rest[:n])
+            restated, daily = _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()}, rest[:n])
+            report["restated"], report["daily_kept"] = report["restated"] + restated, report["daily_kept"] + daily
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
@@ -196,7 +198,7 @@ def _prepare(job: dict) -> dict:
             for batch in batches:
                 writer.write_batch(batch)
         report["bars"] = str(path)
-    found = funding(cache, symbol, job["start"], end, trading=trading)
+    found, report["funding_unread"] = funding(cache, symbol, job["start"], end, trading=trading)
     report["funding_reread"] = [row for row in found if row[0] < held]
     report["funding"] = [row for row in found if row[0] >= held]
     report["seconds"] = round(time.monotonic() - started, 1)
@@ -206,6 +208,7 @@ def _prepare(job: dict) -> dict:
 def _nothing(report: dict) -> dict:
     """The report of a contract's month with no rows to store."""
     return {**report, "rows": dict.fromkeys(series.PRICE_TYPES, 0), "funding_reread": [], "funding": [],
+            "funding_unread": None,
             "gaps": {kind: [] for kind in series.PRICE_TYPES}, "seconds": 0.0,
             "source_rows": {kind: dict.fromkeys(series.SOURCES, 0) for kind in series.PRICE_TYPES}}
 
@@ -228,17 +231,19 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
     return np.column_stack([np.asarray(bars[name], dtype="<i8") for name in series.COLUMNS]).tobytes()
 
 
-def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], rest: np.ndarray) -> int:
+def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], rest: np.ndarray) -> tuple[int, int]:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
     a difference the stored rows are read to name the minutes (#5122): a LAST minute at a placeholder of the month now
     or the minute on either side (`job["restated"]`) is the reread one where public REST gave it (`rest`), as an import
     of the month at once stores it; one only an earlier import's placeholders settled (`job["kept"]`) stays as stored,
-    never the archive's placeholder again. Any other difference refuses (an archive row where REST answers nothing, as
-    for a delisted contract, or one trading at a minute that turned a placeholder). The count restated."""
+    never the archive's placeholder again. So does one stored as the daily archive gives it, before the monthly archive
+    that holds another and public REST with it was out (`_as_daily`, #6605). Any other difference refuses (an archive
+    row where REST answers nothing, as for a delisted contract, or one trading at a minute that turned a placeholder).
+    The counts restated and kept as the daily archive's."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
-        return 0
+        return 0, 0
     market = files.open_market({"root": job["root"]}, "reader")
     stored = history.read_bars(market, None, job["symbol"], price_type, job["start"], job["held"])
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
@@ -249,14 +254,31 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
         now = np.isin(differs, job["restated"]) & last
         restated = now & rest[at]
         kept = np.isin(differs, job["kept"]) & last
+        daily = ~restated & ~kept & rest[at]
+        daily[daily] = _as_daily(job, price_type, {name: stored[name][at[daily]] for name in series.COLUMNS})
+        kept |= daily
         times = differs[~restated & ~kept].tolist()
         if not times:
             for name in series.COLUMNS:
                 reread[name][at[kept]] = stored[name][at[kept]]
-            return int(np.count_nonzero(restated))
+            return int(np.count_nonzero(restated)), int(np.count_nonzero(daily))
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
+
+
+def _as_daily(job: dict, price_type: str, stored: dict[str, np.ndarray]) -> np.ndarray:
+    """Whether each of the `stored` minutes is the daily archive's own row."""
+    if not len(stored["ts_open"]):
+        return np.zeros(0, bool)
+    days = sorted({clock.ms_day(at).isoformat() for at in stored["ts_open"].tolist()})
+    found = sources.daily_archives(Path(job["cache"]), sources.KIND_OF[price_type], job["symbol"], days)
+    tables = [series.archive_table(path, day, *series._bounds(day)) for day, path in sorted(found.items())]
+    table = pa.concat_tables([series.KLINE_SCHEMA.empty_table(), *tables])
+    table = table.filter(pc.is_in(table["open_time"], pa.array(stored["ts_open"])))
+    held = {row[0]: row for row in zip(*(values.tolist() for values in bar_rows(table, job["symbol"], price_type)[0].values()),
+                                       strict=True)} if table.num_rows else {}
+    return np.array([held.get(row[0]) == row for row in zip(*(stored[name].tolist() for name in series.COLUMNS), strict=True)])
 
 
 HOUR = 3_600_000
@@ -269,14 +291,15 @@ def funding_slot(time_ms: int) -> int:
     return (time_ms + HOUR // 2) // HOUR
 
 
-def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) -> list[tuple[int, str]]:
-    """Settlements in [start, end): monthly archives, then public REST for months without one (there
-    are no daily funding archives). One settlement per funding slot: a slot held by two sources with
-    different rates refuses SOURCE_CONFLICT (the earlier source's time is kept); one source holding two
-    settlements in a slot refuses SOURCE_SHAPE."""
+def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) -> tuple[list[tuple[int, str]], int | None]:
+    """Settlements in [start, end), and from when on no source answers any (None: all of it was read): monthly archives,
+    then public REST for months without one (there are no daily funding archives), which may no longer know a contract
+    that stopped trading. One settlement per funding slot: a slot held by two sources with different rates
+    refuses SOURCE_CONFLICT (the earlier source's time is kept); one source holding two settlements in a slot refuses
+    SOURCE_SHAPE."""
     if start >= end:
-        return []
-    months = clock.month_names(start, end)
+        return [], None
+    months, unread = clock.month_names(start, end), None
     monthly = sources.monthly_archives(cache, "fundingRate", symbol, None, months)
     slots: dict[int, tuple[int, str]] = {}
 
@@ -303,7 +326,8 @@ def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) ->
         except Refusal as exc:
             if exc.code != "SOURCE_UNKNOWN_SYMBOL" or trading:
                 raise
-    return sorted(row for row in slots.values() if start <= row[0] < end)
+            unread = low
+    return sorted(row for row in slots.values() if start <= row[0] < end), unread
 
 
 # The import (market.import_month)
@@ -314,12 +338,23 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
     month or, as a backfill, just before the earliest. On its first day the current month has no closed day and
     imports its members only: they depend on the days before it alone. `symbols` narrows the contracts."""
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
-        work = Path(tempfile.mkdtemp(prefix="market-load-"))
-        try:
-            return _import(market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+        with _working(market) as work:
+            return importers.reread(Path(cache_root), month, partial(
+                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log))
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
+
+
+@contextmanager
+def _working(market: files.Market):
+    """The import's working directory. One an import of this market left when it was killed goes first: the import lock is held."""
+    prefix = f"market-load-{hashlib.sha256(str(market.root.resolve()).encode()).hexdigest()[:16]}-"
+    for left in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
+        shutil.rmtree(left, ignore_errors=True)
+    work = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[str], workers: int = 4,
@@ -332,11 +367,9 @@ def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[st
         raise refuse("EMPTY_SYMBOLS", "adding contracts to a month names them", missing=("--symbols",))
 
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
-        work = Path(tempfile.mkdtemp(prefix="market-load-"))
-        try:
-            return _import(market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+        with _working(market) as work:
+            return importers.reread(Path(cache_root), month, partial(
+                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True))
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
 
 
@@ -452,7 +485,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             if pool is not None and asking > 1 else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
             symbol = report["symbol"]
-            _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label)
+            _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label,
+                             report["funding_unread"], symbol in items)
             if report["bars"]:
                 prepared[symbol] = report["bars"]
             settlements += [(symbol, at, rate) for at, rate in report["funding"]]
@@ -471,11 +505,15 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             log(f"[{count}/{len(jobs)}] {symbol}: {rows} bars, {len(report['funding'])} funding, prepared "
                 f"{report['seconds']}s" + (f", {report['restated']} stored placeholder minutes restated"
                                            if report["restated"] else "")
+                + (f", {report['daily_kept']} stored minutes kept as the daily archive's, which the monthly one and REST "
+                   "now give otherwise" if report["daily_kept"] else "")
+                + (f", no source answers its funding from {clock.ms_day(report['funding_unread'])} on"
+                   if report["funding_unread"] is not None else "")
                 + (f", {report['placeholders_unsettled']} placeholder minutes REST left as the archive's"
                    if report["placeholders_unsettled"] else ""))
     finally:
         if pool is not None:
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)  # none writes on in `work` once a refusal is read again (reread)
 
     if backfill:
         _check_funding_left(market, month, start_ms, end_ms, settlements)
@@ -610,10 +648,18 @@ def _stored_funding(market: files.Market, low: int, high: int) -> dict[str, dict
     return found
 
 
-def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple[int, str]], label: str) -> None:
+def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple[int, str]], label: str,
+                     unread: int | None = None, listed: bool = True) -> None:
     """The settlements of the days the month's file holds, reread from the sources, must equal the stored ones
-    (MONTH_EXISTS otherwise)."""
+    (MONTH_EXISTS otherwise). From `unread` on no source answers any (`funding`): the stored ones stay. Once the monthly
+    archive of a contract that left exchangeInfo (not `listed`) is out, it may hold more of them after the last stored
+    one: imports since REST dropped it could not read those, and nothing is added to the days held (market.coverage
+    lists them as missing)."""
     rates = {funding_slot(at): Decimal(rate) for at, rate in reread}
+    if not listed:
+        rates = {slot: rate for slot, rate in rates.items() if slot <= max(stored, default=-1)}
+    if unread is not None:
+        stored = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
     if stored != rates:
         slots = sorted(slot for slot in set(stored) | set(rates) if stored.get(slot) != rates.get(slot))
         raise refuse("MONTH_EXISTS",

@@ -172,7 +172,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(ccc["funding"], {"rows": 3, "first_ms": settled, "last_ms": settled + 2 * EIGHT_HOURS,
                                           "spacing": [{"spacing_ms": EIGHT_HOURS, "from_ms": settled,
                                                        "to_ms": settled + 2 * EIGHT_HOURS}],
-                                          "missing_settlements": []})
+                                          "missing_settlements": [], "uncovered_intervals_ms": []})
         self.assertEqual(bbb["quotes"], {"rule": quotes.RULE, "months": [],
                                          "uncovered_intervals_ms": [[day_ms(date(2025, 2, 9)), DELISTED + DAY]]})
         terms = {key: value for key, value in bbb["terms"].items() if key != "observed_at"}
@@ -1493,6 +1493,100 @@ class LaterImportTests(unittest.TestCase):
         with serving(found), on(date(2025, 4, 2)):
             assert_refused(self, "MONTH_EXISTS", store.import_month, profile, MAR, self.cache, 1, ["BTCUSDT"],
                            log=lambda line: None)
+
+    def daily(self, found: Exchange, first: date, through: date, wrong: int | None = None) -> None:
+        """BTCUSDT's daily archives of the days in [first, through), its LAST minute at `wrong` closing at another price."""
+        for at in range(day_ms(first), day_ms(through), DAY):
+            last = [(*row[:2], "999.99", row[3], "999.99", *row[5:]) if row[0] == wrong else row for row in minutes(at, at + DAY)]
+            found.klines("daily", "LAST", "BTCUSDT", clock.ms_day(at).isoformat(), last)
+            found.klines("daily", "MARK", "BTCUSDT", clock.ms_day(at).isoformat(), minutes(at, at + DAY, mark=True))
+
+    def march(self, profile: dict, found: Exchange, day: date) -> dict:
+        with serving(found), on(day), patch.object(series, "datetime", importers.datetime):
+            return store.import_month(profile, MAR, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+
+    def test_a_contract_rest_no_longer_knows_keeps_its_stored_settlements_and_the_missing_ones_are_told(self):
+        """#6605 D1, D5: its funding has no source until the monthly archive is out, which stopped every contract's bars."""
+        profile, found, _ = self.database(months=())
+        march = self.tail(found)
+        self.daily(found, MAR, date(2025, 3, 13))
+        self.march(profile, found, date(2025, 3, 10))
+        found.info = [item for item in found.info if item["symbol"] != "BTCUSDT"]
+        done = self.march(profile, found, date(2025, 3, 13))
+        self.assertEqual((done["through"], done["rows"], done["funding_rows"]), ("2025-03-13", 2 * 3 * 1440, 0))
+        self.assertEqual(rows(profile, "funding", None, day_ms(MAR)).num_rows, 27)
+        new = directory(self.addCleanup)  # a first import finds none at all
+        self.march(new, found, date(2025, 3, 13))
+        for market, told in ((profile, [[day_ms(date(2025, 3, 9)) + 2 * EIGHT_HOURS + 5, day_ms(date(2025, 3, 13))]]),
+                             (new, [[day_ms(MAR), day_ms(date(2025, 3, 13))]])):
+            fact, = coverage.diagnose_coverage(market, "2025-03-12" if market is new else None, ["BTCUSDT"], "2025-03-01T00:00:00Z",
+                                               "2025-03-13T00:00:00Z", None)["coverage"]
+            self.assertTrue(all(abs(a - b) <= 2 * MINUTE for a, b in zip(
+                fact["funding"]["uncovered_intervals_ms"][0], told[0], strict=True)), fact["funding"])
+        found.archives.update(march)
+        for rate, market in (("0.0002", self.copied(profile)), ("0.0001", profile), ("0.0001", new)):
+            found.funding_month("BTCUSDT", "2025-03", [(at + 3, rate) for at in range(day_ms(MAR), day_ms(APR), EIGHT_HOURS)])
+            shutil.rmtree(self.cache / sources.UM / "monthly" / "fundingRate", ignore_errors=True)
+            if rate != "0.0001":  # a stored settlement the archive contradicts is still refused
+                with self.assertRaises(Refusal) as caught:
+                    self.march(market, found, date(2025, 4, 2))
+                self.assertEqual(caught.exception.code, "MONTH_EXISTS")
+                continue
+            self.assertEqual((self.march(market, found, date(2025, 4, 2))["funding_rows"]), 19 * 3)
+        self.assertEqual(rows(profile, "funding", None, day_ms(MAR)).num_rows, 27 + 57)
+
+    def copied(self, profile: dict) -> dict:
+        market = directory(self.addCleanup)
+        shutil.copytree(profile["root"], market["root"], dirs_exist_ok=True)
+        return market
+
+    def test_a_minute_only_the_daily_archive_held_wrong_stays_as_stored_when_the_month_is_completed(self):
+        """#6605 D9: the monthly archive, out since, and REST agree against it."""
+        profile, found, _ = self.database(months=())
+        wrong = day_ms(MAR) + 5 * DAY + 10 * MINUTE
+        march = self.tail(found)
+        self.daily(found, MAR, APR, wrong)
+        self.march(profile, found, date(2025, 3, 10))
+        before = rows(profile, "bar", ["BTCUSDT"], day_ms(MAR))
+        other = self.copied(profile)
+        found.archives.update(march)
+        self.assertEqual(self.march(profile, found, date(2025, 4, 2))["rows"], 2 * 22 * 1440)
+        self.assertEqual(rows(profile, "bar", ["BTCUSDT"], day_ms(MAR), day_ms(date(2025, 3, 10))), before)
+        # A stored minute that is no source's own row is refused as before.
+        self.daily(found, date(2025, 3, 6), date(2025, 3, 7))
+        shutil.rmtree(self.cache / sources.UM / "daily")
+        with self.assertRaises(Refusal) as caught:
+            self.march(other, found, date(2025, 4, 2))
+        self.assertEqual((caught.exception.code, str(wrong) in caught.exception.missing), ("MONTH_EXISTS", True))
+
+    def test_an_archive_republished_since_it_was_cached_is_fetched_again_once_its_cached_copy_is_refused(self):
+        """#6605 D11: the cached ZIP agrees with its own .CHECKSUM, so every later import met the same refusal."""
+        found, profile = exchange(), directory(self.addCleanup)
+        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
+        day, wrong = date(2025, 1, 6), day_ms(date(2025, 1, 6)) + 10 * MINUTE
+        self.daily(found, day, date(2025, 1, 7), wrong)  # against the monthly archive, and REST holds neither
+        january = lambda: store.import_month(profile, JAN, self.cache, 1, ["BTCUSDT"], log=lambda line: None)  # noqa: E731
+        with serving(found):
+            self.assertEqual(refused(january).code, "SOURCE_CONFLICT")
+            self.assertEqual(refused(january).code, "SOURCE_CONFLICT")
+            self.daily(found, day, date(2025, 1, 7))
+            self.assertEqual(january()["rows"], 2 * 31 * 1440)
+
+    def test_an_import_removes_what_a_killed_one_of_its_market_left(self):
+        """#6605 D7: nothing else empties the volume of the import's working files."""
+        temporary = tempdir(self.addCleanup, prefix="market-tmp-")
+        profile, found = directory(self.addCleanup), exchange()
+        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
+        script = ("import os, sys\nfrom market import files, store\nmarket = files.open_market({'root': sys.argv[1]}, 'import')\n"
+                  "with files.lock(market), store._working(market) as work:\n    (work / 'x.arrow').write_bytes(b'x')\n    os._exit(9)\n")
+        other = directory(self.addCleanup)
+        for market in (profile, other):
+            subprocess.run([sys.executable, "-c", script, market["root"]], cwd=Path(__file__).parents[2],
+                           env={**os.environ, "TMPDIR": str(temporary)}, check=False)
+        self.assertEqual(len(list(temporary.rglob("*.arrow"))), 2)
+        with serving(found), patch.object(tempfile, "tempdir", str(temporary)):
+            store.import_month(profile, JAN, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+        self.assertEqual(len(list(temporary.rglob("*.arrow"))), 1)  # another market's import may be running
 
     def test_the_current_month_imported_again_keeps_its_members(self):
         profile, found, _ = self.database()

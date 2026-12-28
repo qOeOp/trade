@@ -112,6 +112,8 @@ def _get(url: str, path: Path | None = None, patient: bool = True, longest: floa
                 with path.open("wb") as stream:
                     while chunk := response.read(DOWNLOAD_BYTES):
                         stream.write(chunk)
+                if response.length:  # a sized read of a body cut short ends without an error
+                    raise http.client.IncompleteRead(b"", response.length)
             else:
                 body = response.read()
             if response.will_close:
@@ -241,6 +243,18 @@ def republished(cache_root: Path, key: str) -> bool | None:
         forget(cache_root, key)
         return True
     return False
+
+
+def refresh(cache_root: Path, symbol: str, month: str) -> bool:
+    """Drop each cached kline, mark-price and funding archive of the contract's `month` (YYYY-MM), its days' included,
+    that Binance has published another checksum of since (`republished`); whether there was one."""
+    changed = False
+    for frequency in ("monthly", "daily"):
+        for kind in KINDS:
+            for checksum in sorted((Path(cache_root) / UM / frequency / kind / check_symbol(symbol)).rglob(f"*-{month}*.zip.CHECKSUM")):
+                key = checksum.relative_to(cache_root).as_posix().removesuffix(".CHECKSUM")
+                changed = bool(republished(cache_root, key)) or changed
+    return changed
 
 
 def fetch_all(cache_root: Path, keys: list[str]) -> list[Path]:

@@ -6,6 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -309,6 +310,12 @@ class ImportTests(unittest.TestCase):
             every("BTCUSDT")
             self.assertEqual({symbol: entry["rows"] for symbol, entry in every()["per_symbol"].items()}, {"NEWUSDT": 7 * 288})
             self.assertEqual(refused(every).code, "MONTH_EXISTS")
+            # Nor from one that names several (#6605 D6).
+            shutil.rmtree(Path(profile["root"]) / "metrics")
+            every("BTCUSDT")
+            self.assertEqual({symbol: entry["rows"] for symbol, entry in every("BTCUSDT", "NEWUSDT")["per_symbol"].items()},
+                             {"NEWUSDT": 7 * 288})
+            self.assertEqual(refused(every, "BTCUSDT", "NEWUSDT").code, "MONTH_EXISTS")
 
     def test_an_absent_month_stays_not_imported_unless_binance_published_others_of_it(self):
         profile, _ = self.pool()

@@ -207,7 +207,7 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                              f"{month:%Y-%m} has no universe members or traded klines in the market; import its bars first or name "
                              "--symbols", missing=(f"{month:%Y-%m}",))
         per_symbol: dict[str, dict] = {}
-        whole: Refusal | None = None  # of the contracts nobody named, one that holds every day already
+        whole: Refusal | None = None  # one that holds every day already: it keeps no other from its days
         queue = list(scope)
         for at, symbol in enumerate(queue):  # grows by the contracts without a usable archive: last, once others hold the month
             try:
@@ -216,8 +216,10 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                 if exc.code == "ARCHIVE_NOT_PUBLISHED" and at < len(scope):
                     queue.append(symbol)
                     continue
-                if exc.code == "MONTH_EXISTS" and symbols is None:
+                if exc.code == "MONTH_EXISTS":
                     whole = exc
+                    if symbols is not None:
+                        log(exc.message)
                     continue
                 importers.reraise_naming(exc, symbol, list(per_symbol))
         if whole and not per_symbol:
