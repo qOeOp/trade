@@ -131,8 +131,8 @@ def entering(source: str, bars: dict[str, int]) -> str:
     return source.replace("if self.bars == 30:", f"if self.bars == {bars}[str(self.instrument_id)[0]]:")
 
 
-def moving() -> str:
-    """The handling source cancelling its stop at its 60th bar for a new one, whose denial it does not handle."""
+def moving(on_denied: str) -> str:
+    """The handling source cancelling its stop at its 60th bar for a new one, on whose denial it runs `on_denied`."""
     source = handling()
     for old, new in ((
             "        if self.bars == 30:\n", """        if self.bars == 60:
@@ -140,7 +140,11 @@ def moving() -> str:
                 for order in self.stops(position):
                     self.cancel_order(order.client_order_id)
         if self.bars == 30:
-"""), ("        if self.denied:  # DENIED\n", "        if self.denied and self.bars < 50:\n")):
+"""), ("            self.denied = True  # DENIED\n", f"""            if self.bars < 60:
+                self.denied = True
+            else:
+                {on_denied}
+""")):
         assert source.count(old) == 1, old
         source = source.replace(old, new)
     return source

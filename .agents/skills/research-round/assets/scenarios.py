@@ -14,8 +14,8 @@ They show that the source runs, never that its signal is any good. A calm pass r
 calm market from a minute the calm pass gives (a position open with its stop, the first entry fill, the minute with
 most positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
 process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator edits no
-price: it has Nautilus deny each position's first stop, and a later one that moves it, never the one sent after a denied
-one (DENY).
+price: it has Nautilus deny each position's first stop, and a later one for no more than the last one's quantity, never
+the one sent after a denied one (DENY).
 
 Output: one JSON file (default /tmp/scenarios-<sha8>.json, work directory /tmp/scenarios-<sha8>-*) with each case's status: `caught` (a code the case counts),
 `clean`, `not_exercised` (the case's condition or anchor did not occur, or with signal data the calm pass filled no
@@ -61,40 +61,31 @@ MARKET_DAY = "2026-12-01"
 KLINES = {period: minutes for period, minutes in PERIODS.items() if minutes > 1}
 SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT",
            "LTCUSDT", "DOTUSDT", "TRXUSDT", "ATOMUSDT", "NEARUSDT", "AAVEUSDT", "UNIUSDT"]
-# engine.run with stops denied, as a spent submit limit denies them: an order handed to an execution client that does not
-# exist gets its native OrderDenied when that limit's comes, after the callback that sent it. The contract's later orders
-# of that timestamp are denied too; other contracts' orders change nothing.
+# engine.run with stops denied: an order handed to an execution client that does not exist gets its native OrderDenied
+# when a spent submit limit's comes, after the callback that sent it. Its other orders go through, a close included.
 DENY = """import sys
 from nautilus_trader.model import ClientId
-from nautilus_trader.trading import Strategy
 from engine import order_rules
 from engine.run import main
 
-stops, spent = {}, {}  # position: its last stop's (timestamp, quantity, denied); contract: when its last denied one was sent
-
-
-class Denying(Strategy):
-    def submit_order(self, order, position_id=None, client_id=None, params=None):
-        at, contract = order_rules.strategy_ns(self), str(order.instrument_id)
-        if order.is_reduce_only and order.order_type.name in order_rules.STOP_TYPES:
-            sent, quantity, denied = stops.get(str(position_id), (None, order.quantity, False))
-            if sent != at:
-                denied = not denied and order.quantity == quantity
-            stops[str(position_id)] = at, order.quantity, denied
-            if denied:
-                spent[contract] = at
-        if spent.get(contract) == at:
-            client_id = ClientId("DENIED")
-        return Strategy.submit_order(self, order, position_id=position_id, client_id=client_id, params=params)
+native, stops = order_rules.OrderRules._runner_submit_held, {}  # position: its last stop's (timestamp, quantity, denied)
 
 
 def submit_held(self, submitted_ns, order, position_id=None, client_id=None, params=None):
-    if self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
-        Denying.submit_order(self, order, position_id, client_id, params)
+    if not order.is_reduce_only or order.order_type.name not in order_rules.STOP_TYPES:
+        return native(self, submitted_ns, order, position_id, client_id, params)
+    if not self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
+        return None
+    at = order_rules.strategy_ns(self)
+    sent, quantity, denied = stops.get(str(position_id), (None, order.quantity, False))
+    if sent != at:  # one that covers more of its position may already come a bar late: another bar would be the case's
+        denied = not denied and order.quantity <= quantity
+    stops[str(position_id)] = at, order.quantity, denied
+    return super(order_rules.OrderRules, self).submit_order(
+        order, position_id=position_id, client_id=ClientId("DENIED") if denied else client_id, params=params)
 
 
 order_rules.OrderRules._runner_submit_held = submit_held
-order_rules.Strategy = Denying  # close_position sends its order through this name
 main(sys.argv[1:])
 """
 

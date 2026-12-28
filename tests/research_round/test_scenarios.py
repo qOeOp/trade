@@ -86,9 +86,11 @@ class ScenarioTests(unittest.TestCase):
                       if row["status"] == "DENIED" and row["type"] == "STOP_LIMIT"}
             self.assertEqual(len(denied), 3, name)
 
-    def test_the_denial_of_a_moved_stop_is_caught(self):
-        report, _ = scan(self.root, "moving", moving(), ["denied"])
-        self.assertEqual(statuses(report), {"calm": "clean", "denied": "caught"})
+    def test_the_denial_of_a_moved_stop_is_caught_unless_the_source_closes(self):
+        close = "self.close_position(self.cache.position_for_order(event.client_order_id), tags=self.tags('exit:stop'))"
+        for name, handler, status in (("moving", "pass", "caught"), ("closing", close, "clean")):
+            report, _ = scan(self.root, name, moving(handler), ["denied"])
+            self.assertEqual(statuses(report), {"calm": "clean", "denied": status}, name)
 
     def test_on_the_calm_market_the_template_changes_no_order(self):
         report, work = scan(self.root, "unwired", reproducer("gap-k3"), [])
