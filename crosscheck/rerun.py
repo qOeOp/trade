@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
+from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
@@ -294,16 +294,26 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
 
 
 def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
-    """The latest group of another contract before `group` whose difference has a known cause of its own, when what `group`
-    first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can differ for what
-    that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
-    at = group.get("first")
-    row = group["orders"][at] if group.get("stage") == "decision" and at is not None else {}
-    if row.get("class") != "quantity" or row.get("role") != "entry" or any(
-            row["run"][name] != row["replay"][name] for name in ("price", "trigger")):
+    """Of the other contracts' differences with a known cause of their own, the latest order one seen before `group` was decided,
+    when what `group` first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can
+    differ for what that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
+    def row(of: Mapping) -> Mapping:
+        return of["orders"][of["first"]] if of.get("first") is not None else {}
+
+    def seen(other: Mapping) -> int:
+        """When the sides first showed it: the order's sending, or its fill."""
+        sides = [side for side in (row(other)["run"], row(other)["replay"]) if side]
+        return min((side["init_ns"] or 0) if other["stage"] == "decision" else side["fill"]["ts_ns"] for side in sides
+                   if other["stage"] == "decision" or side["fill"])
+
+    entry = row(group)
+    if entry.get("class") != "quantity" or group["stage"] != "decision" or entry["role"] != "entry" or any(
+            entry["run"].get(term) != entry["replay"].get(term)
+            for term in ("price", "trigger", "trail", "activation", "trailing_offset", "trailing_offset_type")):
         return None
-    return max((other for other in groups if other["instrument"] != group["instrument"] and other["at_ns"] < group["at_ns"]
-                and other.get("cause") not in (None, "unexplained", "consequence")), key=lambda other: other["at_ns"], default=None)
+    earlier = [other for other in groups if other["instrument"] != group["instrument"] and row(other)
+               and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]]
+    return max(earlier, key=seen, default=None)
 
 
 def divergence(result: Mapping) -> str | None:
@@ -317,8 +327,8 @@ def divergence(result: Mapping) -> str | None:
     if unexplained:
         follow = [other for group in unexplained if (other := after_another(groups, group))]
         return f"{len(unexplained)} order group(s) differ for no known cause" + (
-            f"; {len(follow)} of them first in an entry's quantity alone, after another contract's explained difference "
-            f"({symbol_of(follow[0]['instrument'])} {follow[0]['at']}, {follow[0]['cause']})" if follow else "")
+            f"; {len(follow)} of them in the quantity of an entry alone, after an explained difference of another contract "
+            f"({follow[0]['cause']}, its group of {follow[0]['at']})" if follow else "")
     if summary.get("look_ahead_suspects"):
         return f"{summary['look_ahead_suspects']} look-ahead suspect(s)"
     if summary.get("equity_unexplained_minutes"):

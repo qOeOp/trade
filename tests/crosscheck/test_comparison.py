@@ -18,6 +18,7 @@ from unittest import mock
 from engine import kline_events
 from engine.config import METRICS_RHYTHMS, utc_text
 from crosscheck import comparison, equity, fed, rerun
+from deploy import notices
 
 
 MINUTE = comparison.MINUTE_NS
@@ -578,12 +579,14 @@ class Attribution(unittest.TestCase):
         stopped = [*bracket("p", close_of(5), close_of(5), "P"), fill("p-S", close_of(8), "95.0", "1", "SELL", "P")]
         held = bracket("r", close_of(5), close_of(5), "R")
         verdict = "1 order group(s) differ for no known cause"
-        named = verdict + ("; 1 of them first in an entry's quantity alone, after another contract's explained difference "
-                           f"(BTCUSDT {utc_text(close_of(5))}, missing_bar)")
+        named = verdict + ("; 1 of them in the quantity of an entry alone, after an explained difference of another contract "
+                           f"(missing_bar, its group of {utc_text(close_of(5))})")
+        self.assertRegex(named, notices.HEALTH_TEXT)  # else the notice leaves the reason out
         for run, skip, count, said in (
                 (eth("e", close_of(10), qty="107.596"), (4,), 1, named),
                 (eth("e", close_of(10), qty="107.596", px="100.5"), (4,), 1, verdict),  # its price differs
                 (eth("e", close_of(2), qty="107.596"), (4,), 1, verdict),  # it came before
+                (eth("e", close_of(6), qty="107.596"), (4,), 1, verdict),  # before the stop filled, which is the difference
                 (eth("e", close_of(10), qty="107.596"), (), 2, verdict.replace("1", "2"))):  # the other has no known cause
             with self.subTest(at=run[0]["ts_event"], price=run[0]["price"], skip=skip):
                 replay = eth("f", run[0]["ts_event"], qty="108.968")
