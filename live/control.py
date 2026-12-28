@@ -413,8 +413,17 @@ def _credential_ref(request_id: str) -> str:
 
 def _require_unused(root: Path, request_id: str, action: str, target: dict) -> None:
     """A request ID names one operation: the effect rows it already made (a preparation or launch row, or a saved
-    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT."""
-    made_rows = ((run_id, row) for run_id in state.listed(root) for row in runs.host_events(root / "runs" / run_id))
+    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT. A STOP is not refused for a journal that
+    cannot be read, as `live stop` is not: it makes no effect a repeated ID could double, and its run may hold a position."""
+    def read(rows: Callable[..., list[dict]], *of) -> list[dict]:
+        try:
+            return rows(*of)
+        except LiveRefusal:
+            if action != "stop":
+                raise
+            return []
+
+    made_rows = ((run_id, row) for run_id in state.listed(root) for row in read(runs.host_events, root / "runs" / run_id))
     for run_id, row in made_rows:
         if row.get("request_id") != request_id:
             continue
@@ -425,13 +434,13 @@ def _require_unused(root: Path, request_id: str, action: str, target: dict) -> N
     # A save sent again is the same save only in its own environment.
     if any(row["credential_ref"] == _credential_ref(request_id)
            and (action != "credential_save" or environment != target.get("environment"))
-           for environment in configuration.ENVIRONMENTS for row in credentials.events_locked(root, environment)):
+           for environment in configuration.ENVIRONMENTS for row in read(credentials.events_locked, root, environment)):
         raise state.fail("LIVE_REQUEST_CONFLICT", "request-id already names a different Live operation")
 
 
 def restart_interrupted_locked(root: Path, run_id: str, now_ns: int) -> dict | None:
     """Start an interrupted run again as itself (design §3.4), with the credential it was started with; past
-    runs.RESTARTS_PER_HOUR the control records restart_limited once and leaves the run to the user."""
+    runs.RESTARTS_PER_HOUR the control records restart_limited once and waits until fewer are from the last hour."""
     directory = state.directory(root, run_id)
     if not runs.restarts_due(directory, now_ns):
         rows = state.events(directory / "lifecycle.jsonl")

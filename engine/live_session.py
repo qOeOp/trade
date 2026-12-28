@@ -349,7 +349,7 @@ class Session:
         self.event("minute_result", strict=False, minute_ns=minute_ns, result=result)
 
 
-    def lose_connection(self, reason: str) -> None:
+    def lose_connection(self, reason: str, error: Exception | None = None) -> None:
         # The connected start could not be verified, so nothing was ever admitted: stop. A disconnect after the start
         # only closes entries (engine.live_connection). Keep existing venue orders and cache custody.
         self.account_verified, self.connection_failed, self.failed, self.native_flat = False, True, True, False
@@ -364,7 +364,8 @@ class Session:
                     Strategy.stop(source)
         finally:
             # It closes nothing, so its ending event comes first: no later start may take it for a stop to finish.
-            self.event("unresolved", reason=reason, strict=False)
+            self.event("unresolved", reason=reason, strict=False, **({} if error is None else {
+                "failure_type": type(error).__name__, "code": error.code if isinstance(error, Refusal) else None}))
             self.begin_stop(reason)
             self.node.handle().stop()
 

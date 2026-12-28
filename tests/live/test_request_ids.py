@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import os
+import shutil
 import threading
 from unittest.mock import patch
 
@@ -107,6 +108,19 @@ class RequestIdTests(LiveFixture):
         status, found = self.execute("stop", "save-request-one")
         self.assertEqual((status, found["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"))
         self.assertFalse((self.directory / "out" / "STOP").exists())
+
+    def test_another_runs_cut_journal_refuses_every_operation_but_a_stop(self):
+        """#6605 item 5: `live stop` on the host worked while the page's Stop was refused."""
+        self.start()
+        other = self.directory.parent / "other"
+        shutil.copytree(self.directory, other)
+        with (other / "lifecycle.jsonl").open("ab") as journal:
+            journal.write(b'{"event":"recy')
+        for action, status in (("reconcile", 400), ("stop", 200)):
+            with self.subTest(action=action):
+                self.assertEqual(self.execute(action, f"{action}-request-one")[0], status)
+        self.assertTrue((self.directory / "out" / "STOP").exists())
+        self.assertFalse((other / "out" / "STOP").exists())
 
     def test_a_new_request_adopts_a_running_launch_of_the_same_mode(self):
         self.start()

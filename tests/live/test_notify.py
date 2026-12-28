@@ -262,7 +262,7 @@ class Sending(Base):
         late = "Told late, this was at 2026-11-09 01:00:00 UTC: "
         said = [("connection has been down", True), ("entries are open", False), ("run-a (example) has NO STOP", True),
                 ("has its stop back", True), ("run-a (example) has NO STOP", False), ("failed the periodic", True),
-                ("no longer started", True), ("run-c (example) has NO STOP. The run has since ended: stopped flat.", True),
+                ("starts the run again by itself", True), ("run-c (example) has NO STOP. The run has since ended: stopped flat.", True),
                 ("run-c (example) fill:", False), ("run-c (example) ended: stopped flat.", False)]
         self.assertEqual([(part in text, text.startswith(late)) for (part, _), text in zip(said, texts, strict=True)],
                          [(True, dated) for _, dated in said])
@@ -595,7 +595,7 @@ class Sending(Base):
         self.assertEqual(keys[1], "run-a:restart:resuming:2", "the key the earlier text was sent under: no resend")
         self.assertIn("flat at Binance again", texts[2])
         self.assertIn("flat account", texts[3])
-        self.assertIn("no longer started again automatically", texts[4])
+        self.assertIn("waits, at most an hour, before it starts the run again by itself", texts[4])
         self.assertIn("closes its positions and is then over", texts[5])
 
     def test_a_run_left_without_its_strategy_is_told_once_when_that_lasts(self):
@@ -607,6 +607,8 @@ class Sending(Base):
         held, quiet = {"archived": False, "released": False}, [[str(DAY), "1"]]
         cases = (("unreadable", run(state_=None, evidence=damaged, custody=held), "out/events.jsonl is damaged"),
                  ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
+                 ("not-restarted", run(state_="interrupted", restarts=[
+                     {"event": "restart_limited", "observed_ns": str(DAY)}]), "The control keeps trying"),  # its hour is over
                  ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
                   "could not be looked up in Docker"),
                  ("inputs", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held,
@@ -623,7 +625,7 @@ class Sending(Base):
                 for at in (0, 1, 2, 9, 10, 11, 60):
                     call = Telegram()
                     notify.tick(self.config, call=call, now=start + at * minute, refusal=lambda _: "LIVE_KEY_UNVERIFIED")
-                    sent += [(at, text) for text in call.texts() if "started." not in text]
+                    sent += [(at, text) for text in call.texts() if "started." not in text and "within an hour" not in text]
                 self.assertEqual([at for at, _ in sent], [1 if kind in ("unreadable", "inputs") else 10])
                 self.assertIn(said, sent[0][1])
 
@@ -631,7 +633,7 @@ class Sending(Base):
         self.unwatched.stop()
         minute = 60 * 10**9
         self.tick(DAY)
-        limited = [{"event": "restart_limited", "observed_ns": "5"}]
+        limited = [{"event": "restart_limited", "observed_ns": str(DAY + HOUR)}]  # the control waits up to an hour
         damaged = [{"source": "native", "state": "invalid"}]
         for at in range(40):
             now = DAY + HOUR + at * minute
