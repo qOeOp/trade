@@ -745,7 +745,10 @@ def bind(conn: db.LedgerConnection, registration_id: int, source_sha256: str, ro
     if conflicts:
         raise refuse("EXECUTION_MISMATCH", "the trial's execution differs from the registration in "
                      + ", ".join(conflicts) + (comparability.export_changed(
-                         "of the control, then a new registration of the grid points not run yet")
+                         ("" if registration["control_trial_id"] is None else
+                          f"`replay reproduce --trial-id {registration['control_trial_id']} --image "
+                          f"{registered['image_ref']} --output DIR`, then ")
+                         + "a new registration of the grid points not run yet")
                          if "input_identity" in conflicts else ""), missing=tuple(conflicts))
     plan = {"body": registration["body"], "control_trial_id": registration["control_trial_id"],
             "comparison": registration["comparison"], "retry_of": registration["retry_of"],

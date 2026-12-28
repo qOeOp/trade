@@ -231,7 +231,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                           capture["statuses"]["audit/audit.json"]), (3, None, "not_started"))
 
     def test_the_same_replay_again_after_its_output_was_deleted_is_refused_before_a_stage_runs(self):
-        """#6605: it ran every container again and then refused the result."""
+        """#6605: it ran every container again for a trial that was sealed already."""
         covered = entry.input_coverage
 
         def in_a_container(workdir, inputs, inspection):  # an image's probe names its own paths, the stand-in's the host's

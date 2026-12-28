@@ -208,7 +208,8 @@ COMMANDS = [
         "kline; a refused contract leaves the earlier ones' files; no change to bars. The first "
         "klines of an interval change the content hash of every replay export that holds them, also for a source that does not "
         "read them: a registered grid point not run yet and a control replayed before are then refused (EXECUTION_MISMATCH, "
-        "COMPARABILITY_MISMATCH) until `replay reproduce` of the control and a new registration",
+        "COMPARABILITY_MISMATCH) until a new registration, after `replay reproduce --image` of its control, if any, "
+        "on the registration's image",
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
         "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
         "(whole buckets of minutes without a kline), unlike_minutes (public REST's klines stored where the archive's "
