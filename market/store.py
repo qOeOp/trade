@@ -159,7 +159,7 @@ def _prepare(job: dict) -> dict:
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
     report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None,
-              "restated": 0, "daily_kept": 0, "placeholders_unsettled": 0, "trades_on": False}
+              "restated": 0, "daily_kept": 0, "placeholders_unsettled": 0}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -180,10 +180,8 @@ def _prepare(job: dict) -> dict:
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
-        if table.num_rows or job["resumed"][price_type]:
+        if not trading and (table.num_rows or job["resumed"][price_type]):
             ends.append(int(bars["ts_open"][-1]) if table.num_rows else job["start"] - MINUTE)
-        if price_type == "LAST":
-            report["trades_on"] = bool(np.any(bars["volume"][bars["ts_open"] >= end - DAY] > 0))
         if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
             report["placeholders_unsettled"] = int(np.count_nonzero(
                 series._flat(table) & ~rest & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
@@ -194,16 +192,16 @@ def _prepare(job: dict) -> dict:
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
+    if any(series.day_awaited(cache, at // DAY * DAY + DAY, end) for at in ends):
+        raise refuse("SOURCE_UNREACHABLE", "neither exchangeInfo nor public REST holds a contract whose next daily archive "
+                     "may still come out; its day is not stored without it", missing=(symbol,))
     if batches:
         path = Path(job["work"]) / f"{symbol.encode().hex()}.arrow"
         with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, schema.BAR.schema) as writer:
             for batch in batches:
                 writer.write_batch(batch)
         report["bars"] = str(path)
-    found, report["funding_unread"] = funding(cache, symbol, job["start"], end, trading=trading)
-    if report["funding_unread"] is not None and ends and series.day_awaited(cache, min(ends) // DAY * DAY + DAY, end):
-        raise refuse("SOURCE_UNREACHABLE", "neither exchangeInfo nor public REST answers for a contract whose next "
-                     "daily archive may still come out; its day is not stored without it", missing=(symbol,))
+    found = funding(cache, symbol, job["start"], end, trading=trading)
     report["funding_reread"] = [row for row in found if row[0] < held]
     report["funding"] = [row for row in found if row[0] >= held]
     report["seconds"] = round(time.monotonic() - started, 1)
@@ -213,7 +211,6 @@ def _prepare(job: dict) -> dict:
 def _nothing(report: dict) -> dict:
     """The report of a contract's month with no rows to store."""
     return {**report, "rows": dict.fromkeys(series.PRICE_TYPES, 0), "funding_reread": [], "funding": [],
-            "funding_unread": None,
             "gaps": {kind: [] for kind in series.PRICE_TYPES}, "seconds": 0.0,
             "source_rows": {kind: dict.fromkeys(series.SOURCES, 0) for kind in series.PRICE_TYPES}}
 
@@ -296,15 +293,14 @@ def funding_slot(time_ms: int) -> int:
     return (time_ms + HOUR // 2) // HOUR
 
 
-def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) -> tuple[list[tuple[int, str]], int | None]:
-    """Settlements in [start, end), and from when on no source answers any (None: all of it was read): monthly archives,
-    then public REST for months without one (there are no daily funding archives), which may no longer know a contract
-    that stopped trading. One settlement per funding slot: a slot held by two sources with different rates
-    refuses SOURCE_CONFLICT (the earlier source's time is kept); one source holding two settlements in a slot refuses
-    SOURCE_SHAPE."""
+def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) -> list[tuple[int, str]]:
+    """Settlements in [start, end): monthly archives, then public REST for months without one (there
+    are no daily funding archives). One settlement per funding slot: a slot held by two sources with
+    different rates refuses SOURCE_CONFLICT (the earlier source's time is kept); one source holding two
+    settlements in a slot refuses SOURCE_SHAPE."""
     if start >= end:
-        return [], None
-    months, unread = clock.month_names(start, end), None
+        return []
+    months = clock.month_names(start, end)
     monthly = sources.monthly_archives(cache, "fundingRate", symbol, None, months)
     slots: dict[int, tuple[int, str]] = {}
 
@@ -331,8 +327,7 @@ def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) ->
         except Refusal as exc:
             if exc.code != "SOURCE_UNKNOWN_SYMBOL" or trading:
                 raise
-            unread = low
-    return sorted(row for row in slots.values() if start <= row[0] < end), unread
+    return sorted(row for row in slots.values() if start <= row[0] < end)
 
 
 # The import (market.import_month)
@@ -483,9 +478,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             if pool is not None and asking > 1 else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
             symbol = report["symbol"]
-            _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label,
-                             report["funding_unread"], items.get(symbol, {}).get("status") == "TRADING",
-                             report["trades_on"] and (held_ms is not None or end_ms < clock.day_ms(clock.next_month(month))))
+            _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label)
             if report["bars"]:
                 prepared[symbol] = report["bars"]
             settlements += [(symbol, at, rate) for at, rate in report["funding"]]
@@ -506,8 +499,6 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                                            if report["restated"] else "")
                 + (f", {report['daily_kept']} stored minutes kept as the daily archive's, which the monthly one and REST "
                    "now give otherwise" if report["daily_kept"] else "")
-                + (f", no source answers its funding from {clock.ms_day(report['funding_unread'])} on"
-                   if report["funding_unread"] is not None else "")
                 + (f", {report['placeholders_unsettled']} placeholder minutes REST left as the archive's"
                    if report["placeholders_unsettled"] else ""))
     finally:
@@ -647,22 +638,10 @@ def _stored_funding(market: files.Market, low: int, high: int) -> dict[str, dict
     return found
 
 
-def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple[int, str]], label: str,
-                     unread: int | None = None, trading: bool = True, trades_on: bool = False) -> None:
+def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple[int, str]], label: str) -> None:
     """The settlements of the days the month's file holds, reread from the sources, must equal the stored ones
-    (MONTH_EXISTS otherwise). From `unread` on no source answers any (`funding`): the stored ones stay, but of a contract
-    that traded on the last day imported (`trades_on`, of a month held or not ended) they are asked for again later
-    (SOURCE_UNREACHABLE): it may not be gone, and nothing fills its settlements in once its days are held. Once the monthly archive of a contract no longer
-    `trading` is out, it may hold more of them after the last stored one: imports since REST dropped it could not read
-    those, and nothing is added to the days held (market.coverage lists them as missing)."""
+    (MONTH_EXISTS otherwise)."""
     rates = {funding_slot(at): Decimal(rate) for at, rate in reread}
-    if not trading:
-        rates = {slot: rate for slot, rate in rates.items() if slot <= max(stored, default=-1)}
-    if unread is not None:
-        if trades_on:
-            raise refuse("SOURCE_UNREACHABLE", f"{symbol} funding: neither exchangeInfo nor public REST answers for a contract "
-                         "that still traded on the last day to import", missing=(symbol,))
-        stored = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
     if stored != rates:
         slots = sorted(slot for slot in set(stored) | set(rates) if stored.get(slot) != rates.get(slot))
         raise refuse("MONTH_EXISTS",

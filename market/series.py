@@ -365,11 +365,13 @@ def no_source(cache: Path, symbol: str, start_ms: int, end_ms: int, onboard: int
 
 
 def day_awaited(cache: Path, day_ms: int, end_ms: int) -> bool:
-    """Whether the daily archives of the UTC day at `day_ms`, the first in which a contract no other source answers for
-    holds no minute, may still come out: it closed less than a day ago, or no reference contract has its own yet. A day
-    from `end_ms` on is not imported. Stored without its minutes, the day would refuse them in every later import."""
+    """Whether the daily archive of the UTC day at `day_ms`, the first without a minute of a contract that is not
+    `TRADING`, may still come out: the day closed less than a day ago, or less than three and no reference contract has
+    its own yet. A day from `end_ms` on is not imported. Stored without its minutes, the day would refuse them in every
+    later import."""
     day = clock.ms_day(day_ms)
-    return day_ms < end_ms and (day >= datetime.now(UTC).date() - timedelta(days=1) or not any(
+    age = (datetime.now(UTC).date() - day).days
+    return day_ms < end_ms and (age <= 1 or age <= 3 and not any(
         sources.daily_archives(cache, sources.KIND_OF["LAST"], symbol, [day.isoformat()]) for symbol in sorted(REFERENCE)))
 
 
