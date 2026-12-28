@@ -79,8 +79,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
-  stop not yet activated: its activation price), and is held as above if the interruption crossed a
-  funding settlement; an activated trailing stop (one without an activation price activates at once)
+  stop not yet activated: its activation price), which ends it; it is held as above only if the interruption
+  crossed a funding settlement; an activated trailing stop (one without an activation price activates at once)
   or a trigger on another price than the last or the mark makes every interruption end the run. A
   trailing stop needs an initial trigger price, or replay and Paper deny it (Nautilus's own `OrderDenied` reason `MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
