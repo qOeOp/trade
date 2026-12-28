@@ -21,17 +21,20 @@ export function stayAtAnchor() {
   addEventListener('load', () => setTimeout(() => {
     if (!drawing()) requestAnimationFrame(() => setTimeout(() => { busy = drawing(); }));
   }, 1000));
+  let width = innerWidth;
   new ResizeObserver(() => {
-    const before = busy;
+    const before = busy, turned = innerWidth !== width;
     busy = drawing();
+    width = innerWidth;
     if (!location.hash || moved === location.href || (!before && !busy)) return;
     let target: HTMLElement | null = null;
     try {
       target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     } catch { /* a malformed hash names no anchor */ }
     if (!target) return;
-    // what is drawn pushes an anchor down: one a screen above was left on purpose, as Safari does for a highlight
-    if (target.getBoundingClientRect().top < -innerHeight) move();
+    // at one width what is drawn pushes an anchor down: one a screen above was left on purpose, as Safari does for a
+    // highlight far below it
+    if (!turned && target.getBoundingClientRect().top < -innerHeight) move();
     else target.scrollIntoView({ behavior: 'instant' });
   }).observe(document.body);
 }
