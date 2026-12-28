@@ -5,8 +5,12 @@ process pool and placed in order (`contract_files`)."""
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
+import hashlib
 from pathlib import Path
+import shutil
+import tempfile
 import time
 from typing import NoReturn
 
@@ -89,6 +93,19 @@ def reread(cache: Path, month: date, run, held, symbols: list[str] | None = None
         if not changed:
             raise
     return run()
+
+
+@contextmanager
+def working(market: files.Market):
+    """The import's working directory. One an import of this market left when it was killed goes first: the import lock is held."""
+    prefix = f"market-load-{hashlib.sha256(str(market.root.resolve()).encode()).hexdigest()[:16]}-"
+    for left in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
+        shutil.rmtree(left, ignore_errors=True)
+    work = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # One file per contract and month (complete aggTrades)

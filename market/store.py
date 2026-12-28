@@ -13,14 +13,12 @@ market-import names its contracts the same way (market.follow).
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import contextmanager
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import partial
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import tempfile
 import time
 from typing import Any
@@ -340,7 +338,7 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
     month or, as a backfill, just before the earliest. On its first day the current month has no closed day and
     imports its members only: they depend on the days before it alone. `symbols` narrows the contracts."""
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
-        with _working(market) as work:
+        with importers.working(market) as work:
             return importers.reread(Path(cache_root), month, partial(
                 _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log), partial(_through, market, month))
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
@@ -349,19 +347,6 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
 def _through(market: files.Market, month: date, symbol: str) -> dict[str, date | None]:
     """The first day of `month` the contract's stored minutes do not reach (sources.refresh)."""
     return {"1m": files.bar_months_through(market).get(month) if symbol in month_contracts(market, month) else None}
-
-
-@contextmanager
-def _working(market: files.Market):
-    """The import's working directory. One an import of this market left when it was killed goes first: the import lock is held."""
-    prefix = f"market-load-{hashlib.sha256(str(market.root.resolve()).encode()).hexdigest()[:16]}-"
-    for left in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
-        shutil.rmtree(left, ignore_errors=True)
-    work = Path(tempfile.mkdtemp(prefix=prefix))
-    try:
-        yield work
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[str], workers: int = 4,
@@ -374,7 +359,7 @@ def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[st
         raise refuse("EMPTY_SYMBOLS", "adding contracts to a month names them", missing=("--symbols",))
 
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
-        with _working(market) as work:
+        with importers.working(market) as work:
             return importers.reread(Path(cache_root), month, partial(
                 _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True),
                 partial(_through, market, month))

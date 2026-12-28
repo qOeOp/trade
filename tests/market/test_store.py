@@ -1625,8 +1625,8 @@ class LaterImportTests(unittest.TestCase):
         temporary = tempdir(self.addCleanup, prefix="market-tmp-")
         profile, found = directory(self.addCleanup), exchange()
         self.cache = tempdir(self.addCleanup, prefix="market-cache-")
-        script = ("import os, sys\nfrom market import files, store\nmarket = files.open_market({'root': sys.argv[1]}, 'import')\n"
-                  "with files.lock(market), store._working(market) as work:\n    (work / 'x.arrow').write_bytes(b'x')\n    os._exit(9)\n")
+        script = ("import os, sys\nfrom market import files, importers\nmarket = files.open_market({'root': sys.argv[1]}, 'import')\n"
+                  "with files.lock(market), importers.working(market) as work:\n    (work / 'x.arrow').write_bytes(b'x')\n    os._exit(9)\n")
         other = directory(self.addCleanup)
         for market in (profile, other):
             subprocess.run([sys.executable, "-c", script, market["root"]], cwd=Path(__file__).parents[2],
