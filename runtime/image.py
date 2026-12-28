@@ -62,6 +62,7 @@ def _source_layout(paths) -> bool:
 INSPECT_TIMEOUT = 60
 PULL_TIMEOUT = 300
 PROBE_TIMEOUT = 300
+PLAN_TIMEOUT = 3600  # reads every kline of the export, for each history its sources declare
 GIT_TIMEOUT = 120  # one git call, the fetch of origin/main included
 HUNG_PULL = ("a credential helper that never answers (credsStore or credHelpers in the Docker config) blocks a "
              "pull; the public runtime image pulls anonymously")
@@ -235,6 +236,25 @@ def declared(identity: dict, source: bytes, entry_class: str) -> tuple[dict[str,
     return value, metrics
 
 
+def planned(identity: dict, runner_args: list[str], sources: Sequence[tuple[bytes, str]],
+            mounts: Sequence[tuple[Path | container.Volume, str, bool]], held: container.Held | None = None
+            ) -> list[tuple[str, str] | None]:
+    """What the image's own runner says to a replay of each of `sources` (source, entry class) over the export `mounts`
+    give: None, or the (code, text) its plan refuses it with (container.PLANNED)."""
+    name = f"runtime-plan-{os.getpid()}-{time.time_ns()}"
+    with tempfile.TemporaryDirectory(prefix="trade-plan-") as directory:
+        named = [(hashlib.sha256(source).hexdigest(), entry_class) for source, entry_class in sources]
+        for (digest, _), (source, _) in zip(named, sources, strict=True):
+            (Path(directory) / f"{digest}.py").write_bytes(source)
+        value = _json(_printed(container.planned_command(identity, mounts, Path(directory), named, runner_args, name=name,
+                                                         held=held), name, identity["image_ref"], PLAN_TIMEOUT))
+    if not isinstance(value, list) or len(value) != len(sources) or not all(
+            answer is None or isinstance(answer, list) and len(answer) == 2 and all(isinstance(text, str) for text in answer)
+            for answer in value):
+        raise _probe_invalid("returned no plans")
+    return [None if answer is None else (answer[0], answer[1]) for answer in value]
+
+
 def _in_image(command: list[str], name: str, reference: str):
     """The JSON one isolated probe container prints (`_printed`)."""
     return _json(_printed(command, name, reference))
@@ -247,11 +267,11 @@ def _json(text: str):
         raise _probe_invalid("did not return JSON") from exc
 
 
-def _printed(command: list[str], name: str, reference: str) -> str:
-    """What one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts as
+def _printed(command: list[str], name: str, reference: str, timeout: float = PROBE_TIMEOUT) -> str:
+    """What one isolated probe container prints; past `timeout` seconds it is killed and the runtime counts as
     unavailable."""
     try:
-        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT,
+        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout,
                                   env=container.docker_env())
     except (subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit) as exc:
         # killing the docker client alone (a timeout, an interrupt) leaves the container running
@@ -259,7 +279,7 @@ def _printed(command: list[str], name: str, reference: str) -> str:
             subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT,
                            env=container.docker_env())
         if isinstance(exc, subprocess.TimeoutExpired):
-            raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
+            raise _unavailable("the runtime identity probe", timeout, reference) from exc
         raise
     if observed.returncode == container.CLIENT_FAILED:  # says nothing of the image: rerun
         raise refuse("RUNTIME_UNAVAILABLE", "Docker failed the runtime identity probe, or its connection was lost: "

@@ -24,7 +24,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-# Runtime (runtime.resolve, runtime.inspect_runtime, runtime.declared_warmup, runtime.require_ci_build,
+# Runtime (runtime.resolve, runtime.inspect_runtime, runtime.planned, runtime.declared_warmup, runtime.require_ci_build,
 # runtime.require_main_build); in a product image the paired runtime stands for CI's and main's (runtime.pairing)
 
 
@@ -43,27 +43,42 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
                                   runner.busiest_day(inputs, runner.runner_inputs(list(runner_argv))["tracks"]))
 
 
-def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
-                     held: container.Held | None = None) -> dict:
-    """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
-    Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053), not its bind mount;
-    a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE. Its memory limit is what an
-    export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
-    segment's): it runs inside the room `held` for its replay (#6254)."""
+def _mounted(identity: dict, runner_argv: list[str], inputs: Mapping) -> tuple[dict, list[str], list]:
+    """(the pinned identity, the container arguments, the mounts) of a container that reads these inputs. It opens every
+    file of the export, so on Docker Desktop it reads the export's inputs volume, as the stages do (runtime.inputs, #6053),
+    not its bind mount; a volume that cannot be filled (a full Docker disk) is refused RUNTIME_UNAVAILABLE."""
     from registration import runner
-    from runtime import image, inputs as runtime_inputs
+    from runtime import inputs as runtime_inputs
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
     name = f"runtime-inputs-{uuid.uuid4().hex}"
     try:
-        probed = [(runtime_inputs.mounted(pinned, host, name) if target == runner.MARKET_ROOT else host, target, readonly)
-                  for host, target, readonly in mounts]
+        return pinned, argv, [(runtime_inputs.mounted(pinned, host, name) if target == runner.MARKET_ROOT else host, target,
+                               readonly) for host, target, readonly in mounts]
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
                      missing=("docker",)) from exc
+
+
+def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
+                     held: container.Held | None = None) -> dict:
+    """The probe report for the container arguments of these inputs (`_mounted`). Its memory limit is what an
+    export of its size takes (`probe_memory`), at most `limit`, its stages' own when they are given less (a history
+    segment's): it runs inside the room `held` for its replay (#6254)."""
+    from runtime import image
+    pinned, argv, probed = _mounted(identity, runner_argv, inputs)
     memory = probe_memory(runner_argv, inputs)
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
     return image.inspect_runtime(pinned, argv, probed, memory if limit is None else min(memory, limit), held)
+
+
+def _planned(identity: dict, runner_argv: list[str], inputs: Mapping, sources: list[tuple[bytes, str]],
+             held: container.Held | None = None) -> list[tuple[str, str] | None]:
+    """What the runner of the image says to a replay of each (source, entry class) over these inputs, before any: None, or
+    the (code, text) it would refuse it with (runtime.image.planned)."""
+    from runtime import image
+    pinned, argv, mounts = _mounted(identity, runner_argv, inputs)
+    return image.planned(pinned, argv, sources, mounts, held)
 
 
 def _probe_runtime(identity: dict, argv: list[str]) -> dict:
@@ -208,6 +223,7 @@ def coverage(market, market_day: str) -> dict:
 class Seams:
     resolve_runtime: Callable[[str | None], dict]
     inspect_runtime: Callable[..., dict]
+    planned: Callable[..., list[tuple[str, str] | None]]
     probe_runtime: Callable[[dict, list[str]], dict]
     declared_warmup: Callable[[dict, bytes, str], dict[str, int]]
     declared_metrics: Callable[[dict, bytes, str], str]
@@ -221,7 +237,8 @@ class Seams:
     qualification_assess: Callable[..., dict] | None
 
 
-DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, probe_runtime=_probe_runtime,
+DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, planned=_planned,
+                probe_runtime=_probe_runtime,
                 declared_warmup=_declared_warmup, declared_metrics=_declared_metrics, require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
                 market=Market, qualification_require=None, qualification_assess=None)
 current = DEFAULT

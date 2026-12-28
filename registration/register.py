@@ -554,13 +554,28 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
+def _require_planned(identity: dict, runner_argv: list[str], exported: Mapping, sources: Mapping[str, tuple[bytes, str]],
+                     held) -> None:
+    """RUNNER_REFUSED when the image's runner would refuse the replay of a grid candidate (`sources`: ref -> (source, entry
+    class)) over the exported inputs: its own plan of them, which `replay run` else meets after a second export (#6632)."""
+    answers = seams.current.planned(identity, runner_argv, exported, list(sources.values()), held)
+    told: dict[tuple[str, str], list[str]] = {}
+    for ref, answer in zip(sources, answers, strict=True):
+        if answer is not None:
+            told.setdefault(answer, []).append(ref)
+    if told:
+        raise refuse("RUNNER_REFUSED", "the runner would refuse the replay of " + "; and of ".join(
+            f"{', '.join(refs)}: {text}" for (_, text), refs in told.items()), missing=tuple({code: None for code, _ in told}))
+
+
 def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, runner_argv: list[str],
              source_files: list[Path] | None = None, line: str | None = None,
              room: Callable[[int], AbstractContextManager] | None = None) -> dict:
     """Probe the runtime, export the inputs, compose the execution identity and lock the registration on the
     open line `line` (default: the only open line, ledger.open_line) in one write, which checks again that the
-    line is open; the same body and execution identity again is an idempotent replay. The probe, which reads the
-    export, runs inside `room(bytes)`: its memory limit held among the host's replays (the command gives
+    line is open; the same body and execution identity again is an idempotent replay. A new one whose replay the runner would
+    refuse for its inputs is refused before the write (`_require_planned`). The probe and that plan, which read the
+    export, run inside `room(bytes)`: its memory limit held among the host's replays (the command gives
     replay.entry.admitted, which waits for it, #6254)."""
     _check_shape(body)
     from runtime import pairing
@@ -595,20 +610,25 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
+                inputs = exported["identity"]
+                execution = {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
+                             "market_day": inputs["market_day"],
+                             "universe_rule": inputs["universe_rule"], "lifecycle_bundle": inputs.get("lifecycle_bundle"),
+                             "export_sha256": inputs["export_content_sha256"],
+                             "comparable_config_sha256": trials.comparable_config_sha256(inspection.get("effective_config")),
+                             "input_start": trials.utc(parsed["window"]["start"]),
+                             "trade_start": trials.utc(parsed["window"]["trade_start"]),
+                             "trade_end": trials.utc(parsed["window"]["end"]),
+                             "symbols": sorted(set(inputs.get("symbols") or ()))}
+                stored = {key: execution[key] for key in EXECUTION_COLUMNS}
+                payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
+                # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
+                if not conn.rows("SELECT 1 FROM research_registration WHERE op_id = %s", (db.derive_op_id("register", payload),)):
+                    pairing.check(identity)  # before the plan: an unpaired image's answer is not asked for
+                    _require_planned(identity, list(runner_argv), exported,
+                                     {ref: (source, entries[ref]) for ref, source in grid_sources.items()}, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
-        inputs = exported["identity"]
-        execution = {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
-                     "market_day": inputs["market_day"],
-                     "universe_rule": inputs["universe_rule"], "lifecycle_bundle": inputs.get("lifecycle_bundle"),
-                     "export_sha256": inputs["export_content_sha256"],
-                     "comparable_config_sha256": trials.comparable_config_sha256(inspection.get("effective_config")),
-                     "input_start": trials.utc(parsed["window"]["start"]),
-                     "trade_start": trials.utc(parsed["window"]["trade_start"]),
-                     "trade_end": trials.utc(parsed["window"]["end"]),
-                     "symbols": sorted(set(inputs.get("symbols") or ()))}
-        stored = {key: execution[key] for key in EXECUTION_COLUMNS}
-        payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
             pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
