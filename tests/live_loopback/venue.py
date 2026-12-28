@@ -485,9 +485,9 @@ class Venue:
         price = self.last[symbol]
         return 200, [self.kline_row(symbol, at, Bar(price, price, price, price, Decimal(1)), step) for at in opens]
 
-    def next_funding(self) -> int:
-        """The next settlement, as the mark stream and premiumIndex name it."""
-        return (max(now_ms(), self.funding_from) // FUNDING_MS + 1) * FUNDING_MS
+    def next_funding(self, at: int) -> int:
+        """The next settlement after `at`, as the mark stream and premiumIndex name it."""
+        return (max(at, self.funding_from) // FUNDING_MS + 1) * FUNDING_MS
 
     def _funding_rates(self, params: dict) -> tuple[int, object]:
         """GET /fapi/v1/fundingRate as Binance documents it: `symbol` is optional (every contract's settlements when
@@ -530,7 +530,7 @@ class Venue:
         stamp = now_ms()
         message = {"e": "markPriceUpdate", "E": stamp, "s": symbol, "p": text(self.last[symbol]),
                    "i": text(self.last[symbol]), "P": text(self.last[symbol]), "r": "0.0001",
-                   "T": self.next_funding()}
+                   "T": self.next_funding(stamp)}
         for found in list(self.market_sockets):
             if any(stream.lower().startswith(f"{symbol.lower()}@markprice") for stream in found.streams):
                 found.send(message)
@@ -638,7 +638,7 @@ class Venue:
             if path == "/fapi/v1/premiumIndex":
                 rows = [{"symbol": name, "markPrice": text(self.last[name]), "indexPrice": text(self.last[name]),
                          "estimatedSettlePrice": text(self.last[name]), "lastFundingRate": "0.0001",
-                         "interestRate": "0.0001", "nextFundingTime": self.next_funding(),
+                         "interestRate": "0.0001", "nextFundingTime": self.next_funding(now_ms()),
                          "time": now_ms()} for name in self.terms if symbol in (None, name)]
                 return 200, rows[0] if symbol else rows
             if path == "/fapi/v1/klines":
