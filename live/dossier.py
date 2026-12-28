@@ -167,13 +167,16 @@ def _shaped(value) -> bool:
 
 
 def _backing(row) -> bool:
+    """One replay evidence() would record. Its image is this repository's runtime, pinned by digest (a version's index or
+    one CPU's image), which this host pulls and probes (on_image)."""
     if not isinstance(row, dict) or set(row) != {"trial_id", "starting_balance_usdt", "image_ref"}:
         return False
     try:
         balance = Decimal(row["starting_balance_usdt"])
     except (InvalidOperation, TypeError):
         return False
-    return (type(row["trial_id"]) is int and isinstance(row["image_ref"], str) and isinstance(row["starting_balance_usdt"], str)
+    return (type(row["trial_id"]) is int and isinstance(row["image_ref"], str)
+            and bool(pairing.REFERENCE.fullmatch(row["image_ref"])) and isinstance(row["starting_balance_usdt"], str)
             and balance.is_finite() and balance > 0)
 
 

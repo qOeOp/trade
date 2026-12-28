@@ -160,6 +160,30 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(state.listed(self.root), ["index"])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
 
+    def test_evidence_on_an_image_that_is_not_this_repositorys_runtime_is_refused_before_any_image_is_read(self):
+        """#6570: whoever may ask for a preparation chooses no image for the host to pull and run."""
+        host = self.config.runtime
+        repository, digest = host.split("@")
+        self.enterContext(patch.object(runs.image, "resolve", side_effect=AssertionError("image read")))
+        for named in ("docker.io/evil/x@" + digest, "ghcr.io/other/trade-runtime@" + digest, repository + "-x@" + digest,
+                      repository + ":exec-main", repository + ":main@" + digest, repository, digest, host + "\n", host[:-1],
+                      "--privileged", ""):
+            rows = [*material(host)["evidence"], {"trial_id": 8, "starting_balance_usdt": "1000", "image_ref": named}]
+            with self.subTest(named):
+                status, body = self.prepare(dossier=material(host, evidence=rows))
+                self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"))
+        self.code.assert_not_called()
+        self.assertEqual(state.listed(self.root), [])
+
+    def test_evidence_under_a_versions_index_or_one_cpus_image_is_probed_and_kept(self):
+        host = self.config.runtime
+        rows = [{"trial_id": number, "starting_balance_usdt": "1000", "image_ref": ref}
+                for number, ref in ((7, host), (8, host[:-1] + "c"))]
+        self.assertEqual(self.prepare(dossier=material(host, evidence=rows))[0], 200)
+        self.assertEqual({call.args[0] for call in self.code.call_args_list}, {row["image_ref"] for row in rows})
+        manifest = json.loads((state.directory(self.root, "exec") / "inputs" / "manifest.json").read_bytes())
+        self.assertEqual(manifest["evidence"], rows)
+
     @staticmethod
     def resolved(identity, shown):
         def resolve(reference, **_):
