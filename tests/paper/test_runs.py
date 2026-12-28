@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -357,6 +358,8 @@ class AdmissionTests(unittest.TestCase):
                 {"name": "trade-live-r-runner", "kind": "live", "role": "runner",
                  "labels": {"trade.live.run": "r", "trade.live.role": "runner", "trade.live.since": "5",
                             "trade.live.created": "6"}}])
+            asked = checked.call_args.args[-1]  # the whole container (`json .`) has Docker measure its files (#6648)
+            self.assertEqual(re.findall(r"json (\.\w*)", asked), [".Names", ".State", ".Labels"])
             names = ["trade-paper-x-1-runner", "trade-live-r-runner"]
             self.assertEqual(runs._usage(names, True), {"trade-paper-x-1-runner": 851, "trade-live-r-runner": 1536})
             runs._usage(names, False)

@@ -62,6 +62,7 @@ DOCKER_SECONDS = 120
 EGRESS_START_SECONDS = 3
 LOG_TAIL_LINES = "20000"
 LABEL = "trade.paper"
+PS_FORMAT = '{"Names":{{json .Names}},"State":{{json .State}},"Labels":{{json .Labels}}}'
 CRASH_RESTARTS, CRASH_WINDOW = 3, 3600  # resume: recovery attempts of one source per window (seconds)
 
 
@@ -120,8 +121,9 @@ def host_runs() -> list[dict]:
 
 
 def _ps(*args: str) -> list[tuple[dict, dict[str, str]]]:
-    """`docker ps --no-trunc` with `args`: each container's JSON and its labels."""
-    found = [json.loads(line) for line in _checked("ps", "--no-trunc", *args, "--format", "{{json .}}").splitlines()]
+    """`docker ps --no-trunc` with `args`: each container's Names, State and Labels, and its labels. Never `{{json .}}`,
+    which has Docker measure every container's files and fail when one of them is deleted meanwhile (#6648)."""
+    found = [json.loads(line) for line in _checked("ps", "--no-trunc", *args, "--format", PS_FORMAT).splitlines()]
     return [(item, dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair))
             for item in found]
 
