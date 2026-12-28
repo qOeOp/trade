@@ -3,8 +3,9 @@
 The product's refusals, next steps, help and the notes it writes speak to a command-line Agent, in one form: a command
 line in backquotes (`judgment add --kind interpretation`), a flag anywhere (--variants K). An Agent over MCP has only
 the tools, so the service rewrites that wording where it crosses into a client: a served command line becomes its tool
-call (`judgment_add(kind=interpretation)`), one no tool runs is marked as the operator's, and a flag becomes the
-argument that carries it (`variants`). It rewrites only the advice: a refusal's message, missing, expected and
+call (`judgment_add(kind=interpretation)`), one no tool runs stays as the operator types it and is marked as the
+operator's, and a flag becomes the argument that carries it (`variants`), unless no tool has it or it is a runner
+argument, which `runner` takes as written (`--start`, #6605). It rewrites only the advice: a refusal's message, missing, expected and
 next_actions, each next_actions of a result, the tools' own descriptions and the notes the product writes for an Agent
 (tools.NOTES); never a record, a row, a source or an exported file, which keep their bytes.
 """
@@ -12,16 +13,18 @@ next_actions, each next_actions of a result, the tools' own descriptions and the
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import shlex
 from collections.abc import Iterable
 from typing import Any
 
-from cli.common import Command
+from cli.common import RUNNER_EPILOG, Command
 from mcp_service import tools as registry_tools
 
 FLAG = re.compile(r"(?<![\w-])--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?![\w-])")
+RUNNER = {f"--{name}" for name in FLAG.findall(RUNNER_EPILOG)}
 # A temporary ledger as the command line names it, by name or by its profile file (ledger temp's, outside the
 # profile directory), and as the `ledger` argument takes it (temporary.ARGUMENT).
 TEMPORARY = re.compile(r"(?:^|/)(temp-[0-9a-f]{8})(?:\.json)?$")
@@ -39,8 +42,16 @@ class Wording:
         # An option is one argument name in every tool that takes it (test_wording), so a flag needs no tool to be read.
         self.arguments = {option: action.dest for tool in tools.values() for action in tool.actions
                           for option in action.option_strings} | {"--help": "description"}
+        self.runner = False  # whether the text is about a tool that takes `runner` (about)
         self.command = re.compile(
             rf"\s*({'|'.join(f'{command.noun} {command.verb}' for command in commands)})(?![\w-])")
+
+    def about(self, tool: registry_tools.Tool | None) -> Wording:
+        """This rewrite for what `tool` says of itself or answers: `--symbols` is a runner argument of a tool that takes
+        `runner`, and an argument of another."""
+        found = copy.copy(self)
+        found.runner = tool is not None and tool.runner
+        return found
 
     # --- text
 
@@ -56,6 +67,12 @@ class Wording:
         return FLAG.sub(lambda found: f"{quote}{self._argument(found.group(0))}{quote}", text)
 
     def _argument(self, option: str) -> str:
+        """What stands for `option` in prose: the option as written when it is a runner argument here, or no tool's."""
+        if option not in {*self.arguments, *registry_tools.WITHHELD} or (self.runner and option in RUNNER):
+            return option
+        return self._named(option)
+
+    def _named(self, option: str) -> str:
         return self.arguments.get(option, option[2:].replace("-", "_"))
 
     def _span(self, span: str) -> str:
@@ -64,7 +81,7 @@ class Wording:
             return self._flags(span)
         name, rest = re.sub("[ -]", "_", found.group(1)), span[found.end():-1]
         if name not in self.listed:
-            return f"`{found.group(1)}{self._flags(rest)}`{OPERATOR}"
+            return f"{span}{OPERATOR}"
         try:
             words = shlex.split(rest)
         except ValueError:  # an unbalanced quote: the words as they are
@@ -92,7 +109,7 @@ class Wording:
                 if temporary := TEMPORARY.search(value):
                     found.append(f"ledger={temporary.group(1)}")
             elif option not in registry_tools.WITHHELD:  # those the service sets
-                found.append(f"{self._argument(option)}="
+                found.append(f"{self._named(option)}="
                              f"{_value(value) if given else 'true' if flag or option not in actions else '...'}")
         return found
 

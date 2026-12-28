@@ -370,12 +370,17 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                      "after one has finished. If it times out again, tell the user.",
                      "Some can be asked for less: `ledger sql` (a narrower query), `market bars` and `market coverage` (a "
                      "shorter period, fewer contracts), `research state` (without --full or --history), `line list` "
-                     "(without --full or --readings), source_search (a path).",),
+                     "(without --full or --readings), source_search (a path).",
+                     "A `ledger sql` query stopped here goes on in the ledger's server until it ends by itself (Dolt "
+                     "ends one sooner only when the server stops), so never repeat it unchanged: narrow it first.",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
-                    "matching read tool (`research runs` for a replay).",),
+                    "matching read tool (`research state` for a research replay: its unreviewed_trials; `ledger "
+                    "sql` on `trial` for another). A finished command's own result is in `answer`; output that did not "
+                    "reach the workspace is made again with `replay reproduce`, not by repeating the replay.",),
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted, soon "
                      "after the ledger is back), or forgot an old finished task: read what was recorded with "
-                     "`research runs`, then submit again if needed; an interrupted research replay needs a new "
+                     "`research state` (unreviewed_trials holds a research replay without a run) or `ledger sql` on "
+                     "`trial`, then submit again if needed; an interrupted research replay needs a new "
                      "registration naming its own in `retry_of`.",),
     "TASK_RUNNING": ("Call task_result again with wait_seconds, which answers as soon as it finishes; task_status "
                      "for its progress.",),
@@ -388,8 +393,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                             "ledger ends, with everything written to it, at its ledger_temp_stop or when the service "
                             "that made it restarts, an upgrade of the services included.",),
     "TASK_CANCELLED": ("Submit the call again if it is still wanted.",),
-    "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research runs`: a replay is sealed as "
-                         "interrupted), then submit again if it is still wanted.",),
+    "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research state`: a research replay, "
+                         "sealed as interrupted, is in unreviewed_trials; `ledger sql` on `trial` for another), then submit again if it is still wanted.",),
     # The command line (cli/)
     "USAGE_ERROR": ("Rerun with the declared options, which `expected` lists with its usage; its --help adds the "
                     "contract.",),

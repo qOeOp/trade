@@ -75,7 +75,12 @@ class MarketFollowTests(unittest.TestCase):
     def test_a_range_market_follow_refuses_is_refused_and_writes_nothing(self) -> None:
         for arguments, code in (({"bars_from": "2025-13"}, "USAGE_ERROR"),
                                 ({"bars_from": "2025-01", "symbols": ["BTCUSDT"]}, "USAGE_ERROR"),
-                                ({"bars_from": "2025-01", "bar_symbols": ["BTCUSDT", "BTCUSDT"]}, "EMPTY_SYMBOLS")):
+                                ({"bars_from": "2025-01", "bar_symbols": ["BTCUSDT", "BTCUSDT"]}, "EMPTY_SYMBOLS"),
+                                # dropped by the range, so the call would succeed and import neither (#6605)
+                                ({"bars_from": "2025-01", "trades_from": "2025-02"}, "USAGE_ERROR"),
+                                ({"bars_from": "2025-01", "metrics_from": "2025-02-01"}, "USAGE_ERROR"),
+                                ({"bars_from": "2025-01", "metrics_from": "2025-02-01", "metrics_pool": True,
+                                  "trades_from": "2025-02"}, "USAGE_ERROR")):
             with self.subTest(code=code), self.assertRaises(Exception) as refused:
                 self.market.range_of(self.tool, arguments)
             self.assertEqual(getattr(refused.exception, "code", None), code)

@@ -201,7 +201,10 @@ COMMANDS = [
          option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement (its first "
                               "word), naming no GET_LOCK"), AT,
          option("--line", help="an earlier version line (v0.5) to read instead: the head of its archive branch on the "
-                               "ledger's DoltHub copy, which the ledger service fetches; its own schema, unchecked")),
+                               "ledger's DoltHub copy, which the ledger service fetches; its own schema, unchecked"),
+         epilog="A query stopped before it answers (an interrupt, a tool's time limit) goes on in the ledger's server until "
+                "it ends by itself: Dolt ends one sooner only when the server stops. Bound a query that joins or scans large "
+                "tables before running it."),
     command(ledger_looks, "ledger", "looks", "the trials that count as looks, by trading window and contracts", (
         "nothing",
         "ledger_commit, looks [{line (this ledger's version line), trade_start, trade_end, symbols, trials}]: every "

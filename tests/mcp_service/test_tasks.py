@@ -195,7 +195,7 @@ class TaskTests(unittest.TestCase):
         answer, error = found.result(running)
         self.assertEqual((answer["code"], error), ("TASK_INTERRUPTED", True))
         self.assertEqual(answer["write_status"], "unknown", "a replay sealed as interrupted has written (#5971)")
-        self.assertIn("research runs", answer["next_actions"][0])
+        self.assertIn("research state", answer["next_actions"][0])
 
     def test_a_read_with_wait_seconds_answers_once_the_task_ends(self) -> None:
         # The service sends no notice when a task ends: an Agent that cannot wait reads blindly, and in one session

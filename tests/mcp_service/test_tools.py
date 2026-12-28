@@ -607,7 +607,7 @@ class CallTests(unittest.TestCase):
             write, _ = tools.call(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"}, home)
             read, _ = tools.call(registry()["market_state"], {}, home)
         self.assertEqual((write["code"], write["write_status"]), ("TOOL_FAILED", "unknown"))
-        self.assertIn("research runs", write["next_actions"][0])
+        self.assertIn("research state", write["next_actions"][0])
         self.assertEqual((read["code"], read["write_status"]), ("TOOL_FAILED", "not_written"))
 
     def test_every_code_that_may_say_unknown_says_how_to_read_what_landed(self) -> None:
@@ -666,6 +666,7 @@ class CallTests(unittest.TestCase):
         self.assertEqual((answer["code"], answer["write_status"]), ("TOOL_FAILED", "written"))
         self.assertIn("copying its output into the workspace", answer["message"])
         self.assertIn(str(home / "out"), answer["message"])
+        self.assertEqual(answer["answer"], {"path": os.path.realpath(home / "out")}, "what the command recorded is lost (#6605)")
 
     def test_a_large_result_is_not_written_through_a_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as elsewhere, \

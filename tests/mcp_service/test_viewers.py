@@ -67,7 +67,7 @@ def served(name: str, arguments: dict) -> dict:
 class ServerTests(unittest.TestCase):
     def test_a_file_is_read_from_its_first_line_and_a_match_names_its_line(self) -> None:
         every = (tools.ROOT / "engine/run.py").read_text().splitlines()
-        found = served("source_read", {"path": "engine/run.py", "limit": 2})
+        found = served("source_read", {"path": "engine/run.py", "limit": 2.0})  # an integer to jsonschema (#6605)
         self.assertEqual((found["offset"], found["lines"]), (1, every[:2]))
         matches = served("source_search", {"pattern": "^import ", "path": "engine/run.py"})
         self.assertEqual([(match["line"], match["text"]) for match in matches["matches"]],

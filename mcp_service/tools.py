@@ -119,6 +119,7 @@ READS, ADDS, REMOVES = "reads", "adds", "removes"
 class Words(Protocol):
     """wording.Wording, which imports this module."""
 
+    def about(self, tool: Tool) -> Words: ...
     def text(self, text: str) -> str: ...
     def answer(self, answer: Any, error: bool) -> Any: ...
 
@@ -516,7 +517,8 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     server rewrites what is answered. The call's private directory goes with it, unless it holds the --output of a
     stopped replay: its trial may still be unsealed (the ledger stopped too), and is then sealed from it by the
     replay's watch or at the service's next start (sweep.py, #6313)."""
-    staging = Staging(Path(tempfile.mkdtemp(prefix="mcp-call-")), TASK_BYTES if tool.long else CALL_BYTES, words,
+    staging = Staging(Path(tempfile.mkdtemp(prefix="mcp-call-")), TASK_BYTES if tool.long else CALL_BYTES,
+                      None if words is None else words.about(tool),
                       NOTES.get((tool.noun, tool.verb), frozenset()),
                       WHOLE.get((tool.noun, tool.verb), frozenset()))  # the service's own, not the workspace
     try:
@@ -579,10 +581,19 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                 staging.copy_out(workspace, kept=True)
         return _inline(tool, staging.rename(printed), error, workspace, staging.words), error
     except Refusal as refusal:  # a write that answered wrote what it answered, whatever its copy-out says
-        return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {})}, True
+        return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {}),
+                **_answered(staging, printed)}, True
     except OSError as lost:
-        return tool_failed(tool, "copying its output into the workspace", lost,
-                           staging.rename(str(staging.copying)), "unknown" if error else "written"), True
+        return {**tool_failed(tool, "copying its output into the workspace", lost,
+                              staging.rename(str(staging.copying)), "unknown" if error else "written"),
+                **_answered(staging, printed)}, True
+
+
+def _answered(staging: Staging, printed: Any) -> dict[str, Any]:
+    """The command's own answer beside the refusal of its copy-out, which would else lose the trial it recorded and
+    what it found (#6605); left out past INLINE_BYTES."""
+    answer = staging.rename(printed)
+    return {"answer": answer} if len(json.dumps(answer, ensure_ascii=False).encode()) <= INLINE_BYTES else {}
 
 
 _MET = pools._met()  # the container's limit counters as the service last read them, first at its start
