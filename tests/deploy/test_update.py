@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, UTC
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -15,8 +16,8 @@ from deploy import generation
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import Answers, version_image
-from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Refused, clean,
-                           paper_busy, read_env, removable, stale_replays)
+from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, HELPER, LEDGER, PAPER, UNSEALED, Cutover, Docker,
+                           Refused, clean, kept_references, paper_busy, read_env, removable, stale_replays)
 
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=UTC)
@@ -113,18 +114,39 @@ class CleanTests(unittest.TestCase):
 
         stale = {**replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)), "Image": "sha256:runtime"}
         docker = Answers({("image", "ls"): lambda *_: " ".join(there), ("image", "inspect"): json.dumps(images),
-                          ("ps", "-aq"): "stale", ("container", "inspect"): json.dumps([stale]),
-                          ("rm",): "replay-temp-trial-4-native", ("volume", "ls"): "v1 foreign",
+                          ("ps", "-aq"): lambda *args: "helper" if f"label={HELPER}" in args else "stale",
+                          ("container", "inspect"): json.dumps([stale]), ("rm",): lambda *args: args[-1], ("volume", "ls"): "v1 foreign",
                           ("volume", "rm"): "v1", ("image", "rm"): remove})
         self.assertEqual(clean(docker, [], NOW, {"v1"}), [
-            "container replay-temp-trial-4-native", "volume v1",
+            "container replay-temp-trial-4-native", "container helper", "volume v1",
             "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7, ghcr.io/qoeop/trade-runtime@sha256:7)",
             f"image sha256:old ({old})"])
         self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
-                         [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
+                         [("rm", "-v", "replay-temp-trial-4-native"), ("rm", "-v", "helper"), ("volume", "rm", "v1"),
                           ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7", "ghcr.io/qoeop/trade-runtime@sha256:7"),
                           ("image", "rm", old), ("image", "rm", held)])
         self.assertEqual(there, ["sha256:dangling", "sha256:held", "sha256:other"])
+
+    def test_the_replay_runtime_this_release_pairs_with_is_kept(self):
+        """No tag or service names it once `main` moved on, so each update removed it and the next replay pulled it."""
+        pair = "ghcr.io/qoeop/trade-runtime@sha256:" + "7" * 64
+        file = Path(tempfile.mkdtemp()) / "replay-runtime"
+        self.addCleanup(shutil.rmtree, file.parent)
+        docker = Answers({("compose",): "ghcr.io/qoeop/trade-service@sha256:1\n"})
+        with patch("deploy.update.REPLAY_RUNTIME", file):
+            self.assertNotIn(pair, kept_references(docker, ["compose"], {}))
+            for held, kept in (("", False), (pair, True)):
+                file.write_text(held)
+                self.assertEqual(pair in kept_references(docker, ["compose"], {}), kept)
+
+    def test_every_container_a_move_starts_beside_the_deployment_can_be_found_again(self):
+        ran = []
+        docker = Docker(lambda command, **_: ran.append(command) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+        docker("run", "--rm", "image")
+        docker.result("run", "--rm", "image")
+        docker("rm", "image")
+        labelled = ["docker", "run", "--label", HELPER, "--rm", "image"]
+        self.assertEqual(ran, [labelled, labelled, ["docker", "rm", "image"]])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
         containers = [replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)),
@@ -159,6 +181,7 @@ class Workstation(Answers):
         self.started = False  # whether the version's ledger runs
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
+        self.kept_here, self.refused = False, None  # whether that ledger is kept here, and its refusal
         self.before = "healthy"  # the health of the ledger container an `up` finds
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
@@ -187,6 +210,8 @@ class Workstation(Answers):
         if UNSEALED in args:
             return json.dumps({"runs": [{"id": paper_id, "candidate": f"c{paper_id}"} for paper_id in self.open],
                                "prefix": "trade-paper-"})
+        if args == ("stop", LEDGER):
+            self.first_start = ""
         if args in (("stop", PAPER), ("start", PAPER), ("start", DOCKER_API, PAPER)):
             self.paper = "exited" if args[0] == "stop" else "running"
         if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
@@ -214,7 +239,8 @@ class Workstation(Answers):
             return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
                 {"remote": self.stored, "tracked": self.tracked, "line": self.ledger_line, "head": HEAD}))
         if FIRST_START in args:
-            return SimpleNamespace(returncode=0 if self.first_start else 1, stderr="", stdout=f"{self.first_start}\n")
+            return SimpleNamespace(returncode=0 if self.first_start else 1, stderr="", stdout=json.dumps(
+                {"state": self.first_start, "local": self.kept_here, "refusal": self.refused}))
         if args[0] == "exec":
             if self.published and not self.tracked:
                 self.tracked = ["main"]
@@ -675,6 +701,26 @@ class CutoverTests(unittest.TestCase):
         self.cutover.run(archived, ["compose"])
         self.assertFalse(self.cutover.journal.exists())
         self.assertEqual(market.read_text(), "{}")
+
+    def test_a_first_start_that_is_refused_ends_the_wait_and_says_why(self):
+        self.cutover.assess(self.running)
+        archived = {**self.cutover.begin({}), "phase": "archived"}
+        self.docker.health = "starting"
+        for state, refusal, why in (("blocked", {"code": "BOOTSTRAP_REFUSED", "message": "files"}, "BOOTSTRAP_REFUSED: files"),
+                                    ("waiting", None, "its log says why")):
+            with self.subTest(state):
+                self.cutover.journal.write_text(json.dumps(archived))
+                self.docker.started, self.now, self.docker.refused = False, 0.0, refusal
+                self.docker.first_start = "blocked"  # the earlier try's
+
+                def sleep(seconds: float, state=state) -> None:
+                    self.sleep(seconds)
+                    self.docker.first_start = state
+                self.cutover.sleep = sleep
+                with self.assertRaisesRegex(Refused, why) as refused:
+                    self.cutover.run(archived, ["compose"])
+                self.assertEqual((refused.exception.code, self.now), ("FIRST_START_REFUSED", 5))
+                self.assertEqual(self.cutover.pending(), archived, "the next move resumes it")
 
     def test_a_first_start_under_way_ends_before_another_definition_starts(self):
         self.cutover.assess(self.running)

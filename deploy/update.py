@@ -48,7 +48,14 @@ FORMATS = ("try:\n    from engine.config import RUNTIME_CONTRACT\n    from engin
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
 # Run in the ledger's container: what its first start's port answers (ledger/first_run.py; compose.yaml --setup).
 FIRST_START = ("import http.client, json\nc = http.client.HTTPConnection('ledger', 8770, timeout=10)\n"
-               "c.request('GET', '/api/setup/')\nprint(json.load(c.getresponse())['state'])")
+               "c.request('GET', '/api/setup/')\nvalue = json.load(c.getresponse())\n"
+               "print(json.dumps({key: value.get(key) for key in ('state', 'local', 'refusal')}))")
+FIRST_POLL = 5  # how often a first start just begun is looked at
+# On every container a move starts beside the deployment (`beside`): one whose `docker run` was killed between making
+# and starting it stays, and holds its image, until the next move's `clean`.
+HELPER = "trade.setup.helper"
+# In a service image: the replay runtime it pairs with, empty in one CI built without a pair (deploy/Dockerfile).
+REPLAY_RUNTIME = Path("/etc/trade/replay-runtime")
 MOVE_SECONDS, MOVE_POLL = 1800, 20  # how long a wait for the ledger lasts, and how often it looks
 PORT_SECONDS = 60  # how long a ledger container just started may take to open its first-start port or be healthy
 # In $TRADE_DATA/deploy: written by the first cutover of a ledger kept here. Its archives are the only copy of those
@@ -65,12 +72,17 @@ class Refused(RuntimeError):
         self.code = code
 
 
+def beside(args: tuple[str, ...] | list[str]) -> list[str]:
+    """`docker` arguments, a `run`'s container labelled HELPER."""
+    return ["run", "--label", HELPER, *args[1:]] if args[0] == "run" else [*args]
+
+
 class Docker:
     def __init__(self, run=subprocess.run):
         self.run = run
 
     def __call__(self, *args: str, check: bool = True) -> str:
-        result = self.run(["docker", *args], capture_output=True, text=True, check=False)
+        result = self.run(["docker", *beside(args)], capture_output=True, text=True, check=False)
         if check and result.returncode != 0:
             raise RuntimeError(f"docker {shlex.join(args)} failed: {result.stderr.strip()}")
         return result.stdout if result.returncode == 0 else ""
@@ -80,7 +92,7 @@ class Docker:
 
     def result(self, *args: str) -> subprocess.CompletedProcess:
         """The whole outcome, a failure included (its stderr holds a product refusal)."""
-        return self.run(["docker", *args], capture_output=True, text=True, check=False)
+        return self.run(["docker", *beside(args)], capture_output=True, text=True, check=False)
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -150,6 +162,12 @@ def stale_replays(docker: Docker, now: datetime) -> list[str]:
     return stale
 
 
+def unstarted_helpers(docker: Docker) -> list[str]:
+    """The helpers of a killed move that never started (HELPER). A move has none of its own when it asks: it waits for
+    each, and one setup container runs at a time."""
+    return docker("ps", "-aq", "--filter", f"label={HELPER}", "--filter", "status=created").split()
+
+
 def removable(images: list[dict], kept: set[str]) -> list[dict]:
     """This repository's images that no container runs and nothing kept names: untagged, or tagged only pr-N.
     One with no name at all may be another project's."""
@@ -165,10 +183,11 @@ def removable(images: list[dict], kept: set[str]) -> list[dict]:
 
 
 def clean(docker: Docker, references: list[str], now: datetime, owned: set[str]) -> list[str]:
-    """Remove what nothing uses: stale replay containers, dangling anonymous volumes of `owned` (those the deployment's
-    containers mounted: another may be another project's), and this repository's images. Docker itself still refuses to
-    remove an image any container uses (no --force)."""
+    """Remove what nothing uses: stale replay containers, a killed move's helpers that never started, dangling anonymous
+    volumes of `owned` (those the deployment's containers mounted: another may be another project's), and this
+    repository's images. Docker itself still refuses to remove an image any container uses (no --force)."""
     done = [f"container {name}" for name in stale_replays(docker, now) if docker("rm", "-v", name, check=False)]
+    done += [f"container {name}" for name in unstarted_helpers(docker) if docker("rm", "-v", name, check=False)]
     volumes = docker("volume", "ls", "-q", "--filter", "dangling=true",
                      "--filter", "label=com.docker.volume.anonymous").split()
     done += [f"volume {volume}" for volume in volumes
@@ -189,8 +208,10 @@ def clean(docker: Docker, references: list[str], now: datetime, owned: set[str])
 
 
 def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> list[str]:
-    """The images an update never removes: the definition's, the env file's and the replay image `main` names."""
-    return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
+    """The images an update never removes: the definition's, the env file's, the replay image `main` names and the one
+    this release's replays run on, which this container's own image names (REPLAY_RUNTIME)."""
+    paired = REPLAY_RUNTIME.read_text().split() if REPLAY_RUNTIME.exists() else []  # none outside an image
+    return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main", *paired]
 
 
 def kept_running(docker: Docker) -> str | None:
@@ -224,7 +245,7 @@ def settled(docker: Docker, reader: list[str]) -> Iterator[Callable[[], None]]:
     if not image:
         yield lambda: None
         return
-    with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as held:
+    with lifecycle_barrier(["docker", *beside(barrier_run(reader, image))]) as held:
         held()
         yield held
 
@@ -257,11 +278,49 @@ def in_progress(docker: Docker, ends: bool = False) -> str | None:
     listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
                                check=False) or "{}")
     if listed.get("status") != 200 or listed.get("runs") is not True:
-        return f"the Paper controller did not list its runs ({answered(listed)})"
+        proxy = docker("inspect", "--format", "{{.State.Status}}", DOCKER_API, check=False).strip()
+        down = "" if proxy == "running" else (f": {DOCKER_API}, its way to Docker, is {proxy}; start it (docker start "
+                                              f"{DOCKER_API})" if proxy else f": {DOCKER_API}, its way to Docker, is gone")
+        return f"the Paper controller did not list its runs ({answered(listed)}){down}"
     if not quiet(listed["starting"], [state for state in listed["states"] if not (ends and state == "ended")]):
         return ("a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed; one "
                 "that stays so did not resume, and is the user's to stop on the Paper page)")
     return None
+
+
+def first_start(docker: Docker) -> dict:
+    """What the ledger's first start answers now: its `state`, whether its ledger is kept here (`local`) and its
+    `refusal`; {} when it does not answer (it serves, is not open yet, or is not there)."""
+    answer = docker.result("exec", LEDGER, "python", "-c", FIRST_START)
+    try:
+        value = json.loads(answer.stdout) if answer.returncode == 0 else {}
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def start_ledger(docker: Docker, base: list[str], page: tuple[str, ...] = (), sleep=time.sleep,
+                 clock=time.monotonic) -> str:
+    """Start the ledger, and the services of `page` with it, and wait at most MOVE_SECONDS while it starts; its health
+    then. FIRST_START_REFUSED as soon as its first start was refused, which would otherwise read as starting until the
+    wait is over. With `page`, the IDE's, the user may still answer it there: only a refusal that asks nothing of them
+    ends the wait."""
+    def refused() -> str | None:
+        found = first_start(docker)
+        why, state = found.get("refusal") or {}, found.get("state")
+        if state != "blocked" and (state != "waiting" or page and not (found.get("local") and why)):
+            return None
+        return f"{why.get('code')}: {why.get('message')}" if why else "its log says why"
+    if refused():  # by an earlier try: it waits for the page and takes no other start
+        docker("stop", LEDGER)
+    docker(*base, "up", "--detach", "ledger", *page)
+    deadline = clock() + MOVE_SECONDS
+    while (health := ledger_health(docker, check=False)) == "starting" and clock() < deadline:
+        if why := refused():
+            raise Refused("FIRST_START_REFUSED", f"the ledger's first start was refused ({why}); once that is fixed, "
+                                                 "prepare again, which starts it again")
+        sleep(FIRST_POLL)
+    return health
 
 
 def left(data: Path) -> dict | None:
@@ -408,8 +467,7 @@ class Cutover:
         cutover stopped. A ledger that serves (no first-start port) goes on to `up` as it is."""
         begun, seen = self.clock(), False
         while True:
-            answer = self.docker.result("exec", LEDGER, "python", "-c", FIRST_START)
-            state = answer.stdout.strip() if answer.returncode == 0 else ""
+            state = first_start(self.docker).get("state") or ""
             if state in ("waiting", "blocked", "done"):
                 break
             # An unanswered look says nothing while the container is short of healthy: one under way missed it, or the
@@ -594,9 +652,7 @@ class Cutover:
         # The ledger alone first: its first start refuses a profile directory holding any profile, and the other
         # services read market.json, which goes back once it is up.
         self.settle_first_start()
-        self.docker(*base, "up", "--detach", "--wait", "--wait-timeout", "1800", "ledger")
-        # Compose's `--wait` can time out and still exit 0 on a health check that never passed.
-        health = ledger_health(self.docker)
+        health = start_ledger(self.docker, base, sleep=self.sleep, clock=self.clock)
         if health not in ("", "healthy"):
             raise RuntimeError(f"the line's ledger is {health} after its wait, so its first start is not done; look at "
                                "its log and prepare again (the cutover resumes here)")

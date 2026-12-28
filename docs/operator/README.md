@@ -77,13 +77,13 @@ Back up the Live root after each run ([Backing up the Live root](../../deploy/re
 
 | What | Where it lives | Copy |
 |---|---|---|
-| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../ledger/README.md#publishing)), when it has a repository; a local backup in `$TRADE_DATA/dolt-backups/research` when you run `ledger export`, and every 5 minutes while the service runs when it has none |
+| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../ledger/README.md#publishing)), when it has a repository; with or without one, a local backup in `$TRADE_DATA/dolt-backups/research`, synced every 5 minutes while the service runs |
 | Market directory | `$TRADE_DATA/market` | none: market-import recomputes it from Binance's archives |
 | Paper runs | the `paper` database in the same volume; run directories in `$TRADE_DATA/dolt/paper` | a local backup of the database in `$TRADE_DATA/dolt-backups/paper`, synced every 5 minutes while the service runs; never published |
 | Live root (server) | `/var/lib/trade-release/live-root`, outside `TRADE_DATA` | yours to make |
 
-After a research session, refresh the local backup and check the ledger against it. Both read the backup with Dolt,
-which the ledger container has and the host need not:
+To refresh the local backup at once and check the ledger against it, run these. Both read the backup with Dolt, which the
+ledger container has and the host need not:
 
 ```bash
 docker compose -p trade-ide exec -T ledger python -m cli.main ledger export

@@ -3,6 +3,7 @@ machine backwards or across a version line without the user, interrupt Paper or 
 that did not happen. Docker is a stand-in; nothing here reaches a host."""
 
 from contextlib import contextmanager, redirect_stdout
+from functools import partial
 import hashlib
 import io
 import json
@@ -18,7 +19,7 @@ from deploy import generation, setup
 from deploy.images import write_env
 from deploy.paper_host import CONTROLLER_PROBE
 from deploy.release_host import IDENTITY
-from deploy.update import LEDGER, PAPER, PROJECT, read_env
+from deploy.update import DOCKER_API, FIRST_START, HELPER, LEDGER, PAPER, PROJECT, read_env
 from engine.config import RUNTIME_CONTRACT
 from engine.paper_checkpoint import FORMAT
 
@@ -59,6 +60,9 @@ class Engine:
         self.after_barrier = lambda: None
         self.broken = ""  # the revision whose definition's ledger exits again when it is started
         self.lines: dict[str, str] = {}  # service image: the line its code names
+        self.first: dict | None = None  # what the ledger's first start answers, None once it serves
+        self.proxy = "running"  # docker-api's container
+        self.helpers: list[str] = []  # a killed move's, made and never started
 
     @contextmanager
     def barrier(self, command: list[str]):
@@ -78,6 +82,8 @@ class Engine:
 
     def result(self, *args: str) -> SimpleNamespace:
         """An open run's own image, asked what it writes; Docker fails while `writes` is None."""
+        if FIRST_START in args:
+            return SimpleNamespace(returncode=int(self.first is None), stdout=json.dumps(self.first), stderr="")
         return SimpleNamespace(returncode=int(self.writes is None), stdout=self.writes or "", stderr="Cannot connect to the Docker daemon")
 
     def __call__(self, *args: str, check: bool = True) -> str:
@@ -85,6 +91,10 @@ class Engine:
         if args[:1] == ("info",):
             return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": self.memory, "NCPU": 4,
                                "OperatingSystem": self.system})
+        if args[:2] == ("ps", "-aq") and f"label={HELPER}" in args:
+            return "\n".join(self.helpers)
+        if args == ("inspect", "--format", "{{.State.Status}}", DOCKER_API):
+            return self.proxy
         if args[:2] == ("ps", "-aq"):
             return "" if "label=trade.runtime.contract" in args else "\n".join(self.containers)
         if args[0] == "ps" and "label=trade.runtime.contract" in args:
@@ -133,7 +143,7 @@ class Stale(Engine):
 
     def __call__(self, *args: str, check: bool = True) -> str:
         out = super().__call__(*args, check=check)
-        if args[0] == "compose" and "up" in args:
+        if args[0] == "compose" and "up" in args and "paper" in args:
             self.containers["paper"]["hash"] = "old"
         return out
 
@@ -192,7 +202,7 @@ class SetupTests(unittest.TestCase):
     def ups(self, every: bool = False) -> list[tuple]:
         """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
         return [call for call in self.docker.calls if call[0] == "compose" and "up" in call
-                and (every or call[-1] != setup.MARKET_IMPORT)]
+                and ("--wait" in call or every and call[-1] == setup.MARKET_IMPORT)]
 
     def test_a_first_install_starts_every_service_with_the_ledger_kept_here(self):
         code, state = self.prepare()
@@ -348,10 +358,10 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.begin.side_effect = setup.Refused("PAPER_NOT_SEALED", "run 7")
             self.assertEqual(self.prepare(later, task="c-stuck")[1]["code"], "PAPER_NOT_SEALED")
             self.assertNotEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
-            # Resumed from its journal: a run begun since ends only while the confirmation stands.
+            # Resumed from its journal with nothing archived: only while the confirmation stands.
             cutover.return_value.pending.return_value = self.left("v0.9")
             confirmation.unlink()
-            self.assertEqual(self.prepare(later, task="c-resumed")[1]["code"], "BUSY")
+            self.assertEqual(self.prepare(later, task="c-resumed")[1]["code"], "CONFIRM_IN_IDE")
             cutover.return_value.run.assert_not_called()
             confirmation.write_text(given)
             (self.data / "deploy" / generation.JOURNAL).unlink()
@@ -462,7 +472,7 @@ class SetupTests(unittest.TestCase):
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
                  {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
                 ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
-                 {"0.8.5": older, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                 {"0.8.5": moves, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
                 ("0.8.5", "0.8.5", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 ("0.8.5", "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 # Its archive began, or is done.
@@ -503,6 +513,10 @@ class SetupTests(unittest.TestCase):
                     journal = self.left(line, "archived" if phase == "archived" else "archiving")
                     if phase != "archiving":
                         (self.data / generation.ARCHIVE / journal["archive"]).mkdir(parents=True)
+                    if phase == "archiving":  # the archive takes the confirmation along
+                        (self.data / setup.CONFIRMED).parent.mkdir()
+                        (self.data / setup.CONFIRMED).write_text(json.dumps(
+                            {"version": named, "line": line, "from_line": generation.line(stood)}))
                     env = self.env.read_text()
                     self.docker.containers = {name: {"state": "exited", "env": str(self.env.resolve()), "hash": "h1"}
                                               for name in ("ledger", "ide", "paper")}
@@ -524,6 +538,72 @@ class SetupTests(unittest.TestCase):
                                      of[version]["revision"] if done else installed and of[installed]["revision"])
                     if not done:
                         self.assertEqual(self.env.read_text(), env, "nothing written")
+
+    def test_a_confirmation_taken_back_ends_a_cutover_that_archived_nothing(self):
+        """The user keeps the earlier line: no later release of the new one goes on with the cutover, and the installed
+        release starts its services again, which the cutover may have stopped."""
+        self.prepare()
+        later = release("0.9.0", NEWER)
+        (self.data / "deploy" / NEWER).mkdir()
+        (self.data / "deploy" / NEWER / setup.RELEASE).write_text(json.dumps(later))
+        write_env(self.env, {key: later[key] for key in setup.IMAGES})
+        journal = self.left("v0.9")
+        for item in self.docker.containers.values():
+            item["state"] = "exited"
+        with patch.object(setup.Cutover, "run") as run:
+            state = self.prepare(later, task="t2")[1]
+            self.assertEqual((state["code"], state["line"]), ("CONFIRM_IN_IDE", "v0.8"))
+            self.assertEqual(self.prepare(check=True, task="t3")[1]["message"], "same")
+            self.assertTrue((self.data / "deploy" / generation.JOURNAL).exists(), "nothing written so far")
+            self.assertEqual(self.prepare(task="t4")[1]["message"], "same")
+            run.assert_not_called()
+        self.assertEqual({item["state"] for item in self.docker.containers.values()}, {"running"})
+        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
+        self.assertFalse((self.data / "deploy" / generation.JOURNAL).exists(), "a new confirmation begins a new cutover")
+        with self.subTest("once its archive exists only the new line goes on"):
+            (self.data / generation.ARCHIVE / self.left("v0.9")["archive"]).mkdir(parents=True)
+            self.docker.lines = {release()["TRADE_SERVICE_IMAGE"]: "v0.8"}
+            self.assertEqual(self.prepare(task="t5")[1]["code"], "LEDGER_UNCHECKED", journal)
+
+    def test_a_first_start_that_cannot_go_on_ends_the_install_and_one_the_user_answers_does_not(self):
+        self.docker.health = "starting"
+        refusal = {"code": "BOOTSTRAP_REFUSED", "message": "it holds files"}
+        for name, first, ends in (("blocked", {"state": "blocked", "local": False, "refusal": refusal}, True),
+                                  ("kept here", {"state": "waiting", "local": True, "refusal": refusal}, True),
+                                  ("asks for a repository", {"state": "waiting", "local": False, "refusal": None}, False),
+                                  ("its key is not known yet", {"state": "waiting", "local": False, "refusal": refusal}, False),
+                                  ("under way", {"state": "running", "local": True, "refusal": None}, False)):
+            with self.subTest(name):
+                self.docker.first, self.docker.health = first, "starting"
+                looks = []
+
+                def sleep(_: float) -> None:
+                    looks.append(1)
+                    self.docker.first, self.docker.health = None, "healthy"
+                with patch.object(setup, "start_ledger", partial(setup.start_ledger, sleep=sleep)):
+                    state = self.prepare(task=f"t-{len(name)}")[1]
+                self.assertEqual((state["code"], len(looks)), ("FIRST_START_REFUSED", 0) if ends else (None, 1), state)
+                self.assertEqual("BOOTSTRAP_REFUSED: it holds files" in (state["message"] or ""), ends)
+                shutil.rmtree(self.data / "deploy")
+                self.docker.containers.clear()
+
+    def test_a_first_install_for_root_is_refused_before_anything_is_made(self):
+        """docker-api takes only an unprivileged user (docker-api/check.go nonRoot)."""
+        owned = os.stat_result((0o40755, 0, 0, 2, 0, 0, 0, 0, 0, 0))
+        with patch.object(setup.Path, "stat", lambda path, **_: owned if path == self.data.resolve() else os.stat(path)):
+            for check in (True, False):
+                self.assertEqual(self.prepare(check=check, task=f"t-{check}")[1]["code"], "OWNER_IS_ROOT")
+        self.assertEqual((list(self.data.iterdir()), self.docker.containers), ([], {}))
+
+    def test_a_docker_api_that_is_down_is_named_as_what_holds_the_move(self):
+        self.prepare()
+        self.docker.listing = {"status": 502}
+        for proxy, said in (("exited", "docker start trade-ide-docker-api-1"), ("", "is gone"), ("running", None)):
+            with self.subTest(proxy=proxy):
+                self.docker.proxy = proxy
+                state = self.prepare(release("0.8.6", NEWER), task=f"t-{proxy}")[1]
+                self.assertEqual(state["code"], "BUSY")
+                self.assertEqual(said is not None and said in state["message"], "docker-api" in state["message"], state)
 
     def test_a_journal_this_version_does_not_write_is_left_as_it_is(self):
         self.prepare()

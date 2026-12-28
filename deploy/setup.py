@@ -50,7 +50,7 @@ from .paper_host import profiles
 from .release_host import identities, paper_runs
 from .update import (FIRST, LEDGER, MARKET_IMPORT, PROJECT, Cutover, Docker, Refused, clean, compose, hashes, in_progress,
                      kept_references, kept_running, ledger_health, left, paper_busy, project, read_env, replays, runners,
-                     services, settle)
+                     services, settle, start_ledger)
 
 LOST = ("where that directory or what it held is gone, it is to be restored; its containers, and the volume that holds its "
         "ledger, are only the user's to remove")
@@ -211,14 +211,15 @@ def confirm_link(env: Path, version: str) -> str:
     return f"http://127.0.0.1:{port}/?confirm=cutover&version={version}"
 
 
-def confirmed(data: Path, release: dict, stands: dict | None) -> bool:
-    """Whether the user confirmed in the IDE the move from `stands`'s line to this very release; any other
-    confirmation, or one this code cannot read, confirms nothing."""
+def confirmed(data: Path, release: dict, stands: dict | None, version: bool = True) -> bool:
+    """Whether the user confirmed in the IDE the move from `stands`'s line to this very release, or, without `version`,
+    to any of its line; any other confirmation, or one this code cannot read, confirms nothing."""
     try:
         value = json.loads((data / CONFIRMED).read_text())
     except (OSError, ValueError):
         return False
-    return (stands is not None and isinstance(value, dict) and value.get("version") == release["version"]
+    return (stands is not None and isinstance(value, dict)
+            and (not version or value.get("version") == release["version"])
             and value.get("line") == release["line"] and value.get("from_line") == stands["line"])
 
 
@@ -261,15 +262,24 @@ def standing(data: Path, env: Path, cutover: dict | None) -> dict | None:
     the env file names, which a move writes before it starts anything. A cutover writes them while the ledger is still
     the earlier line's, so while its journal (`cutover`) is left, no release of its line is it. Where the env file
     names none of them, it is the newest."""
-    named = read_env(env) if env.exists() else {}
-    written = []
+    return max((found for found in written(data)
+                if cutover is None or generation.order(found["line"]) < generation.order(cutover["line"])),
+               key=lambda found: (names(env, found), generation.parse(found["version"])), default=None)
+
+
+def written(data: Path) -> list[dict]:
+    """The releases sessions wrote under deploy/."""
+    found = []
     for path in (data / "deploy").glob(f"*/{RELEASE}"):
         with suppress(Refused):
-            found = release_of(path)
-            if cutover is None or generation.order(found["line"]) < generation.order(cutover["line"]):
-                written.append(found)
-    return max(written, key=lambda found: (all(named.get(key) == found[key] for key in IMAGES),
-                                           generation.parse(found["version"])), default=None)
+            found.append(release_of(path))
+    return found
+
+
+def names(env: Path, release: dict) -> bool:
+    """Whether the env file names `release`'s images."""
+    named = read_env(env) if env.exists() else {}
+    return all(named.get(key) == release[key] for key in IMAGES)
 
 
 def idle(docker: Docker, within: bool, data: Path | None = None, ends: bool = False) -> bool:
@@ -352,9 +362,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     def agreed() -> bool:  # the user's confirmation, which alone lets a cutover end Paper's runs; read as it stands
         return confirmed(data, release, stands)
     cutover = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"], agreed=agreed)
-    if (journal is not None and journal["line"] != release["line"]
-            and not (data / generation.ARCHIVE / journal["archive"]).exists()):
-        journal = None  # nothing is archived yet: a release of another line moves as if that cutover had not begun
+    begun = journal
+    if (journal is not None and not (data / generation.ARCHIVE / journal["archive"]).exists()
+            and (journal["line"] != release["line"] or not confirmed(data, release, stands, version=False))):
+        # Nothing is archived yet: a release of another line moves as if that cutover had not begun, and so does any
+        # once the user took the confirmation back.
+        journal = None
+    # The cutover that is dropped wrote its images in the env file and started nothing: they go back to the installed's.
+    undone = journal is None and begun is not None and any(
+        found["line"] == begun["line"] and names(env, found) for found in written(data))
     # The line whose releases go on here: all that names it to the entry while the services are down.
     progress.state["line"] = stands and (journal or (release if agreed() else stands))["line"]
     try:
@@ -369,7 +385,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     except RuntimeError as refused:
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
     values = {key: release[key] for key in IMAGES}
-    if how == "same":
+    if how == "same" and not undone:
         # Only what stopped starts again: images in the env file that no release here has, or a service on another
         # definition, were not moved by this code or not to their end, and moving them back is refused as above.
         named = read_env(env) if env.exists() else {}
@@ -434,6 +450,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
                                                 "moving to it is the user's to confirm in the IDE: "
                                                 f"{confirm_link(env, release['version'])}")
+    if how == "first" and data.stat().st_uid == 0:
+        raise Refused("OWNER_IS_ROOT", f"{data} belongs to root, and the services run as its owner: docker-api takes "
+                                       "only an unprivileged one. Nothing was installed: give a directory of the user's own "
+                                       "account, with that account's uid and gid")
     ledger = running.get(LEDGER_SERVICE, {}).get("state")
     progress.step("plan", action=how, installed=(finished or stands or {}).get("version"),
                   version=release["version"], **({"resumed": True} if resumed else {}),
@@ -455,22 +475,28 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, {**values, **machine["limits"]})
+    if journal is None and begun is not None:  # dropped above, once the env file names no image of it
+        (data / "deploy" / generation.JOURNAL).unlink()
     base = compose(env, target / "compose.yaml")  # mcp serves the entry container's research tools
     if journal is not None:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
         progress.step("cutover", line=journal["line"], archive=journal["archive"])
         try:
             with redirect_stdout(sys.stderr):
                 cutover.run(journal, base)
-        except Refused:  # Paper's runs, before anything stopped: it says which
+        except Refused:  # Paper's runs, before anything stopped, or the new ledger's first start: it says which
             raise
         except RuntimeError as refused:  # the next session resumes it from its journal
             raise Refused("CUTOVER_FAILED", str(refused)) from refused
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
-    names = [*FIRST, MARKET_IMPORT]
-    progress.step("pull", services=names)
-    docker(*base, "pull", "--quiet", *names)
-    progress.step("start", services=names)
+    every = [*FIRST, MARKET_IMPORT]
+    progress.step("pull", services=every)
+    docker(*base, "pull", "--quiet", *every)
+    progress.step("start", services=every)
+    if how == "first":
+        health = start_ledger(docker, base, ("ide",))
+        if health not in ("", "healthy"):
+            raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
     docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
     docker(*base, "up", "-d", "--no-deps", MARKET_IMPORT)
     # One gone is a run that ended meanwhile (its seal removes it); compose never touches a container not its own.
@@ -480,7 +506,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("SERVICES_FAILED", f"Paper run containers changed during the update: {', '.join(changed)}; see "
                                          "the Paper page")
     after, wanted = services(docker), hashes(docker, base)
-    stale = [name for name in names if name not in wanted or after.get(name, {}).get("hash") != wanted[name]
+    stale = [name for name in every if name not in wanted or after.get(name, {}).get("hash") != wanted[name]
              or after[name]["state"] != "running"]
     if stale:
         raise Refused("SERVICES_FAILED", f"{', '.join(stale)} did not take the definition {target / 'compose.yaml'}")

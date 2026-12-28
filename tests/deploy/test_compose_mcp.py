@@ -75,6 +75,22 @@ class McpServiceTests(unittest.TestCase):
         self.assertIn({"type": "volume", "source": "trade-ledger-researchers", "target": "/var/lib/trade-researchers",
                        "volume": {}}, ledger["volumes"])
 
+    def test_market_import_takes_each_path_whole_and_splits_the_users_range(self) -> None:
+        """A data directory with a space in its name: its paths once reached `market follow` in pieces."""
+        service = self.config(named="TRADE_DATA=/data/my disk\nTRADE_MARKET_ARGS=\"--bars-from 2020-01\"\n")["services"]["market-import"]
+        with tempfile.TemporaryDirectory() as root:
+            python = Path(root) / "python"
+            python.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            python.chmod(0o755)
+            shell, *rest = (part.replace("$$", "$") for part in service["command"])
+            printed = subprocess.run([shell, *rest], capture_output=True, text=True, check=True, env={
+                "PATH": f"{root}:/usr/bin:/bin", "TRADE_MARKET_ARGS": service["environment"]["TRADE_MARKET_ARGS"]}).stdout
+        self.assertEqual(printed.splitlines(), [
+            "-m", "cli.main", "market", "follow", "--market", "/run/trade/market-import.json",
+            "--scope-file", "/data/my disk/market-scope/scope.json",
+            "--notice-requests", "/data/my disk/notice-requests/requests.json", "--notice-cache", "/data/my disk/notices",
+            "--bars-from", "2020-01"])
+
     def test_only_it_writes_market_imports_range_and_market_import_reads_it(self) -> None:
         services = self.config("mcp")["services"]
         mounting = {name: [volume.get("read_only", False) for volume in service.get("volumes", [])
@@ -82,15 +98,17 @@ class McpServiceTests(unittest.TestCase):
         self.assertEqual({name: modes for name, modes in mounting.items() if modes},
                          {"mcp": [False], "market-import": [True]})
         self.assertIn("--market-scope=/data/market-scope/scope.json", services["mcp"]["command"])
-        self.assertIn("--scope-file /data/market-scope/scope.json", services["market-import"]["command"][-1])
+        command = services["market-import"]["command"]
+        given = dict(zip(command[4::2], command[5::2], strict=True))
+        self.assertEqual(given["--scope-file"], "/data/market-scope/scope.json")
         for directory, writer in (("/data/notice-requests", "mcp"), ("/data/notices", "market-import")):
             modes = {name: [volume.get("read_only", False) for volume in service.get("volumes", [])
                             if volume.get("source") == directory] for name, service in services.items()}
             self.assertEqual({name: found for name, found in modes.items() if found},
                              {"mcp": [writer != "mcp"], "market-import": [writer != "market-import"]})
         self.assertEqual(services["mcp"]["environment"]["TRADE_NOTICE_CACHE"], "/data/notices")
-        self.assertIn("--notice-requests /data/notice-requests/requests.json --notice-cache /data/notices",
-                      services["market-import"]["command"][-1])
+        self.assertEqual((given["--notice-requests"], given["--notice-cache"]),
+                         ("/data/notice-requests/requests.json", "/data/notices"))
         status = {volume["target"]: volume for volume in services["mcp"]["volumes"]}["/run/trade/market-import"]
         self.assertEqual((status["source"], status.get("read_only")), ("trade-market-import", True))
 

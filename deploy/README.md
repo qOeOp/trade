@@ -78,7 +78,8 @@ host directories are mounted at their own paths. The env file `$TRADE_DATA/deplo
 container keeps it too, names them and the user the services run as:
 
 ```bash
-D="$HOME/.local/share/trade"; mkdir -p "$D/deploy" "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/market-scope" "$D/paper-tmp"
+D="$HOME/.local/share/trade"; mkdir -p "$D/deploy" "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/market-scope" "$D/paper-tmp" \
+  "$D/workspace" "$D/mcp-tmp" "$D/remote" "$D/live-admission" "$D/notice-requests" "$D/notices"   # one missing, Docker on Linux makes as root's
 printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(id -u)" "$(id -g)" \
   "$D" "--bars-from 2020-01" > "$D/deploy/.env"
 uv run --frozen python -m deploy.images --env "$D/deploy/.env"   # names the images: see Image versions
@@ -236,7 +237,7 @@ directory that run left there (`--sweep-temporary`, `mcp_service/sweep.py`) but 
 and the export cache, whose entries go when another exporter made them or after 30 days, and the stage and analysis containers an earlier run of its own left (by their `trade.temporary`
 label; while docker-api-mcp does not answer it asks on). mcp has no internet: its `market_lifecycle` asks market-import for Binance's announcements and exchangeInfo in
 `$TRADE_DATA/notice-requests`, and market-import fetches them into `$TRADE_DATA/notices`, which mcp
-only reads. So these directories must exist and belong to `TRADE_UID` (setup makes them):
+only reads. These directories must exist and belong to `TRADE_UID` (setup and the step above make them):
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace" "$TRADE_DATA/mcp-tmp" "$TRADE_DATA/notice-requests" "$TRADE_DATA/notices"
@@ -380,12 +381,12 @@ market directory stays, unless its members were recorded under another universe 
 raised only with a new line) or the version's line is the one whose import stores held months differently
 (`market/files.py` `REBUILT_LINE`, v0.7; a deployment that skips that line keeps its market): then its contents but the lock go into the same archive, as `market`, and market import
 builds it anew from `TRADE_MARKET_ARGS`, which takes hours ([What the market range costs](#what-the-market-range-costs)). `$TRADE_DATA/deploy/generation.json` records the step and the line: an
-interrupted cutover is finished by the next update of that line, from that step (once it began to archive, a version
-of another line is refused), and a first start that fails removes what it made and waits; the next update starts it again (one
+interrupted cutover is finished by the next update of that line, from that step (before it began to archive, taking the
+confirmation back in the IDE drops it; after, a version of another line is refused), and a first start that fails removes what it made and waits; the next update starts it again (one
 under way it waits for; after 30 minutes it stops, the first start untouched, and says how to end a stuck one): pushing the archive branch again changes nothing. One
 killed midway (out of memory, a power loss, a stop that took longer than Docker waits) leaves files without
-`service.json`: `ledger service check` fails, the log says `BOOTSTRAP_REFUSED` and the update fails after its 30-minute
-wait, until you reset it as [First start](#first-start) says and prepare again (the old ledger is in the archive and on
+`service.json`: `ledger service check` fails, the log says `BOOTSTRAP_REFUSED` and the update fails at once with that
+reason (`FIRST_START_REFUSED`), until you reset it as [First start](#first-start) says and prepare again (the old ledger is in the archive and on
 its line's branch; the new one is made again, or fetched when `main` already holds it). A refusal before the cutover's archiving step (the first
 publish, the research repository, Paper runs that do not end) comes before the env file names the new images. One in
 the archiving step (where an interrupted cutover looks for Paper runs again) or after it (the publish after the other services stopped, the line's ledger not done with its

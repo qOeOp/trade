@@ -367,6 +367,7 @@ async def _status(entry: Entry) -> dict:
         group.start_soon(part, "port", docker_api.IDE_PORT,  # the IDE's, for a link to its page
                          lambda: anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True))
         group.start_soon(part, "outcomes", {}, lambda: _outcomes(entry))
+        group.start_soon(part, "agreed", None, lambda: anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True))
     found["services"], found["services_refusal"] = found["services"]
     unknown = _version_refusal(found["services"]) if found["services"] is not None else None
     in_line = any_line = None
@@ -406,7 +407,12 @@ async def _status(entry: Entry) -> dict:
         if unmoved := _unmoved(found["outcomes"], answer["newest_release"]):
             tried = (f"; the user confirmed release {answer['newest_release']}, and {unmoved}. While the confirmation "
                      "stands and the services answer, it is tried again at a `status` ten minutes or more later")
+        given = any_line and answer["research"] == "ready" and _agreed(found["agreed"], any_line, answer["services"])
         confirm = refusal(
+            "UPGRADE_REFUSED" if tried else "UPGRADE_REQUIRED",
+            tried.removeprefix("; ") or f"the user confirmed release {answer['newest_release']}, of a later line",
+            "Do not ask for the confirmation again: the services move by themselves once no task or replay runs; until "
+            "then research runs on this line. Tell the user what refused the move, if anything did.") if given else refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               f"ledger and Paper runs, so only the user starts it{tried}",
             "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
@@ -470,9 +476,9 @@ async def _answering(entry: Entry, listing: bool = False) -> bool:
     return entry.known is not None
 
 
-def _agreed(entry: Entry, release: Release, services: str) -> bool:
-    """Whether the user confirmed in the IDE the move from `services`' line to this very release."""
-    agreed = entry.confirmed() or {}
+def _agreed(confirmed: dict | None, release: Release, services: str) -> bool:
+    """Whether the user `confirmed` in the IDE the move from `services`' line to this very release."""
+    agreed = confirmed or {}
     return (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) == (
         release.text, line_name(release.version), line_name(parse(services)))
 
@@ -505,7 +511,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
             return
         entry._asked = entry.clock()
-        if await anyio.to_thread.run_sync(_agreed, entry, found, listing.version, abandon_on_cancel=True):
+        if await anyio.to_thread.run_sync(lambda to=found: _agreed(entry.confirmed(), to, listing.version), abandon_on_cancel=True):
             break
     else:
         return
@@ -580,7 +586,7 @@ def _answer(value: dict, error: bool) -> types.CallToolResult:
 
 STATUS = types.Tool(name="status", description=(
     "This plugin's version, the local services' version, the newest release of their version line and of any line "
-    "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE), and whether "
+    "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE until given), and whether "
     "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
     "newest release of their line by themselves once none of their tasks runs; until then `upgrade_refusal` says "
     "UPGRADE_REQUIRED, or UPGRADE_REFUSED: that move was refused, tell the user. `plugin_refusal` PLUGIN_UPDATE: the "
@@ -696,7 +702,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         release, _ = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
         move = next(iter(later(listed, services)), release) if services else release
-        if services and move != release and await run(lambda: _agreed(entry, move, services)):
+        if services and move != release and await run(lambda: _agreed(entry.confirmed(), move, services)):
             release = move
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
