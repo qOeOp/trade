@@ -65,7 +65,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
   `on_load` sets it back whole, replacing shared state rather than merging into it; nothing rebuilds
   it from state after the save, and `on_historical_*` never write shared state (one instance's
-  warm-up may run after another's `on_load`). Before publishing, check in a script run with `replay_analyze` (below) that a new
+  warm-up may run after another's `on_load`). A source sets no timer or alert on its clock; its `on_start`
+  subscribes each instance to its contract's one-minute bars and the klines of every period `WARMUP` declares,
+  of other contracts to such klines alone, and nothing changes them later. A run of any other source ends at its
+  first interruption, and neither `candidate_publish` nor `paper start` finds it. Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,
@@ -73,10 +76,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `__new__`: the instrument, the bar type and its keywords). `candidate_publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
-  names them but fails the runner's check starts and is marked `Held on restart`. Neither tries two more
-  conditions, without which the first interruption ends the run: the source never sets a timer or alert on its
-  clock; and `on_start` subscribes each instance to its contract's one-minute bars and the klines of every period
-  `WARMUP` declares, of other contracts to such klines alone, with no change later. Without the protocol, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
+  names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
   stop not yet activated: its activation price), and is held as above if the interruption crossed a
