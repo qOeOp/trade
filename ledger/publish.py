@@ -315,10 +315,6 @@ def _push(cursor, profile: db.LedgerProfile, url: str, ref: str, force: bool = F
                      missing=(url,)) from exc
 
 
-def unpublished(profile: db.LedgerProfile) -> bool:
-    return where_published(profile)["unpublished"]
-
-
 def where_published(profile: db.LedgerProfile) -> dict:
     with db.connect(profile, "reader") as conn:
         return state(conn)

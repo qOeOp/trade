@@ -14,7 +14,7 @@ export function AddBackup({ close }: { close: () => void }) {
   const { refusal, asking, ask } = useAsk((answer) => { showLedger(answer); close(); });
   return (
     <PanelDialog close={close} title="Add a backup location" note="A second copy of the whole ledger, on another disk.">
-      <p>Your research exists only on this computer. Its backup every 5 minutes is on the same disk: it survives a mistake, not a lost disk. A second location on an external disk keeps a copy apart; while the disk is unplugged the first backup goes on, and the copy catches up once it is back.</p>
+      <p>Your research exists only on this computer. Its backup every 5 minutes is on the same disk: it brings back a damaged ledger, not a lost disk. A second location on an external disk keeps a copy apart; while the disk is unplugged the first backup goes on, and the copy catches up once it is back.</p>
       {media === null ? (
         <p className="text-fg-muted">This deployment shares no disk directory with the ledger service. Name the directory disks are mounted under (/Volumes on macOS) as TRADE_BACKUP_MEDIA in the deployment's .env, restart it, then come back here.</p>
       ) : (

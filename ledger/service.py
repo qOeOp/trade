@@ -492,7 +492,7 @@ def _back_up(name: str, synced: dict, holds: str) -> None:
 
 
 def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
-    """Every PUBLISH_RETRY seconds until `stop` (`publishing`): publish the ledger when origin is behind it, back it up,
+    """Every PUBLISH_RETRY seconds until `stop` (`publishing`): publish the ledger or, with nothing to publish, fetch origin, back it up,
     and back it up to its second location too when it has no remote; then, always, the Paper backup. Each step fails
     alone (first_run.attempt)."""
     synced: dict = {}

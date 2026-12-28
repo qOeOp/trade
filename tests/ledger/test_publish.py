@@ -86,9 +86,9 @@ class PublishTests(unittest.TestCase):
         first = publish.publish(self.profile)
         self.assertEqual((first["head"], first["previous_head"]), (self.head(), None))
         self.assertEqual(self.remote_head(), self.head())
-        self.assertFalse(publish.unpublished(self.profile))
+        self.assertFalse(publish.where_published(self.profile)["unpublished"])
         strategies.publish_candidate(self.profile, source("held"), "held", "Fixture", "a write")
-        self.assertTrue(publish.unpublished(self.profile))
+        self.assertTrue(publish.where_published(self.profile)["unpublished"])
         found = publish.publish(self.profile)
         self.assertEqual((found["head"], found["previous_head"]), (self.head(), first["head"]))
         self.assertEqual(self.remote_head(), self.head())
@@ -199,7 +199,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual((found["head"], found["previous_head"]), (self.head(), previous),
                              "published, with the remote head that descends from the head read")
             self.assertEqual(self.remote_head(), self.head())
-            self.assertFalse(publish.unpublished(self.profile))
+            self.assertFalse(publish.where_published(self.profile)["unpublished"])
             previous = found["head"]
 
     def write(self, tag: str) -> dict:
@@ -248,10 +248,10 @@ class PublishTests(unittest.TestCase):
             self.addCleanup(stop.set)
             while pushed.call_count < 2:  # a failing round does not end the loop
                 time.sleep(0.02)
-            self.assertTrue(publish.unpublished(self.profile))
+            self.assertTrue(publish.where_published(self.profile)["unpublished"])
             pushed.side_effect = None
             deadline = time.monotonic() + 30
-            while publish.unpublished(self.profile) and time.monotonic() < deadline:
+            while publish.where_published(self.profile)["unpublished"] and time.monotonic() < deadline:
                 time.sleep(0.05)
             stop.set()
             keeper.join(30)
@@ -317,7 +317,7 @@ class PublishTests(unittest.TestCase):
             self.assertFalse({"published", "publish_failed"} & set(found), f"{read[:2]} only reads")
         written = self.write("first")
         self.assertFalse({"published", "publish_failed"} & set(written), "a write only commits locally")
-        self.assertTrue(publish.unpublished(self.profile), "neither a read nor a write publishes")
+        self.assertTrue(publish.where_published(self.profile)["unpublished"], "neither a read nor a write publishes")
         self.write("second")
         published = self.command("ledger", "publish")
         self.assertEqual((published["previous_head"], published["head"]), (None, self.head()),

@@ -18,7 +18,7 @@ export function BackupStatus() {
   const here = `The backup on this computer goes on (last ${at(backups.first.synced_at)})`;
   const said = !second
     ? { short: "Your research exists only on this computer",
-      long: `The ledger is not published and its backup (last ${at(backups.first.synced_at)}) is on this same disk: it survives a mistake, not a lost disk.` }
+      long: `The ledger is not published and its backup (last ${at(backups.first.synced_at)}) is on this same disk: it brings back a damaged ledger, not a lost disk.` }
     : !second.available
       ? { short: `Second backup out of reach · last synced ${at(second.synced_at)}`,
         long: `${second.path} is not reachable (an unplugged disk, say). ${here}; the second one catches up once it is back.` }

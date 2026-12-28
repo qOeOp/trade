@@ -195,7 +195,7 @@ class _Unread(io.FileIO):
 
 def _outlive_the_reader() -> None:
     """From here on this process's progress is no reason to end: a trial uses its grid point once written, so a replay
-    whose stderr closes (a session that ended, `2>&1 | head`) runs on and seals (#6605). Only a real stderr is replaced."""
+    whose stderr pipe loses its reader (`2>&1 | head`) runs on and seals (#6605). Only a real stderr is replaced."""
     stderr = sys.stderr
     if isinstance(stderr, io.TextIOWrapper) and not isinstance(getattr(stderr.buffer, "raw", None), _Unread):
         with contextlib.suppress(OSError):  # already closed by its reader

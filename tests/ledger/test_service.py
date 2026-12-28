@@ -479,7 +479,7 @@ class RunTests(unittest.TestCase):
         with db.read_as_of(profile) as conn:
             self.assertEqual(conn.rows("SELECT COUNT(*) FROM candidate"), [(0,)], "a new, empty ledger")
             head = conn.resolved_commit
-        self.assertFalse(publish.unpublished(profile))
+        self.assertFalse(publish.where_published(profile)["unpublished"])
         self.assertEqual(publish.where(profile) | {"remote": None}, {"remote": None, "head": head, "tracked": ["main"],
                                                                      "line": "v9"})
         after = self.remote(origin)
@@ -642,7 +642,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(profile.kind, "isolated")
         with db.read_as_of(profile) as conn:
             head = conn.resolved_commit
-        self.assertFalse(publish.unpublished(profile), "the new ledger is on its copy before anything writes")
+        self.assertFalse(publish.where_published(profile)["unpublished"], "the new ledger is on its copy before anything writes")
         self.assertEqual(publish.set_remote(profile, origin.as_uri())["added"], False, "the copy stays its origin")
         (self.remotes / f"clone-{self.port}").mkdir()
         self.addCleanup(shutil.rmtree, self.remotes / f"clone-{self.port}", True)
@@ -662,7 +662,7 @@ class RunTests(unittest.TestCase):
         profile = db.load_profile("research")
         self.assertEqual(profile.kind, "isolated")
         self.assertIsNone(publish.where(profile)["remote"])
-        self.assertFalse(publish.unpublished(profile), "with no remote nothing is behind, so no round publishes")
+        self.assertFalse(publish.where_published(profile)["unpublished"], "with no remote nothing is behind, so no round publishes")
         self.assertEqual(sorted(path.name for path in self.remotes.iterdir()), before, "no remote was written")
         installed = self.service_root / "home" / ".dolt" / "creds"
         self.assertEqual(list(installed.glob("*.jwk")) if installed.exists() else [], [], "no key was installed")
@@ -730,9 +730,9 @@ class RunTests(unittest.TestCase):
             profile = db.load_profile("research")
             strategies.publish_candidate(profile, source("behind"), "behind", "Fixture", "a commit no command published")
             deadline = time.monotonic() + 60
-            while publish.unpublished(profile) and time.monotonic() < deadline:
+            while publish.where_published(profile)["unpublished"] and time.monotonic() < deadline:
                 time.sleep(0.05)
-            caught_up = not publish.unpublished(profile)
+            caught_up = not publish.where_published(profile)["unpublished"]
             server.stop(process)
             running.join(60)
             # #5789: its daemon round, retrying a stopped server, ends here, not in a later test that patches what it calls

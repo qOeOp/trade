@@ -203,7 +203,7 @@ class FirstStartTests(unittest.TestCase):
         self.assertEqual(answers["post"][1]["repository"], self.empty.as_uri())
         profile = db.load_profile("research")
         self.assertEqual(profile.kind, "active")
-        self.assertFalse(publish.unpublished(profile), "the new ledger is on its copy")
+        self.assertFalse(publish.where_published(profile)["unpublished"], "the new ledger is on its copy")
         self.assertTrue((readers / "service.json").is_file())
         self.assertTrue((self.credentials / "config_global.json").is_file(), "the key it made stays for later starts")
 
