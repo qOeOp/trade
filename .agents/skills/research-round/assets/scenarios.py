@@ -2,7 +2,7 @@
 cases/*.json) and report, per case, whether the native replay and audit catch a defect of the source.
 
     uv run --frozen python .agents/skills/research-round/assets/scenarios.py SOURCE.py --class ENTRY [--out FILE]
-        [--metrics] [--kline-flow] [--premium-index] [--index-price]
+        [--metrics] [--kline-flow] [--premium-index] [--index-price] [--window-days N] [--history-days N]
 
 or over the MCP service, by replay_analyze with this file as its script, an inputs directory holding the source and
 cases/, and the arguments `/work/inputs/SOURCE.py --class ENTRY --case-dir /work/inputs/cases --out /reports/x.json`.
@@ -13,14 +13,14 @@ its minutes close in their range, the index price from the LAST close and the pr
 They show that the source runs, never that its signal is any good. A calm pass runs first; each case then edits the
 calm market from a minute the calm pass gives (a position open with its stop, the first entry fill, the minute with
 most positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
-process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator lowers
-the replay's native submit limit (Nautilus's risk engine denies an order past it, RATE_LIMIT_EXCEEDED) and edits no
-price.
+process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator edits no
+price: it has Nautilus deny each position's first stop, and a later one that moves it, never the one sent after a denied
+one (DENY).
 
 Output: one JSON file (default /tmp/scenarios-<sha8>.json, work directory /tmp/scenarios-<sha8>-*) with each case's status: `caught` (a code the case counts),
 `clean`, `not_exercised` (the case's condition or anchor did not occur, or with signal data the calm pass filled no
-entry; `reason` says which) or `error` (the replay or
-audit did not finish; `reason`). Advice only: it writes nothing but its work directory and the output file."""
+entry; `reason` says which), `not_covered` (the source reads what these markets do not hold; `reason` names it) or
+`error` (the replay or audit did not finish; `reason`). Advice only: it writes nothing but its work directory and the output file."""
 
 from __future__ import annotations
 
@@ -61,9 +61,42 @@ MARKET_DAY = "2026-12-01"
 KLINES = {period: minutes for period, minutes in PERIODS.items() if minutes > 1}
 SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT",
            "LTCUSDT", "DOTUSDT", "TRXUSDT", "ATOMUSDT", "NEARUSDT", "AAVEUSDT", "UNIUSDT"]
-# Run the replay in this process's engine.run module (as its __main__ does) with the submit limit given first.
-BOOT = ("import sys\nimport engine.config as c\nrate = sys.argv.pop(1)\nif rate != '-':\n"
-        "    c.ACCOUNT_CONTRACT['max_order_submit_rate'] = rate\nfrom engine.run import main\nmain(sys.argv[1:])\n")
+# engine.run with stops denied, as a spent submit limit denies them: an order handed to an execution client that does not
+# exist gets its native OrderDenied when that limit's comes, after the callback that sent it. The contract's later orders
+# of that timestamp are denied too; other contracts' orders change nothing.
+DENY = """import sys
+from nautilus_trader.model import ClientId
+from nautilus_trader.trading import Strategy
+from engine import order_rules
+from engine.run import main
+
+stops, spent = {}, {}  # position: its last stop's (timestamp, quantity, denied); contract: when its last denied one was sent
+
+
+class Denying(Strategy):
+    def submit_order(self, order, position_id=None, client_id=None, params=None):
+        at, contract = order_rules.strategy_ns(self), str(order.instrument_id)
+        if order.is_reduce_only and order.order_type.name in order_rules.STOP_TYPES:
+            sent, quantity, denied = stops.get(str(position_id), (None, order.quantity, False))
+            if sent != at:
+                denied = not denied and order.quantity == quantity
+            stops[str(position_id)] = at, order.quantity, denied
+            if denied:
+                spent[contract] = at
+        if spent.get(contract) == at:
+            client_id = ClientId("DENIED")
+        return Strategy.submit_order(self, order, position_id=position_id, client_id=client_id, params=params)
+
+
+def submit_held(self, submitted_ns, order, position_id=None, client_id=None, params=None):
+    if self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
+        Denying.submit_order(self, order, position_id, client_id, params)
+
+
+order_rules.OrderRules._runner_submit_held = submit_held
+order_rules.Strategy = Denying  # close_position sends its order through this name
+main(sys.argv[1:])
+"""
 
 
 # --- markets ---
@@ -250,12 +283,12 @@ def run(argv, timeout, log: Path) -> tuple[int, str]:
     return code, log.read_text(errors="replace")
 
 
-def replay(root: Path, source: Path, entry: str, sha: str, window, rate: str, timeout: int, tracks=()) -> dict:
+def replay(root: Path, source: Path, entry: str, sha: str, window, deny: bool, timeout: int, tracks=()) -> dict:
     """engine.run, then engine.audit on its reports: the codes of the audit's and the summary's findings."""
     s, t, e = window
     reports = root / "run" / "reports"
     symbols = sorted(p.name for p in (root / "market").iterdir())
-    code, text = run([sys.executable, "-c", BOOT, rate, "--market-root", str(root / "market"), "--market-day", MARKET_DAY,
+    code, text = run([sys.executable, *(["-c", DENY] if deny else ["-m", "engine.run"]), "--market-root", str(root / "market"), "--market-day", MARKET_DAY,
                       "--universe", str(root / "membership.json"), "--symbols", *symbols, "--start", utc(s),
                       "--trade-start", utc(t), "--end", utc(e), "--starting-balance", "100000", "--leverage", "3",
                       "--strategy-file", str(source), "--strategy-class", entry, "--strategy-sha256", sha,
@@ -350,7 +383,7 @@ def edits(case, found, paths, window):
     params, hold, last = case["params"], 31 * MIN, window[2] - 2 * HOUR
     kind = case["generator"]
     if kind == "denied":
-        return {"rate": params["rate"]}, lambda paths, rng: None
+        return {}, lambda paths, rng: None
     if kind == "thin_minutes":
         if found["first_fill"] is None:
             return None, "no entry filled in the calm pass"
@@ -380,10 +413,16 @@ def edits(case, found, paths, window):
 
 
 def status(case, result, found=None) -> tuple[str, str | None]:
+    if result.get("refusal") == "TRADES_NOT_SERVED":
+        return "not_covered", "the source reads trades (TradeTick), which the synthetic markets do not hold"
     if set(result.get("codes", ())) & set(case["counted"]):
         return "caught", None
     if not result.get("audited") or result.get("refusal") not in (None, "INTEGRITY_FINDINGS"):
-        return "error", result.get("reason") or result.get("refusal")
+        reason = result.get("reason") or result.get("refusal")
+        if result.get("refusal") == "WARMUP_INSUFFICIENT":
+            reason += ("; the synthetic markets hold 1-MINUTE bars and funding from --window-days before trading starts, "
+                       "longer klines from --history-days before it: give more")
+        return "error", reason
     if case["generator"] == "denied" and found is not None and not any(
             stop["status"] == "DENIED" for stop in found["stops"]):
         return "not_exercised", "no stop was denied"
@@ -404,18 +443,18 @@ def counted_findings(result, counted):
 
 
 def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBOLS, days=7, history_days=70, seed=11,
-         timeout=600, tracks=()) -> dict:
+         timeout=600, tracks=(), window_days=3) -> dict:
     """The report of `source` on the calm market and on each case in `chosen`; each pass's run directory stays under
     `work` (its market removed)."""
     sha = hashlib.sha256(source.read_bytes()).hexdigest()
-    window = (T - 3 * DAY, T, T + days * DAY)
-    first = T - history_days * DAY
+    window = (T - window_days * DAY, T, T + days * DAY)
+    first = T - max(history_days, window_days) * DAY
     report = {"source": str(source), "sha256": sha, "entry_class": entry, "symbols": list(symbols),
               "window": [utc(at) for at in window], "seed": seed, "cases": []}
     if tracks:
         report["synthetic_signal_data"] = list(tracks)
     write_market(work / "calm", walks(symbols, first, window[2], seed), window, tracks, seed)
-    calm = replay(work / "calm", source, entry, sha, window, "-", timeout, tracks)
+    calm = replay(work / "calm", source, entry, sha, window, False, timeout, tracks)
     shutil.rmtree(work / "calm" / "market")
     reports = work / "calm" / "run" / "reports"
     found = facts(reports) if (reports / "orders.csv").exists() else None
@@ -428,6 +467,9 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
     for case in chosen:
         entry_report = {"id": case["id"], "origin": case["origin"]}
         report["cases"].append(entry_report)
+        if state == "not_covered":
+            entry_report.update(status=state, reason=reason)
+            continue
         if found is None:
             entry_report.update(status="error", reason="the calm pass wrote no reports: " + str(calm.get("reason") or calm.get("refusal")))
             continue
@@ -443,7 +485,7 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
         edit(paths, np.random.default_rng(seed + 1000))
         root = work / case["id"]
         write_market(root, paths, window, tracks, seed)
-        result = replay(root, source, entry, sha, window, anchor.get("rate", "-"), timeout, tracks)
+        result = replay(root, source, entry, sha, window, case["generator"] == "denied", timeout, tracks)
         shutil.rmtree(root / "market")
         shocked = root / "run" / "reports"
         state, reason = status(case, result, facts(shocked) if (shocked / "orders.csv").exists() else None)
@@ -462,6 +504,7 @@ def main(argv=None) -> int:
     parser.add_argument("--symbols", nargs="*", default=SYMBOLS)
     parser.add_argument("--days", type=int, default=7, help="trading days")
     parser.add_argument("--history-days", type=int, default=70, help="days of klines before trading starts")
+    parser.add_argument("--window-days", type=int, default=3, help="days of minutes and funding before trading starts")
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--timeout", type=int, default=600, help="seconds a replay or audit may take")
     for name, flag in FLAGS.items():
@@ -476,7 +519,7 @@ def main(argv=None) -> int:
     out = args.out or Path("/tmp") / f"scenarios-{sha[:8]}.json"
     try:
         report = scan(source, args.entry, cases(args.cases), work, args.symbols, args.days, args.history_days,
-                      args.seed, args.timeout, tuple(dict.fromkeys(args.tracks or ())))
+                      args.seed, args.timeout, tuple(dict.fromkeys(args.tracks or ())), args.window_days)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     out.write_text(json.dumps(report, indent=1))

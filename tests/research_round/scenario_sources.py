@@ -125,6 +125,27 @@ def reproducer(case: str) -> str:
     raise ValueError(case)
 
 
+def entering(source: str, bars: dict[str, int]) -> str:
+    """`source` entering each contract, by its first letter, at that bar instead of its 30th."""
+    assert source.count("if self.bars == 30:") == 1
+    return source.replace("if self.bars == 30:", f"if self.bars == {bars}[str(self.instrument_id)[0]]:")
+
+
+def moving() -> str:
+    """The handling source cancelling its stop at its 60th bar for a new one, whose denial it does not handle."""
+    source = handling()
+    for old, new in ((
+            "        if self.bars == 30:\n", """        if self.bars == 60:
+            for position in self.cache.positions_open(instrument_id=self.instrument_id, strategy_id=self.strategy_id):
+                for order in self.stops(position):
+                    self.cancel_order(order.client_order_id)
+        if self.bars == 30:
+"""), ("        if self.denied:  # DENIED\n", "        if self.denied and self.bars < 50:\n")):
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    return source
+
+
 # The holder reading every kind of signal data: it enters once each came and a kline's taker-buy share passes LEAST.
 READS = (
     ("class Holder(PassedStop, Strategy):\n", """class Holder(PassedStop, Strategy):
