@@ -163,7 +163,7 @@ def _prepare(job: dict) -> dict:
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
-    batches = []
+    batches, ends = [], []
     for price_type in ("LAST", "MARK"):
         table, gaps, used = series.stitch_series(cache, symbol, price_type, job["start"], end,
                                                  job["resumed"][price_type], trading,
@@ -180,6 +180,8 @@ def _prepare(job: dict) -> dict:
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
+        if table.num_rows or job["resumed"][price_type]:
+            ends.append(int(bars["ts_open"][-1]) if table.num_rows else job["start"] - MINUTE)
         if price_type == "LAST":
             report["trades_on"] = bool(np.any(bars["volume"][bars["ts_open"] >= end - DAY] > 0))
         if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
@@ -199,6 +201,9 @@ def _prepare(job: dict) -> dict:
                 writer.write_batch(batch)
         report["bars"] = str(path)
     found, report["funding_unread"] = funding(cache, symbol, job["start"], end, trading=trading)
+    if report["funding_unread"] is not None and ends and series.day_awaited(cache, min(ends) // DAY * DAY + DAY, end):
+        raise refuse("SOURCE_UNREACHABLE", "neither exchangeInfo nor public REST answers for a contract whose next "
+                     "daily archive may still come out; its day is not stored without it", missing=(symbol,))
     report["funding_reread"] = [row for row in found if row[0] < held]
     report["funding"] = [row for row in found if row[0] >= held]
     report["seconds"] = round(time.monotonic() - started, 1)
