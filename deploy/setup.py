@@ -368,9 +368,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         # Nothing is archived yet: a release of another line moves as if that cutover had not begun, and so does any
         # once the user took the confirmation back.
         journal = None
-    # The cutover that is dropped wrote its images in the env file and started nothing: they go back to the installed's.
+    # The cutover that is dropped wrote its images in the env file and started nothing: they go back to the installed's,
+    # which a move from it that was refused may already have written.
     undone = journal is None and begun is not None and any(
-        found["line"] == begun["line"] and names(env, found) for found in written(data))
+        (found["line"] == begun["line"] or found == stands) and names(env, found) for found in written(data))
     # The line whose releases go on here: all that names it to the entry while the services are down.
     progress.state["line"] = stands and (journal or (release if agreed() else stands))["line"]
     try:

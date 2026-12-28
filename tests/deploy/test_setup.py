@@ -567,6 +567,14 @@ class SetupTests(unittest.TestCase):
             self.docker.hash, self.docker.replays, made = "h2", ["r"], len(self.ups())
             self.assertEqual((self.prepare(task="t6")[1]["code"], len(self.ups())), ("BUSY", made))
             self.docker.replays = []
+        with self.subTest("a later release that is refused leaves the installed one to start its services"):
+            for item in self.docker.containers.values():
+                item["state"] = "exited"
+            with patch.object(setup.Cutover, "assess", side_effect=RuntimeError("its check failed")):
+                self.assertEqual(self.prepare(release("0.8.6", "4" * 40), task="t8")[1]["code"], "LEDGER_UNCHECKED")
+            self.assertEqual(self.prepare(task="t9")[1]["message"], "same")
+            write_env(self.env, {key: later[key] for key in setup.IMAGES})
+            self.left("v0.9")
         with self.subTest("the earlier line's ledger starts on its own image for a later release of it"):
             for item in self.docker.containers.values():
                 item["state"] = "exited"
