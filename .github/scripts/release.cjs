@@ -1,6 +1,7 @@
 // The release workflow's release step: once main-ready admitted the commit that carries a version's product, create the
 // GitHub release (and with it the version tag) on that commit and wake release-ready, which admits it to deploy-ready.
 // A tag created with the workflow's token starts no workflow, so release-ready is dispatched instead of woken by it.
+const { execFileSync } = require('node:child_process');
 const ready = require('./release-ready.cjs');
 const { SHA, VERSION, STAGING, compare } = ready;
 const MINUTE = 60 * 1000;
@@ -44,8 +45,13 @@ async function admitted(github, repo, sha, before) {
   return null;
 }
 
+// The replay runtime a service image pairs with (deploy/Dockerfile), '' when it was built without one (replay-pair.py).
+const pairOf = (service) => execFileSync('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'cat', service,
+  '/etc/trade/replay-runtime'], { encoding: 'utf8' }).trim();
+
 module.exports = async function release({ github, context, core, version, merged, notes,
-  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess }) {
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess,
+  pair = pairOf }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected repository');
   if (!VERSION.test(`v${version}`) || !SHA.test(merged) || !notes.trim()) throw Error('A version, its merged commit and its notes are required');
@@ -78,6 +84,10 @@ module.exports = async function release({ github, context, core, version, merged
       throw Error(`${sha}'s checks and tested artifacts do not admit it to ${STAGING}; release it by hand once they do`);
     }
     await wait(`${STAGING} to admit ${sha}`);
+  }
+  if (!pair(record.service)) {
+    throw Error(`${sha}'s service image pairs with no replay runtime (the warnings of its ide-image run's job pair say `
+      + `why), so no research could run on it: once a change with a changelog.d entry merged, start the workflow again with ${version}`);
   }
   await github.rest.repos.createRelease({ ...repo, tag_name: `v${version}`, target_commitish: sha, name: `v${version}`,
     body: notes, make_latest: 'true' });

@@ -199,10 +199,12 @@ class SettlementTests(unittest.TestCase):
     def test_without_a_price_the_run_asks_again_for_an_hour_and_then_says_why(self):
         self.answers = ["no trade yet", OSError("down"), None] + ["no trade yet"] * 40
         self.delist()
-        self.tick(60 * 70, seconds=1)
+        self.tick(3000)
+        self.assertEqual(self.lines, [], "still asking after 50 minutes")
+        self.tick(1200)
         self.assertEqual([(line["price"], line["reason"]) for _, line in self.lines], [(None, "no trade yet")])
         self.assertEqual((self.canceled, self.published, self.closed), ([], [], []))
-        self.assertGreater(len(self.answers), 10, "one read each two minutes")
+        self.assertEqual(len(self.answers), 43 - 31, "one read each two minutes")
         self.answers = [settlement.infer(AT, PRINTED, index(), LATER)]
         self.of = self.started()  # a resumed run tries again
         self.assertEqual(self.delist(), {IID: AT * NS})

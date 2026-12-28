@@ -187,8 +187,9 @@ func TestCreateRefusals(t *testing.T) {
 		"both spellings":     {`"ReadonlyRootfs":true`, `"ReadonlyRootfs":false,"readonlyrootfs":true`},
 		"seccomp off":        {`"SecurityOpt":["no-new-privileges"]`, `"SecurityOpt":["seccomp=unconfined"]`},
 		"no process limit":   {`"PidsLimit":256`, `"PidsLimit":-1`},
-		"no memory limit":    {`"Memory":268435456`, `"Memory":0`},
-		"negative memory":    {`"Memory":268435456`, `"Memory":-1`},
+		// Memory and MemorySwap alike, as the swap rule refuses any other pair by itself.
+		"no memory limit":    {`268435456`, `0`},
+		"negative memory":    {`268435456`, `-1`},
 		"zero process limit": {`"PidsLimit":256`, `"PidsLimit":0`},
 		"restart":            {`"Name":"no"`, `"Name":"always"`},
 		"log driver":         {`"Type":"json-file"`, `"Type":"syslog"`},
@@ -229,7 +230,7 @@ func TestCreateRefusals(t *testing.T) {
 			if !strings.Contains(body, change[0]) {
 				t.Fatalf("the recorded create has no %s", change[0])
 			}
-			code, text := call(t, server, "POST", "/containers/create?name=trade-paper-x", strings.Replace(body, change[0], change[1], 1))
+			code, text := call(t, server, "POST", "/containers/create?name=trade-paper-x", strings.ReplaceAll(body, change[0], change[1]))
 			if code != 403 || !strings.Contains(text, "DOCKER_API_REFUSED") {
 				t.Fatalf("not refused: %d %s", code, text)
 			}

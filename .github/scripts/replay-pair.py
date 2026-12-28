@@ -10,9 +10,9 @@ moved to that build, or kept an index equal to it in all but the revision label 
 So this first waits while a runtime-image push run of this commit or an ancestor can still publish a replay image,
 or, when this commit's replay inputs differ from `main-built`'s, while its own run has yet to appear; then it reads `main-built` and `main`. Anything else
 pairs with none: `main-built` names a revision with other replay inputs (a build failed, or a later one published),
-`main` holds another content, or the registry or the Actions API cannot be read in time. A service image without a
-pair runs no research from it, and nothing else it serves needs one, so no read failure here fails the build: a
-transient one leaves the commit unpaired.
+`main` holds another content. A service image without a pair runs no research from it, so no release is made on one
+(release.cjs). A registry that cannot be read says nothing about the pair: it is read again for FAILED_WAIT, and then
+this fails, so the commit is not taken for an unpaired one, its checks withhold it, and running the job again pairs it.
 
 Writes `replay=<image>@sha256:...` or an empty `replay=` to GITHUB_OUTPUT.
 """
@@ -42,8 +42,9 @@ PAIR = re.compile(r"ghcr\.io/[a-z0-9._-]+/trade-runtime@sha256:[0-9a-f]{64}\Z")
 INDEX_KINDS = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 WORKFLOW = "runtime-image.yml"
 READS = 5  # reads of a tag ghcr may serve late, 3 s apart
-WAIT = 30 * 60  # the longest wait for running runtime builds; the step's timeout is longer
+WAIT = 30 * 60  # the longest wait for running runtime builds; the job's timeout is longer
 POLL = 30
+FAILED_WAIT = 10 * 60  # how long failed reads of the registry are repeated, POLL apart
 START = timedelta(minutes=15)  # a run GitHub created gets its first job well within this
 
 
@@ -155,15 +156,15 @@ def settle(image: str, repository: str, head: str, sleep: Callable[[float], None
 
 def paired(image: str, sleep: Callable[[float], None]) -> str | None:
     """The replay image reference HEAD pairs with, or None, from what `main-built` and `main` name now."""
-    base = None
     for attempt in range(READS):  # a `main-built` just moved may be served late
         base = selector.built_from(f"{image}:main-built")
         if base and REVISION.fullmatch(base) and same_inputs(base):
             break
-        base = None
         if attempt < READS - 1:
             sleep(3)
-    if base is None:
+    else:
+        if base is None:
+            raise OSError(f"{image}:main-built could not be read")
         warn(f"{image}:main-built names no build with this commit's replay inputs")
         return None
     _, label, content = index(image, f"sha-{base}")
@@ -183,11 +184,16 @@ def decide(image: str, repository: str, head: str, sleep: Callable[[float], None
            clock: Callable[[], float] | None = None) -> str | None:
     sleep, clock = sleep or time.sleep, clock or time.monotonic
     settle(image, repository, head, sleep, clock)
-    try:
-        pair = paired(image, sleep)
-    except Exception as error:  # noqa: BLE001  (any read failure leaves the commit unpaired, never a failed build)
-        warn(f"cannot read the replay images ({error}): this commit pairs with none")
-        return None
+    deadline = clock() + FAILED_WAIT
+    while True:
+        try:
+            pair = paired(image, sleep)
+            break
+        except Exception as error:  # noqa: BLE001  (whatever failed, the next read may not)
+            if clock() >= deadline:
+                raise
+            warn(f"cannot read the replay images ({error}); reading again")
+        sleep(POLL)
     if pair is not None and not PAIR.fullmatch(pair):
         raise ValueError(f"the replay pair {pair!r} is no trade-runtime digest reference")
     return pair
