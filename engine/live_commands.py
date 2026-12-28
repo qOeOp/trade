@@ -167,6 +167,15 @@ def lasting(before: dict, now: dict) -> bool:
     return bool(before) and ("unknown_orders" in {**before, **now} or bool(parts(before) & parts(now)))
 
 
+def deny_first(session: Session, detail: str, reason: str) -> None:
+    """Deny only the entry whose account read has ended, natively; the run goes on, and the next entry reads for itself.
+    Removed first, as before a submit: its callbacks run at once."""
+    pending = session.pending_entries.pop(0)
+    session.account_observation = None
+    live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
+    live_connection.next_entry(session)
+
+
 def dispatch_entry(session: Session) -> None:
     if not session.pending_entries:
         return
@@ -181,7 +190,13 @@ def dispatch_entry(session: Session) -> None:
     pending = session.pending_entries[0]
     symbol = symbol_of(pending.order.instrument_id)
     try:
-        snapshot = live_observation.observed_account(session, "entry")
+        try:
+            snapshot = live_observation.observed_account(session, "entry")
+        except Refusal as exc:
+            if exc.code != "LIVE_ACCOUNT_UNAVAILABLE" or session.entry_gate is None:
+                raise
+            deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652)
+            return
         if snapshot is None:
             return
         observation = keep(session.output, "entry-account", snapshot)
@@ -224,12 +239,7 @@ def dispatch_entry(session: Session) -> None:
         except Refusal as exc:
             if getattr(exc, "code", None) != "LIVE_CLOCK" or session.entry_gate is None:
                 raise
-            # Over the clock limit and nothing else: only this entry is denied, natively, and the run goes on (the
-            # user, 2026-11-13). Removed first, as before a submit: its callbacks run at once.
-            session.pending_entries.pop(0)
-            session.account_observation = None
-            live_connection.deny(session, pending.order, "entry_clock_skew", pending.held_ns(), reason="clock")
-            live_connection.next_entry(session)
+            deny_first(session, "entry_clock_skew", "clock")  # over the limit and nothing else (the user, 2026-11-13)
             return
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this

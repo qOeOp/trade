@@ -1008,6 +1008,46 @@ class NativeEntryTests(unittest.TestCase):
         live_lifecycle.source_outcome(self.session, self.engine.cache)
         self.assertFalse(self.session.failed)
 
+    def unread(self, code):
+        """An entry whose own account read fails with `code`; the reads after it answer again."""
+        self.reader.failure = LiveRefusal(code, "Binance GET /fapi/v1/time returned HTTP 503")
+        self.reader.release.set()
+        entry = self.limit(price="95.00")
+        self.source.submit_order(entry)
+        refused(self.session.account_observation.result.result, 2, error=LiveRefusal)
+        self.reader.failure = None
+        return entry
+
+    def test_an_entry_whose_account_read_fails_is_denied_natively_and_the_next_one_gets_its_own_read(self):
+        """#6652; the owner, 2026-12-28."""
+        position = self.owned_position()
+        stop = self.stop()
+        first, second = self.unread("LIVE_ACCOUNT_UNAVAILABLE"), self.limit(price="96.00")
+        self.source.submit_order(second)
+        commands.dispatch_entry(self.session)
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [second])
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (first, second, stop)],
+                         [OrderStatus.DENIED, OrderStatus.ACCEPTED, OrderStatus.ACCEPTED])
+        self.assertTrue(self.engine.cache.position(position.id).is_open)
+        [row] = self.read_events("entry_denied")
+        self.assertEqual((row["client_order_id"], row["detail"]), (str(first.client_order_id), "entry_account_unavailable"))
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+
+    def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
+        for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),
+                           ("LIVE_OBSERVATION_STALE", self.session.entry_gate), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
+            with self.subTest(code):
+                self.session.stopping = self.session.failed = False
+                self.session.entry_gate = gate
+                entry = self.unread(code)
+                self.assert_dispatch_refused(code)
+                self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+        self.assertEqual(self.read_events("entry_denied"), [])
+
     def test_a_clock_entry_without_a_gate_or_without_a_server_time_still_ends_the_run(self):
         # Negative controls: no native gate to deny with, and a read with no usable server time.
         for clock, gate in ((self.ahead(), None), ([], self.session.entry_gate)):

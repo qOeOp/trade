@@ -99,11 +99,18 @@ state and the cash budget before the native submit:
   entry (`LIVE_CONNECTION_UNVERIFIED`), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
 
-An entry refused at any of these steps, a failed or late account read included, ends the run: each entry not yet sent is
+An entry refused at any of these steps, a late or incomplete account read included, ends the run: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
 only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`), unless the read has no usable
 server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
-(`contract_status`). Nothing is retried, no order event is fabricated and no dispatch queue persisted.
+(`contract_status`). No order is sent again, no order event is fabricated and no dispatch queue persisted.
+
+An entry whose own account read fails (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or cannot be reached; a 5xx, a
+429 or a lost connection is tried three times) is denied natively as well, never sent, and the run goes on (`entry_denied`,
+`entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it each read for themselves, so a
+long outage denies them one by one; during a ban with more than five seconds left they are denied without a request. Open
+positions keep their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an
+account read.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
