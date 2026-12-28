@@ -7,12 +7,12 @@ month's agg_trade file.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 import os
 from pathlib import Path
 import time
 
-from market import aggtrades, files, gapfill, importers
+from market import aggtrades, files, gapfill, importers, store
 from shared import clock, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -21,6 +21,18 @@ from shared.refusals import refuse
 # Measured in a container (peak resident size, #6183): 0.44 GiB for 20.5 million rows (BTCUSDT 2020-03), 0.48 GiB
 # for 53.5 million (ETHUSDT 2024-03).
 WORKER_MEMORY = 2**29
+
+
+def untraded(market: files.Market, symbol: str, month: date) -> frozenset[str]:
+    """The days (YYYY-MM-DD) of a `month` the bars hold whole before the contract's first traded minute there and after its
+    last: it was not listed yet or no longer, and Binance publishes no aggTrades archive of them. None when the bars hold no
+    trade of it in the month."""
+    after = clock.next_month(month)
+    traded = store.trading_days(market, [symbol], month, after)[symbol]
+    if not traded or (files.last_time(market, files.data_file("bar", month)) or 0) < clock.day_ms(after - timedelta(days=1)):
+        return frozenset()
+    return frozenset(day.isoformat() for count in range((after - month).days)
+                     if not min(traded) <= (day := month + timedelta(days=count)) <= max(traded))
 
 
 def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:
@@ -32,7 +44,8 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str], lo
     def run(market: files.Market, scope: list[str], start: int, end: int) -> dict:
         jobs = [{"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start, "end": end,
                  "held": bool(files.entries(market, "agg_trade", [symbol], start, end)),
-                 "earlier": importers.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
+                 "earlier": importers.earlier_file(market, "agg_trade", symbol, start),
+                 "untraded": untraded(market, symbol, month)} for symbol in scope]
         with pools.room(WORKER_MEMORY, min(len(jobs), os.process_cpu_count() or 1), "the trades import") as workers:
             return {"codec": aggtrades.CODEC,
                     "per_symbol": importers.contract_files(market, jobs, trade_month, workers, log)}
@@ -41,14 +54,14 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str], lo
                                   "the market holds no bars yet")
 
 
-def filled_month(cache: Path, symbol: str, start: int, end: int, earlier: bool, consume):
+def filled_month(cache: Path, symbol: str, start: int, end: int, earlier: bool, consume, untraded: frozenset[str]):
     """`consume(month_rows(...))` and the fills it took, {day: gapfill.Fill}: at a day whose ids break
     (SEQUENCE_GAP), that day's fill (market.gapfill.day_fill, which refuses SEQUENCE_GAP naming the check that failed)
     and the month read again accepting exactly its breaks, once per such day."""
     fills: dict = {}
     while True:
         try:
-            return consume(aggtrades.month_rows(cache, symbol, start, end, earlier, fills)), fills
+            return consume(aggtrades.month_rows(cache, symbol, start, end, earlier, fills, untraded)), fills
         except Refusal as exc:
             day = refused_day(exc)
             if exc.code != "SEQUENCE_GAP" or day is None or day in fills:
@@ -87,7 +100,7 @@ def trade_month(job: dict) -> dict:
                 yield batch
         return files.write_file(market, "agg_trade", month, symbol, rows())
 
-    written, fills = filled_month(cache, symbol, start, end, job["earlier"], write)
+    written, fills = filled_month(cache, symbol, start, end, job["earlier"], write, job["untraded"])
     kept = {day: fill for day, fill in fills.items() if start <= clock.day_ms(date.fromisoformat(day)) < end}
     first = []
     if kept or (market.root / files.relative_path("agg_trade_fill", month, symbol)).exists():
@@ -99,7 +112,7 @@ def trade_month(job: dict) -> dict:
     return {"written": written, "first": first, "result": result}
 
 
-def sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
+def sound(profile: dict, cache: Path, symbol: str, month: date, earlier: bool) -> bool:
     """A cached month read through outside the import lock as the import reads it (filled_month, a break
     filled from the raw trades archive when it can be): False at a broken aggTrade sequence no fill mends or any
     other refusal of an archive's content, so a hole whose gap is still there never takes the lock to write the days
@@ -109,7 +122,7 @@ def sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
             pass
     try:
         filled_month(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)), earlier,
-                               drain)
+                     drain, untraded(files.open_market(profile, "reader"), symbol, month))
     except Refusal:
         return False
     return True

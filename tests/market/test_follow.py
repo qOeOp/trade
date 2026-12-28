@@ -154,11 +154,11 @@ class MonthlyTests(unittest.TestCase):
         self.months: dict[tuple, set[date]] = {}
         self.cleared: list[tuple] = []
         self.broken: set[tuple] = set()
-        for name, side in (("_published", lambda cache, symbol, month, earlier: (symbol, month) not in self.unpublished),
+        for name, side in (("_published", lambda profile, cache, symbol, month, earlier: (symbol, month) not in self.unpublished),
                            ("import_month", self.importing), ("_held", self.listed),
                            ("_clear", lambda cache, symbol, month: self.cleared.append((symbol, month))),
                            ("_republished", lambda cache, symbol, month, earlier: True),
-                           ("sound", lambda cache, symbol, month, earlier: (symbol, month) not in self.broken)):
+                           ("sound", lambda profile, cache, symbol, month, earlier: (symbol, month) not in self.broken)):
             stand_in = patch.object(tradeimport if name in ("sound", "import_month") else follow, name, side_effect=side)
             stand_in.start()
             self.addCleanup(stand_in.stop)
@@ -200,7 +200,7 @@ class MonthlyTests(unittest.TestCase):
 
     def test_the_eve_is_waited_for_only_once_the_contract_holds_an_earlier_month(self):
         self.run_months(date(2025, 3, 2), symbols=("BTCUSDT",))  # as the importer requires it
-        self.assertEqual([call.args[2:] for call in follow._published.call_args_list], [(JAN, False), (FEB, True)])
+        self.assertEqual([call.args[3:] for call in follow._published.call_args_list], [(JAN, False), (FEB, True)])
 
     def test_a_month_not_fully_published_waits_and_one_long_closed_is_passed_over(self):
         self.holding(JAN)
@@ -383,7 +383,7 @@ class SpendTests(unittest.TestCase):
         # A round catching up February and March: February's spent archives go before March's download.
         calls = []
         with patch.object(follow, "_held", return_value={"BTCUSDT": set()}), \
-                patch.object(follow, "_published", side_effect=lambda *a: calls.append(("download", a[2])) or True), \
+                patch.object(follow, "_published", side_effect=lambda *a: calls.append(("download", a[3])) or True), \
                 patch.object(tradeimport, "import_month", return_value={"per_symbol": {"BTCUSDT": {"rows": 1}}}):
             follow._monthly({}, FEB, ["BTCUSDT"], Path("/nonexistent"), follow.Memory(), date(2025, 4, 2),
                             None, entries("BTCUSDT"), lambda: calls.append(("spend", None)))
@@ -1149,6 +1149,35 @@ class RoundTests(unittest.TestCase):
             self.assertEqual({symbol: (entry["state"], entry["missing_from"]) for symbol, entry in metrics_.items()},
                              {"BTCUSDT": ("lagging", "2025-01-31"), "ETHUSDT": ("caught_up", None), "SOLUSDT": ("lagging", "2025-01-31")})
 
+    def test_a_delisted_contracts_trades_are_caught_up_and_those_of_one_still_trading_lag(self):
+        """#6605 D8: no archive comes after its last trade, so the import stayed unhealthy. BTCUSDT trades on, and SOLUSDT has no
+        bars that say."""
+        symbols, today = ("BTCUSDT", "ETHUSDT", "SOLUSDT"), date(2025, 3, 9)
+        profile, feb = self.market(symbols), [day_ms(day) for day in sorted(days_of(FEB, date(2025, 2, 28)))]
+        seed(profile, month="2025-02", through="2025-03-01", terms=[], members=[(FEB, "BTCUSDT")], bars={
+            (symbol, "LAST"): {"ts_open": feb, **{name: [1] * len(feb) for name in ("open", "high", "low", "close")}, "volume": [volume] * len(feb)}
+            for symbol, volume in (("BTCUSDT", 1), ("ETHUSDT", 0))})
+        seed(profile, month="2025-03", through=today.isoformat(), terms=[], bars={("BTCUSDT", "LAST"): {
+            "ts_open": [day_ms(day) for day in sorted(days_of(MAR, today))],
+            **{name: [1] * 8 for name in ("open", "high", "low", "close", "volume")}}})
+        held = {symbol: {JAN} for symbol in symbols}
+        jan = {"ts_open": [day_ms(date(2025, 1, 5))], **{name: [1] for name in ("open", "high", "low", "close", "volume")}}
+        seed(profile, month="2025-01", through="2025-02-01", terms=[], bars={("ETHUSDT", "LAST"): jan})
+        with patch.object(follow, "_held", return_value=held), serving(Exchange(START)):
+            for bar_symbols, state in ((None, "caught_up"), (["BTCUSDT", "ETHUSDT"], "caught_up"), (["BTCUSDT"], "lagging")):
+                status = self.round_of(profile, scope(symbols, bar_symbols=bar_symbols), today)
+                self.assertEqual({symbol: entry["state"] for symbol, entry in status["kinds"]["trades"].items()},
+                                 {"BTCUSDT": "lagging", "ETHUSDT": state, "SOLUSDT": "lagging"})
+            held["ETHUSDT"] = {date(2024, 12, 1)}  # the month of its last trade is still to come
+            status = self.round_of(profile, scope(symbols), today)
+            self.assertEqual(status["kinds"]["trades"]["ETHUSDT"]["state"], "lagging")
+
+    def round_of(self, profile: dict, scoped, today: date) -> dict:
+        with patch.object(follow, "_bars"), patch.object(follow, "_additions"), patch.object(follow, "_monthly"), \
+                patch.object(follow, "_holes"), patch.object(follow, "_round_metrics"), patch.object(follow, "_round_klines"), \
+                patch.object(follow, "_backfill"):
+            return follow.run_round(profile, scoped, self.cache, follow.Memory(), at(today), lambda _: None)
+
     def test_metrics_a_round_has_imported_no_longer_read_lagging_while_it_runs(self):
         """#6548: a pool turned on read lagging, contract by contract, for the hours the round then went on."""
         profile, seen = self.market(("BTCUSDT",)), []
@@ -1289,13 +1318,13 @@ class MonthlyImportTests(unittest.TestCase):
         self.assertEqual(held, {JAN, MAR})
         self.assertEqual(follow.holes(held, JAN), [FEB])
         # Read through outside the lock, the gap month is unsound and the month after it sound.
-        self.assertEqual((tradeimport.sound(cache, "BTCUSDT", FEB, True), tradeimport.sound(cache, "BTCUSDT", MAR, True)),
+        self.assertEqual((tradeimport.sound(profile, cache, "BTCUSDT", FEB, True), tradeimport.sound(profile, cache, "BTCUSDT", MAR, True)),
                          (False, True))
 
     def test_a_month_whose_gap_the_raw_trades_fill_is_imported_with_its_fill(self):
         profile, cache = self.market(gap_on=date(2025, 2, 10), filled=True)
         memory = follow.Memory()
-        self.assertTrue(tradeimport.sound(cache, "BTCUSDT", FEB, True))
+        self.assertTrue(tradeimport.sound(profile, cache, "BTCUSDT", FEB, True))
         follow._monthly(profile, JAN, ["BTCUSDT"], cache, memory, APR, lambda _: None, entries("BTCUSDT"))
         self.assertEqual((memory.skipped, memory.stopped), ({}, {}))
         self.assertEqual(follow._held(profile, ["BTCUSDT"])["BTCUSDT"], {JAN, FEB, MAR})

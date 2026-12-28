@@ -1,0 +1,2 @@
+- Fixed — market: the complete aggTrades of the month a contract was listed or delisted in are imported. Binance publishes no archive of the days before or after its trading, for which the import waited 40 days and then skipped the month; the stored bars now say which days those are. After an upgrade `market follow` imports such months by itself (#6605).
+- Fixed — market: a contract with aggTrades that was delisted no longer keeps `market-import` unhealthy: once the bars show that it stopped trading, its trades count as caught up (#6605).

@@ -279,18 +279,26 @@ def _keys(symbol: str, month: date, eve: bool = True) -> list[str]:
     return [sources.aggtrades_key(symbol, day.isoformat()) for day in days]
 
 
-def _published(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
+def _published(profile: dict, cache: Path, symbol: str, month: date, earlier: bool) -> bool:
     """Download a month's aggTrades archives into the cache, streamed and outside the import lock, with the eve's when
-    the contract holds an `earlier` month (the import requires it then, aggtrades.month_rows). Whether all are out."""
-    return all(sources.published(cache, key) is not None for key in _keys(symbol, month, earlier))
+    the contract holds an `earlier` month (the import requires it then, aggtrades.month_rows). Whether all are out but
+    those of days before its listing or after its delisting (tradeimport.untraded)."""
+    untraded = None
+    for key in _keys(symbol, month, earlier):
+        if sources.published(cache, key) is None:
+            if untraded is None:  # reads the month's bars: only for a contract that lacks one
+                untraded = tradeimport.untraded(files.open_market(profile, "reader"), symbol, month)
+            if sources.period(key) not in untraded:
+                return False
+    return True
 
 
-def _overtaken(cache: Path, symbol: str, month: date, today: date, earlier: bool) -> bool:
+def _overtaken(profile: dict, cache: Path, symbol: str, month: date, today: date, earlier: bool) -> bool:
     """Whether a month whose archives are not all out stops being waited for: it closed GIVE_UP_DAYS ago, or the whole
     of the closed month after it is out. A day published later still comes in as a hole."""
     after = clock.next_month(month)
     return (today - after).days >= GIVE_UP_DAYS or (clock.next_month(after) <= today
-                                                    and _published(cache, symbol, after, earlier))
+                                                    and _published(profile, cache, symbol, after, earlier))
 
 
 def _clear(cache: Path, symbol: str, month: date) -> None:
@@ -339,8 +347,8 @@ def _monthly(profile: dict, first: date, symbols: list[str], cache: Path, memory
         for symbol in [symbol for symbol, value in pending.items() if value == month]:
             try:
                 earlier = any(held_month < month for held_month in held[symbol])
-                out = _published(cache, symbol, month, earlier)
-                passed = not out and _overtaken(cache, symbol, month, today, earlier)
+                out = _published(profile, cache, symbol, month, earlier)
+                passed = not out and _overtaken(profile, cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
                 _contract_failed("trades", symbol, exc, memory, entries[symbol])
                 out = passed = False
@@ -409,8 +417,8 @@ def _holes(profile: dict, first: date, symbols: list[str], cache: Path, memory: 
         for month in holes(held[symbol], first):
             try:
                 earlier = any(held_month < month for held_month in held[symbol])
-                if not (_republished(cache, symbol, month, earlier) and _published(cache, symbol, month, earlier)
-                        and tradeimport.sound(cache, symbol, month, earlier)):
+                if not (_republished(cache, symbol, month, earlier) and _published(profile, cache, symbol, month, earlier)
+                        and tradeimport.sound(profile, cache, symbol, month, earlier)):
                     continue
                 entries[symbol]["rows"] += tradeimport.import_month(profile, month, cache, [symbol], log)["rows"]
                 entries[symbol].setdefault("filled", []).append(f"{month:%Y-%m}")
@@ -462,6 +470,21 @@ def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: da
     return metrics.ended(profile, held, listing["bars"])
 
 
+def _trades_ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
+    """The contracts holding aggTrades whose next month to import closed over LAG_DAYS ago and that trade no more from its
+    first day on, by bars that show them trading in the last month held and reach as far past the next: no archives come."""
+    last, late = {}, {}
+    for symbol in scope.symbols if listing["bars"] else ():
+        if (held := listing["trades"][symbol]) and (scope.bar_symbols is None or symbol in scope.bar_symbols):
+            due = following(held, scope.trades_from, memory.skipped.get(("trades", symbol), ()))
+            if clock.next_month(due) < min(today, max(listing["bars"].values())) - timedelta(days=LAG_DAYS):
+                last[symbol], late[symbol] = (first - timedelta(days=1) for first in (max(held), due))
+    if not late:
+        return set()
+    market = files.open_market(profile, "reader")
+    return files.traded_after(market, last) - files.traded_after(market, late)
+
+
 def _metrics_from(listing: dict, scope: Scope) -> dict[str, date]:
     """{contract: first day due} of the metrics a round keeps."""
     return {**{symbol: scope.metrics_from for symbol in scope.symbols}, **listing.get("metrics_from", {})}
@@ -500,7 +523,8 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 due = following(listing["trades"][symbol], scope.trades_from, memory.skipped.get(("trades", symbol), ()))
                 entry["next_month"] = f"{due:%Y-%m}"
                 closed = clock.next_month(due)
-                entry["state"] = ("caught_up" if closed > today else "lagging" if closed < lag else "waiting")
+                entry["state"] = ("caught_up" if closed > today or symbol in listing.get("trades_ended", ())
+                                  else "lagging" if closed < lag else "waiting")
         for symbol, entry in entries.items() if kind == "trades" else ():
             entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get(("trades", symbol), ())]
         if kind in WHOLE and "*" in entries:
@@ -655,7 +679,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         try:
             now_held = _listings(profile, scope)
             now_held.update(lacking=_lacking(profile, now_held, scope, memory), index_behind=_index_behind(profile, now_held),
-                            ended=_ended(profile, now_held, scope, memory, today))
+                            ended=_ended(profile, now_held, scope, memory, today),
+                            trades_ended=_trades_ended(profile, now_held, scope, memory, today))
             last = running[1].get("kinds", {})
             begun = {kind: {key: dict(entry) for key, entry in kinds[kind].items()} for kind in KINDS
                      if kind not in WHOLE or kind in finished}
@@ -684,6 +709,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         listing = _listings(profile, scope)
         listing["lacking"], listing["index_behind"] = _lacking(profile, listing, scope, memory), _index_behind(profile, listing)
         listing["ended"] = _ended(profile, listing, scope, memory, today)
+        listing["trades_ended"] = _trades_ended(profile, listing, scope, memory, today)
     except Exception as exc:
         status["round_refusal"] = status["round_refusal"] or _refusal(exc)
         listing = None

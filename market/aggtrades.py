@@ -248,9 +248,11 @@ def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State, accep
                                              accepted=accepted)
 
 
-def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fills: dict | None = None):
+def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fills: dict | None = None,
+               untraded: frozenset[str] = frozenset()):
     """A contract month's daily archives as `batches` rows, each fetched into `cache` or read from it, after the eve
-    (`eve`); without it the sequence starts on the first day. `fills` ({day: gapfill.Fill}) names the breaks each day
+    (`eve`); without it the sequence starts on the first day. A day of `untraded` (tradeimport.untraded) may have none: Binance
+    publishes no archive of it. `fills` ({day: gapfill.Fill}) names the breaks each day
     accepts."""
     fills = fills or {}
 
@@ -263,5 +265,6 @@ def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fi
         pass
     for moment in range(start, end, sources.DAY):
         day = clock.ms_day(moment).isoformat()
-        yield from batches(sources.fetch_archive(cache, sources.aggtrades_key(symbol, day)), symbol, day, state,
-                           accepted=accepted(moment))
+        path = (sources.published if day in untraded else sources.fetch_archive)(cache, sources.aggtrades_key(symbol, day))
+        if path is not None:
+            yield from batches(path, symbol, day, state, accepted=accepted(moment))
