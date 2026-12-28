@@ -4,6 +4,7 @@
 // event to highlight, the Trades window's tab, and the day picked in the calendar.
 import { streamUrl, type Readings, type PaperState, type Seal } from "../lib/paperApi";
 import type { JournalLine, RuntimeFailure } from "../lib/journal";
+import { signedOut } from "../lib/transport";
 import { CATEGORIES, type Category } from "../model/paper";
 import { atom, persistedAtom, useAtom } from "./atom";
 
@@ -127,12 +128,11 @@ function open(key: string, symbol: string | null): void {
     update((s) => ({ ...s, seal: JSON.parse((event as MessageEvent).data) }));
     events.close();
   });
-  // A lost stream is opened again here, where the browser would have, since its URL names what the page holds by now; one
-  // refused (closed, readyState 2) is not, as the browser would not.
+  // A lost stream is opened again here for as long as the run is followed, since its URL names what the page holds by now.
+  // So is one refused, which the browser would leave closed: the page's server answers 502 while the daemon restarts.
   events.onerror = () => {
     update((s) => ({ ...s, link: "lost" }));
-    if (events.readyState === 2) return;
     events.close();
-    setTimeout(() => { if (source === events) open(key, symbol); }, RETRY_MS);
+    setTimeout(() => { if (source === events && !signedOut()) open(key, symbol); }, RETRY_MS);
   };
 }

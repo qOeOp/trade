@@ -7,7 +7,7 @@ export function Notice({ tone, title, children, onClose }: { tone: "fail" | "mis
   return (
     <div role={tone === "fail" ? "alert" : "status"} className="flex items-start gap-3 rounded-popup border border-line-strong bg-popup px-4 py-3 text-dense shadow-popup">
       <Icon name="warning" size={16} tone={tone} className="mt-0.5 shrink-0" />
-      <div className="min-w-0 wrap-anywhere">
+      <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="font-medium text-fg">{title}</p>
         {children}
       </div>

@@ -29,13 +29,13 @@ export function PhoneRow({ onClick, disabled, children }: { onClick: () => void;
   );
 }
 
-/** An amount as the equity reading shows it: the whole part large, cents and the unit faint. */
+/** An amount as the equity reading shows it: the whole part large, cents and the unit faint; an unknown one has no unit. */
 export function Amount({ value, size = "large" }: { value: number | null; size?: "large" | "medium" }) {
-  const [whole = MISSING, cents = ""] = (value === null ? "" : fixed(value, 2) ?? "").split(".");
+  const text = value === null ? null : fixed(value, 2), [whole, cents] = (text ?? MISSING).split(".");
   return (
     <span className="whitespace-nowrap font-semibold tabular-nums leading-none tracking-tighter" style={{ fontSize: size === "large" ? 34 : 24 }}>
       {whole}{cents && <span className="text-fg-faint">.{cents}</span>}
-      <span className="ml-1.5 align-baseline text-dense font-normal tracking-normal text-fg-faint">USDT</span>
+      {text !== null && <span className="ml-1.5 align-baseline text-dense font-normal tracking-normal text-fg-faint">USDT</span>}
     </span>
   );
 }

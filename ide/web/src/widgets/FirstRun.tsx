@@ -116,7 +116,12 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
       local: value === null, step: null, refusal: null });
     const answer = await askSetup(value ?? { local: true });
     if ("state" in answer) setSetup(answer);
-    else { setSetup({ ...setup, refusal: null }); setLocal(answer); }
+    else {
+      // The request itself was refused, so no start read the key: it stands as added only if an earlier one accepted it.
+      setPressed(pressed && !refusesKey(setup.refusal));
+      setSetup({ ...setup, refusal: null });
+      setLocal(answer);
+    }
   };
   const page = (children: ReactNode) => (
     <div className="grid h-full place-items-center overflow-auto bg-frame p-6 text-ui text-fg">

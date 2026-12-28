@@ -90,8 +90,13 @@ export function HeatTile({ tile, frame, color, hovered, selected, onPick, opens 
       const withStats = w > 240 && (rows >= 10 || rows - Math.min(n.coins.length, 8) >= 3);
       mid = <>{leaders(n, color, Math.min(withStats ? rows - 4 : rows, 8), w)}{withStats && groupStats(n, color)}</>;
     }
-    if (w > 150 && h > 80) foot = `${usd(n.cap, 1)}${w > 260 ? ` · median ${shown(n.median, color, 1)}` : ""} · ${n.up}↑ ${n.down}↓${isChange(color) ? "" : " 24h"}${w > 300 && local ? ` · ${local} local` : ""}`;
-    else if (w > 90 && h > (stack ? 80 : 60)) foot = usd(n.cap, 1);
+    if (w > 90 && h > (stack ? 80 : 60)) {
+      const cap = usd(n.cap, 1), median = ` · median ${shown(n.median, color, 1)}`, held = local ? ` · ${local} local` : "";
+      const counts = ` · ${n.up}↑ ${n.down}↓${isChange(color) ? "" : " 24h"}`;
+      // The most of it that fits whole, never cut.
+      foot = (h > 80 ? [cap + median + counts + held, cap + median + counts, cap + counts] : [])
+        .find((text) => text.length * valueSize * 0.62 + 2 * st.pad + 2 <= w) ?? cap;
+    }
   }
   const style: CSSProperties = {
     left: tile.x, top: tile.y, width: w, height: h, borderRadius: corners(tile.x, tile.y, w, h, frame.width, frame.height),

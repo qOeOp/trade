@@ -142,7 +142,7 @@ test("the phone's prices say that what a run holds of its contracts is unknown",
   const coin = (base) => ({ symbol: `${base}USDT`, base, price: 1, change24h: 0, funding: 0 });
   const market = async (r) => draw(createElement((await load(r, {
     "state/market": { marketTabShown: { set() {} }, useOverviewService: () => "present", useSnapshot: () => ({ coins: ["BTC", "ETH", "SOL"].map(coin), sectors: [], categories: [], sources: {}, global: null }) },
-    "state/paper": { usePaperRuns: () => ({ runs: [] }) }, "widgets/market/CoinsWindow": { heldAge: () => "" },
+    "state/paper": { usePaperRuns: () => ({ runs: [] }) }, "widgets/market/CoinsWindow": { PricesAge: () => null },
     "model/treemap": { layout: () => [], level: () => [] },
   })("shell/phone/MarketTab.tsx")).MarketTab));
   assert.match(await market(run()), /BTC .*Yours: Live unknown ETH .*Yours: Live unknown SOL (?!.*Yours)/);

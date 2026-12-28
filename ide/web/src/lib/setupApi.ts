@@ -59,8 +59,9 @@ export const refusesKey = (refusal: SetupRefusal | null) => refusal?.code === "D
 export const question = (setup: Setup, refusal: SetupRefusal | null, repository: string | null, changing: boolean): "repository" | "key" =>
   changing || refusesRepository(refusal) || !(repository ?? setup.repository) ? "repository" : "key";
 
-/** What the page's field may hold before it is worth asking: the service decides. */
-export const namesRepository = (text: string) => /[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/.test(text);
+/** What the page's field may hold before it is worth asking, as the service reads it (ledger/first_run.py origin_of). */
+export const namesRepository = (text: string) =>
+  /^(?:(?:https?:\/\/)?(?:www\.)?dolthub\.com\/repositories\/[\w-]+\/[\w-]+(?:[/?#].*)?|(?:https:\/\/doltremoteapi\.dolthub\.com\/)?[\w-]+\/[\w-]+\/?)$/.test(text.trim());
 
 /** A step of the bootstrap, as the page shows it. */
 export function stepLine(step: string | null): string {

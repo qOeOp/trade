@@ -10,7 +10,7 @@ import { Skeleton } from "../../ui/Missing";
 import { Section } from "../../ui/Section";
 import { useNow } from "../../ui/hooks/useNow";
 import { useSize } from "../../ui/hooks/useSize";
-import { ago, change, funding, price, usd, fixed } from "../../lib/format";
+import { change, funding, price, usd, fixed } from "../../lib/format";
 import { level } from "../../model/market";
 import type { Coin, Snapshot } from "../../../../overview/src/contract";
 import { heldUnknown, liveHeld, paperHeld, type Held } from "../../model/runSnapshot";
@@ -23,7 +23,7 @@ import { marketTabShown, useOverviewService, useSnapshot } from "../../state/mar
 import { usePaperRuns } from "../../state/paper";
 import { pnlClass } from "../../theme/roles";
 import { PhoneTop } from "./PhoneTop";
-import { heldAge } from "../../widgets/market/CoinsWindow";
+import { PricesAge } from "../../widgets/market/CoinsWindow";
 
 const FIXED = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 /** `held` null: what the run holds of the contract is not known. */
@@ -64,12 +64,10 @@ export function MarketTab() {
     ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${runName(r)}`, symbol: held.symbol, held }))),
   ], [live, paper]);
   const traded = [...live.flatMap((r) => r.symbols ?? []), ...paper.flatMap((r) => r.symbols)];
-  const updated = snapshot?.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : null;
   const g = snapshot?.global;
   return (
     <>
-      <PhoneTop title="Market" aside={snapshot && service === "offline" ? <span className="text-misses-fg">{heldAge(snapshot, now)}</span>
-        : updated !== null && Number.isFinite(updated) ? `Updated ${ago(updated, now)} ago` : undefined} />
+      <PhoneTop title="Market" aside={snapshot && <PricesAge snapshot={snapshot} offline={service === "offline"} now={now} />} />
       <PhonePage>
         {!snapshot ? (
           service === "absent" ? <p className="p-4 text-dense text-fg-faint">Market data is not served by this IDE.</p>

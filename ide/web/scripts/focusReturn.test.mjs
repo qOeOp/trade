@@ -23,11 +23,12 @@ const paletteOpen = atomOf(false);
 const { namespace } = loader({ stubs: {
   react, cmdk: { Command: new Proxy(empty, { get: () => empty }) },
   "state/atom": { atom: atomOf, useAtom: (a) => a.get() },
-  "state/shell": { paletteOpen, activeIsland: atomOf("editor") },
-  "state/navigate": { showVersion() {}, showCoin() {} }, "state/market": { useSnapshot: () => null }, "state/selection": { useSelection: () => null },
+  "state/shell": { paletteOpen, showRunsPage() {}, activeIsland: atomOf("editor") },
+  "state/navigate": { showVersion() {}, showCoin() {} }, "state/market": { useSnapshot: () => null }, "state/selection": { useSelection: () => null, select() {} },
+  "state/researchLines": { useResearchLines: () => ({ lines: [] }) }, "state/researchReadings": { useLineReadings: () => ({ lines: {} }) },
   "state/paper": { isStopping: () => false, startDialog: {}, starting: atomOf(new Map()), stopDialog: {}, stopping: atomOf(new Set()),
     usePaperRuns: () => null, usePaperService: () => "absent" },
-  "icons/Icon": { Icon: empty }, "widgets/VersionLine": { VersionLine: empty }, "ui/PanelHeader": { PanelHeader: empty }, "ui/ScrollArea": { ScrollArea: empty },
+  "icons/Icon": { Icon: empty }, "widgets/VersionLine": { VersionLine: empty, VersionName: empty }, "ui/PanelHeader": { PanelHeader: empty }, "ui/ScrollArea": { ScrollArea: empty },
 } });
 const { CommandPalette } = await namespace("shell/CommandPalette.tsx");
 const { ToolWindowIsland } = await namespace("shell/ToolWindowIsland.tsx");
