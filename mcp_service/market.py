@@ -70,7 +70,8 @@ class Market:
         if idle:
             raise refuse("USAGE_ERROR", f"{' and '.join(idle)} without --symbols would import nothing",
                          missing=("--symbols",), expected="the contracts whose metrics and aggTrades to keep in "
-                         "--symbols, or a call without " + " and ".join(idle))
+                         "--symbols, or a call without " + " and ".join(idle)
+                         + ("; or --metrics-pool, for the pool's metrics" if "--metrics-from" in idle else ""))
         return ranges.scope_of(args.bars_from, args.symbols, args.metrics_from, args.trades_from, args.bar_symbols,
                                args.metrics_pool)
 

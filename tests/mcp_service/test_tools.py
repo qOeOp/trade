@@ -668,6 +668,19 @@ class CallTests(unittest.TestCase):
         self.assertIn(str(home / "out"), answer["message"])
         self.assertEqual(answer["answer"], {"path": os.path.realpath(home / "out")}, "what the command recorded is lost (#6605)")
 
+    def test_an_output_path_taken_meanwhile_does_not_ask_for_the_replay_again(self) -> None:
+        home = Path(self.home.name)
+        script = ("import json, pathlib, sys\n"
+                  "out = pathlib.Path(next(a for a in sys.argv if a.startswith('--output=')).split('=', 1)[1])\n"
+                  f"out.write_text('report'); pathlib.Path({str(home / 'out')!r}).write_text('the Agent made it')\n"
+                  "print(json.dumps({'trial_id': 7, 'path': str(out), 'long': 'x' * 100}))\n")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]), \
+                patch.object(tools, "INLINE_BYTES", 50):
+            answer, error = tools.call(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"}, home)
+        self.assertEqual((error, answer["code"], answer["write_status"]), (True, "PATH_EXISTS", "written"))
+        self.assertEqual(answer["answer"], {"trial_id": 7}, "a large answer still names its trial")
+        self.assertIn("not by repeating the replay", answer["next_actions"][0])
+
     def test_a_large_result_is_not_written_through_a_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as elsewhere, \
                 patch.object(tools, "INLINE_BYTES", 10):

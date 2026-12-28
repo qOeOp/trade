@@ -45,7 +45,7 @@ from ledger.execution import WORKDIR_MARKER
 from mcp_service import temporary
 from shared import pools
 from shared.errors import Refusal, WriteStatus
-from shared.refusals import refuse
+from shared.refusals import CATALOGUE, refuse
 
 # Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
 READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("candidate", "list"), ("hypothesis", "compare"),
@@ -582,18 +582,22 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         return _inline(tool, staging.rename(printed), error, workspace, staging.words), error
     except Refusal as refusal:  # a write that answered wrote what it answered, whatever its copy-out says
         return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {}),
-                **_answered(staging, printed)}, True
+                **_answered(staging, printed, error)}, True
     except OSError as lost:
         return {**tool_failed(tool, "copying its output into the workspace", lost,
                               staging.rename(str(staging.copying)), "unknown" if error else "written"),
-                **_answered(staging, printed)}, True
+                **_answered(staging, printed, error)}, True
 
 
-def _answered(staging: Staging, printed: Any) -> dict[str, Any]:
+def _answered(staging: Staging, printed: Any, error: bool) -> dict[str, Any]:
     """The command's own answer beside the refusal of its copy-out, which would else lose the trial it recorded and
-    what it found (#6605); left out past INLINE_BYTES."""
+    what it found (#6605); past INLINE_BYTES its trial_id alone. The repair of a finished command is TOOL_FAILED's,
+    whatever refused the copy: another path (PATH_EXISTS) would run it again."""
     answer = staging.rename(printed)
-    return {"answer": answer} if len(json.dumps(answer, ensure_ascii=False).encode()) <= INLINE_BYTES else {}
+    if len(json.dumps(answer, ensure_ascii=False).encode()) > INLINE_BYTES:
+        answer = {"trial_id": answer["trial_id"]} if isinstance(answer, dict) and "trial_id" in answer else None
+    return {**({} if answer is None else {"answer": answer}),
+            **({} if error else {"next_actions": list(CATALOGUE["TOOL_FAILED"])})}
 
 
 _MET = pools._met()  # the container's limit counters as the service last read them, first at its start

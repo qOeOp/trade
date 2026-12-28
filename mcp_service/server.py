@@ -67,9 +67,10 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     async def list_tools(context, params) -> types.ListToolsResult:
         listed = {**{tool.name: (tool.description, tool.schema, tools.ADDS if tool.writes else tools.READS)
                      for tool in registry.values()}, **own}
+        about = {name: words.about(registry.get(name)) for name in listed}
         return types.ListToolsResult(tools=[
-            types.Tool(name=name, description=words.about(registry.get(name)).text(description),
-                       input_schema=words.about(registry.get(name)).schema(schema), annotations=types.ToolAnnotations(
+            types.Tool(name=name, description=about[name].text(description),
+                       input_schema=about[name].schema(schema), annotations=types.ToolAnnotations(
                            read_only_hint=does == tools.READS, destructive_hint=does == tools.REMOVES,
                            open_world_hint=False))
             for name, (description, schema, does) in listed.items()])

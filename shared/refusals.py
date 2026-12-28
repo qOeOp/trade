@@ -375,8 +375,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                      "ends one sooner only when the server stops), so never repeat it unchanged: narrow it first.",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
                     "matching read tool (`research state` for a research replay: its unreviewed_trials; `ledger "
-                    "sql` on `trial` for another). A finished command's own result is in `answer`; output that did not "
-                    "reach the workspace is made again with `replay reproduce`, not by repeating the replay.",),
+                    "sql` on `trial` for another). With an `answer`, the command finished and that is its result; reports "
+                    "of a finished replay that did not reach the workspace are made again with `replay reproduce`, not by "
+                    "repeating the replay.",),
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted, soon "
                      "after the ledger is back), or forgot an old finished task: read what was recorded with "
                      "`research state` (unreviewed_trials holds a research replay without a run) or `ledger sql` on "
