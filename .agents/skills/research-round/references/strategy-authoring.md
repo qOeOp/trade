@@ -73,7 +73,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `__new__`: the instrument, the bar type and its keywords). `candidate_publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
-  names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
+  names them but fails the runner's check starts and is marked `Held on restart`. Neither tries the other two
+  conditions of a resume, without which the first interruption ends the run: the source never sets a timer or
+  alert on its clock, and `on_start` subscribes each instance to its contract's one-minute bars and the klines
+  of every period `WARMUP` declares, none dropped later. Without the protocol, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
   stop not yet activated: its activation price), and is held as above if the interruption crossed a
@@ -127,13 +130,14 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   the old one still reads `ACCEPTED` and is no protection. A rejected cancel leaves it working; close
   with a reduce-only order when the new one is denied or rejected or its trigger is already passed.
   Honor a declared entry lifetime with native expiry or a
-  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel on a timer. Under `bars`,
+  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel on the first
+  one-minute bar whose `ts_event` is at or after the deadline, never on a timer (causal-clock.md). Under `bars`,
   native expiry fires at the first bar stamp at or after the deadline whose price differs from the
   last, but only after that bar's first price point that differs from the last has matched (its
   open when that differs from the previous close, else its first high or low leg), so a gap
   through the limit still fills, up to 59.999 s after a deadline inside the bar: through bars at an
-  unchanged price the order keeps resting and counting toward the exposure limit, so cancel on a
-  timer where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
+  unchanged price the order keeps resting and counting toward the exposure limit, so cancel it on
+  that bar where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
   deadline reports one bar late. Never add a
   target the source lacks.
 - The audit refuses a run in which a position is larger than its resting stops (reduce-only, closing

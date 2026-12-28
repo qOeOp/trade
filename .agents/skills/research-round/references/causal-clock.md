@@ -9,11 +9,10 @@
   aggregation is refused. Every bar is stamped 1 ms before its bucket ends: `ts_event // period`
   is its bucket.
 - At a bucket's close replay, Paper and Live hand a contract's minute bar, then its klines closing
-  with it, the shorter first, then the timers, funding, metrics, premium index and index price due then: Paper and Live hold
-  what is due at a close until its bars are handed, so no timer runs before its minute's bar. Their
+  with it, the shorter first, then the funding, metrics, premium index and index price due then. In Paper and Live
   `clock.timestamp_ns()` is the wall clock, so `now + 300 s` lands on either side of the bar it
-  means. Set a cancel timer between bars, 30 s after the minute the last bar that may fill ends,
-  found from a bar's `ts_event`, not from `now`.
+  means: count a deadline from a bar's `ts_event`. Act on it in `on_bar`, on the first one-minute bar whose
+  `ts_event` reaches it, by when that bar's fills are in; a source that ever set a timer cannot be resumed on Paper.
 - Every input used to decide whether, how much or at what price to submit (signals, quantity
   inputs, specification-check prices, equity and account state included) must come from a
   completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its
