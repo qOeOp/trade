@@ -11,9 +11,6 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ide-image.yml
-      # A release's bump always changes it. The images also hold the skills, which build none by themselves (.agents/
-      # skills): a version started again after one merged is released on the images of its new bump, which hold it.
-      - CHANGELOG.md
       - ide/**
       - deploy/*.py
       - deploy/Dockerfile
@@ -53,6 +50,9 @@ on:
       - .github/scripts/check-entry-image.py
       - .github/scripts/fresh-install.sh
       - .github/scripts/fresh-setup.sh
+      # A release's bump always changes it. The images also hold the skills, which build none by themselves (.agents/
+      # skills): a version started again after one merged is released on the images of its new bump, which hold it.
+      - CHANGELOG.md
       # The tests check-native-runtime.py runs in the built images (service and ide), and the test modules they import.
       - tests/__init__.py
       - tests/cli/__init__.py
