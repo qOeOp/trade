@@ -25,9 +25,9 @@ import { stretchKey } from "./stretchKeys";
  *  the version's stretches' one after another (`stretches`, candleStretches.ts), each named at its first
  *  candle (a lone one's at the legend's head); a click on a name shows that stretch, and the keys are stretchKeys'. Before them may come the
  *  backtest's (`lead`, backtestCandles.ts); the legend ends in `note`. */
-export function CandleChart({ remembers, symbol, bars, lead, note, stretches, places, size, fills, boxes = true, orders, held, events, live, restarts, openFrom, started, warmup = null, fit }: {
+export function CandleChart({ remembers, symbol, bars, lead, note, stretches, places, size, fills, boxes = true, orders, held, events, live, ended, restarts, openFrom, started, warmup = null, fit }: {
   remembers: string; symbol: string; bars: readonly JournalLine[]; lead: Lead | null; note: string | null; stretches: readonly CandleSpan[]; places: number; size: number; fills: readonly Fill[]; boxes?: boolean; orders: readonly PriceLine[];
-  held: Held | null; events: readonly JournalLine[]; live: boolean; restarts: readonly Restart[]; openFrom: number | null; started: number | null; warmup?: number | null; fit: number;
+  held: Held | null; events: readonly JournalLine[]; live: boolean; ended: boolean; restarts: readonly Restart[]; openFrom: number | null; started: number | null; warmup?: number | null; fit: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [chart] = useState(() => new CandleController());
@@ -64,7 +64,7 @@ export function CandleChart({ remembers, symbol, bars, lead, note, stretches, pl
       {/* Over the chart's own layers (z-index 1), taking the pointer so an empty chart draws no crosshair. */}
       {!bars.length && !lead && (
         <p className="absolute inset-0 z-10 grid place-items-center text-dense text-fg-faint">
-          Waiting for the first {symbol} bar{warmup !== null ? ` · the run starts at ${dateTime(warmup, zone, "minute")}, after its warm-up` : started ? ` · started ${dateTime(started, zone, "minute")}` : ""}
+          {ended ? `The run ended without a ${symbol} bar` : `Waiting for the first ${symbol} bar`}{ended ? "" : warmup !== null ? ` · the run starts at ${dateTime(warmup, zone, "minute")}, after its warm-up` : started ? ` · started ${dateTime(started, zone, "minute")}` : ""}
         </p>
       )}
     </div>

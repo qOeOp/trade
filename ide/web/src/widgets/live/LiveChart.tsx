@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChartSkeleton } from "../charts/ChartSkeleton";
 import { TextButton } from "../../ui/TextButton";
 import { placeOf } from "../../lib/place";
+import { priceDecimals } from "../../lib/bars";
 import { fetchMinutes, type FetchedMinutes } from "../../lib/barsApi";
 import type { JournalLine } from "../../lib/journal";
 import { liveChart, liveLevel } from "../../model/liveChart";
@@ -47,6 +48,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
     });
     return () => { current = false; };
   }, [key, tries]);
+  const decimals = useMemo(() => priceDecimals(drawn?.bars ?? NONE), [drawn]);
   if (!plan) return <p className="grid h-full place-items-center px-3 text-dense text-fg-faint">{eventsUnread(run) && !unwritten(run) ? "The run's events cannot be read, so its fills and position cannot be drawn." : "No order or account observation places this run in time yet."}</p>;
   const bars = drawn?.head === head ? drawn.bars : null, failed = read?.key === key && read.got.kind === "absent" ? read.got.message : null;
   if (!bars && !failed) return <div className="h-full px-3"><ChartSkeleton kind="candles" note={`Reading ${plan.symbol} minutes…`} /></div>;
@@ -55,6 +57,6 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   </div>;
   const note = `Binance public 1m · native fills, no equity series in Live${failed ? ` · last read failed: ${failed}` : ""}`;
   return <CandleChart remembers={`live:${run.id}:${plan.symbol}`} symbol={plan.symbol} bars={bars} lead={null} note={note} stretches={NONE}
-    places={plan.places} size={plan.size} fills={plan.fills} boxes={false} orders={stops} held={held} events={NONE} live={plan.running}
+    places={Math.max(plan.places, decimals)} size={plan.size} fills={plan.fills} boxes={false} orders={stops} held={held} events={NONE} live={plan.running} ended={!plan.running}
     restarts={NONE} openFrom={null} started={null} fit={0} />;
 }

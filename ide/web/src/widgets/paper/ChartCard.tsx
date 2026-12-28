@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { runKey, type PaperRun } from "../../lib/paperApi";
+import { priceDecimals } from "../../lib/bars";
 import { precisions, symbolOf } from "../../lib/journal";
 import type { Account } from "../../model/account";
 import { chartHistory } from "../../model/stage";
@@ -78,8 +79,12 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const sides = new Map((live?.positions ?? []).map((p) => [symbolOf(p.instrument_id), Number(p.signed_qty) > 0]));
   const traded = new Set([...fills.map((f) => f.symbol), ...(ready?.cycles.map((c) => c.symbol) ?? [])]);
   const symbols = testing ? [...new Set(ready?.cycles.map((c) => c.symbol))].sort() : [...(run?.symbols ?? [])].sort();
-  const of = digits.get(symbol) ?? { price: 2, size: -1 };
+  const of = digits.get(symbol) ?? { price: -1, size: -1 };
+  // The contract's price decimals: its orders', the newest bar's and the backtest's daily bars', whichever there are.
+  const price = useMemo(() => Math.max(of.price, priceDecimals(bars.slice(-1)), priceDecimals(lead?.candles ?? [])), [of.price, bars, lead]);
   const startedNs = run?.seal?.started_ns ?? run?.readings?.started_ns ?? null;
+  // A run is listed as unsealed before its container is made too, when it is starting (paper/runs.py listing).
+  const ended = run !== null && (run.state === "ended" || run.state === "sealed" || (run.state === "unsealed" && startedNs !== null));
   // While an unsealed run waits for its warm-up (before it writes any state), the empty charts say when it starts.
   const warmup = useMemo(() => { const at = !testing && s && !s.seal ? warmupAt(s.lines) : null; return at !== null && at > Date.now() ? at : null; }, [testing, s?.seal, s?.lines]);
   // The replay's equity shows while the Trades window shows the comparison it belongs to.
@@ -112,7 +117,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
                        aside={(note || (!testing && run && s)) && <>{note && <span title={note}>{note}</span>}{!testing && run && s && <Observation run={run} s={s} part="facts" />}</>} />
         ) : (
           <CandleChart key={remembers} remembers={remembers} symbol={symbol} bars={bars} lead={lead} note={note} stretches={parts}
-                       places={of.price < 0 ? 2 : of.price} size={of.size} fills={mine} orders={orders} held={held} events={events} live={live !== null} restarts={breaks} openFrom={openFrom}
+                       places={price < 0 ? 2 : price} size={of.size} fills={mine} orders={orders} held={held} events={events} live={live !== null} ended={ended} restarts={breaks} openFrom={openFrom}
                        started={startedNs === null ? null : startedNs / 1e6} warmup={warmup} fit={fit} />
         )}
       </div>
