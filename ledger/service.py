@@ -454,10 +454,14 @@ def _first_start(service_root: Path, data_dir: Path, backup_root: Path, credenti
 
 
 def _publish_if_behind() -> None:
-    """Publish the ledger once when origin is behind it. A refused publish stays visible through `publish.state`."""
+    """Publish the ledger once; with nothing to publish that is a fetch, which finds another writer on origin before the
+    next write does (#6605). A refused publish stays visible through `publish.state`."""
     profile = db.load_profile(LEDGER)
-    if profile.kind is not None and publish.unpublished(profile):
-        first_run.log(f"published {publish.publish(profile)['head']}, which origin was behind")
+    if profile.kind is None or (found := publish.where_published(profile))["remote"] is None:
+        return
+    published = publish.publish(profile)
+    if found["unpublished"]:
+        first_run.log(f"published {published['head']}, which origin was behind")
 
 
 def _fetch_archives() -> bool:

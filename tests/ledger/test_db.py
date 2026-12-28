@@ -498,6 +498,32 @@ class LedgerBaseTests(unittest.TestCase):
             retried = db.write(writer, "race", {"bundle": loser}, "evidence_bundle", bundle_insert(loser))
         self.assertEqual(retried["write_status"], "written")
 
+    def test_the_same_command_twice_at_once_is_a_concurrent_write(self):
+        """Both set the head row to one operation, which Dolt merges; the rows' own IDs differ, so the merge breaks the
+        operation's unique key (1105, not 1213), which reached the caller as a raw Dolt error (#6605)."""
+        barrier, outcomes = threading.Barrier(2), []
+
+        def insert(conn, op):
+            conn.rows("SET foreign_key_checks = 0")  # no line is needed for the race
+            conn.rows("INSERT INTO judgment (line_id, kind, body, based_on_commit, op_id) VALUES (1, 'interpretation', "
+                      "'twice', %s, %s)", ("a" * 32, op))
+            barrier.wait(timeout=20)
+            return {}
+
+        def race():
+            with db.connect(self.profile, "writer") as writer:
+                try:
+                    outcomes.append(db.write(writer, "twice", {}, "judgment", insert)["write_status"])
+                except Refusal as exc:
+                    outcomes.append(exc.code)
+
+        threads = [threading.Thread(target=race) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(outcomes), ["CONCURRENT_WRITE", "written"])
+
     def test_a_write_allowed_attempts_reruns_after_a_concurrent_write(self):
         barrier, outcomes, calls = threading.Barrier(2), {}, {"race-c": 0, "race-d": 0}
 
@@ -589,6 +615,27 @@ class OverTcpTests(unittest.TestCase):
             ledger = service.ledger("own")
             with db.connect(ledger, "writer") as writer:
                 self.assertEqual(writer.raw.unix_socket, server.service_config(service.service_root)["socket"])
+
+
+    def test_a_service_starts_again_after_its_server_was_killed(self):
+        """Dolt refuses to listen on a socket file that is there, and a killed server leaves its own (#6605)."""
+        service = Service()
+        self.addCleanup(service.close)
+        ledger = service.ledger("killed")
+        config = server.service_config(service.service_root)
+        with patch.object(server, "SOCKET_CLOSES", 0.2):
+            server._remove_dead_socket(Path(config["socket"]))
+        self.assertTrue(Path(config["socket"]).exists(), "one that answers stays")
+        pid = server.server_pid(service.service_root)
+        os.kill(pid, signal.SIGKILL)
+        for _ in range(200):
+            if server.server_pid(service.service_root) is None:
+                break
+            time.sleep(0.05)
+        self.assertTrue(Path(config["socket"]).exists())
+        self.assertTrue(server.start_service(service.service_root)["running"])
+        with db.connect(ledger, "reader") as reader:
+            self.assertEqual(reader.rows("SELECT 1"), [(1,)])
 
 
 class ServerPidTests(unittest.TestCase):

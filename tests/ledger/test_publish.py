@@ -289,9 +289,26 @@ class PublishTests(unittest.TestCase):
                           ("push", "origin", db.BRANCH)):
             subprocess.run([BINARY, *arguments], cwd=copy, env=environment, check=True, capture_output=True)
         self.service.sql(self.profile, f"CALL DOLT_FETCH('origin', '{db.BRANCH}')")
-        found = self.published_state()
+        with db.connect(dataclasses.replace(self.profile, kind=None), "reader") as conn:
+            found = publish.state(conn)
         self.assertNotEqual(self.remote_head(), self.head(), "origin is ahead of the branch")
         self.assertEqual((found["unpublished"], found["behind_seconds"], found["diverged"]), (False, None, False))
+
+    def test_another_writer_on_the_remote_is_found_before_the_next_write(self):
+        """Its commit extends this ledger's history, so it read as a mirror's until the next write was refused (#6605)."""
+        publish.set_remote(self.profile, self.url)
+        self.write("first")
+        with patch.object(db, "load_profile", return_value=self.profile):
+            ledger_service._publish_if_behind()
+            copy, environment = self.clone()
+            for arguments in (("sql", "-q", "CREATE TABLE ahead (a INT PRIMARY KEY)"), ("commit", "-Am", "ahead"),
+                              ("push", "origin", db.BRANCH)):
+                subprocess.run([BINARY, *arguments], cwd=copy, env=environment, check=True, capture_output=True)
+            caught = refused(ledger_service._publish_if_behind)
+        self.assertEqual(caught.code, "PUBLISH_REJECTED")
+        self.assertIn(self.remote_head(), caught.message)
+        found = self.published_state()
+        self.assertEqual((found["unpublished"], found["diverged"]), (False, True))
 
     def test_no_command_but_ledger_publish_publishes(self):
         publish.set_remote(self.profile, self.url)

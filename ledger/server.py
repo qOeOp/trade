@@ -60,6 +60,7 @@ OWNER_WATCH = """(while kill -0 "$1" && kill -0 "$2"; do sleep 1; done
 SERVER_LAUNCH = """"$@" </dev/null >>server.log 2>&1 &
 echo "$!"
 """
+SOCKET_CLOSES = 5  # seconds (_remove_dead_socket)
 REMOTE = "origin"  # the one Dolt remote a ledger publishes to (ledger.publish) or a replica syncs from
 IDENTITY = {"user.name": "Research Ledger", "user.email": "research-ledger@example.invalid"}
 # Dolt otherwise queries GitHub for a newer release and records the answer in its home at a start, and writes
@@ -350,6 +351,7 @@ def start_service(root: Path) -> dict:
         # Its port came from bind(0), which any bind(0) or outgoing connection of this host may take while it is down
         # (#3996): each start takes a free one, which clients read from service.json at each connection.
         config = {**config, "port": free_port()}
+        _remove_dead_socket(Path(config["socket"]))
         write_config(root, root / "data", "127.0.0.1", config["port"], Path(config["socket"]))
         profile_directory.private_write(root / "service.json", config)
         # The service outlives this process (or ends with OWNER's): a shell in a new session starts it in the
@@ -366,6 +368,22 @@ def start_service(root: Path) -> dict:
         print(f"ledger service log: {root / 'server.log'}", file=sys.stderr)
         raise
     return {"running": True, "pid": pid, "service": str(root)}
+
+
+def _remove_dead_socket(path: Path) -> None:
+    """Remove the socket file a killed server left, on which Dolt refuses to listen again. One that answers stays, once
+    it did so for SOCKET_CLOSES seconds: a server just killed holds its socket a moment longer than its process ID."""
+    until = time.monotonic() + SOCKET_CLOSES
+    while time.monotonic() < until:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            try:
+                probe.connect(str(path))
+            except ConnectionRefusedError:
+                path.unlink(missing_ok=True)
+                return
+            except FileNotFoundError:
+                return
+        time.sleep(0.1)
 
 
 def watch(pid: int) -> None:

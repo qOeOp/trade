@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 import contextlib
 from dataclasses import dataclass, replace
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -32,7 +33,7 @@ import sys
 import tempfile
 import time
 
-from ledger import db, execution, lines, metrics, problems, strategies, trials
+from ledger import db, execution, lines, metrics, problems, server, strategies, trials
 from ledger.coverage import FORMAT as COVERAGE_FORMAT
 from shared import clock, files, paths
 from shared.errors import Refusal
@@ -182,6 +183,27 @@ def _strategy_argv(workdir: Path, identity: Mapping, inspection: Mapping, entry_
             "--output", container.REPORTS]
 
 
+class _Unread(io.FileIO):
+    """A stderr whose reader may leave: what cannot be written is dropped."""
+
+    def write(self, data) -> int:
+        try:
+            return super().write(data)
+        except OSError:
+            return len(data)
+
+
+def _outlive_the_reader() -> None:
+    """From here on this process's progress is no reason to end: a trial uses its grid point once written, so a replay
+    whose stderr closes (a session that ended, `2>&1 | head`) runs on and seals (#6605). Only a real stderr is replaced."""
+    stderr = sys.stderr
+    if isinstance(stderr, io.TextIOWrapper) and not isinstance(getattr(stderr.buffer, "raw", None), _Unread):
+        with contextlib.suppress(OSError):  # already closed by its reader
+            stderr.flush()
+        sys.stderr = io.TextIOWrapper(io.BufferedWriter(_Unread(stderr.fileno(), "w", closefd=False)),
+                                      stderr.encoding, stderr.errors, line_buffering=True)
+
+
 def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T], patience: float | None = None) -> T:
     """db.write_once_back, whose wait the command's stop ends on any thread (a history test's segments run on several)."""
     return db.write_once_back(ledger, write, patience, seams.pause)
@@ -195,6 +217,7 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
     mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
     written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
     is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
+    _outlive_the_reader()
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
@@ -473,6 +496,11 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
                     raise
                 told = True
             except Refusal as refusal:
+                if db.is_lost(refusal) and not server.may_run(server.service_config(ledger.service_root) or {}):
+                    # The watch asks a stopped server of this host only once, as this process did.
+                    print(f"trial {trial_id} is not sealed, since the ledger service was stopped. Start it again, then "
+                          f"seal the trial as interrupted with `python -m replay.watchdog --left LEDGER {workdir}` "
+                          "(LEDGER as --ledger takes it)", file=sys.stderr)
                 if not failed:
                     raise
                 print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",

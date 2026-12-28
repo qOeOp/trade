@@ -585,7 +585,9 @@ def sql_error(exc: pymysql.MySQLError, operation_id: str | None = None, statemen
     text = _error_text(exc)
     half = ERROR_TEXT_LIMIT // 2
     shown = text if len(text) <= ERROR_TEXT_LIMIT else f"{text[:half]}...{text[-half:]}"
-    if code == 1213:
+    # Two transactions that set the head row to the same operation (the same command twice at once) are merged, and then
+    # break the operation's unique key where the rows differ, as in an AUTO_INCREMENT ID: 1105, not 1213 (#6605).
+    if code == 1213 or (code == 1105 and "constraint violations, transaction rolled back" in text):
         return refuse("CONCURRENT_WRITE", "another write landed first; this transaction was rolled back")
     if code in (1142, 1143, 1370) or (code == 1105 and "permission" in text.lower()):
         return refuse("LEDGER_PERMISSION", "the ledger account may not run this statement")
