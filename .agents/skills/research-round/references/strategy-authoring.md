@@ -67,7 +67,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   it from state after the save, and `on_historical_*` never write shared state (one instance's
   warm-up may run after another's `on_load`). A source sets no timer or alert on its clock; its `on_start`
   subscribes each instance to its contract's one-minute bars and the klines of every period `WARMUP` declares,
-  of other contracts to such klines alone, and nothing changes them later. A run of any other source ends at its
+  of other contracts' bars to such klines alone, and changes no subscription later. A run of any other source ends at its
   first interruption, and neither `candidate_publish` nor `paper start` finds it. Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
