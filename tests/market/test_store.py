@@ -1515,7 +1515,7 @@ class LaterImportTests(unittest.TestCase):
     def test_a_contract_rest_no_longer_knows_keeps_its_stored_settlements_and_the_missing_ones_are_told(self):
         """#6605 D1, D5: its funding has no source until the monthly archive is out, which stopped every contract's bars."""
         profile, found, _ = self.database(months=())
-        march, end = self.tail(found), day_ms(date(2025, 3, 12)) + 9 * HOUR
+        march, end = self.tail(found), day_ms(date(2025, 3, 11)) + 9 * HOUR
         self.daily(found, MAR, date(2025, 3, 13), stopped=end)
         self.march(profile, found, date(2025, 3, 10))
         found.info = [item for item in found.info if item["symbol"] != "BTCUSDT"]
@@ -1547,7 +1547,7 @@ class LaterImportTests(unittest.TestCase):
         """Without funding its days would be held for good, and every later import would refuse the settlements."""
         profile, found, _ = self.database(months=())
         self.tail(found)
-        self.daily(found, MAR, date(2025, 3, 20))
+        self.daily(found, MAR, date(2025, 3, 20), stopped=day_ms(date(2025, 3, 12)) + 9 * HOUR)
         self.march(profile, found, date(2025, 3, 10))
         found.funding["BTCUSDT"] = [(at + 5, "0.0001") for at in range(day_ms(MAR), day_ms(APR), EIGHT_HOURS)]
         for status in (None, "SETTLING"):
@@ -1555,7 +1555,8 @@ class LaterImportTests(unittest.TestCase):
                     {**item, "status": status} if item["symbol"] == "BTCUSDT" else item for item in found.info
                     if status or item["symbol"] != "BTCUSDT"]), patch.object(sources, "rest_funding", side_effect=refuse(
                         "SOURCE_UNKNOWN_SYMBOL", "Invalid symbol.")):
-                self.assertEqual(refused(lambda: self.march(profile, found, date(2025, 3, 13))).code, "SOURCE_UNREACHABLE")
+                for market in (profile, directory(self.addCleanup)):  # a first import too: none of its days are held yet
+                    self.assertEqual(refused(lambda market=market: self.march(market, found, date(2025, 3, 13))).code, "SOURCE_UNREACHABLE")
         for day, settled in ((14, 12), (15, 3)):
             self.assertEqual(self.march(profile, found, date(2025, 3, day))["funding_rows"], settled)
 

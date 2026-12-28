@@ -183,7 +183,7 @@ def _prepare(job: dict) -> dict:
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
         if price_type == "LAST":
-            report["trades_on"] = bool(np.any(bars["volume"][bars["ts_open"] >= end - HOUR] > 0))
+            report["trades_on"] = bool(np.any(bars["volume"][bars["ts_open"] >= end - DAY] > 0))
         if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
             report["placeholders_unsettled"] = int(np.count_nonzero(
                 series._flat(table) & ~rest & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
@@ -494,7 +494,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         for count, report in enumerate(reports, start=1):
             symbol = report["symbol"]
             _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label,
-                             report["funding_unread"], items.get(symbol, {}).get("status") == "TRADING", report["trades_on"])
+                             report["funding_unread"], items.get(symbol, {}).get("status") == "TRADING",
+                             report["trades_on"] and (held_ms is not None or end_ms < clock.day_ms(clock.next_month(month))))
             if report["bars"]:
                 prepared[symbol] = report["bars"]
             settlements += [(symbol, at, rate) for at, rate in report["funding"]]
@@ -660,19 +661,18 @@ def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple
                      unread: int | None = None, trading: bool = True, trades_on: bool = False) -> None:
     """The settlements of the days the month's file holds, reread from the sources, must equal the stored ones
     (MONTH_EXISTS otherwise). From `unread` on no source answers any (`funding`): the stored ones stay, but of a contract
-    that trades to the end of the days imported (`trades_on`) they are asked for again later (SOURCE_UNREACHABLE): it is
-    not gone, and nothing fills its settlements in once its days are held. Once the monthly archive of a contract no longer
+    that traded on the last day imported (`trades_on`, of a month held or not ended) they are asked for again later
+    (SOURCE_UNREACHABLE): it may not be gone, and nothing fills its settlements in once its days are held. Once the monthly archive of a contract no longer
     `trading` is out, it may hold more of them after the last stored one: imports since REST dropped it could not read
     those, and nothing is added to the days held (market.coverage lists them as missing)."""
     rates = {funding_slot(at): Decimal(rate) for at, rate in reread}
     if not trading:
         rates = {slot: rate for slot, rate in rates.items() if slot <= max(stored, default=-1)}
     if unread is not None:
-        known = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
-        if trades_on and known != stored:
+        if trades_on:
             raise refuse("SOURCE_UNREACHABLE", f"{symbol} funding: neither exchangeInfo nor public REST answers for a contract "
-                         "that still traded at the end of the days to import", missing=(symbol,))
-        stored = known
+                         "that still traded on the last day to import", missing=(symbol,))
+        stored = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
     if stored != rates:
         slots = sorted(slot for slot in set(stored) | set(rates) if stored.get(slot) != rates.get(slot))
         raise refuse("MONTH_EXISTS",
