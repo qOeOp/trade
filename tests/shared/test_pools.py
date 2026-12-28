@@ -18,9 +18,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from market import importers
+from market import importers, store
 from shared import pools
 from tests.helpers import assert_refused
+from tests.market.exchange import serving
+from tests.market.test_store import JAN, exchange
 
 HANGS = 20.0  # a stand-in for a worker that waits for good: far over what a pool may take to end it, yet it ends
 
@@ -38,11 +40,20 @@ def named(pids: str, seconds: float = HANGS) -> None:
     time.sleep(seconds)
 
 
+def reading(job: dict) -> None:
+    named(str(Path(job["cache"]) / "pids"))
+
+
 def hold(kind: str, pids: str) -> None:
     """Opens the pool of `kind`, whose worker names itself in `pids` and works on."""
     if kind == "export":
         with pools.worker_pool(1) as pool:
             pool.submit(named, pids).result()
+    if kind == "bars":
+        home = Path(pids).parent
+        (home / "market").mkdir()
+        with serving(exchange()), patch.object(store, "flat", reading):
+            store.import_month({"root": str(home / "market")}, JAN, home, 2, ["BBBUSDT", "BTCUSDT"])
     multiprocessing.set_start_method(kind)
     with patch.object(importers.files, "place"):
         importers.contract_files(None, [pids, pids], named, 2, print)
@@ -60,9 +71,9 @@ class OrphanTests(unittest.TestCase):
     def test_a_killed_process_leaves_no_worker_whatever_starts_them(self):
         """#6605 D3: under forkserver, Linux's default, the worker's parent process is the server, not the killed one."""
         script = "import sys\nfrom tests.shared import test_pools\ntest_pools.hold(*sys.argv[1:])"
-        for kind in ("export", "spawn", "forkserver"):
+        for kind in ("export", "bars", "spawn", "forkserver"):
             with self.subTest(kind), tempfile.TemporaryDirectory() as home:
-                pids, count = Path(home) / "pids", 1 if kind == "export" else 2
+                pids, count = Path(home) / "pids", 1 if kind in ("export", "bars") else 2
                 process = subprocess.Popen([sys.executable, "-c", script, kind, str(pids)], stderr=subprocess.DEVNULL,
                                            cwd=Path(__file__).parents[2])
                 self.addCleanup(process.wait)

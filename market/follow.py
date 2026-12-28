@@ -22,12 +22,11 @@ import os
 from pathlib import Path
 import signal
 import tempfile
-import threading
 import time
 
 from market import archives, files, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
-from shared import clock
+from shared import clock, pools
 from shared.errors import Refusal
 from shared.files import atomic_write
 
@@ -52,7 +51,6 @@ GIVE_UP_DAYS = 40  # a month this long closed and not out is not coming (before 
 WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
 NAP = 300  # seconds per sleep; the wall clock is read after each, since host sleep pauses the Docker VM
-PARENT_POLL = 1  # seconds between a round's looks for the follow process that started it
 START_DELAY = 300  # seconds before the first round, so a crash loop never holds the import lock back to back
 STALE = timedelta(hours=26)  # a status older than this is a stuck command
 
@@ -696,10 +694,11 @@ def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: d
     round: measured on the release host, 494 MiB resident sixteen hours after a 680-contract bar round, against 113 MiB
     after the imports alone. The round's Memory comes back with its status. A killed round (over the container's
     memory cap) raises BrokenProcessPool here, which ends follow() as the kill did when rounds ran in its process.
-    spawn, as market.export: Linux's default forkserver would stay with the loop. The round's process group, its import
-    workers' too, ends once this process is gone (_apart) or is interrupted here: no round outlives its follow (#5895)."""
-    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"), initializer=_apart,
-                             initargs=(os.getpid(),)) as pool:
+    spawn, as market.export: Linux's default forkserver would stay with the loop. The round ends once this process is gone, and
+    its import workers with it (pools.ends_with_parent); its process group, theirs too, when it is interrupted here: no
+    round outlives its follow (#5895)."""
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
+                             initializer=pools.ends_with_parent, initargs=(os.setpgrp,)) as pool:
         group = pool.submit(os.getpgrp).result()
         try:
             return pool.submit(_round, profile, scope, cache, memory, now, log, running).result()
@@ -708,16 +707,6 @@ def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: d
                 with suppress(ProcessLookupError):
                     os.killpg(group, signal.SIGTERM)
             raise
-
-
-def _apart(parent: int) -> None:
-    """In the round's process: lead a process group, and end it once `parent` is no longer this process's parent."""
-    os.setpgrp()
-    def watch() -> None:
-        while os.getppid() == parent:
-            time.sleep(PARENT_POLL)
-        os.killpg(0, signal.SIGTERM)
-    threading.Thread(target=watch, daemon=True).start()
 
 
 def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> tuple[dict, Memory]:

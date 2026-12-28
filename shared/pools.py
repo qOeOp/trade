@@ -20,7 +20,7 @@ from shared.refusals import refuse
 
 # A worker is the parallelism: its libraries' own thread pools, sized by the host's CPUs, only count against the
 # service's process limit. On 16 CPUs one export held 184 tasks (#6054), and 89 with Nautilus's tokio runtime alone left
-# at its 16 threads, so that six at once met the MCP service's 512. With these six hold 230, and the bytes are the same.
+# at its 16 threads, so that six at once met the MCP service's 512. With these six hold about 250, and the bytes are the same.
 WORKER_THREADS = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "ARROW_IO_THREADS": "1",
                   "TOKIO_WORKER_THREADS": "1"}
 
