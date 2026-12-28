@@ -84,6 +84,8 @@ class PaperRun:
         inputs.mkdir()
         symbols = {symbol: dict(TERMS) for symbol in (HELD, OTHER)}
         self.venue = Exchange(api_key="-", api_secret="-", symbols=symbols)
+        # The product holds a resume that crosses a funding settlement; at 00:00, 08:00 and 16:00 UTC these would (#6646).
+        self.venue.funding_from = now_ms() + 3_600_000
         self.source = source.encode()
         (inputs / "strategy.py").write_bytes(self.source)
         (inputs / "recovery.json").write_text(json.dumps({"identity": "a" * 64}))
