@@ -30,17 +30,17 @@ def untraded(market: files.Market, symbol: str, month: date) -> frozenset[str]:
     """The days (YYYY-MM-DD) of a `month` the bars hold whole before the contract's first traded minute there and after its
     last, and the eve of the month when it did not trade then: it was not listed, and Binance publishes no aggTrades archive of
     them. Its own minutes without volume say so of a day; without any, that it traded at no time in the month next to them,
-    whose bars are held too: else its bars have a gap, and it may have traded. None when they hold no trade of it in the month."""
+    whose bars are held whole too: else its bars have a gap, and it may have traded. None when they hold no trade of it in the month."""
     before, after = (month - timedelta(days=1)).replace(day=1), clock.next_month(month)
     bars = history.read_bars(market, None, symbol, "LAST", clock.day_ms(before), clock.day_ms(clock.next_month(after)))
     days = bars["ts_open"] // DAY
     held, traded = (set(map(int, np.unique(found))) for found in (days, days[bars["volume"] > 0]))
     low, high = clock.day_ms(month) // DAY, clock.day_ms(after) // DAY
-    if not (own := {day for day in traded if low <= day < high}) or (
-            files.last_time(market, files.data_file("bar", month)) or 0) < (high - 1) * DAY:
+    whole = [clock.ms_day(entry.start_ms) for entry in files.entries(market, "bar", None, clock.day_ms(before), clock.day_ms(after) + 1)
+             if (files.last_time(market, entry) or 0) >= entry.end_ms - DAY]
+    if month not in whole or not (own := {day for day in traded if low <= day < high}):
         return frozenset()
-    new = min(traded) >= low
-    over = max(traded) < high and bool(files.entries(market, "bar", None, clock.day_ms(after), clock.day_ms(after) + 1))
+    new, over = before in whole and min(traded) >= low, after in whole and max(traded) < high
     return frozenset(clock.ms_day(day * DAY).isoformat() for day in range(low - 1, high)
                      if day < min(own) and day not in traded and (day in held or new) or day > max(own) and (day in held or over))
 

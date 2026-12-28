@@ -473,8 +473,9 @@ def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: da
 def _trades_ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
     """The contracts holding aggTrades whose next month to import closed over LAG_DAYS ago and that trade no more from its
     first day on, by bars that show them trading in the last month held and reach as far past the next: no archives come.
-    Not one the bars still lack (`lacking`): it may trade on."""
-    last, late, lacking = {}, {}, {symbol for names in listing["lacking"].values() for symbol in names}
+    Not one that months of the bars before the newest still lack (`lacking`): it may trade on."""
+    last, late, lacking = {}, {}, {
+        symbol for month, names in listing["lacking"].items() if month != max(listing["bars"]) for symbol in names}
     for symbol in scope.symbols if listing["bars"] else ():
         if (held := listing["trades"][symbol]) and symbol not in lacking and (scope.bar_symbols is None or symbol in scope.bar_symbols):
             due = following(held, scope.trades_from, memory.skipped.get(("trades", symbol), ()))

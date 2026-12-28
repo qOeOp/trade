@@ -431,15 +431,14 @@ class ListingMonthTests(unittest.TestCase):
         self.assertTrue(tradeimport.sound(profile, self.cache, 'ETHUSDT', JAN, False))
 
     def add_bars(self, profile: dict, symbol: str, days: list[int], volume: int = 1) -> None:
-        for month in sorted({f'{datetime.fromtimestamp(at / 1000, UTC):%Y-%m}' for at in days}):
-            seed(profile, month=month, through='2025-04-01', terms=[], bars={(symbol, 'LAST'): {
-                'ts_open': [at + 60_000 for at in days], **{name: [1] * len(days) for name in ('open', 'high', 'low', 'close')},
-                'volume': [volume] * len(days)}})
+        seed(profile, month='2025-01', through='2025-04-01', terms=[], bars={(symbol, 'LAST'): {
+            'ts_open': [at + 60_000 for at in days], **{name: [1] * len(days) for name in ('open', 'high', 'low', 'close')},
+            'volume': [volume] * len(days)}})
 
-    def january(self) -> dict:
-        """The bars of ETHUSDT's traded days alone, and BTCUSDT's of all of January."""
+    def january(self, first=0) -> dict:
+        """The bars of ETHUSDT's traded days alone, and BTCUSDT's of all of January (`first` 0) or of December too (-31)."""
         profile = directory(self.addCleanup)
-        self.add_bars(profile, 'BTCUSDT', [START + n * sources.DAY for n in range(31)])
+        self.add_bars(profile, 'BTCUSDT', [START + n * sources.DAY for n in range(first, 31)])
         self.add_bars(profile, 'ETHUSDT', self.lived)
         return profile
 
@@ -449,11 +448,15 @@ class ListingMonthTests(unittest.TestCase):
     def test_days_without_bars_of_it_are_waited_for_until_the_month_after_shows_it_gone(self):
         february, profile = [START + n * sources.DAY for n in range(31, 59)], self.january()
         self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')  # February's bars may show it trading
-        trading = self.january()
+        trading = self.january(-31)
         for symbol in ('BTCUSDT', 'ETHUSDT'):
             self.add_bars(trading, symbol, february)
         self.assertEqual(refused(self.imported, trading).code, 'ARCHIVE_NOT_PUBLISHED')
-        self.add_bars(profile, 'BTCUSDT', february)
+        for days in (february[:1], february[1:]):
+            self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')
+            self.add_bars(profile, 'BTCUSDT', days)
+        self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')  # nor do December's say it was new
+        self.add_bars(profile, 'BTCUSDT', [START + n * sources.DAY for n in range(-31, 0)])
         self.assertEqual(self.imported(profile), 22)
         # Listed again on March 10: no archive of the eve of March either, and its trade ids start anew.
         march = [START + n * sources.DAY for n in range(59, 90)]

@@ -1164,9 +1164,10 @@ class RoundTests(unittest.TestCase):
         jan = {"ts_open": [day_ms(date(2025, 1, 5))], **{name: [1] for name in ("open", "high", "low", "close", "volume")}}
         seed(profile, month="2025-01", through="2025-02-01", terms=[], bars={("ETHUSDT", "LAST"): jan})
         with patch.object(follow, "_held", return_value=held), serving(Exchange(START)):
-            # The bar list's ETHUSDT has no March bars: it may trade on until an addition has found none (_lacking).
-            for bar_symbols, lacking, state in ((None, {}, "caught_up"), (["BTCUSDT", "ETHUSDT"], {MAR: ["ETHUSDT"]}, "lagging"),
-                                                (["BTCUSDT", "ETHUSDT"], {}, "caught_up"), (["BTCUSDT"], {}, "lagging")):
+            # The bar list's ETHUSDT has no March bars, lacked anew with each day March gains (_lacking). A month before it may
+            # lack trades of it until an addition has found none.
+            for bar_symbols, lacking, state in ((None, {}, "caught_up"), (["BTCUSDT", "ETHUSDT"], {FEB: ["ETHUSDT"]}, "lagging"),
+                                                (["BTCUSDT", "ETHUSDT"], {MAR: ["ETHUSDT"]}, "caught_up"), (["BTCUSDT"], {}, "lagging")):
                 with patch.object(follow, "_lacking", return_value=lacking):
                     status = self.round_of(profile, scope(symbols, bar_symbols=bar_symbols), today)
                 self.assertEqual({symbol: entry["state"] for symbol, entry in status["kinds"]["trades"].items()},
