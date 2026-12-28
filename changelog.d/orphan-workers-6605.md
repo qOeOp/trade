@@ -1,0 +1,1 @@
+- Fixed — the worker processes of a market import or an export end when the process that started them is killed; they stayed, holding their memory, until the container restarted (#6605).

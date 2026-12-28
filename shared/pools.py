@@ -98,6 +98,19 @@ def room(each: int, most: int, label: str) -> Iterator[int]:
         yield count
 
 
+def ends_with_parent(initializer=None, *initargs) -> None:
+    """A pool worker's initializer, which then runs `initializer`: the worker ends once the process that opened its pool is
+    gone. A killed one shuts no pool down, and its workers wait on their queue for good (#6605). The start method's own
+    record of that process, not os.getppid, which under forkserver names the server."""
+    def watch(parent) -> None:
+        parent.join()
+        os._exit(1)
+    if (parent := multiprocessing.parent_process()) is not None:
+        threading.Thread(target=watch, args=(parent,), daemon=True).start()
+    if initializer is not None:
+        initializer(*initargs)
+
+
 def _workers(pool: ProcessPoolExecutor) -> list:
     return list((pool._processes or {}).values())
 
@@ -184,7 +197,7 @@ def worker_pool(workers: int, initializer=None, initargs: tuple = (), *,
             # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind mount,
             # refuses (EINVAL, measured).
             pool = ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"),
-                                       initializer=initializer, initargs=initargs)
+                                       initializer=ends_with_parent, initargs=(initializer, *initargs))
             with _POOLS_LOCK:
                 _OPEN.append(pool)
             try:

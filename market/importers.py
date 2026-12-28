@@ -16,7 +16,7 @@ from typing import NoReturn
 
 from market import files, sources
 from engine.config import SYMBOL
-from shared import clock
+from shared import clock, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -121,7 +121,8 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
     the first contract's, naming the contracts placed."""
     done: dict[str, dict] = {}
     failed: tuple[str, BaseException] | None = None
-    pool = ProcessPoolExecutor(min(workers, len(jobs))) if workers > 1 and len(jobs) > 1 else None
+    pool = ProcessPoolExecutor(min(workers, len(jobs)), initializer=pools.ends_with_parent) \
+        if workers > 1 and len(jobs) > 1 else None
     try:
         futures = [pool.submit(write, job) for job in jobs] if pool is not None else None
         for index, job in enumerate(jobs):

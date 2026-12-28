@@ -6,8 +6,11 @@ exports and report reads of the service's commands, each sized as if alone, meet
 import contextlib
 import errno
 import io
+import multiprocessing
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -15,6 +18,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from market import importers
 from shared import pools
 from tests.helpers import assert_refused
 
@@ -26,6 +30,55 @@ def works(seconds: float) -> str:
     while time.process_time() < end:
         pass
     return "done"
+
+
+def named(pids: str, seconds: float = HANGS) -> None:
+    with open(pids, "a") as out:
+        out.write(f"{os.getpid()}\n")
+    time.sleep(seconds)
+
+
+def hold(kind: str, pids: str) -> None:
+    """Opens the pool of `kind`, whose worker names itself in `pids` and works on."""
+    if kind == "export":
+        with pools.worker_pool(1) as pool:
+            pool.submit(named, pids).result()
+    multiprocessing.set_start_method(kind)
+    with patch.object(importers.files, "place"):
+        importers.contract_files(None, [pids, pids], named, 2, print)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class OrphanTests(unittest.TestCase):
+    def test_a_killed_process_leaves_no_worker_whatever_starts_them(self):
+        """#6605 D3: under forkserver, Linux's default, the worker's parent process is the server, not the killed one."""
+        script = "import sys\nfrom tests.shared import test_pools\ntest_pools.hold(*sys.argv[1:])"
+        for kind in ("export", "spawn", "forkserver"):
+            with self.subTest(kind), tempfile.TemporaryDirectory() as home:
+                pids, count = Path(home) / "pids", 1 if kind == "export" else 2
+                process = subprocess.Popen([sys.executable, "-c", script, kind, str(pids)], stderr=subprocess.DEVNULL,
+                                           cwd=Path(__file__).parents[2])
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                deadline = time.monotonic() + 60
+                while (not pids.exists() or pids.read_text().count("\n") < count) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                workers = [int(pid) for pid in pids.read_text().split()]
+                process.kill()
+                deadline = time.monotonic() + HANGS / 4
+                while any(map(alive, workers)) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                left = [pid for pid in workers if alive(pid)]
+                for pid in left:
+                    os.kill(pid, signal.SIGKILL)
+                self.assertEqual((len(workers), left), (count, []))
 
 
 class WorkerPoolTests(unittest.TestCase):
