@@ -205,8 +205,10 @@ COMMANDS = [
          "intervals through the stored minutes, one file per contract", (
         "each contract's month file in kline with the klines of the intervals whose close the stored minutes reach, "
         "added after the stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
-        "kline; a refused contract leaves the earlier ones' files; no change to bars or replay "
-        "exports",
+        "kline; a refused contract leaves the earlier ones' files; no change to bars. The first "
+        "klines of an interval change the content hash of every replay export that holds them, also for a source that does not "
+        "read them: a registered grid point not run yet and a control replayed before are then refused (EXECUTION_MISMATCH, "
+        "COMPARABILITY_MISMATCH) until `replay reproduce` of the control and a new registration",
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
         "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
         "(whole buckets of minutes without a kline), unlike_minutes (public REST's klines stored where the archive's "

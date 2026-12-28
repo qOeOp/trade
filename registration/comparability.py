@@ -29,6 +29,13 @@ def _conflicts(identity: Mapping, execution: Mapping) -> list[str]:
     return [key for key in IDENTITY if identity.get(key) is None or identity.get(key) != execution.get(key)]
 
 
+def export_changed(whose: str) -> str:
+    """What a refusal over the export's content hash says beside the field's name: the cause and what `whose` needs."""
+    return (f". The market export's content differs. With the same contracts, window and market day, data imported since "
+            f"entered it, such as the first klines of another interval (`market import-klines`): `replay reproduce --trial-id "
+            f"TRIAL_ID --output DIR` {whose}")
+
+
 def check_comparable(run: Mapping, execution: Mapping) -> None:
     """Refuse unless `run` is a passed research run sharing the IDENTITY of `execution`, itself
     or through one of its `reproductions`."""
@@ -38,5 +45,6 @@ def check_comparable(run: Mapping, execution: Mapping) -> None:
                      missing=(str(run.get("trial_id")),))
     conflicts = min((_conflicts(identity, execution) for identity in (run, *run.get("reproductions", ()))), key=len)
     if conflicts:
-        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts),
+        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (
+            export_changed("of the older side gives it today's identity") if "export_sha256" in conflicts else ""),
                      missing=tuple(conflicts))

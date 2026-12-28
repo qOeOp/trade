@@ -230,6 +230,23 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertEqual((capture["stages"]["native"]["exit_code"], capture["stages"]["audit"],
                           capture["statuses"]["audit/audit.json"]), (3, None, "not_started"))
 
+    def test_the_same_replay_again_after_its_output_was_deleted_is_refused_before_a_stage_runs(self):
+        """#6605: it ran every container again and then refused the result."""
+        covered = entry.input_coverage
+
+        def in_a_container(workdir, inputs, inspection):  # an image's probe names its own paths, the stand-in's the host's
+            config = {**inspection["effective_config"], "market_root": "/inputs/market", "universe_path": "/inputs/m.json"}
+            return covered(workdir, inputs, {**inspection, "effective_config": config})
+        with patch.object(entry, "input_coverage", in_a_container):
+            first = self.explore("again")
+            shutil.rmtree(self.world.output("again"))
+            ran, trials_before = len(self.world.commands), self.count("trial")
+            caught = refused(self.explore, "again")
+        self.assertEqual((caught.code, caught.write_status), ("TRIAL_ALREADY_REPLAYED", "not_written"))
+        self.assertIn(f"trial {first['trial_id']} ", caught.message)
+        self.assertEqual((len(self.world.commands), self.count("trial"), self.world.output("again").exists()),
+                         (ran, trials_before, False))
+
     def test_an_interrupted_replay_is_sealed_as_interrupted_and_reraised(self):
         def interrupt(command, stdout, stderr, timeout):
             raise KeyboardInterrupt

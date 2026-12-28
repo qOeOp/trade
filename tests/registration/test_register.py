@@ -724,6 +724,7 @@ class BindTests(unittest.TestCase):
                 exc = self.refused_trial(registration, data,
                                          receipt=self.world.receipt(registration, effective, **identity))
                 self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", conflict))
+                self.assertEqual("`replay reproduce" in exc.message, conflict == ("input_identity",), "#6591")
         exc = self.refused_trial(registration, data, runtime=OTHER_RUNTIME)
         self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("runtime_image",)))
         contract = "replay-contract@v7"
