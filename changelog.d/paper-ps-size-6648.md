@@ -1,0 +1,1 @@
+- Fixed — Paper: sealing, resuming, listing or starting a run no longer fails with `docker ps failed: … snapshotter.Usage failed` when some container on the computer deletes a file at that moment. Docker was asked for every container's size, which nothing used; a start that met it was sealed `START_FAILED` (#6648).
