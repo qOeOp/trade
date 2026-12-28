@@ -130,8 +130,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   the old one still reads `ACCEPTED` and is no protection. A rejected cancel leaves it working; close
   with a reduce-only order when the new one is denied or rejected or its trigger is already passed.
   Honor a declared entry lifetime with native expiry or a
-  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel on the first
-  one-minute bar whose `ts_event` is at or after the deadline, never on a timer (causal-clock.md). Under `bars`,
+  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel, never on a timer, on the first
+  one-minute bar whose `ts_event` is the lifetime or more after that of the bar it was submitted on. Under `bars`,
   native expiry fires at the first bar stamp at or after the deadline whose price differs from the
   last, but only after that bar's first price point that differs from the last has matched (its
   open when that differs from the previous close, else its first high or low leg), so a gap
