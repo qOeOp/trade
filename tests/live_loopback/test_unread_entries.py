@@ -19,10 +19,10 @@ SIDES = {f"L{number:02d}USDT": "LONG" for number in range(3)} | {f"S{number:02d}
 
 
 @contextmanager
-def unanswered(venue, *methods):
-    """REST answers every request of `methods` 503 and handles none."""
+def unanswered(venue, *methods, status=503, headers=None):
+    """REST answers every request of `methods` with `status` and handles none."""
     whole = venue._fault
-    fault = {"status": 503, "headers": {}, "body": {"code": -1001, "msg": "Internal error."}}
+    fault = {"status": status, "headers": headers or {}, "body": {"code": -1001, "msg": "Internal error."}}
     venue._fault = lambda method, path: fault if method in methods else whole(method, path)
     try:
         yield
@@ -90,6 +90,22 @@ class UnreadEntryTests(unittest.TestCase):
 
     def test_reads_that_keep_failing_send_no_entry_and_the_brake_still_ends_flat(self):
         self.unread(False, "drawdown_unverified", 1)  # a minute without the account's equity counts as the brake reached
+
+    def test_a_ban_denies_the_waiting_entries_without_asking_for_each_and_reads_resume_after_it(self):
+        with self.entering() as run:
+            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE", status=418, headers={"Retry-After": "25"}):
+                self.decided(run)
+            banned = [path for _, path, status in run.venue.requests if status == 418]
+            self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
+            # Nautilus's account refresh of the entry that met the ban, and its own of each minute.
+            self.assertLessEqual(banned.count("/fapi/v2/account"), 2, banned)
+            time.sleep(25)
+            again = next(symbol for symbol in SIDES if symbol not in self.held(run))
+            run.venue.bar(again, TERMS["price"], volume=2)
+            run.wait(lambda: len(run.venue.open_algos()) == 6, timeout=120, what="a later entry, read and sent")
+            self.assertEqual(run.named("stopping"), [])
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
 
 
 if __name__ == "__main__":

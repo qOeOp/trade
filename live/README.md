@@ -109,7 +109,7 @@ An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVA
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times) is denied natively as well, never sent, and the
 run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it
 each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
-takes, every one. During a ban with more than five seconds left the product sends none of these reads. Open positions keep
+takes, every one. During a ban with more than five seconds left they are denied without a request. Open positions keep
 their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an account read.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on

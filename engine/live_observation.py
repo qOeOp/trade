@@ -6,8 +6,9 @@ import threading
 import time
 from nautilus_trader.model import AccountId
 from nautilus_trader.trading import Strategy
-from engine import live_settlement
+from engine import binance_ban, live_settlement
 from engine.live_errors import LiveRefusal as Refusal
+from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
 
 
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
@@ -70,6 +71,14 @@ def observe_account(session, purpose: str) -> AccountObservation:
 def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
+    if purpose == "entry" and binance_ban.left(
+            VENUES[session.manifest["config"]["environment"]]["rest"]) > RETRY_AFTER_LIMIT_SECONDS:
+        # Binance lengthens a ban for an IP that keeps sending: neither the read nor the native refresh below goes out.
+        # The read counts as failed at once, so the entry is never sent on a balance not refreshed for it (#6652).
+        unread: Future = Future()
+        unread.set_exception(Refusal("LIVE_ACCOUNT_UNAVAILABLE", "not sent: a ban's end is past the retry limit"))
+        session.account_observation = AccountObservation(purpose, unread, time.monotonic())
+        return
     session.account_observation = observe_account(session, purpose)
     source = session.any_source()
     if purpose == "entry" and source is not None:

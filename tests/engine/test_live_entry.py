@@ -34,11 +34,11 @@ from nautilus_trader.model import (
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
-from engine import history, live, live_brake, order_rules, protection
+from engine import binance_ban, history, live, live_brake, order_rules, protection
 from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
-from engine.live_venue import Credentials
+from engine.live_venue import VENUES, Credentials
 from engine.membership import month_end_ns
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import fixture, venue_clock
@@ -1036,6 +1036,19 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual((row["client_order_id"], row["detail"]), (str(first.client_order_id), "entry_account_unavailable"))
         live_lifecycle.source_outcome(self.session, self.engine.cache)
         self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+
+    def test_an_entry_decided_in_a_ban_is_denied_even_when_the_ban_ends_before_its_dispatch(self):
+        """Neither its read nor the native balance's refresh goes out, so it is not checked against an older balance."""
+        with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:
+            binance_ban.record(VENUES["live"]["rest"], 418, "30")
+            entry = self.limit(price="95.00")
+            self.source.submit_order(entry)
+            binance_ban._ends.clear()
+            commands.dispatch_entry(self.session)
+            self.advance()
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
+        self.assertEqual((self.reader.calls, refresh.call_count), ([], 0))
+        self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
         for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),
