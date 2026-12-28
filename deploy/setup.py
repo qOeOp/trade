@@ -408,7 +408,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # An update of this very release that did not finish goes on from there: it starts nothing first, and checks the
     # ledger only if it runs healthy.
     resumed = how == "update" and stands == release
-    moving = how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
+    moving = undone or how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
     # Only a move within the ledger's line keeps Paper's runs; a cutover ends them while the confirmation stands.
     within = stands is not None and stands["line"] == release["line"]
     if moving:
@@ -419,8 +419,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         held = LEDGER_SERVICE in running or (data / "dolt" / "service.json").exists()
         if held and not resumed and not check and not ready(docker, running):
             progress.step("start", services=[LEDGER_SERVICE], definition=stands["version"])
-            docker(*compose(env, data / "deploy" / stands["revision"] / "compose.yaml"),
-                   "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
+            if undone:
+                write_env(env, {key: stands[key] for key in IMAGES})
+            with suppress(RuntimeError):  # `ready` says how it ended
+                start_ledger(docker, compose(env, data / "deploy" / stands["revision"] / "compose.yaml"))
             running = services(docker)
             if not ready(docker, running):
                 if not within:
@@ -493,10 +495,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     progress.step("pull", services=every)
     docker(*base, "pull", "--quiet", *every)
     progress.step("start", services=every)
-    if how == "first":
-        health = start_ledger(docker, base, ("ide",))
-        if health not in ("", "healthy"):
-            raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
+    health = start_ledger(docker, base, ("ide",))  # an update's too: it may follow a first start that was refused
+    if health not in ("", "healthy"):
+        raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
     docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
     docker(*base, "up", "-d", "--no-deps", MARKET_IMPORT)
     # One gone is a run that ended meanwhile (its seal removes it); compose never touches a container not its own.

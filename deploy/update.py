@@ -315,7 +315,7 @@ def start_ledger(docker: Docker, base: list[str], page: tuple[str, ...] = (), sl
         docker("stop", LEDGER)
     docker(*base, "up", "--detach", "ledger", *page)
     deadline = clock() + MOVE_SECONDS
-    while (health := ledger_health(docker, check=False)) == "starting" and clock() < deadline:
+    while (health := ledger_health(docker)) == "starting" and clock() < deadline:
         if why := refused():
             raise Refused("FIRST_START_REFUSED", f"the ledger's first start was refused ({why}); once that is fixed, "
                                                  "prepare again, which starts it again")

@@ -411,8 +411,8 @@ async def _status(entry: Entry) -> dict:
         confirm = refusal(
             "UPGRADE_REFUSED" if tried else "UPGRADE_REQUIRED",
             tried.removeprefix("; ") or f"the user confirmed release {answer['newest_release']}, of a later line",
-            "Do not ask for the confirmation again: the services move by themselves once no task or replay runs; until "
-            "then research runs on this line. Tell the user what refused the move, if anything did.") if given else refusal(
+            "Do not ask for the confirmation again: the services move by themselves once no task or replay runs. "
+            "Tell the user what refused the move, if anything did.") if given else refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               f"ledger and Paper runs, so only the user starts it{tried}",
             "Tell the user a new line is out and give them this page, where they confirm it (the move stops "

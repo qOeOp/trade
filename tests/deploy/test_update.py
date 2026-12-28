@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
-from deploy import generation
+from deploy import generation, update
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import Answers, version_image
@@ -701,6 +701,19 @@ class CutoverTests(unittest.TestCase):
         self.cutover.run(archived, ["compose"])
         self.assertFalse(self.cutover.journal.exists())
         self.assertEqual(market.read_text(), "{}")
+
+    def test_a_ledger_whose_health_cannot_be_read_keeps_the_cutover_pending(self):
+        self.cutover.assess(self.running)
+        archived = {**self.cutover.begin({}), "phase": "archived"}
+        self.cutover.journal.write_text(json.dumps(archived))
+
+        def gone(docker: object, check: bool = True) -> str:
+            if check:
+                raise RuntimeError("Cannot connect to the Docker daemon")
+            return ""
+        with patch.object(update, "ledger_health", gone), self.assertRaisesRegex(RuntimeError, "Cannot connect"):
+            self.cutover.run(archived, ["compose"])
+        self.assertEqual(self.cutover.pending(), archived)
 
     def test_a_first_start_that_is_refused_ends_the_wait_and_says_why(self):
         self.cutover.assess(self.running)

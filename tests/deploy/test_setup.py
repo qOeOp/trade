@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from types import SimpleNamespace
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -200,9 +201,9 @@ class SetupTests(unittest.TestCase):
         return journal
 
     def ups(self, every: bool = False) -> list[tuple]:
-        """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
+        """The `up` calls that start services and wait on them, the ledger's alone too; with `every`, market-import's unwaited one."""
         return [call for call in self.docker.calls if call[0] == "compose" and "up" in call
-                and ("--wait" in call or every and call[-1] == setup.MARKET_IMPORT)]
+                and ("--wait" in call or call[-1] == "ledger" or every and call[-1] == setup.MARKET_IMPORT)]
 
     def test_a_first_install_starts_every_service_with_the_ledger_kept_here(self):
         code, state = self.prepare()
@@ -560,10 +561,38 @@ class SetupTests(unittest.TestCase):
         self.assertEqual({item["state"] for item in self.docker.containers.values()}, {"running"})
         self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
         self.assertFalse((self.data / "deploy" / generation.JOURNAL).exists(), "a new confirmation begins a new cutover")
+        with self.subTest("a replay holds the services on another definition"):
+            write_env(self.env, {key: later[key] for key in setup.IMAGES})
+            self.left("v0.9")
+            self.docker.hash, self.docker.replays, made = "h2", ["r"], len(self.ups())
+            self.assertEqual((self.prepare(task="t6")[1]["code"], len(self.ups())), ("BUSY", made))
+            self.docker.replays = []
+        with self.subTest("the earlier line's ledger starts on its own image for a later release of it"):
+            for item in self.docker.containers.values():
+                item["state"] = "exited"
+            seen, start = [], setup.start_ledger
+
+            def started(*args: Any, **options: Any) -> str:
+                seen.append(read_env(self.env)["TRADE_SERVICE_IMAGE"])
+                return start(*args, **options)
+            newer = release("0.8.6", "4" * 40)
+            with patch.object(setup, "start_ledger", started), \
+                    patch.object(setup.Cutover, "assess", return_value=({}, "same")):
+                self.assertEqual(self.prepare(newer, task="t7")[1]["message"], "update")
+            self.assertEqual(seen, [release()["TRADE_SERVICE_IMAGE"], newer["TRADE_SERVICE_IMAGE"]])
         with self.subTest("once its archive exists only the new line goes on"):
             (self.data / generation.ARCHIVE / self.left("v0.9")["archive"]).mkdir(parents=True)
-            self.docker.lines = {release()["TRADE_SERVICE_IMAGE"]: "v0.8"}
-            self.assertEqual(self.prepare(task="t5")[1]["code"], "LEDGER_UNCHECKED", journal)
+            self.docker.lines = {newer["TRADE_SERVICE_IMAGE"]: "v0.8"}
+            self.assertEqual(self.prepare(newer, task="t5")[1]["code"], "LEDGER_UNCHECKED", journal)
+
+    def test_a_newer_release_says_why_an_earlier_ones_first_start_was_refused(self):
+        self.prepare()
+        (self.data / "deploy" / "current").unlink()  # it never finished
+        self.docker.health = "starting"
+        self.docker.first = {"state": "blocked", "local": False, "refusal": {"code": "BOOTSTRAP_REFUSED", "message": "files"}}
+        state = self.prepare(release("0.8.6", NEWER), task="t2")[1]
+        self.assertEqual(state["code"], "FIRST_START_REFUSED")
+        self.assertIn("BOOTSTRAP_REFUSED: files", state["message"])
 
     def test_a_first_start_that_cannot_go_on_ends_the_install_and_one_the_user_answers_does_not(self):
         self.docker.health = "starting"
