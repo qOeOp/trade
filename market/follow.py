@@ -104,11 +104,6 @@ def _month(day: date) -> date:
     return day.replace(day=1)
 
 
-def _days(month: date, today: date) -> list[date]:
-    end = min(clock.next_month(month), today)
-    return [month + timedelta(days=n) for n in range((end - month).days)]
-
-
 # Open interest and long/short ratios: by day
 
 def _passed(memory: Memory, symbol: str) -> set[date]:
@@ -273,47 +268,12 @@ def holes(held: set[date], first: date) -> list[date]:
     return [month for month in clock.months(first, max(held)) if month not in held] if held else []
 
 
-def _keys(symbol: str, month: date, eve: bool = True) -> list[str]:
-    """The daily archives an import of `month` reads: the eve (the carried state), with `eve`, and every day."""
-    days = ([month - timedelta(days=1)] if eve else []) + _days(month, clock.next_month(month))
-    return [sources.aggtrades_key(symbol, day.isoformat()) for day in days]
-
-
-def _published(profile: dict, cache: Path, symbol: str, month: date, earlier: bool) -> bool:
-    """Download a month's aggTrades archives into the cache, streamed and outside the import lock, with the eve's when
-    the contract holds an `earlier` month (the import requires it then, aggtrades.month_rows). Whether all are out but
-    those of days before its listing or after its delisting (tradeimport.untraded)."""
-    untraded = None
-    for key in _keys(symbol, month, earlier):
-        if sources.published(cache, key) is None:
-            if untraded is None:  # reads the month's bars: only for a contract that lacks one
-                untraded = tradeimport.untraded(files.open_market(profile, "reader"), symbol, month)
-            if sources.period(key) not in untraded:
-                return False
-    return True
-
-
 def _overtaken(profile: dict, cache: Path, symbol: str, month: date, today: date, earlier: bool) -> bool:
     """Whether a month whose archives are not all out stops being waited for: it closed GIVE_UP_DAYS ago, or the whole
     of the closed month after it is out. A day published later still comes in as a hole."""
     after = clock.next_month(month)
     return (today - after).days >= GIVE_UP_DAYS or (clock.next_month(after) <= today
-                                                    and _published(profile, cache, symbol, after, earlier))
-
-
-def _clear(cache: Path, symbol: str, month: date) -> None:
-    for key in _keys(symbol, month):
-        sources.forget(cache, key)
-
-
-def _republished(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
-    """Whether a hole month is worth importing again: one of its archives was never cached here, or Binance has
-    published another checksum for one of them since (the stale copy is dropped). One small request a day."""
-    changed = False
-    for key in _keys(symbol, month, earlier):
-        # Every key is asked: an archive not cached must not leave a later one's republished copy stale.
-        changed = sources.republished(cache, key) is not False or changed
-    return changed
+                                                    and tradeimport.published(profile, cache, symbol, after, earlier))
 
 
 def _held(profile: dict, symbols: list[str]) -> dict[str, set[date]]:
@@ -347,7 +307,7 @@ def _monthly(profile: dict, first: date, symbols: list[str], cache: Path, memory
         for symbol in [symbol for symbol, value in pending.items() if value == month]:
             try:
                 earlier = any(held_month < month for held_month in held[symbol])
-                out = _published(profile, cache, symbol, month, earlier)
+                out = tradeimport.published(profile, cache, symbol, month, earlier)
                 passed = not out and _overtaken(profile, cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
                 _contract_failed("trades", symbol, exc, memory, entries[symbol])
@@ -401,7 +361,7 @@ def _gap(symbol: str, month: date, exc: BaseException, cache: Path, memory: Memo
         return None
     if (symbol, month) not in memory.cleared:
         memory.cleared.add((symbol, month))
-        _clear(cache, symbol, month)
+        tradeimport.clear(cache, symbol, month)
         return "again"
     memory.skipped.setdefault(("trades", symbol), []).append(month)
     return "skip"
@@ -417,7 +377,7 @@ def _holes(profile: dict, first: date, symbols: list[str], cache: Path, memory: 
         for month in holes(held[symbol], first):
             try:
                 earlier = any(held_month < month for held_month in held[symbol])
-                if not (_republished(cache, symbol, month, earlier) and _published(profile, cache, symbol, month, earlier)
+                if not (tradeimport.republished(cache, symbol, month, earlier) and tradeimport.published(profile, cache, symbol, month, earlier)
                         and tradeimport.sound(profile, cache, symbol, month, earlier)):
                     continue
                 entries[symbol]["rows"] += tradeimport.import_month(profile, month, cache, [symbol], log)["rows"]

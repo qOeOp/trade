@@ -14,7 +14,7 @@ import time
 
 import numpy as np
 
-from market import aggtrades, files, gapfill, history, importers
+from market import aggtrades, files, gapfill, history, importers, sources
 from market.sources import DAY
 from shared import clock, pools
 from shared.errors import Refusal
@@ -136,3 +136,40 @@ def sound(profile: dict, cache: Path, symbol: str, month: date, earlier: bool) -
     except Refusal:
         return False
     return True
+
+
+# A month's archives in the cache, outside the import lock (market.follow)
+
+def archive_keys(symbol: str, month: date, eve: bool = True) -> list[str]:
+    """The daily archives an import of `month` reads: the eve (the carried state), with `eve`, and every day."""
+    days = ([month - timedelta(days=1)] if eve else []) + clock.month_days(month)
+    return [sources.aggtrades_key(symbol, day.isoformat()) for day in days]
+
+
+def published(profile: dict, cache: Path, symbol: str, month: date, earlier: bool) -> bool:
+    """Download a month's aggTrades archives into the cache, streamed and outside the import lock, with the eve's when
+    the contract holds an `earlier` month (the import requires it then, aggtrades.month_rows). Whether all are out but
+    those of days before its listing or after its delisting (untraded)."""
+    idle = None
+    for key in archive_keys(symbol, month, earlier):
+        if sources.published(cache, key) is None:
+            if idle is None:  # reads the month's bars: only for a contract that lacks one
+                idle = untraded(files.open_market(profile, "reader"), symbol, month)
+            if sources.period(key) not in idle:
+                return False
+    return True
+
+
+def clear(cache: Path, symbol: str, month: date) -> None:
+    for key in archive_keys(symbol, month):
+        sources.forget(cache, key)
+
+
+def republished(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
+    """Whether a hole month is worth importing again: one of its archives was never cached here, or Binance has
+    published another checksum for one of them since (the stale copy is dropped). One small request a day."""
+    changed = False
+    for key in archive_keys(symbol, month, earlier):
+        # Every key is asked: an archive not cached must not leave a later one's republished copy stale.
+        changed = sources.republished(cache, key) is not False or changed
+    return changed
