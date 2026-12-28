@@ -297,21 +297,18 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
     """Of the other contracts' differences with a known cause of their own, the latest order one seen before `group` was decided,
     when what `group` first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can
     differ for what that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
-    def row(of: Mapping) -> Mapping:
-        return of["orders"][of["first"]] if of.get("first") is not None else {}
-
     def seen(other: Mapping) -> int:
-        """When the sides first showed it: the order's sending, or its fill."""
-        sides = [side for side in (row(other)["run"], row(other)["replay"]) if side]
-        return min((side["init_ns"] or 0) if other["stage"] == "decision" else side["fill"]["ts_ns"] for side in sides
-                   if other["stage"] == "decision" or side["fill"])
+        """When the sides first showed it: a differing order's sending, or its fill."""
+        return min((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
+                   for row in other["orders"] if row["stage"] for side in (row["run"], row["replay"])
+                   if side and (row["stage"] == "decision" or side["fill"]))
 
-    entry = row(group)
+    entry = group["orders"][group["first"]] if group.get("first") is not None else {}
     if entry.get("class") != "quantity" or group["stage"] != "decision" or entry["role"] != "entry" or any(
             entry["run"].get(term) != entry["replay"].get(term)
             for term in ("price", "trigger", "trail", "activation", "trailing_offset", "trailing_offset_type")):
         return None
-    earlier = [other for other in groups if other["instrument"] != group["instrument"] and row(other)
+    earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
                and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]]
     return max(earlier, key=seen, default=None)
 

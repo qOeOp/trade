@@ -593,6 +593,11 @@ class Attribution(unittest.TestCase):
                 found = compared(stopped + run, held + replay, skip=skip)
                 self.assertEqual([group["cause"] for group in found["groups"]].count("unexplained"), count)
                 self.assertEqual(rerun.divergence(found), said)
+        # The replay, still holding, sends an exit later: the difference showed at the stop's fill all the same.
+        later = order("r-X", "TAKE_PROFIT", "SELL", close_of(20), price="103.0")
+        found = compared(stopped + eth("e", close_of(10), qty="107.596"),
+                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(4,))
+        self.assertEqual(rerun.divergence(found), named)
 
     def test_a_fill_only_the_replay_made_is_a_suspect_and_what_follows_is_its_consequence(self):
         run = bracket("p", close_of(1), close_of(1), "P") + bracket("p2", close_of(20), close_of(20), "P2")
