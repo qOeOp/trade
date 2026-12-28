@@ -47,6 +47,8 @@ replay's cadence: the first MARK update of each minute and one funding update pe
 | What a held run no longer decided, the bars missing during the hold included | `held` |
 
 The other causes are in `crosscheck/comparison.py`; a difference none explains is `unexplained`, and no amount is tolerated.
+One that is first in an entry's quantity alone, after another contract's explained difference, stays `unexplained`; the verdict
+names that other difference, for the contracts share one account.
 
 In a minute that trades under four size steps or stays flat at the previous close, a limit can fill in Paper on what an earlier
 minute left, which the replay's cannot (`engine/fill.py`, #5317). The Sandbox takes no mark price, so an order triggered by the

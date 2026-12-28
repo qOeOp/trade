@@ -3,7 +3,7 @@ for the run's window, and the replay of the run's source on its image, compared 
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal, ROUND_HALF_EVEN
 import functools
 import gzip
@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
+from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
@@ -293,15 +293,32 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 
 
+def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
+    """The latest group of another contract before `group` whose difference has a known cause of its own, when what `group`
+    first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can differ for what
+    that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
+    at = group.get("first")
+    row = group["orders"][at] if group.get("stage") == "decision" and at is not None else {}
+    if row.get("class") != "quantity" or row.get("role") != "entry" or any(
+            row["run"][name] != row["replay"][name] for name in ("price", "trigger")):
+        return None
+    return max((other for other in groups if other["instrument"] != group["instrument"] and other["at_ns"] < group["at_ns"]
+                and other.get("cause") not in (None, "unexplained", "consequence")), key=lambda other: other["at_ns"], default=None)
+
+
 def divergence(result: Mapping) -> str | None:
     """Why a comparison (comparison.json) shows the run deciding unlike its replay, or None: an order group that differs
     for no known cause, a look-ahead suspect or an equity minute that differs for no known cause. A difference with a
     known cause (data, terms, a hold, unbooked funding, a consequence) is no divergence. Paper's in-run comparison
     (paper.parity) and Live's Paper reconciliation (live.reconcile) judge by it."""
     summary = result.get("summary") or {}
-    unexplained = sum((group or {}).get("cause") == "unexplained" for group in result.get("groups") or [])
+    groups = [group for group in result.get("groups") or [] if group]
+    unexplained = [group for group in groups if group.get("cause") == "unexplained"]
     if unexplained:
-        return f"{unexplained} order group(s) differ for no known cause"
+        follow = [other for group in unexplained if (other := after_another(groups, group))]
+        return f"{len(unexplained)} order group(s) differ for no known cause" + (
+            f"; {len(follow)} of them first in an entry's quantity alone, after another contract's explained difference "
+            f"({symbol_of(follow[0]['instrument'])} {follow[0]['at']}, {follow[0]['cause']})" if follow else "")
     if summary.get("look_ahead_suspects"):
         return f"{summary['look_ahead_suspects']} look-ahead suspect(s)"
     if summary.get("equity_unexplained_minutes"):

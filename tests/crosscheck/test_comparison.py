@@ -571,6 +571,26 @@ class Attribution(unittest.TestCase):
         self.assertEqual(compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay,
                                   unbooked=cost)["groups"][0]["cause"], "unexplained")
 
+    def test_an_entrys_quantity_after_another_contracts_explained_difference_is_named_and_still_refused(self):
+        """#6587: contracts share one account, so a stop only one side hit moves the next equity-sized entry elsewhere."""
+        def eth(name, at, **given):
+            return [{**event, "instrument_id": "ETHUSDT-PERP.BINANCE"} for event in bracket(name, at, at, name.upper(), **given)]
+        stopped = [*bracket("p", close_of(5), close_of(5), "P"), fill("p-S", close_of(8), "95.0", "1", "SELL", "P")]
+        held = bracket("r", close_of(5), close_of(5), "R")
+        verdict = "1 order group(s) differ for no known cause"
+        named = verdict + ("; 1 of them first in an entry's quantity alone, after another contract's explained difference "
+                           f"(BTCUSDT {utc_text(close_of(5))}, missing_bar)")
+        for run, skip, count, said in (
+                (eth("e", close_of(10), qty="107.596"), (4,), 1, named),
+                (eth("e", close_of(10), qty="107.596", px="100.5"), (4,), 1, verdict),  # its price differs
+                (eth("e", close_of(2), qty="107.596"), (4,), 1, verdict),  # it came before
+                (eth("e", close_of(10), qty="107.596"), (), 2, verdict.replace("1", "2"))):  # the other has no known cause
+            with self.subTest(at=run[0]["ts_event"], price=run[0]["price"], skip=skip):
+                replay = eth("f", run[0]["ts_event"], qty="108.968")
+                found = compared(stopped + run, held + replay, skip=skip)
+                self.assertEqual([group["cause"] for group in found["groups"]].count("unexplained"), count)
+                self.assertEqual(rerun.divergence(found), said)
+
     def test_a_fill_only_the_replay_made_is_a_suspect_and_what_follows_is_its_consequence(self):
         run = bracket("p", close_of(1), close_of(1), "P") + bracket("p2", close_of(20), close_of(20), "P2")
         replay = bracket("r", close_of(1), close_of(1), "R") + bracket("r2", close_of(25), close_of(25), "R2")
