@@ -10,7 +10,7 @@ export function stayAtAnchor() {
     addEventListener(name, move, { capture: true, passive: true });
   }
   // a reload, and back or forward, return to where the reader was, and a link to a highlight goes to its text; Safari
-  // has no navigation entry yet at this point, and tells no page of a highlight
+  // has no navigation entry yet at this point
   if (performance.navigation.type !== PerformanceNavigation.TYPE_NAVIGATE
     || performance.getEntriesByType('navigation')[0]?.name.includes(':~:')) move();
   addEventListener('popstate', (event) => { if (event.state) move(); });
@@ -25,8 +25,13 @@ export function stayAtAnchor() {
     const before = busy;
     busy = drawing();
     if (!location.hash || moved === location.href || (!before && !busy)) return;
+    let target: HTMLElement | null = null;
     try {
-      document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView({ behavior: 'instant' });
+      target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     } catch { /* a malformed hash names no anchor */ }
+    if (!target) return;
+    // what is drawn pushes an anchor down: one a screen above was left on purpose, as Safari does for a highlight
+    if (target.getBoundingClientRect().top < -innerHeight) move();
+    else target.scrollIntoView({ behavior: 'instant' });
   }).observe(document.body);
 }
