@@ -126,9 +126,9 @@ def reproducer(case: str) -> str:
 
 
 def entering(source: str, bars: dict[str, int]) -> str:
-    """`source` entering each contract, by its first letter, at that bar instead of its 30th."""
+    """`source` entering each contract, by its first letter, at that bar and the next instead of its 30th."""
     assert source.count("if self.bars == 30:") == 1
-    return source.replace("if self.bars == 30:", f"if self.bars == {bars}[str(self.instrument_id)[0]]:")
+    return source.replace("if self.bars == 30:", f"if self.bars - {bars}[str(self.instrument_id)[0]] in (0, 1):")
 
 
 def moving(on_denied: str) -> str:

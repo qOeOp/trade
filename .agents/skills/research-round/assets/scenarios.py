@@ -14,8 +14,7 @@ They show that the source runs, never that its signal is any good. A calm pass r
 calm market from a minute the calm pass gives (a position open with its stop, the first entry fill, the minute with
 most positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
 process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator edits no
-price: it has Nautilus deny each position's first stop, and a later one for no more than the last one's quantity, never
-the one sent after a denied one (DENY).
+price: it has Nautilus deny a contract's stops at every other timestamp at which it sends any, the first included (DENY).
 
 Output: one JSON file (default /tmp/scenarios-<sha8>.json, work directory /tmp/scenarios-<sha8>-*) with each case's status: `caught` (a code the case counts),
 `clean`, `not_exercised` (the case's condition or anchor did not occur, or with signal data the calm pass filled no
@@ -68,7 +67,7 @@ from nautilus_trader.model import ClientId
 from engine import order_rules
 from engine.run import main
 
-native, stops = order_rules.OrderRules._runner_submit_held, {}  # position: its last stop's (timestamp, quantity, denied)
+native, stops = order_rules.OrderRules._runner_submit_held, {}  # contract: its last stops' (timestamp, denied)
 
 
 def submit_held(self, submitted_ns, order, position_id=None, client_id=None, params=None):
@@ -76,11 +75,11 @@ def submit_held(self, submitted_ns, order, position_id=None, client_id=None, par
         return native(self, submitted_ns, order, position_id, client_id, params)
     if not self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
         return None
-    at = order_rules.strategy_ns(self)
-    sent, quantity, denied = stops.get(str(position_id), (None, order.quantity, False))
-    if sent != at:  # one that covers more of its position may already come a bar late: another bar would be the case's
-        denied = not denied and order.quantity <= quantity
-    stops[str(position_id)] = at, order.quantity, denied
+    at, contract = order_rules.strategy_ns(self), str(order.instrument_id)
+    sent, denied = stops.get(contract, (None, False))
+    if sent != at:  # by contract: the audit joins the gaps of its positions, so those of two denied in turn would add up
+        denied = not denied
+    stops[contract] = at, denied
     return super(order_rules.OrderRules, self).submit_order(
         order, position_id=position_id, client_id=ClientId("DENIED") if denied else client_id, params=params)
 

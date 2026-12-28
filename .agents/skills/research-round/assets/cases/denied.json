@@ -1,5 +1,5 @@
 {"id": "denied", "origin": "cs-funding-carry-v07",
  "defect": "The venue denies a stop (OrderDenied); a source that submits no new stop and does not close leaves the position without protection.",
- "generator": "denied", "params": {}, "anchor": "the calm market; Nautilus denies each position's first stop, and a later one for no more than the last one's quantity; a stop sent at a later timestamp after a denied one goes through, as does every other order",
+ "generator": "denied", "params": {}, "anchor": "the calm market; Nautilus denies a contract's stops at every other timestamp at which it sends any, the first included, so what is sent again after a denial goes through, as does every other order",
  "counted": ["UNPROTECTED_POSITION"],
  "applies_if": ["stops"], "retired": null}
