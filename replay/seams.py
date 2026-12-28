@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+import io
 import json
 import os
 from pathlib import Path
@@ -162,6 +163,27 @@ class Stop:
 
 
 _stop_of: Stop | None = None  # the outermost `stopping` block's
+
+
+class _Unread(io.FileIO):
+    """A stderr whose reader may leave: what cannot be written is dropped."""
+
+    def write(self, data) -> int:
+        try:
+            return super().write(data)
+        except OSError:
+            return len(data)
+
+
+def outlive_the_reader() -> None:
+    """From here on this process's progress is no reason to end: a trial uses its grid point once written, so a replay
+    whose stderr pipe loses its reader (`2>&1 | head`) runs on and seals (#6605). Only a real stderr is replaced."""
+    stderr = sys.stderr
+    if isinstance(stderr, io.TextIOWrapper) and not isinstance(getattr(stderr.buffer, "raw", None), _Unread):
+        with suppress(OSError):  # already closed by its reader
+            stderr.flush()
+        sys.stderr = io.TextIOWrapper(io.BufferedWriter(_Unread(stderr.fileno(), "w", closefd=False)),
+                                      stderr.encoding, stderr.errors, line_buffering=True)
 
 
 @contextmanager

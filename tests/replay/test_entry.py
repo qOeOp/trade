@@ -303,7 +303,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         lost.__cause__ = pymysql.err.OperationalError(2003, "Can't connect")
         told = io.StringIO()
         with patch.object(execution, "seal_capture", side_effect=lost), patch.object(server, "may_run", return_value=False), \
-                contextlib.redirect_stderr(told):
+                seams.use(watch=lambda *_: lambda: None), contextlib.redirect_stderr(told):
             self.assertEqual(refused(self.explore, "stopped").code, "LEDGER_UNAVAILABLE")
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
         workdir = self.world.output("stopped").resolve()
