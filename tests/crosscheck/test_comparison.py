@@ -598,6 +598,10 @@ class Attribution(unittest.TestCase):
         found = compared(stopped + eth("e", close_of(10), qty="107.596"),
                          [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(4,))
         self.assertEqual(rerun.divergence(found), named)
+        # A bar missing only after the entry: it explains nothing before it.
+        found = compared(stopped + eth("e", close_of(10), qty="107.596"),
+                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(19,))
+        self.assertEqual(([group["cause"] for group in found["groups"]], rerun.divergence(found)), (["missing_bar", "unexplained"], verdict))
 
     def test_a_fill_only_the_replay_made_is_a_suspect_and_what_follows_is_its_consequence(self):
         run = bracket("p", close_of(1), close_of(1), "P") + bracket("p2", close_of(20), close_of(20), "P2")

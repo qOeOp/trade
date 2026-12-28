@@ -309,7 +309,8 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
             for term in ("price", "trigger", "trail", "activation", "trailing_offset", "trailing_offset_type")):
         return None
     earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
-               and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]]
+               and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]
+               and ((other.get("evidence") or {}).get("first") or "") < group["at"]]  # and so did the input its cause names
     return max(earlier, key=seen, default=None)
 
 
