@@ -152,6 +152,7 @@ class Venue:
         self.errors: list[str] = []
         self.repeat_kline = 0
         self.missed_iocs = 0
+        self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
         self.user_muted = False
         self.user_sockets: list[Socket] = []
@@ -484,6 +485,10 @@ class Venue:
         price = self.last[symbol]
         return 200, [self.kline_row(symbol, at, Bar(price, price, price, price, Decimal(1)), step) for at in opens]
 
+    def next_funding(self) -> int:
+        """The next settlement, as the mark stream and premiumIndex name it."""
+        return (max(now_ms(), self.funding_from) // FUNDING_MS + 1) * FUNDING_MS
+
     def _funding_rates(self, params: dict) -> tuple[int, object]:
         """GET /fapi/v1/fundingRate as Binance documents it: `symbol` is optional (every contract's settlements when
         absent, in time order); startTime and endTime are inclusive; ascending; the first `limit` (default 100, max
@@ -525,7 +530,7 @@ class Venue:
         stamp = now_ms()
         message = {"e": "markPriceUpdate", "E": stamp, "s": symbol, "p": text(self.last[symbol]),
                    "i": text(self.last[symbol]), "P": text(self.last[symbol]), "r": "0.0001",
-                   "T": (stamp // (8 * 3600_000) + 1) * 8 * 3600_000}
+                   "T": self.next_funding()}
         for found in list(self.market_sockets):
             if any(stream.lower().startswith(f"{symbol.lower()}@markprice") for stream in found.streams):
                 found.send(message)
@@ -633,7 +638,7 @@ class Venue:
             if path == "/fapi/v1/premiumIndex":
                 rows = [{"symbol": name, "markPrice": text(self.last[name]), "indexPrice": text(self.last[name]),
                          "estimatedSettlePrice": text(self.last[name]), "lastFundingRate": "0.0001",
-                         "interestRate": "0.0001", "nextFundingTime": (now_ms() // FUNDING_MS + 1) * FUNDING_MS,
+                         "interestRate": "0.0001", "nextFundingTime": self.next_funding(),
                          "time": now_ms()} for name in self.terms if symbol in (None, name)]
                 return 200, rows[0] if symbol else rows
             if path == "/fapi/v1/klines":
