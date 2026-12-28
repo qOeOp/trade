@@ -65,6 +65,12 @@ test('a commit whose service image pairs with no replay runtime is not released'
   const f = fixture(); f.pair = '';
   await assert.rejects(f.go(), /pairs with no replay runtime/);
   assert.deepEqual([f.releases, f.dispatches], [[], []]);
+  for (const [failures, released] of [[4, 1], [5, 0]]) {
+    const g = fixture(); let reads = 0;
+    Object.defineProperty(g, 'pair', { get() { if (++reads <= failures) throw Error('502 Bad Gateway'); return 'runtime'; } });
+    await (released ? g.go() : assert.rejects(g.go(), /502/));
+    assert.equal(g.releases.length, released, 'a transient pull error ends no release');
+  }
 });
 
 test('a documentation-only merge releases the newest commit that built the product', async () => {

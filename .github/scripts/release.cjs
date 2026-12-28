@@ -85,7 +85,11 @@ module.exports = async function release({ github, context, core, version, merged
     }
     await wait(`${STAGING} to admit ${sha}`);
   }
-  if (!pair(record.service)) {
+  let runtime;
+  for (let read = 1; runtime === undefined; read++) {  // it pulls the image: a registry's transient error ends no release
+    try { runtime = pair(record.service); } catch (error) { if (read === 5) throw error; await sleep(MINUTE); }
+  }
+  if (!runtime) {
     throw Error(`${sha}'s service image pairs with no replay runtime (the warnings of its ide-image run's job pair say `
       + `why), so no research could run on it: once a change with a changelog.d entry merged, start the workflow again with ${version}`);
   }

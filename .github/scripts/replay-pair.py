@@ -12,7 +12,8 @@ or, when this commit's replay inputs differ from `main-built`'s, while its own r
 pairs with none: `main-built` names a revision with other replay inputs (a build failed, or a later one published),
 `main` holds another content. A service image without a pair runs no research from it, so no release is made on one
 (release.cjs). A registry that cannot be read says nothing about the pair: it is read again for FAILED_WAIT, and then
-this fails, so the commit is not taken for an unpaired one, its checks withhold it, and running the job again pairs it.
+this fails, so the commit is not taken for an unpaired one, its checks withhold it, and running the job again pairs it
+unless a later replay build has published.
 
 Writes `replay=<image>@sha256:...` or an empty `replay=` to GITHUB_OUTPUT.
 """
