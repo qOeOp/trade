@@ -161,7 +161,7 @@ def _prepare(job: dict) -> dict:
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
     report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None,
-              "restated": 0, "daily_kept": 0, "placeholders_unsettled": 0}
+              "restated": 0, "daily_kept": 0, "placeholders_unsettled": 0, "trades_on": False}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -182,6 +182,8 @@ def _prepare(job: dict) -> dict:
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
+        if price_type == "LAST":
+            report["trades_on"] = bool(np.any(bars["volume"][bars["ts_open"] >= end - HOUR] > 0))
         if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
             report["placeholders_unsettled"] = int(np.count_nonzero(
                 series._flat(table) & ~rest & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
@@ -340,8 +342,13 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
         with _working(market) as work:
             return importers.reread(Path(cache_root), month, partial(
-                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log))
+                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log), partial(_through, market, month))
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
+
+
+def _through(market: files.Market, month: date, symbol: str) -> dict[str, date | None]:
+    """The first day of `month` the contract's stored minutes do not reach (sources.refresh)."""
+    return {"1m": files.bar_months_through(market).get(month) if symbol in month_contracts(market, month) else None}
 
 
 @contextmanager
@@ -369,7 +376,8 @@ def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[st
     def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
         with _working(market) as work:
             return importers.reread(Path(cache_root), month, partial(
-                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True))
+                _import, market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True),
+                partial(_through, market, month))
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
 
 
@@ -486,7 +494,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         for count, report in enumerate(reports, start=1):
             symbol = report["symbol"]
             _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label,
-                             report["funding_unread"], symbol in items)
+                             report["funding_unread"], items.get(symbol, {}).get("status") == "TRADING", report["trades_on"])
             if report["bars"]:
                 prepared[symbol] = report["bars"]
             settlements += [(symbol, at, rate) for at, rate in report["funding"]]
@@ -649,17 +657,22 @@ def _stored_funding(market: files.Market, low: int, high: int) -> dict[str, dict
 
 
 def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple[int, str]], label: str,
-                     unread: int | None = None, listed: bool = True) -> None:
+                     unread: int | None = None, trading: bool = True, trades_on: bool = False) -> None:
     """The settlements of the days the month's file holds, reread from the sources, must equal the stored ones
-    (MONTH_EXISTS otherwise). From `unread` on no source answers any (`funding`): the stored ones stay. Once the monthly
-    archive of a contract that left exchangeInfo (not `listed`) is out, it may hold more of them after the last stored
-    one: imports since REST dropped it could not read those, and nothing is added to the days held (market.coverage
-    lists them as missing)."""
+    (MONTH_EXISTS otherwise). From `unread` on no source answers any (`funding`): the stored ones stay, but of a contract
+    that trades to the end of the days imported (`trades_on`) they are asked for again later (SOURCE_UNREACHABLE): it is
+    not gone, and nothing fills its settlements in once its days are held. Once the monthly archive of a contract no longer
+    `trading` is out, it may hold more of them after the last stored one: imports since REST dropped it could not read
+    those, and nothing is added to the days held (market.coverage lists them as missing)."""
     rates = {funding_slot(at): Decimal(rate) for at, rate in reread}
-    if not listed:
+    if not trading:
         rates = {slot: rate for slot, rate in rates.items() if slot <= max(stored, default=-1)}
     if unread is not None:
-        stored = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
+        known = {slot: rate for slot, rate in stored.items() if slot < funding_slot(unread)}
+        if trades_on and known != stored:
+            raise refuse("SOURCE_UNREACHABLE", f"{symbol} funding: neither exchangeInfo nor public REST answers for a contract "
+                         "that still traded at the end of the days to import", missing=(symbol,))
+        stored = known
     if stored != rates:
         slots = sorted(slot for slot in set(stored) | set(rates) if stored.get(slot) != rates.get(slot))
         raise refuse("MONTH_EXISTS",

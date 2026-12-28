@@ -20,7 +20,7 @@ must equal what the sources give again (MONTH_EXISTS otherwise).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from functools import cache, partial
 from pathlib import Path
 
@@ -128,6 +128,10 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
     (market.kline_flow); market.follow fills it after everything else."""
     wanted = check_intervals(intervals)
 
+    def through(market: files.Market, symbol: str) -> dict[str, date | None]:
+        latest = held(market, [symbol], month).get(symbol, {})
+        return {name: clock.ms_day(latest[name]) + timedelta(days=1) if name in latest else None for name in wanted}
+
     def run(market: files.Market, scope: list[str] | None, start: int, end: int) -> dict:
         contracts = scope if scope is not None else bar_contracts(market, month)
         if not contracts:
@@ -137,7 +141,7 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
         for symbol in contracts:
             try:
                 per_symbol[symbol] = importers.reread(
-                    cache, month, partial(import_contract, market, month, cache, symbol, wanted, log), [symbol])
+                    cache, month, partial(import_contract, market, month, cache, symbol, wanted, log), partial(through, market), [symbol])
             except Refusal as exc:
                 importers.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
             if flow:

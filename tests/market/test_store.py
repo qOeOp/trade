@@ -42,7 +42,8 @@ from tests.helpers import assert_refused, refused, tempdir
 JAN, FEB, MAR, APR = (date(2025, month, 1) for month in (1, 2, 3, 4))
 LISTED = day_ms(date(2025, 1, 20))  # BBBUSDT's first minute
 DELISTED = day_ms(date(2025, 2, 10))  # CCCUSDT's last minute ends here
-EIGHT_HOURS = 8 * 3_600_000
+HOUR = 3_600_000
+EIGHT_HOURS = 8 * HOUR
 
 
 def exchange() -> Exchange:
@@ -1494,12 +1495,18 @@ class LaterImportTests(unittest.TestCase):
             assert_refused(self, "MONTH_EXISTS", store.import_month, profile, MAR, self.cache, 1, ["BTCUSDT"],
                            log=lambda line: None)
 
-    def daily(self, found: Exchange, first: date, through: date, wrong: int | None = None) -> None:
-        """BTCUSDT's daily archives of the days in [first, through), its LAST minute at `wrong` closing at another price."""
+    def daily(self, found: Exchange, first: date, through: date, wrong: int | None = None, stopped: int | None = None,
+              price: str = "999.99") -> None:
+        """BTCUSDT's daily archives of the days in [first, through), its LAST minute at `wrong` closing at another `price`, and
+        none trading from `stopped` on."""
         for at in range(day_ms(first), day_ms(through), DAY):
-            last = [(*row[:2], "999.99", row[3], "999.99", *row[5:]) if row[0] == wrong else row for row in minutes(at, at + DAY)]
+            last = [(*row[:2], price, row[3], price, *row[5:]) if row[0] == wrong else row
+                    for row in self.stopped(minutes(at, at + DAY), stopped)]
             found.klines("daily", "LAST", "BTCUSDT", clock.ms_day(at).isoformat(), last)
             found.klines("daily", "MARK", "BTCUSDT", clock.ms_day(at).isoformat(), minutes(at, at + DAY, mark=True))
+
+    def stopped(self, found: list[tuple], at: int | None) -> list[tuple]:
+        return [(*row[:5], "0", *row[6:]) if at is not None and row[0] >= at else row for row in found]
 
     def march(self, profile: dict, found: Exchange, day: date) -> dict:
         with serving(found), on(day), patch.object(series, "datetime", importers.datetime):
@@ -1508,8 +1515,8 @@ class LaterImportTests(unittest.TestCase):
     def test_a_contract_rest_no_longer_knows_keeps_its_stored_settlements_and_the_missing_ones_are_told(self):
         """#6605 D1, D5: its funding has no source until the monthly archive is out, which stopped every contract's bars."""
         profile, found, _ = self.database(months=())
-        march = self.tail(found)
-        self.daily(found, MAR, date(2025, 3, 13))
+        march, end = self.tail(found), day_ms(date(2025, 3, 12)) + 9 * HOUR
+        self.daily(found, MAR, date(2025, 3, 13), stopped=end)
         self.march(profile, found, date(2025, 3, 10))
         found.info = [item for item in found.info if item["symbol"] != "BTCUSDT"]
         done = self.march(profile, found, date(2025, 3, 13))
@@ -1517,13 +1524,14 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual(rows(profile, "funding", None, day_ms(MAR)).num_rows, 27)
         new = directory(self.addCleanup)  # a first import finds none at all
         self.march(new, found, date(2025, 3, 13))
-        for market, told in ((profile, [[day_ms(date(2025, 3, 9)) + 2 * EIGHT_HOURS + 5, day_ms(date(2025, 3, 13))]]),
-                             (new, [[day_ms(MAR), day_ms(date(2025, 3, 13))]])):
+        for market, told in ((profile, [[day_ms(date(2025, 3, 9)) + 2 * EIGHT_HOURS + 5, end]]),
+                             (new, [[day_ms(MAR), end]])):
             fact, = coverage.diagnose_coverage(market, "2025-03-12" if market is new else None, ["BTCUSDT"], "2025-03-01T00:00:00Z",
                                                "2025-03-13T00:00:00Z", None)["coverage"]
             self.assertTrue(all(abs(a - b) <= 2 * MINUTE for a, b in zip(
                 fact["funding"]["uncovered_intervals_ms"][0], told[0], strict=True)), fact["funding"])
         found.archives.update(march)
+        found.klines("monthly", "LAST", "BTCUSDT", "2025-03", self.stopped(minutes(day_ms(MAR), day_ms(APR)), end))
         for rate, market in (("0.0002", self.copied(profile)), ("0.0001", profile), ("0.0001", new)):
             found.funding_month("BTCUSDT", "2025-03", [(at + 3, rate) for at in range(day_ms(MAR), day_ms(APR), EIGHT_HOURS)])
             shutil.rmtree(self.cache / sources.UM / "monthly" / "fundingRate", ignore_errors=True)
@@ -1534,6 +1542,22 @@ class LaterImportTests(unittest.TestCase):
                 continue
             self.assertEqual((self.march(market, found, date(2025, 4, 2))["funding_rows"]), 19 * 3)
         self.assertEqual(rows(profile, "funding", None, day_ms(MAR)).num_rows, 27 + 57)
+
+    def test_a_contract_that_still_trades_waits_for_rest_to_know_it_again(self):
+        """Without funding its days would be held for good, and every later import would refuse the settlements."""
+        profile, found, _ = self.database(months=())
+        self.tail(found)
+        self.daily(found, MAR, date(2025, 3, 20))
+        self.march(profile, found, date(2025, 3, 10))
+        found.funding["BTCUSDT"] = [(at + 5, "0.0001") for at in range(day_ms(MAR), day_ms(APR), EIGHT_HOURS)]
+        for status in (None, "SETTLING"):
+            with self.subTest(status), patch.object(found, "info", [
+                    {**item, "status": status} if item["symbol"] == "BTCUSDT" else item for item in found.info
+                    if status or item["symbol"] != "BTCUSDT"]), patch.object(sources, "rest_funding", side_effect=refuse(
+                        "SOURCE_UNKNOWN_SYMBOL", "Invalid symbol.")):
+                self.assertEqual(refused(lambda: self.march(profile, found, date(2025, 3, 13))).code, "SOURCE_UNREACHABLE")
+        for day, settled in ((14, 12), (15, 3)):
+            self.assertEqual(self.march(profile, found, date(2025, 3, day))["funding_rows"], settled)
 
     def copied(self, profile: dict) -> dict:
         market = directory(self.addCleanup)
@@ -1571,6 +1595,29 @@ class LaterImportTests(unittest.TestCase):
             self.assertEqual(refused(january).code, "SOURCE_CONFLICT")
             self.daily(found, day, date(2025, 1, 7))
             self.assertEqual(january()["rows"], 2 * 31 * 1440)
+
+    def test_the_archive_of_a_stored_day_stays_when_another_refusal_fetches_again(self):
+        """It is what shows the stored wrong minute to be the archive's: without it every later import would refuse."""
+        profile, found, _ = self.database(months=())
+        wrong = day_ms(MAR) + 4 * DAY + 10 * MINUTE
+        self.tail(found)
+        self.daily(found, MAR, date(2025, 3, 20), wrong)
+        self.march(profile, found, date(2025, 3, 10))
+        self.daily(found, MAR, date(2025, 3, 20))
+        found.klines("daily", "LAST", "BTCUSDT", "2025-03-07", minutes(day_ms(MAR), day_ms(MAR) + MINUTE), "1d")
+        with serving(found), on(date(2025, 3, 10)), patch.object(series, "datetime", importers.datetime):
+            self.assertIsNotNone(refused(lambda: klines.import_month(profile, MAR, self.cache, ["1d"], ["BTCUSDT"], lambda line: None)))
+            self.assertEqual(refused(lambda: store.add_contracts(profile, MAR, self.cache, ["BTCUSDT"], 1, lambda line: None)).code,
+                             "MONTH_EXISTS")
+        # A later day's own archive is fetched again, and the refusal stands while Binance cannot be asked.
+        self.daily(found, date(2025, 3, 11), date(2025, 3, 12), day_ms(date(2025, 3, 11)) + 10 * MINUTE, price="999.9912345678901")
+        code = refused(lambda: self.march(profile, found, date(2025, 3, 12))).code
+        self.assertEqual(code, "SCALE_LOSS")
+        with patch.object(sources, "republished", side_effect=refuse("SOURCE_UNREACHABLE", "down")):
+            self.assertEqual(refused(lambda: self.march(profile, found, date(2025, 3, 12))).code, code)
+        self.daily(found, date(2025, 3, 11), date(2025, 3, 12))
+        for day, held in ((12, 2), (13, 1)):
+            self.assertEqual(self.march(profile, found, date(2025, 3, day))["rows"], 2 * held * 1440)
 
     def test_an_import_removes_what_a_killed_one_of_its_market_left(self):
         """#6605 D7: nothing else empties the volume of the import's working files."""

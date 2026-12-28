@@ -70,18 +70,23 @@ def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: st
 
 
 # Refusals of what a contract's archives hold: a cached one of them may be a copy Binance has replaced since.
-REPUBLISHED = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "MONTH_EXISTS"})
+REPUBLISHED = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "SCALE_LOSS", "MONTH_EXISTS"})
 
 
-def reread(cache: Path, month: date, run, symbols: list[str] | None = None):
+def reread(cache: Path, month: date, run, held, symbols: list[str] | None = None):
     """`run()`, and once more when it refuses what a contract's archives hold and Binance has republished one of them since
     it was cached (sources.refresh): a cached copy agrees with its own .CHECKSUM, so nothing else fetches it again. The
-    stored rows are compared with the new copy as with any. `symbols`: the contracts, by default those the refusal names."""
+    stored rows are compared with the new copy as with any. `held(contract)`: what sources.refresh keeps by. `symbols`: the
+    contracts, by default those the refusal names. The refusal stands when Binance cannot be asked."""
     try:
         return run()
     except Refusal as exc:
         named = [] if exc.code not in REPUBLISHED else symbols or [item for item in exc.missing if SYMBOL.fullmatch(str(item))]
-        if not any([sources.refresh(cache, item, f"{month:%Y-%m}") for item in named]):
+        try:
+            changed = any([sources.refresh(cache, item, f"{month:%Y-%m}", held(item)) for item in named])
+        except Refusal:
+            changed = False
+        if not changed:
             raise
     return run()
 
