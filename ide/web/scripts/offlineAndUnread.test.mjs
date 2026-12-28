@@ -49,7 +49,7 @@ test("the desktop launch page reads Live before its first read, not that it is n
 test("a snapshot's prices show their age, one held while the service is offline that too", async () => {
   const { namespace } = loader({ stubs: { "icons/Icon": { Icon: () => null }, "state/market": { marketCoin: {}, useMarketView() {}, useOverviewService() {}, useSnapshot() {} }, "state/marketLocal": { useMarketLocal() {} } } });
   const { PricesAge } = await namespace("widgets/market/CoinsWindow.tsx");
-  const age = (snapshot, now, offline) => renderToStaticMarkup(createElement(PricesAge, { snapshot, now, offline })).replace(/<[^>]+>/g, "");
+  const age = (snapshot, now, offline) => renderToStaticMarkup(createElement(PricesAge, { snapshot, now, offline })).split(/<[^>]+>/).join("");
   const at = Date.UTC(2026, 10, 29, 12), snapshot = (updated) => ({ sources: { quotes: { updated, error: null } } });
   const old = snapshot(new Date(at - 600_000).toISOString());
   assert.equal(age(old, at, true), "Offline · prices from 10 min ago");

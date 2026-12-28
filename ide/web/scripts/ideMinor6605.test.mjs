@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { find, hooks, runServices, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
-const none = () => null, flat = (html) => html.replace(/<[^>]+>/g, "");
+const none = () => null, flat = (html) => html.split(/<[^>]+>/).join("");
 
 async function phonePage(stream) {
   let facts;
