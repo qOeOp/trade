@@ -76,9 +76,9 @@ def submit_held(self, submitted_ns, order, position_id=None, client_id=None, par
     if not self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
         return None
     at, contract = order_rules.strategy_ns(self), str(order.instrument_id)
-    sent, denied = stops.get(contract, (None, False))
+    sent, denied = stops.get(contract, (0, False))
     if sent != at:  # by contract: the audit joins the gaps of its positions, so those of two denied in turn would add up
-        denied = not denied
+        denied = not denied or at - sent > 60_000_000_000  # later than the audit lets a denied stop be sent again
     stops[contract] = at, denied
     return super(order_rules.OrderRules, self).submit_order(
         order, position_id=position_id, client_id=ClientId("DENIED") if denied else client_id, params=params)

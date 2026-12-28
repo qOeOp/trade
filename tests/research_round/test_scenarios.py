@@ -92,6 +92,16 @@ class ScenarioTests(unittest.TestCase):
             report, _ = scan(self.root, name, moving(handler), ["denied"])
             self.assertEqual(statuses(report), {"calm": "clean", "denied": status}, name)
 
+    def test_a_later_position_is_judged_though_the_first_closed_on_its_denial(self):
+        close = "self.close_position(self.cache.position_for_order(event.client_order_id), tags=self.tags('exit:stop'))"
+        source = handling()
+        for old, new in (("if self.bars == 30:", "if self.bars in (30, 40):"),
+                         ("self.denied = True  # DENIED", f"if self.bars < 40:\n                {close}")):
+            self.assertEqual(source.count(old), 1, old)
+            source = source.replace(old, new)
+        report, _ = scan(self.root, "later", source, ["denied"])
+        self.assertEqual(statuses(report), {"calm": "clean", "denied": "caught"})
+
     def test_on_the_calm_market_the_template_changes_no_order(self):
         report, work = scan(self.root, "unwired", reproducer("gap-k3"), [])
         self.assertEqual(report["calm"]["status"], "clean")
