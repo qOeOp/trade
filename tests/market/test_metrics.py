@@ -410,7 +410,7 @@ class ImportTests(unittest.TestCase):
         """#6601. GONEUSDT last trades on January 30, less than 7 days before the market day February 2: no halt is derived, and
         its February minutes have no volume. A month the market cannot show to be such a one stays refused."""
         from types import SimpleNamespace
-        from engine import load, run
+        from engine import load, run, warmup
         from engine.config import Refusal, parse_window, utc_text
         from market import export
         february, end = date(2025, 2, 1), day_ms(date(2025, 2, 3))
@@ -438,7 +438,8 @@ class ImportTests(unittest.TestCase):
         early = (day_ms(date(2024, 12, 20)), end)  # its first stored minute is January 30
         found = plan(window=early)
         self.assertIn(LACKING + "GONEUSDT 45 (2024-12-20 to 2025-02-02)", found)
-        self.assertEqual([text.rpartition(": ")[2] for text in found if "first stored minute" in text], ["GONEUSDT 2024-12"])
+        self.assertEqual([text.rpartition(": ")[2] for text in found if "first stored minute" in text], ["GONEUSDT 1 (2024-12)"])
+        self.assertIn(warmup.EARLY + ": GONEUSDT 2 (2024-11 to 2024-12)", plan(window=(day_ms(date(2024, 11, 20)), end)))
         self.assertFalse([text for text in plan() if "first stored minute" in text])
         for case, named, given in (
                 ("it traded", "METRICS_MISSING 2025-02", {"volumes": {opens[-1]: 10**8}}),

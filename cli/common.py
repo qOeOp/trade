@@ -264,7 +264,8 @@ RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
                                            data (engine.metrics_data_type, through subscribe_data), each row
                                            10 minutes after its create_time; a trading month not imported is
                                            METRICS_MISSING (days without rows in an imported one, or in one a contract
-                                           did not trade in, are a limitation), and an
+                                           did not trade in or that ends before its first stored minute, are a
+                                           limitation), and an
                                            image older than the option refuses it
   --kline-flow                             export the trade count, quote volume and taker buys of the klines longer than a
                                            minute as custom data, each right after its kline

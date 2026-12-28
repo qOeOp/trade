@@ -181,7 +181,7 @@ def untraded(row: dict, month: str) -> bool:
     return int(inside.sum()) * MINUTE_NS == min(high, end) - low and not volumes[inside].any()
 
 
-EARLY = ("No open interest was required in these UTC months before the contract's first stored minute: it listed later, or its "
+EARLY = ("No open interest was required in this many UTC months before the contract's first stored minute: it listed later, or its "
          "earlier bars were never imported")
 
 
@@ -194,7 +194,8 @@ def metrics_due(row: dict, months: list[str], early: list[str]) -> list[str]:
     bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
     unlisted = [month for month in months if f"{month}-01" not in stored["member_months"] and bounds is not None and
                 (np.datetime64(month) + np.timedelta64(1, "M")).astype("datetime64[ms]").astype(int) <= bounds["first_open_ms"]]
-    early += [f"{row['symbol']} {', '.join(unlisted)}"] if unlisted else []
+    if unlisted:
+        early.append(f"{row['symbol']} {len(unlisted)} ({' to '.join(dict.fromkeys((unlisted[0], unlisted[-1])))})")
     return [month for month in months if month not in unlisted and not untraded(row, month)]
 
 

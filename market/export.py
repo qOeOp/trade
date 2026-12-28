@@ -83,7 +83,7 @@ def metrics_rows(market: files.Market, market_day: str, symbol: str, low_ms: int
     and its visibility (create_time + 10 min) before the end, so a strategy is never handed a row stamped before its input
     starts. A row with an open interest of 0 is left out: REST gives none there, so Paper and Live see none (the archives hold such
     rows beside sound ones, 299 of BTCUSDT in 2024-07). Each as (create_time, sum_open_interest, three ratios or None), in time order. A month without a metrics file exports none; the runner refuses
-    it (METRICS_MISSING), but none of metrics_months or without a trade (engine.warmup.untraded)."""
+    it (METRICS_MISSING), but none of metrics_months or that engine.warmup.metrics_due leaves out."""
     stop = end_ms if high_ms is None else min(end_ms, high_ms)
     return [row for batch in files.read_table(market, market_day, "metrics", [symbol], low_ms,
                                                  stop - writers.METRICS_VISIBLE_MS)
