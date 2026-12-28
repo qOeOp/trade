@@ -21,9 +21,11 @@ from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 from engine import paper_journal
 from engine.paper_source import Holder, release_before
+from engine.warmup import MILLISECOND_NS
 
 VENUE = ACCOUNT_CONTRACT["venue"]
 STOP_CANCEL_SECONDS = 10
+STOP_LEAD_NS = 10**9  # a pause stops no node this shortly before a minute's close (Recorder._arriving)
 
 
 def bar_gap(previous_ns: int | None, ts_event: int) -> int:
@@ -236,6 +238,23 @@ class Recorder(DataActor):
                 if iid in cadences:
                     cadences[iid].end(stopped_ns)
 
+    def _arriving(self, now: int) -> bool:
+        """Whether a minute's bars may come in the moment the node takes to stop, which a pause waits out: rc7 looks at the
+        stop every 100 ms and dispatches on until then, so a bar would stay held (engine.paper_source._hold) and refuse the
+        final cut (#6637). True from STOP_LEAD_NS before a close until every contract that had the bar and a MARK of the
+        minute before has this one's, and one that settles at the close its next settlement: Binance's first MARK after the
+        hour still names the old one. A contract whose feed stalled earlier is not waited for."""
+        session, close = paper_journal.SESSION, now // MINUTE_NS * MINUTE_NS
+        if now + STOP_LEAD_NS >= close + MINUTE_NS:
+            return True
+        for iid in map(str, self.instrument_ids):
+            bar = max(self.last_bar.get(iid, 0) + MILLISECOND_NS, session.warm_at)
+            mark = self.marks.get(iid, (0, None))[0] // MINUTE_NS * MINUTE_NS
+            settles = self.cadence[iid].next_funding_ns if iid in self.cadence else None
+            if iid not in session.ended and (close - MINUTE_NS in (bar, mark) or settles == close):
+                return True
+        return False
+
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
         paper_journal.record_kline_events()
@@ -303,11 +322,12 @@ class Recorder(DataActor):
         # A pause keeps the working orders but waits for those in flight: Sandbox `stop()` refuses the commands still
         # queued, and a checkpoint cannot hold an order the venue has not answered (engine.paper_session.unrestorable).
         # It also waits for the kline of a declared period whose bucket has ended, and for what engine.boundary holds:
-        # the final cut cannot be published before they reached the source (engine.paper_session.Session.due).
+        # the final cut cannot be published before they reached the source (engine.paper_session.Session.due); and for the
+        # bars of a minute that closes now (_arriving).
         pending = (any(strategy._paper_held or boundary.pending(strategy)
                        for strategy in strategy_runtime.STRATEGIES.values())
                    or bool(paper_terms.QUEUE) or self._settling() or any(in_flight(order) for order in unclosed(self.cache, {}))
-                   or bool(session.ready and session.due(self.cache, time.time_ns()))
+                   or bool(session.ready and (session.due(self.cache, now := time.time_ns()) or self._arriving(now)))
                    ) if paper_journal.pausing() else open_orders or self._settling()
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:
             return
