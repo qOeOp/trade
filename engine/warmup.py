@@ -173,12 +173,29 @@ def untraded(row: dict, month: str) -> bool:
     import numpy as np
     stored, end = row["receipt"]["coverage"], row["receipt"]["end_ns"]
     bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
-    low, high = (int((np.datetime64(month) + step).astype("datetime64[ns]").astype(np.int64)) for step in (0, 1))
+    low, high = (int((np.datetime64(month) + np.timedelta64(step, "M")).astype("datetime64[ns]").astype(np.int64)) for step in (0, 1))
     if f"{month}-01" in stored["member_months"] or bounds is None or high > end <= bounds["last_open_ms"] * MILLISECOND_NS:
         return False
     stamps, volumes, _ = bar_volumes(row, "1-MINUTE")
     inside = (stamps >= low) & (stamps < high)
     return int(inside.sum()) * MINUTE_NS == min(high, end) - low and not volumes[inside].any()
+
+
+EARLY = ("No open interest was required in these UTC months before the contract's first stored minute: it listed later, or its "
+         "earlier bars were never imported")
+
+
+def metrics_due(row: dict, months: list[str], early: list[str]) -> list[str]:
+    """Of `months` ("YYYY-MM") without a metrics file, those a replay refuses (#6601): not one that ends before the first minute
+    the market stores of the contract, unless it is a member month, nor an untraded one. The former join `early`, listed in the
+    result (EARLY): the export cannot tell a later listing from bars that were never imported."""
+    import numpy as np
+    stored = row["receipt"]["coverage"]
+    bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
+    unlisted = [month for month in months if f"{month}-01" not in stored["member_months"] and bounds is not None and
+                (np.datetime64(month) + np.timedelta64(1, "M")).astype("datetime64[ms]").astype(int) <= bounds["first_open_ms"]]
+    early += [f"{row['symbol']} {', '.join(unlisted)}"] if unlisted else []
+    return [month for month in months if month not in unlisted and not untraded(row, month)]
 
 
 def bucket_start(at_ns: int, period: str) -> int:

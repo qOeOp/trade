@@ -611,17 +611,17 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
          tracks: tuple[str, ...]) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
-    of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
-    quotes (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else
-    its <code>_MISSING (engine.tracks), but the metrics of a month without a trade (warmup.untraded); the days of an
-    imported or such month without rows are a limitation. Of kline_flow, the klines of the declared periods it reads hold
-    their row or are listed; a month not imported to its end is KLINE_FLOW_MISSING. volume_short's are listed too."""
+    of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported quotes
+    (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else its
+    <code>_MISSING (engine.tracks), but metrics only as warmup.metrics_due says; days without rows are a limitation. The
+    klines of the declared periods hold their kline_flow row or are listed; a month not imported to its end is KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
     limitations += terms_approximations(rows, window.end_ns) + [
         text for name in sorted(tracks, key=lambda name: name != "metrics") if TRACKS[name].filed  # metrics first
         for text in rows_absent(planned, window.end_ns, TRACKS[name].type_name, TRACKS[name].words)]
+    early: list[str] = []
     for name, track in TRACKS.items():
         if name == "kline_flow":  # its klines are read, not its months (require_flow)
             continue
@@ -631,13 +631,13 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         for row, trade_start in planned:
             if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
-            months = [month for month in months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
-                      if name != "metrics" or not warmup.untraded(row, month)]
+            months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
+            months = warmup.metrics_due(row, months, early) if name == "metrics" else months
             missing += [f"{row['symbol']} {', '.join(months)}"] if months else []
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
                                                    f"trading window: {'; '.join(missing)}")
-    limitations += volume_short(planned, strategy.warmup, window) + (
+    limitations += ([f"{warmup.EARLY}: {'; '.join(early)}"] if early else []) + volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),

@@ -362,7 +362,7 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
                "start_ns": START * 10**6, "end_ns": END * 10**6,
                "historical_terms": "CURRENT_SNAPSHOT_APPROXIMATION", "terms_observed_at": observed_at,
                "coverage": {"member_months": [], "listing_delisting": {"data_bounds_proxy": {"last": {
-                   "last_open_ms": int(bars["ts_open"][-1])} if len(minutes) else None}}},
+                   "first_open_ms": int(bars["ts_open"][0]), "last_open_ms": int(bars["ts_open"][-1])} if len(minutes) else None}}},
                "assumed": dict(instrument.ASSUMED), "pieces": [piece]}
     (path / "export.json").write_text(json.dumps(receipt))
 

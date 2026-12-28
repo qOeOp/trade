@@ -435,10 +435,17 @@ class ImportTests(unittest.TestCase):
                             {"GONEUSDT": ((low, high),)}, False, (track,))[1]
 
         self.assertIn(LACKING + "GONEUSDT 4 (2025-01-30 to 2025-02-02)", plan())
+        early = (day_ms(date(2024, 12, 20)), end)  # its first stored minute is January 30
+        found = plan(window=early)
+        self.assertIn(LACKING + "GONEUSDT 45 (2024-12-20 to 2025-02-02)", found)
+        self.assertEqual([text.rpartition(": ")[2] for text in found if "first stored minute" in text], ["GONEUSDT 2024-12"])
+        self.assertFalse([text for text in plan() if "first stored minute" in text])
         for case, named, given in (
                 ("it traded", "METRICS_MISSING 2025-02", {"volumes": {opens[-1]: 10**8}}),
                 ("a minute is missing", "METRICS_MISSING 2025-02", {"without": opens[-9]}),
                 ("a member's is imported", "METRICS_MISSING 2025-02", {"members": (JAN, february)}),
+                ("a member before its first stored minute", "METRICS_MISSING 2024-12", {"window": early, "members": (date(2024, 12, 1), JAN)}),
+                ("premium index before its first stored minute", "PREMIUM_INDEX_MISSING 2024-12, 2025-02", {"window": early, "track": "premium_index"}),
                 ("the market day holds more of it", "METRICS_MISSING 2025-02", {"window": (opens[0], end - sources.DAY)}),
                 ("another track has its own rule", "PREMIUM_INDEX_MISSING 2025-02", {"track": "premium_index"})):
             with self.subTest(case):
