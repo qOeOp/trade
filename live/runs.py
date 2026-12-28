@@ -676,7 +676,9 @@ def stop_locked(root: Path, run_id: str) -> dict:
     target = directory / "out" / "STOP"
     if not target.exists():
         state.write_new(target, b"operator stop\n")
-        state.append(directory / "lifecycle.jsonl", "stop_requested", run_id)
+        journal = directory / "lifecycle.jsonl"
+        if not journal.exists() or journal.read_bytes()[-1:] in (b"", b"\n"):  # a row behind a cut line damages the whole journal
+            state.append(journal, "stop_requested", run_id)
     return {"run_id": run_id, "state": "stop_requested", "write_status": "written",
             "note": "The runner must confirm flat; no process is killed and no external order is canceled."}
 
