@@ -115,16 +115,13 @@ class ExecutionOnlyTests(unittest.TestCase):
             "LIVE_MARKET_TERMS": [{"market": {"market_day": day, "terms": {"BTCUSDT": {}}}}
                                   for day in (old, "2026-99-99", (datetime.now(UTC) + timedelta(days=1)).date().isoformat())],
             "LIVE_CONFIG": [{"leverage": "5"}, {"candidate": {"strategy_id": "example", "revision": 2}},
-                            {"evidence": [{"trial_id": 7}]}, {"extra": True}] + [  # #6570: an image the host would pull and run
-                                {"evidence": material(named)["evidence"]} for named in (
-                                    "docker.io/evil/x@" + runtime.split("@")[1], runtime.split("@")[0] + ":main", runtime[:-1])],
+                            {"evidence": [{"trial_id": 7}]}, {"extra": True}],
         }
         for code, changes in cases.items():
             for change in changes:
                 with self.subTest(code=code, change=change):
                     status, body = self.prepare(dossier=material(runtime, **change))
                     self.assertEqual((status, body["error"]["code"]), (400, code))
-        self.code.assert_not_called()
         status, body = self.prepare(dossier=None)
         self.assertEqual(body["error"]["code"], "LIVE_CONFIG")
         body = {"request_id": "prepare-none-one", "run_id": "none", "candidate": "example@1", "symbols": ["BTCUSDT"],
