@@ -511,7 +511,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
             return
         entry._asked = entry.clock()
-        if await anyio.to_thread.run_sync(lambda to=found: _agreed(entry.confirmed(), to, listing.version), abandon_on_cancel=True):
+        if _agreed(await anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True), found, listing.version):
             break
     else:
         return
@@ -702,7 +702,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         release, _ = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
         move = next(iter(later(listed, services)), release) if services else release
-        if services and move != release and await run(lambda: _agreed(entry.confirmed(), move, services)):
+        if services and move != release and _agreed(await run(entry.confirmed), move, services):
             release = move
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
