@@ -1,1 +1,0 @@
-- Fixed — `registration add` refuses (`SOURCE_PRECHECK_REQUIRED`) a precheck that traded none of the registration's contracts: it shows nothing about them, but was accepted. Stored registrations still run (#6604).

@@ -1,1 +1,0 @@
-- Fixed — Live: a stop no longer ends with positions open because its own read of Binance is slow or waits for room in the request limit: after 10 seconds it closes what the run holds, and the 30 seconds it may take start again with each position it closes (#6580).

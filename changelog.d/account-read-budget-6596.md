@@ -1,1 +1,0 @@
-- Fixed — Live: when many contracts enter within a minute, the run's account reads no longer push the host past Binance's request limit, where Binance refuses everything, closes and stops included; about 14 entries a minute are checked and sent, the rest follow (#6596).

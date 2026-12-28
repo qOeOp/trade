@@ -1,1 +1,0 @@
-- Fixed — `replay report --review --first-precheck` takes a first precheck on other contracts, so two whole-pool prechecks of different months can be reviewed together; it refused them because the pool's members change by month. The two must share a contract, and the registration refuses the source if either traded a contract it does not trade (#6613).
