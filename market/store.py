@@ -193,8 +193,8 @@ def _prepare(job: dict) -> dict:
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
     if any(series.day_awaited(cache, at // DAY * DAY + DAY, end) for at in ends):
-        raise refuse("SOURCE_UNREACHABLE", "neither exchangeInfo nor public REST holds a contract whose next daily archive "
-                     "may still come out; its day is not stored without it", missing=(symbol,))
+        raise refuse("SOURCE_UNREACHABLE", "the contract is not TRADING, public REST holds no minute of a recent day, and "
+                     "its daily archive may still come out; the day is not stored without it", missing=(symbol,))
     if batches:
         path = Path(job["work"]) / f"{symbol.encode().hex()}.arrow"
         with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, schema.BAR.schema) as writer:
