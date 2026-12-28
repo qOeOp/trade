@@ -1,1 +1,0 @@
-- Fixed — research-start says where Binance lists the notice codes of a first lifecycle bundle, for a ledger with no earlier line to take them from: Agents had to find every delisting notice by hand (#6616).

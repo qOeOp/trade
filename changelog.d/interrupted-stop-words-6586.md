@@ -1,1 +1,0 @@
-- Fixed — IDE: Request stop… on a Live run that was just interrupted says that nothing is closed and that the run does not start again. It said its positions would be closed at market (#6586).

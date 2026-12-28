@@ -1,1 +1,0 @@
-- Fixed — IDE: on a Live run that holds after a restart, Stop says that it closes nothing and that the position is to be closed at Binance; the desktop and the phone said it would be closed at market (#6586).

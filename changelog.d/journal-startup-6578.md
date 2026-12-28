@@ -1,1 +1,0 @@
-- Fixed — Live: an order Binance filled while the run was down, or as it was ending, is now in the run's journal, with its position, once the run starts again; before, the web views, notifications and `live compare` kept showing the entry as working and no position (#6578).

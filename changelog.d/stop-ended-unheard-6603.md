@@ -1,1 +1,0 @@
-- Fixed — Live: a protective stop canceled or expired while the user stream was down is now noticed: the run asks Binance for an order two comparisons miss, and a position left without a stop for 90 seconds is closed and the run stopped, as with the stream up (#6603).

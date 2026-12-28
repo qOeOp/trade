@@ -1,1 +1,0 @@
-- Fixed — Research: scripts run with `replay analyze` (MCP `replay_analyze`) can import the product's `market` package again. Since 0.9.6 every such import failed with `No module named 'engine.rest_pace'`, so `scenarios.py`, the check of a strategy source on past defects before it is published, could not run (#6572).
