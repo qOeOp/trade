@@ -726,7 +726,16 @@ class CutoverTests(unittest.TestCase):
         self.docker.health, self.docker.restarts = "starting", itertools.count(3)
         with self.assertRaisesRegex(RuntimeError, "ledger is restarting after its wait"):
             self.cutover.run(archived, ["compose"])
-        self.assertEqual(self.now, 5)
+        self.assertEqual(self.now, 10)
+        self.cutover.journal.write_text(json.dumps(archived))
+        self.docker.restarts, self.docker.started = itertools.chain([0], itertools.repeat(1)), False
+
+        def sleep(seconds: float) -> None:
+            self.sleep(seconds)
+            self.docker.health = "healthy" if self.now >= 30 else "starting"
+        self.cutover.sleep = sleep
+        self.cutover.run(archived, ["compose"])
+        self.assertFalse(self.cutover.journal.exists(), "one exit does not end it")
 
     def test_a_first_start_that_is_refused_ends_the_wait_and_says_why(self):
         self.cutover.assess(self.running)

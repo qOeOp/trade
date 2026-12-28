@@ -314,15 +314,15 @@ def start_ledger(docker: Docker, base: list[str], page: tuple[str, ...] = (), sl
     if refused():  # by an earlier try: it waits for the page and takes no other start
         docker("stop", LEDGER)
     docker(*base, "up", "--detach", "ledger", *page)
-    def restarts() -> str:
-        return docker("inspect", "--format", "{{.RestartCount}}", LEDGER)
+    def restarts() -> int:
+        return int(docker("inspect", "--format", "{{.RestartCount}}", LEDGER))
     deadline, before = clock() + MOVE_SECONDS, restarts()
     while (health := ledger_health(docker)) == "starting" and clock() < deadline:
         if why := refused():
             raise Refused("FIRST_START_REFUSED", f"the ledger's first start was refused ({why}); once that is fixed, "
                                                  "prepare again, which starts it again")
         sleep(FIRST_POLL)
-        if restarts() != before:  # Docker starts one that exits again, and a look rarely meets it down
+        if restarts() > before + 1:  # Docker starts one that exits again at once; after a single exit it may go on
             return "restarting"
     return health
 
