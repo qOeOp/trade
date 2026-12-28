@@ -413,17 +413,10 @@ def _credential_ref(request_id: str) -> str:
 
 def _require_unused(root: Path, request_id: str, action: str, target: dict) -> None:
     """A request ID names one operation: the effect rows it already made (a preparation or launch row, or a saved
-    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT. A STOP is not refused for a journal that
-    cannot be read, as `live stop` is not: it makes no effect a repeated ID could double, and its run may hold a position."""
-    def read(rows: Callable[..., list[dict]], *of) -> list[dict]:
-        try:
-            return rows(*of)
-        except LiveRefusal:
-            if action != "stop":
-                raise
-            return []
-
-    made_rows = ((run_id, row) for run_id in state.listed(root) for row in read(runs.host_events, root / "runs" / run_id))
+    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT. A STOP reads the whole rows of
+    a run's journal that a crash cut short, as `live stop` stops beside one: its run may hold a position."""
+    rows = runs.host_events if action != "stop" else lambda directory: state.journal(directory / "lifecycle.jsonl")[0]
+    made_rows = ((run_id, row) for run_id in state.listed(root) for row in rows(root / "runs" / run_id))
     for run_id, row in made_rows:
         if row.get("request_id") != request_id:
             continue
@@ -434,7 +427,7 @@ def _require_unused(root: Path, request_id: str, action: str, target: dict) -> N
     # A save sent again is the same save only in its own environment.
     if any(row["credential_ref"] == _credential_ref(request_id)
            and (action != "credential_save" or environment != target.get("environment"))
-           for environment in configuration.ENVIRONMENTS for row in read(credentials.events_locked, root, environment)):
+           for environment in configuration.ENVIRONMENTS for row in credentials.events_locked(root, environment)):
         raise state.fail("LIVE_REQUEST_CONFLICT", "request-id already names a different Live operation")
 
 

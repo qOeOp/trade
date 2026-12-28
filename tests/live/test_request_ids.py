@@ -116,9 +116,10 @@ class RequestIdTests(LiveFixture):
         shutil.copytree(self.directory, other)
         with (other / "lifecycle.jsonl").open("ab") as journal:
             journal.write(b'{"event":"recy')
-        for action, status in (("reconcile", 400), ("stop", 200)):
-            with self.subTest(action=action):
-                self.assertEqual(self.execute(action, f"{action}-request-one")[0], status)
+        for action, request_id, status in (("reconcile", "reconcile-request-one", 400), ("stop", "start-request-one", 409),
+                                           ("stop", "stop-request-one", 200)):
+            with self.subTest(action=action, request_id=request_id):
+                self.assertEqual(self.execute(action, request_id)[0], status)
         self.assertTrue((self.directory / "out" / "STOP").exists())
         self.assertFalse((other / "out" / "STOP").exists())
 
