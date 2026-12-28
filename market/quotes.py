@@ -286,8 +286,8 @@ def states(market: files.Market, market_day: str, symbol: str, tick: Decimal, lo
     month is inferred from its first day on, whole days at a time, each day read twice from its file row group by row
     group (once for its price increment, `increment` of its aggregates capped by `tick`, once to derive): neither a
     month nor a day is held whole (BTCUSDT 2021-06 held so took over 3 GB), only a day's fill rows. The day before
-    the month carries the inference into it when the market holds it; else the inference starts cold on the first
-    day."""
+    the month carries the inference into it when the market holds trades of it; else the inference starts cold on the
+    first day. A listing or delisting month is read from its first trade's day through its last's."""
     end = min(-(-stop_ms // DAY) * DAY, files.day_end("agg_trade", market_day))
     held = files.entries(market, "agg_trade", [symbol], None, end)
 
@@ -302,14 +302,15 @@ def states(market: files.Market, market_day: str, symbol: str, tick: Decimal, lo
         return trades(low) if fill is None else merged(trades(low), fill, label)
 
     for entry in held:
-        if entry.end_ms <= low_ms:
+        if entry.end_ms <= low_ms or (first := files.last_time(market, entry, first=True)) is None:
             continue
-        start, state = entry.start_ms, State()
-        if any(earlier.start_ms < start and earlier.end_ms > start - DAY for earlier in held):
+        start, state = first // DAY * DAY, State()
+        if any(earlier.start_ms < start and earlier.end_ms > start - DAY and (files.last_time(market, earlier) or 0) >= start - DAY
+               for earlier in held if earlier != entry):
             eve = f"{symbol} {clock.ms_day(start - DAY).isoformat()}"
             for _ in derive(day(start - DAY, eve), increment(trades(start - DAY, PRICE_COLUMNS), tick), state, eve):
                 pass
-        for low in range(start, min(entry.end_ms, end), DAY):
+        for low in range(start, min((files.last_time(market, entry) or 0) + 1, end), DAY):
             label = f"{symbol} {clock.ms_day(low).isoformat()}"
             for found in derive(day(low, label), increment(trades(low, PRICE_COLUMNS), tick), state, label):
                 ts = found["ts"].to_numpy()

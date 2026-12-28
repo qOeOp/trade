@@ -12,7 +12,10 @@ import os
 from pathlib import Path
 import time
 
-from market import aggtrades, files, gapfill, importers, store
+import numpy as np
+
+from market import aggtrades, files, gapfill, history, importers
+from market.sources import DAY
 from shared import clock, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -25,14 +28,21 @@ WORKER_MEMORY = 2**29
 
 def untraded(market: files.Market, symbol: str, month: date) -> frozenset[str]:
     """The days (YYYY-MM-DD) of a `month` the bars hold whole before the contract's first traded minute there and after its
-    last: it was not listed yet or no longer, and Binance publishes no aggTrades archive of them. None when the bars hold no
-    trade of it in the month."""
-    after = clock.next_month(month)
-    traded = store.trading_days(market, [symbol], month, after)[symbol]
-    if not traded or (files.last_time(market, files.data_file("bar", month)) or 0) < clock.day_ms(after - timedelta(days=1)):
+    last, and the eve of the month when it did not trade then: it was not listed, and Binance publishes no aggTrades archive of
+    them. Its own minutes without volume say so of a day; without any, that it traded at no time in the month next to them,
+    whose bars are held too: else its bars have a gap, and it may have traded. None when they hold no trade of it in the month."""
+    before, after = (month - timedelta(days=1)).replace(day=1), clock.next_month(month)
+    bars = history.read_bars(market, None, symbol, "LAST", clock.day_ms(before), clock.day_ms(clock.next_month(after)))
+    days = bars["ts_open"] // DAY
+    held, traded = (set(map(int, np.unique(found))) for found in (days, days[bars["volume"] > 0]))
+    low, high = clock.day_ms(month) // DAY, clock.day_ms(after) // DAY
+    if not (own := {day for day in traded if low <= day < high}) or (
+            files.last_time(market, files.data_file("bar", month)) or 0) < (high - 1) * DAY:
         return frozenset()
-    return frozenset(day.isoformat() for count in range((after - month).days)
-                     if not min(traded) <= (day := month + timedelta(days=count)) <= max(traded))
+    new = min(traded) >= low
+    over = max(traded) < high and bool(files.entries(market, "bar", None, clock.day_ms(after), clock.day_ms(after) + 1))
+    return frozenset(clock.ms_day(day * DAY).isoformat() for day in range(low - 1, high)
+                     if day < min(own) and day not in traded and (day in held or new) or day > max(own) and (day in held or over))
 
 
 def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:

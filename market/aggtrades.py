@@ -261,7 +261,8 @@ def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fi
         return found.breaks if found is not None else frozenset()
 
     state = State()
-    for _ in eve(cache, symbol, start, earlier, state, accepted(start - sources.DAY)) or ():
+    listed = clock.ms_day(start - sources.DAY).isoformat() not in untraded  # else its sequence starts within the month
+    for _ in eve(cache, symbol, start, earlier and listed, state, accepted(start - sources.DAY)) or ():
         pass
     for moment in range(start, end, sources.DAY):
         day = clock.ms_day(moment).isoformat()

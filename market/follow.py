@@ -472,10 +472,11 @@ def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: da
 
 def _trades_ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
     """The contracts holding aggTrades whose next month to import closed over LAG_DAYS ago and that trade no more from its
-    first day on, by bars that show them trading in the last month held and reach as far past the next: no archives come."""
-    last, late = {}, {}
+    first day on, by bars that show them trading in the last month held and reach as far past the next: no archives come.
+    Not one the bars still lack (`lacking`): it may trade on."""
+    last, late, lacking = {}, {}, {symbol for names in listing["lacking"].values() for symbol in names}
     for symbol in scope.symbols if listing["bars"] else ():
-        if (held := listing["trades"][symbol]) and (scope.bar_symbols is None or symbol in scope.bar_symbols):
+        if (held := listing["trades"][symbol]) and symbol not in lacking and (scope.bar_symbols is None or symbol in scope.bar_symbols):
             due = following(held, scope.trades_from, memory.skipped.get(("trades", symbol), ()))
             if clock.next_month(due) < min(today, max(listing["bars"].values())) - timedelta(days=LAG_DAYS):
                 last[symbol], late[symbol] = (first - timedelta(days=1) for first in (max(held), due))
@@ -679,8 +680,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         try:
             now_held = _listings(profile, scope)
             now_held.update(lacking=_lacking(profile, now_held, scope, memory), index_behind=_index_behind(profile, now_held),
-                            ended=_ended(profile, now_held, scope, memory, today),
-                            trades_ended=_trades_ended(profile, now_held, scope, memory, today))
+                            ended=_ended(profile, now_held, scope, memory, today))
+            now_held["trades_ended"] = _trades_ended(profile, now_held, scope, memory, today)
             last = running[1].get("kinds", {})
             begun = {kind: {key: dict(entry) for key, entry in kinds[kind].items()} for kind in KINDS
                      if kind not in WHOLE or kind in finished}
