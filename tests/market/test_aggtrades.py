@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from cli import main
-from market import aggtrades as trades, export, files, sources, tradeimport
+from market import aggtrades as trades, export, files, follow, quotes, sources, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import aggtrades_csv, day_ms, zipped
@@ -396,6 +396,99 @@ class CompleteImportTests(unittest.TestCase):
         self.assertEqual(caught.code, 'MONTH_EXISTS')
         self.assertIn('written meanwhile: ETHUSDT', caught.message)
         self.assertEqual(Counter(row[0] for row in stored(profile)), {'BTCUSDT': 62, 'ETHUSDT': 62})
+
+
+class ListingMonthTests(unittest.TestCase):
+    """#6605 D4: Binance publishes no aggTrades archive of a day before a contract's listing or after its delisting."""
+
+    def setUp(self):
+        self.enterContext(patch.object(sources, '_get', side_effect=lambda url, *_, **__: (_ for _ in ()).throw(sources._NotPublished(url))))
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='aggtrades-listing-')))
+        self.lived = [START + n * sources.DAY for n in range(9, 20)]  # ETHUSDT trades from January 10 to 20
+        for index, at in enumerate(self.lived):
+            archive(self.cache, datetime.fromtimestamp(at / 1000, UTC).date().isoformat(), source_rows(at, 1 + index * 2),
+                    symbol='ETHUSDT')
+
+    def market(self, through=31) -> dict:
+        """BTCUSDT's bars through day `through`, and ETHUSDT's, which go on without volume once it is delisted."""
+        profile = directory(self.addCleanup)
+        times = [START + n * sources.DAY + 60_000 for n in range(through)]
+        bars = {(symbol, 'LAST'): {'ts_open': times, **{name: [1] * len(times) for name in ('open', 'high', 'low', 'close')},
+                                   'volume': [int(symbol == 'BTCUSDT' or at - 60_000 in self.lived) for at in times]}
+                for symbol in ('BTCUSDT', 'ETHUSDT')}
+        seed(profile, month='2025-01', through=date(2025, 1, 1).replace(day=through).isoformat(), terms=[], bars=bars)
+        return profile
+
+    def follow(self, profile) -> tuple[dict, follow.Memory]:
+        entries, memory = {'ETHUSDT': {'rows': 0}}, follow.Memory()
+        follow._monthly(profile, JAN, ['ETHUSDT'], self.cache, memory, date(2025, 2, 3), lambda _: None, entries)
+        return entries['ETHUSDT'], memory
+
+    def test_the_month_is_imported_from_the_listing_through_the_delisting(self):
+        profile = self.market()
+        entry, memory = self.follow(profile)
+        self.assertEqual((entry['rows'], memory.skipped, memory.stopped), (22, {}, {}))
+        self.assertEqual(sorted({row[1] // sources.DAY * sources.DAY for row in stored(profile)}), self.lived)
+        self.assertTrue(tradeimport.sound(profile, self.cache, 'ETHUSDT', JAN, False))
+
+    def add_bars(self, profile: dict, symbol: str, days: list[int], volume: int = 1) -> None:
+        seed(profile, month='2025-01', through='2025-04-01', terms=[], bars={(symbol, 'LAST'): {
+            'ts_open': [at + 60_000 for at in days], **{name: [1] * len(days) for name in ('open', 'high', 'low', 'close')},
+            'volume': [volume] * len(days)}})
+
+    def january(self, first=0) -> dict:
+        """The bars of ETHUSDT's traded days alone, and BTCUSDT's of all of January (`first` 0) or of December too (-31)."""
+        profile = directory(self.addCleanup)
+        self.add_bars(profile, 'BTCUSDT', [START + n * sources.DAY for n in range(first, 31)])
+        self.add_bars(profile, 'ETHUSDT', self.lived)
+        return profile
+
+    def imported(self, profile: dict, month=JAN) -> int:
+        return tradeimport.import_month(profile, month, self.cache, ['ETHUSDT'], log=lambda _: None)['rows']
+
+    def test_days_without_bars_of_it_are_waited_for_until_the_month_after_shows_it_gone(self):
+        february, profile = [START + n * sources.DAY for n in range(31, 59)], self.january()
+        self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')  # February's bars may show it trading
+        trading = self.january(-31)
+        for symbol in ('BTCUSDT', 'ETHUSDT'):
+            self.add_bars(trading, symbol, february)
+        self.assertEqual(refused(self.imported, trading).code, 'ARCHIVE_NOT_PUBLISHED')
+        for days in (february[:1], february[1:]):
+            self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')
+            self.add_bars(profile, 'BTCUSDT', days)
+        self.assertEqual(refused(self.imported, profile).code, 'ARCHIVE_NOT_PUBLISHED')  # nor do December's say it was new
+        self.add_bars(profile, 'BTCUSDT', [START + n * sources.DAY for n in range(-31, 0)])
+        self.assertEqual(self.imported(profile), 22)
+        # Listed again on March 10: no archive of the eve of March either, and its trade ids start anew.
+        march = [START + n * sources.DAY for n in range(59, 90)]
+        self.add_bars(profile, 'BTCUSDT', march)
+        self.add_bars(profile, 'ETHUSDT', march[9:])
+        for index, at in enumerate(march[9:]):
+            archive(self.cache, datetime.fromtimestamp(at / 1000, UTC).date().isoformat(), source_rows(at, 1 + index * 2), symbol='ETHUSDT')
+        self.assertEqual(self.imported(profile, date(2025, 3, 1)), 44)
+
+    def test_quotes_are_read_over_the_ends_of_its_trading(self):
+        profile = self.market()
+        self.imported(profile)
+        market = files.open_market(profile, 'reader')
+
+        def inferred(low, high):
+            found = list(quotes.states(market, '2025-01-31', 'ETHUSDT', Decimal('0.01'), START + low * sources.DAY, START + high * sources.DAY))
+            return [row for part in found for row in part.tolist()]
+        whole = inferred(9, 20)
+        self.assertTrue(whole)
+        self.assertEqual((inferred(0, 31), inferred(0, 5), inferred(25, 31)), (whole, [], []))
+        self.assertEqual(inferred(12, 14), [row for row in whole if START + 12 * sources.DAY <= row[0] < START + 14 * sources.DAY])
+
+    def test_a_day_it_traded_on_is_still_waited_for_and_so_is_every_day_the_bars_do_not_yet_say(self):
+        partly = self.market(through=25)
+        for profile in (partly, self.market()):
+            if profile is not partly:
+                sources.forget(self.cache, sources.aggtrades_key('ETHUSDT', '2025-01-20'))
+            entry, memory = self.follow(profile)
+            self.assertEqual((entry['rows'], memory.skipped, trade_files(profile)), (0, {}, []))
+            self.assertEqual(refused(tradeimport.import_month, profile, JAN, self.cache, ['ETHUSDT'], log=lambda _: None).code,
+                             'ARCHIVE_NOT_PUBLISHED')
 
 
 class StoredTradeExportTests(unittest.TestCase):
