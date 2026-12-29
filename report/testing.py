@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 import json
@@ -134,16 +135,28 @@ def counted_trials(conn: db.LedgerConnection, matches: Callable[[int, int], bool
     return {"counted": counted, "reproductions": reproductions, "stopped_before_strategy": stopped}
 
 
-def judged_trials(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None = None) -> list[dict]:
-    """The counted trials `line` is judged on: an open line's are those of the ledger as `conn` reads it (`counted`, when
-    already read); a closed line's are those at the commit that closed it (lines.closing_commit), each with the status it
-    had then, so no trial opened or sealed later moves its verdict either way (#6585). Whether a run carries economic
-    evidence is still judged as `conn` reads it, so a source review that fails later counts."""
+@contextmanager
+def judged_at(conn: db.LedgerConnection, line: str | int) -> Iterator[db.LedgerConnection]:
+    """The connection the trials `line` is judged on are read on: `conn` while the line is open, one pinned on the commit
+    that closed it (lines.closing_commit) once closed, so nothing recorded later moves its bars either way (#6585). Its
+    own candidates' evidence is judged on `conn`, so a source review that fails later still refuses its candidate."""
     closing = lines.closing_commit(conn, line)
     if closing is None:
-        return counted_trials(conn)["counted"] if counted is None else counted
+        yield conn
+        return
     with db.read_as_of(conn.profile, closing) as then:
-        return counted_trials(then)["counted"]
+        yield then
+
+
+def judged(conn: db.LedgerConnection, line: str | int, counted: list[dict], assess: Callable[[list[int]], Mapping[int, Mapping]]
+           ) -> tuple[list[dict], dict | None]:
+    """(the counted trials, multiple_testing) `line` is judged on: from `counted` and `assess`, read on `conn`, while it is
+    open; once closed both as its closing commit holds them, with the evidence the runs had there (judged_at)."""
+    with judged_at(conn, line) as then:
+        if then is not conn:
+            counted = counted_trials(then)["counted"]
+            assess = report_candidates.assessor(then, availability.check_identity(), precheck.review_records(then))
+        return counted, multiple_testing(then, line, counted, assess)
 
 
 def _contracts(value) -> set[str]:
@@ -228,11 +241,12 @@ def _counts(conn: db.LedgerConnection, record: Mapping, found: Sequence[Mapping]
             "sweep_variants": swept, "trials_with_sweeps": len(found) + swept}
 
 
-def trial_counts(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping]) -> dict | None:
-    """The counts of multiple_testing alone, which need no return series (_counts). Null before the line's first
-    research trial."""
-    overlap = _overlapping_line(conn, line, counted)
-    return None if overlap is None else _counts(conn, overlap[0], overlap[2])
+def trial_counts(conn: db.LedgerConnection, line: str | int) -> dict | None:
+    """The counts of a line's multiple_testing alone (judged_at), which need no return series (_counts). Null before the
+    line's first research trial."""
+    with judged_at(conn, line) as then:
+        overlap = _overlapping_line(then, line, counted_trials(then)["counted"])
+        return None if overlap is None else _counts(then, overlap[0], overlap[2])
 
 
 def _evidenced(conn: db.LedgerConnection, assessed: Mapping[int, Mapping]) -> set[int]:
@@ -290,12 +304,6 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
 
 
-def line_reading(conn: db.LedgerConnection, line: str | int, counted: Iterable[Mapping], checker: Mapping,
-                 records: list) -> dict | None:
-    """multiple_testing of a line with the review `records` and `checker` a caller reading several lines reads once."""
-    return multiple_testing(conn, line, counted, lambda ids: report_candidates.assess_runs(conn, ids, checker, records))
-
-
 def deflated_range(returns: Sequence[float], testing: Mapping | None) -> dict | None:
     """One run's deflated Sharpe (measures.deflated_sharpe) over its `returns` (measures.window_returns), at each
     end of the line's multiple-testing reading: `effective_trials` and `trials_with_sweeps`, both with its
@@ -314,13 +322,13 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
     """{ledger_commit, multiple_testing, deflated_sharpe}: a line's multiple-testing reading alone and, by trial ID as
     text, the deflated Sharpe range (deflated_range) of each of the line's own passed research runs with economic
     evidence, as `research status` gives them, without its comparison table and the market read behind it. Both move
-    with every overlapping trial until the line closes (judged_trials), so a run's sealed report cannot hold them."""
+    with every overlapping trial until the line closes (judged_at), so a run's sealed report cannot hold them."""
     checker = availability.check_identity()
     with db.read_as_of(db.profile(ledger), at) as conn:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
         assess = report_candidates.assessor(conn, checker, records)
-        testing = multiple_testing(conn, record["line_id"], judged_trials(conn, record["line_id"]), assess)
+        testing = judged(conn, record["line_id"], counted_trials(conn)["counted"], assess)[1]
         passed, _ = report_candidates.passed_research_runs(conn, assess, line_ids=[record["line_id"]])
         ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
@@ -334,14 +342,12 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
     research trial."""
     with db.read_as_of(db.profile(ledger), at) as conn:
         (line_id,), = conn.rows("SELECT line_id FROM judgment WHERE judgment_id = %s", (judgment_id,))
-        counted = counted_trials(conn)["counted"]
+        assess = report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn))
+        counted, reading = judged(conn, line_id, counted_trials(conn)["counted"], assess)
         overlap = _overlapping_line(conn, line_id, counted)
-        if overlap is None:
+        if overlap is None or reading is None:
             return None
         record, _, found = overlap
-        assess = report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn))
-        reading = multiple_testing(conn, line_id, counted, assess)
-        assert reading is not None  # the line has a research trial
         passed, _ = report_candidates.passed_research_runs(conn, assess, lines.dev_window(record), record["universe_rule"])
         own = set(lines.line_trials(conn, line_id)["trials"])  # before another line's run of the same candidate
         newest = {row["candidate"]: row["trial_id"] for row in sorted(passed, key=lambda row: row["trial_id"] in own)}

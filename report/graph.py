@@ -215,10 +215,10 @@ def _reusing(read: Callable, failures: list[Refusal]) -> Callable:
 
 def line_counts(profile, line: str, at: str | None = None) -> dict:
     """{trial_counts, ledger_commit}: the counts `research_graph` gives a line (null before its first research trial).
-    They cover the whole ledger's trials on the line's contracts (testing.judged_trials), so they move with trials the rest of its graph never
+    They cover the whole ledger's trials on the line's contracts (testing.judged_at), so they move with trials the rest of its graph never
     reads, and this reads them on their own."""
     with db.read_as_of(db.profile(profile), at) as conn:
-        return {"trial_counts": testing.trial_counts(conn, line, testing.judged_trials(conn, line)),
+        return {"trial_counts": testing.trial_counts(conn, line),
                 "ledger_commit": db.head_commit(conn)}
 
 
@@ -420,7 +420,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         text_of = {r["source_sha256"]: bytes(r["source"]).decode() for r in conn.dicts(
             f"SELECT source_sha256, source FROM candidate WHERE source_sha256 IN ({', '.join(['%s'] * len(wanted))})",
             tuple(wanted))} if wanted else {}
-        trial_counts = testing.trial_counts(conn, line, testing.judged_trials(conn, line)) if counts else None
+        trial_counts = testing.trial_counts(conn, line) if counts else None
         # the gates the next registration would meet (register.require_line_records: LINE_ENDED first) only;
         # `research state` also gives MARKET_DAY_UNRESOLVED
         try:
@@ -589,6 +589,6 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "Interpretation is the latest current interpretation judgment naming the version's registration or trials.",
             "Times are the ledger's UTC times without a zone.",
             "No run carries the closing rule's development gate: its deflated Sharpe moves with every overlapping "
-            "trial of the ledger, so `research multiple-testing` reads it apart.",
+            "trial of the ledger until the line closes, so `research multiple-testing` reads it apart.",
         ],
     }

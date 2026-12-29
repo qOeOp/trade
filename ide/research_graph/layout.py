@@ -65,7 +65,7 @@ def status(candidate: dict) -> str:
     Eligibility first: a version the recommendation still names whose latest research run lost its economic evidence
     is masked now, and the summary keeps the recommendation apart from it (CF-08). A version that ran carries no
     verdict here: the closing rule's development gate reads its deflated Sharpe, which moves with every overlapping
-    trial of the ledger, so a renderer reads it apart (`research multiple-testing`)."""
+    trial of the ledger until the line closes, so a renderer reads it apart (`research multiple-testing`)."""
     last = last_run(candidate)
     if candidate.get("status") == "masked" or last.get("eligible") is False:
         return "masked"

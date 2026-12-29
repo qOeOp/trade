@@ -1,6 +1,6 @@
 // The drawn line's multiple-testing reading and its runs' deflated Sharpe ranges (`research multiple-testing`, from the
 // page's own server under /api/testing), read at the view's ledger commit while a backtest's reliability shows: they move
-// with every overlapping trial, so the sealed report leaves them out. While a newer commit is read the line's last
+// with every overlapping trial until the line closes, so the sealed report leaves them out. While a newer commit is read the line's last
 // answer stays.
 import { useMemo } from "react";
 import { getJson } from "../lib/transport";

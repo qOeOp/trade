@@ -18,7 +18,7 @@ from ledger import db, lines
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
 from report import candidates as report_candidates, iteration as report_iteration, measures, seams, splits
-from report.testing import counted_trials, deflated_range, judged_trials, multiple_testing
+from report.testing import counted_trials, deflated_range, judged
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -85,7 +85,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
     `multiple_testing` leave out reproductions and trials stopped before the strategy ran, listed in
     `excluded_trials`. `comparison` is the comparison table and `multiple_testing` the
     multiple-testing reading of the line named `line`, a closed one's on the trials at its closing
-    (testing.judged_trials; default: the only open line; both null when no line or several lines are open). The research attempts and their outcomes are those of `lines`: the
+    (testing.judged; default: the only open line; both null when no line or several lines are open). The research attempts and their outcomes are those of `lines`: the
     line named, else the open lines (L11: a closed line is read when named); a run is assessed for economic
     evidence only when one of them, or the multiple-testing reading, needs it."""
     checker = availability.check_identity()
@@ -118,8 +118,7 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
                     unverified.append({"trial_id": row["trial_id"], "reason": reading["reasons"][0]})
                 counted["valid" if reading["economic_evidence_available"] else "diagnostic"] += 1
         line = line or (opened[0] if len(opened) == 1 else None)
-        testing = None if line is None else multiple_testing(
-            conn, line, judged_trials(conn, line, found["counted"]), assess)
+        testing = judged(conn, line, found["counted"], assess)[1] if line is not None else None
         table = comparison_table(conn, line, assess, matches, testing) if line is not None else None
     return {"ledger_commit": commit, "trials": len(found["counted"]), "multiple_testing": testing,
             "excluded_trials": excluded, "lines": scope,

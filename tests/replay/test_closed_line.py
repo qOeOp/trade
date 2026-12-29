@@ -1,4 +1,4 @@
-"""A closed line is judged on the trials up to its closing commit (report.testing.judged_trials, #6585)."""
+"""A closed line is judged on the trials up to its closing commit (report.testing.judged_at, #6585)."""
 
 from __future__ import annotations
 
@@ -78,8 +78,10 @@ class ClosedLineTests(unittest.TestCase):
         (found,) = report_history.tested_lines(self.w.conn, sha, self.w.market)
         tests = testing.line_testing(self.w.profile, self.line)["multiple_testing"]
         self.assertEqual(status.research_status(self.w.profile, line=self.line)["multiple_testing"], tests)
-        self.assertEqual(graph.line_counts(self.w.profile, self.line)["trial_counts"], {name: tests[name] for name in (
-            "research_trials", "all_purpose_trials", "sweep_variants", "trials_with_sweeps")})
+        counts = {name: tests[name] for name in ("research_trials", "all_purpose_trials", "sweep_variants", "trials_with_sweeps")}
+        self.assertEqual(graph.line_counts(self.w.profile, self.line)["trial_counts"], counts)
+        drawn = graph.research_graph(self.w.profile, self.line, comparisons=False)
+        self.assertEqual(drawn["line"]["trial_counts"], counts)
         return said, [row["summary"] for row in found["rows"]], found["holdout_prior_trials"], tests
 
     def at_head(self):
@@ -106,6 +108,14 @@ class ClosedLineTests(unittest.TestCase):
         """`count` near-copies of the first candidate's returns, as a plateau grid of the same rule gives."""
         return [self.series(sharpe + .01 * (at % 5 - 2), 90 + at, self.dev[0][0])[1] for at in range(count)]
 
+    def unlike(self):
+        return [self.series((-.3, .3, .1, -.1, .2)[at % 5], 90 + at)[1] for at in range(10)]
+
+    def fail_review(self, sha):
+        (trial_id,), = self.w.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s", (sha,))
+        precheck.record_review(self.w.profile, self.w.review_body(
+            trial_id, "failed", causal={"status": "failed", "note": "found later"}), "reviewer-z")
+
     def test_near_copies_another_line_runs_later_do_not_turn_a_refusal_into_an_acceptance(self):
         self.closing("closed-refused", (.12, .30, -.20, -.35))
         opened = self.reading()
@@ -122,7 +132,7 @@ class ClosedLineTests(unittest.TestCase):
         self.close()
         closed = self.reading()
         self.assertEqual(closed[0], "accepted")
-        self.other([self.series((-.3, .3, .1, -.1, .2)[at % 5], 90 + at)[1] for at in range(10)])
+        self.other(self.unlike())
         self.assertEqual(self.at_head()[0], "CANDIDATE_FALSIFIED", "the case bites: read with the later trials it fails")
         self.assertEqual(self.reading(), closed)
 
@@ -167,15 +177,34 @@ class ClosedLineTests(unittest.TestCase):
         self.assertEqual(theirs["holdout_prior_trials"]["by_line"], [{"line": self.line, "purpose": "history", "trials": 4}],
                          "the open line counts the closed one's")
 
+    def test_a_recommendation_on_a_closed_line_reads_its_closing_too(self):
+        self.closing("closed-recommended", (.12, .30, -.20, -.35))
+        self.close()
+        self.other(self.copies(.12))
+        (name,), = self.w.conn.rows("SELECT CONCAT(strategy_id, '@', revision) FROM candidate WHERE source_sha256 = %s",
+                                    (self.shas[0],))
+        judgment = self.w.judge("recommendation", subjects=[{"role": "recommended", "candidate": name}])
+        self.assertIn("development gate, read on the first alone: not passed",
+                      testing.recommendation_line(self.w.profile, judgment))
+
+    def test_reviews_of_another_line_that_fail_later_move_nothing(self):
+        self.closing("closed-reviewed", (.30, .28, .26, .24))
+        other = self.other(self.unlike())
+        self.close()
+        closed = self.reading()
+        self.assertEqual(closed[0], "CANDIDATE_FALSIFIED")
+        for (sha,) in self.w.conn.rows("SELECT DISTINCT t.source_sha256 FROM trial t JOIN research_line l ON "
+                                       "l.line_id = t.line_id WHERE l.name = %s AND t.purpose = 'research'", (other,)):
+            self.fail_review(sha)
+        self.assertEqual(self.at_head()[0], "accepted", "the case bites: read with today's evidence it passes")
+        self.assertEqual(self.reading(), closed)
+
     def test_a_source_review_that_fails_after_the_closing_still_refuses(self):
         self.closing("closed-review", (.30, .28, .26, .24))
         self.close()
         self.assertEqual(self.reading()[0], "accepted")
         other = self.reading(self.shas[1])
-        (trial_id,), = self.w.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
-                                        (self.shas[0],))
-        precheck.record_review(self.w.profile, self.w.review_body(
-            trial_id, "failed", causal={"status": "failed", "note": "found later"}), "reviewer-z")
+        self.fail_review(self.shas[0])
         self.assertEqual(self.reading()[0], "HISTORY_UNDECIDED")
         self.assertEqual(self.reading(self.shas[1]), other, "the others keep their verdict")
 
