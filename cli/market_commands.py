@@ -395,6 +395,6 @@ counts. Lifecycle episodes are not applied (one contract as stored). Read throug
 (market.read_bars, market.stored_klines, market.read_funding)."""),
     command(market_state, "market", "state", "the newest market day and a digest of the data files", (
         "nothing",
-        "market_day (from the bars' and followed metrics' last complete days), files (sha256 of every data file's "
-        "path, size and modification time)"), MARKET),
+        "market_day (from the bars' and followed metrics' last complete days), files (a sha256 that changes when an "
+        "import writes a data file)"), MARKET),
 ]

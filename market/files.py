@@ -388,9 +388,16 @@ def resolve_day(market: Market, ref: str | None) -> str:
 
 
 def files_digest(market: Market) -> str:
-    """A digest of the data files (path, size, modification time), which every import that writes a file changes."""
-    held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
-            for table in sorted(schema.TABLES) for entry in entries(market, table)]
+    """A digest every import that places a file changes: each file's path, size and modification time, but of a table with
+    a file per contract and month only each month folder's modification time, which a file renamed into it (place) sets.
+    Those tables hold over 110,000 files, and on Docker Desktop the host is asked for each one's time (25 s)."""
+    held: list[list] = []
+    for table, definition in sorted(schema.TABLES.items()):
+        if definition.layout == "contract":
+            held += [[table, folder.name, folder.stat().st_mtime_ns] for folder in sorted((market.root / table).glob("????-??"))]
+        else:
+            held += [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
+                     for entry in entries(market, table)]
     return hashlib.sha256(json.dumps(held).encode()).hexdigest()
 
 

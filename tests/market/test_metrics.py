@@ -378,6 +378,24 @@ class ImportTests(unittest.TestCase):
             listed.append((len(facts["months"]), entries.call_count))
         self.assertEqual(listed, [(1, listed[0][1]), (3, listed[0][1])])
 
+    def test_the_market_digest_asks_no_contract_file_for_its_time_and_changes_with_each_one_placed(self):
+        profile = self.market()
+        market, seen = files.open_market(profile, "import"), []
+
+        def digest() -> str:
+            asked, stat = [], Path.stat
+            with patch.object(Path, "stat", autospec=True, side_effect=lambda path, **given: (asked.append(path), stat(path, **given))[1]):
+                found = files.files_digest(files.open_market(profile, "reader"))
+            self.assertFalse([path for path in asked if path.parent.parent.name == "metrics"])
+            return found
+
+        for symbol in ("BTCUSDT", "ETHUSDT", "BTCUSDT"):  # a new month, a new file in it, a file replaced
+            seen.append(digest())
+            self.assertEqual(digest(), seen[-1])
+            with files.lock(market):
+                files.place(market, [files.write_file(market, "metrics", JAN, symbol, [])])
+        self.assertEqual(len({*seen, digest()}), 4)
+
     def test_an_exported_ratio_is_the_value_binance_rest_shows(self):
         """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at the instant they describe: an
         account ratio is the quotient of 4-decimal shares, not the archive's ratio rounded (3.6056, 3.4981)."""
