@@ -16,7 +16,7 @@ positions and the Observer can still stop.
 
 Entries reopen only when every socket is connected again and two comparisons of the venue (REST) with the native cache,
 COMPARE_SPACING_SECONDS apart, both agree: the strategy's positions and open orders, the account modes, nothing foreign,
-and a live bar received since the reconnect with no bar missing. Native reconciliation (open orders every 10 s,
+and a live bar received since the reconnect with no bar missing. Native reconciliation (open orders every 12 s,
 positions every 20 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
@@ -47,7 +47,7 @@ from engine.live_records import contract as contract_id, journal, keep, owned, p
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
 
-COMPARE_SPACING_SECONDS = 31  # one native position check (20 s) and open-order check (10 s) between the two reads
+COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (12 s) falls between
 COMPARE_RETRY_SECONDS = 10
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
@@ -695,8 +695,8 @@ def judge(session, cache, snapshot: dict) -> None:
         return
     state.agreed = None
     if "positions" in found and phantom(session, cache, snapshot):
-        # Two reads a native position check apart both find Binance flat and the cache holding a position: no fill in
-        # flight explains that, and native reconciliation had its cycle. The run ends there (venue_flat_exit).
+        # Two reads both find Binance flat and the cache holding a position: no fill in flight explains that, and
+        # native reconciliation had its cycle, unless its reads failed (#6679). The run ends there (venue_flat_exit).
         if state.phantom_ns is not None and \
                 snapshot["observed_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
             venue_flat_exit(session, cache, snapshot)

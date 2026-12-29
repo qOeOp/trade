@@ -6,7 +6,7 @@ import threading
 import time
 from nautilus_trader.model import AccountId
 from nautilus_trader.trading import Strategy
-from engine import binance_ban, live_settlement
+from engine import binance_ban, live_settlement, rest_pace
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
 
@@ -37,6 +37,7 @@ CLOCKED = frozenset({"entry", "compare"})
 def observe_account(session, purpose: str) -> AccountObservation:
     """Read-only I/O must not block native socket, protection or expiry dispatch."""
     reader, symbols = session.account_reader, list(session.manifest["symbols"])
+    origin = VENUES[session.manifest["config"]["environment"]]["rest"]
     awaited = {symbol: when for symbol, when in session.settlement.delivery.items()
                if symbol in session.settlement.awaited} \
         if purpose in ("connected", "entry", "compare", "held") else {}
@@ -57,6 +58,8 @@ def observe_account(session, purpose: str) -> AccountObservation:
             if awaited:
                 snapshot["settlements"] = live_settlement.read(reader, snapshot, awaited)
         except BaseException as exc:
+            if purpose == "entry":  # its native refresh (start_observation) probably failed too and is sent again
+                rest_pace.sent(origin + "/fapi/v2/account")
             future.set_exception(exc)
         else:
             future.set_result(snapshot)
@@ -71,16 +74,18 @@ def observe_account(session, purpose: str) -> AccountObservation:
 def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
-    if purpose == "entry" and binance_ban.left(
-            VENUES[session.manifest["config"]["environment"]]["rest"]) > RETRY_AFTER_LIMIT_SECONDS:
+    origin = VENUES[session.manifest["config"]["environment"]]["rest"]
+    if purpose == "entry" and binance_ban.left(origin) > RETRY_AFTER_LIMIT_SECONDS:
         # Binance lengthens a ban for an IP that keeps sending: neither the read nor the native refresh below goes out.
         # The read counts as failed at once, so the entry is never sent on a balance not refreshed for it (#6652).
         unread: Future = Future()
         unread.set_exception(Refusal("LIVE_ACCOUNT_UNAVAILABLE", "not sent: a ban's end is past the retry limit"))
         session.account_observation = AccountObservation(purpose, unread, time.monotonic())
         return
-    session.account_observation = observe_account(session, purpose)
     source = session.any_source()
+    if purpose == "entry" and source is not None:
+        rest_pace.sent(origin + "/fapi/v2/account")  # the refresh below, before this read looks for its own room (#6677)
+    session.account_observation = observe_account(session, purpose)
     if purpose == "entry" and source is not None:
         # Nautilus's risk engine checks the entry's margin against the native free balance, which a canceled or expired
         # order leaves reduced until the next REST refresh (Binance's stream sends no account update for it). The entry

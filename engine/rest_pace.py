@@ -19,9 +19,12 @@ import time
 import urllib.parse
 
 WEIGHT_PER_MINUTE = 1200
-# What is left of the minute is Nautilus's own reads, which this module does not see: every open order and algo order
-# each 10 s (engine.live_node; 480 a minute), positions and accounts. Past 2 400 Binance refuses every request of the IP,
-# closes and stops too (#6596).
+# What is left of the minute is for Nautilus's own reads, which this module does not see but for entries' account refreshes
+# (sent): its checks of open orders and positions (engine.live_node: at most 495 a minute, also while reads fail) and the
+# repeats of failed refreshes not counted here (105 while Binance answers 5xx). Not in that sum, so the worst minute can pass
+# 2 400 (#6687): the account refresh every 60 seconds (15 with repeats; counting it leaves entries less), open orders read
+# again as the user stream reconnects (80), trades read after a position mismatch, single orders, cancels, instruments (1 each).
+# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596).
 ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
@@ -30,7 +33,8 @@ STARTS, STARTS_WINDOW = 10, 0.95  # reserved reads of klines: a feed's ticks are
 KLINE_PATHS = ("/fapi/v1/klines", "/fapi/v1/premiumIndexKlines", "/fapi/v1/indexPriceKlines")
 # Binance's published weights of the reads that weigh more than 1: (with a symbol, without one).
 WEIGHTS = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v1/symbolConfig": (5, 5),
-           "/fapi/v3/positionRisk": (5, 5), "/fapi/v1/commissionRate": (20, 20), "/fapi/v1/openOrders": (1, 40),
+           "/fapi/v2/positionRisk": (5, 5), "/fapi/v3/positionRisk": (5, 5), "/fapi/v1/commissionRate": (20, 20),
+           "/fapi/v1/openOrders": (1, 40),
            "/fapi/v1/openAlgoOrders": (1, 40), "/fapi/v1/premiumIndex": (1, 10), "/fapi/v1/aggTrades": (20, 20),
            "/fapi/v1/allOrders": (5, 5), "/fapi/v1/userTrades": (5, 5)}
 
@@ -70,6 +74,14 @@ def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
         budget, units, window, size = found
         _wait(budget, units, window, ACCOUNT_WEIGHT_PER_MINUTE if account else size, clock or time.monotonic,
               sleep or time.sleep, count=True)
+
+
+def sent(url: str) -> None:
+    """Count a read of `url` another client of this process sends, now, without waiting: later reads leave it room."""
+    found = cost(url)
+    if found is not None:
+        with _lock:
+            _spent.setdefault(found[0], collections.deque()).append((time.monotonic(), found[1]))
 
 
 def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,
