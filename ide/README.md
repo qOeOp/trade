@@ -113,7 +113,7 @@ Positions are in research units, never pixels.
 
 `status` is one of `recommended`, `masked`, `interrupted` (no run, and its latest research replay was sealed
 interrupted or as a host failure), `precheck_failed`, `unrun`, `ran`; it carries no verdict, since the closing rule's
-development gate moves with every overlapping trial and the page reads it from `research multiple-testing`. `prediction` is one
+development gate moves with every overlapping trial until the line closes and the page reads it from `research multiple-testing`. `prediction` is one
 of `held`, `failed`, `mixed`, `none`.
 
 ## Renderer

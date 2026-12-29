@@ -354,7 +354,7 @@ COMMANDS = [
         "ledger_commit; trials (counted trials of every purpose, ledger-wide); multiple_testing (what a deflated "
         "Sharpe of the line's runs reads: line, dev_start, dev_end, instruments (those of the line's research "
         "trials), research_trials and all_purpose_trials (counted trials on one of those instruments whose trading "
-        "window overlaps the line's, across market days and lines; all_purpose_trials adds precheck, explore "
+        "window overlaps the line's, across market days and lines, a closed line's as they stood at its closing; all_purpose_trials adds precheck, explore "
         "and history), sweep_variants (the variants assessed without a replay that the current search_exposure "
         "judgments of the line and of those trials' lines declare, the largest K along each supersession chain), "
         "trials_with_sweeps (all_purpose_trials + sweep_variants), runs_with_returns (the overlapping research runs with economic evidence, or that lost it to a source review after their holdout ran, and varying "
@@ -490,7 +490,7 @@ COMMANDS = [
                      "participants plus holdout_prior_trials, same variance, null likewise and without that count. "
                      "holdout_prior_trials counts the earlier searches of the holdout: counted trials of any purpose "
                      "and line on the line's instruments whose trading window overlaps it, the line's own history "
-                     "trials left out; searches outside this ledger do not show; null before the line's first "
+                     "trials left out, and for a closed line every trial after its closing; searches outside this ledger do not show; null before the line's first "
                      "research trial"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "nothing",
@@ -505,8 +505,8 @@ COMMANDS = [
         "as `research graph` gives them; null before the line's "
         "first research trial), ledger_commit"), LEDGER,
          option("--line", required=True, help="research line name"), AT,
-         epilog="They cover the whole ledger's trials on the line's contracts, so they move with trials the rest of "
-                "the graph never reads. Lets the IDE keep a graph it holds and still show them. Writes nothing."),
+         epilog="They cover the whole ledger's trials on the line's contracts (a closed line's: up to its closing), so they "
+                "move with trials the rest of the graph never reads. Lets the IDE keep a graph it holds and still show them. Writes nothing."),
     command(research_multiple_testing, "research", "multiple-testing",
             "a line's multiple-testing reading and its runs' deflated Sharpe ranges, as `research status` gives them", (
         "nothing",

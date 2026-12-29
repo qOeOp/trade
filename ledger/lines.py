@@ -29,6 +29,7 @@ from shared.refusals import refuse
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SLUG_LIMIT = 48
 SUMMARY_LIMIT = 32 * 1024  # bytes of a line summary; an index, not a report
+CLOSING = "close_line"  # the kind of a closing's write, which its commit message starts with (closing_commit)
 LINE_COLUMNS = ("l.line_id, l.name, l.start_source_sha256, c.strategy_id, c.revision, l.market_day, "
                 "l.universe_rule, l.dev_start, l.dev_end, l.created_at, x.summary AS closed_summary, "
                 "x.created_at AS closed_at")
@@ -619,6 +620,22 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
 
 # Closing lines
 
+def closing_commit(conn: db.LedgerConnection, line: str | int) -> str | None:
+    """The commit that closed `line`, of the history `conn` reads; None for a line open there. It is found by the message
+    db.write gave it, the closing's own operation: a history cut short or squashed (a shallow copy) shows the row as
+    added by a later commit, whose trials were not there at the closing. CLOSING_COMMIT_MISSING when no commit has it."""
+    record = read_line(conn, line)
+    closing = conn.rows("SELECT op_id FROM line_close WHERE line_id = %s", (record["line_id"],))
+    if not closing:
+        return None
+    found = conn.rows("SELECT commit_hash FROM dolt_log WHERE message = %s", (f"{CLOSING}:{closing[0][0]}",))
+    if len(found) != 1:
+        raise refuse("CLOSING_COMMIT_MISSING", f"this ledger's history does not hold the commit that closed "
+                                               f"{record['name']}, so the trials it was judged on cannot be told",
+                     missing=(record["name"],))
+    return found[0][0]
+
+
 def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
                market_days: Callable[[str], tuple[date, date, Mapping]],
                unreplayed: Callable[[db.LedgerConnection, int, tuple], list[dict]]) -> dict:
@@ -654,7 +671,7 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
                    (record["line_id"], text, op))
             return {"line_id": record["line_id"]}
 
-        written = db.write(conn, "close_line", {"line_id": record["line_id"], "summary": text}, "line_close", insert)
+        written = db.write(conn, CLOSING, {"line_id": record["line_id"], "summary": text}, "line_close", insert)
         closed = read_line(conn, record["line_id"])
     return {"line": closed["name"], "line_id": closed["line_id"], "closed_at": closed["closed_at"],
             "ledger_commit": written["commit"], "replayed": written["replayed"]}

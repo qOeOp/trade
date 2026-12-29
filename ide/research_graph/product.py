@@ -212,7 +212,7 @@ class Product:
 
     def testing(self, line: str, commit: str) -> dict:
         """A line's multiple-testing reading with its runs' deflated Sharpe ranges, read when a page shows a backtest:
-        they move with every overlapping trial, so neither a run's report nor the graph carries them."""
+        they move with every overlapping trial until the line closes, so neither a run's report nor the graph carries them."""
         return self.run("research", "multiple-testing", f"--ledger={self.ledger}", f"--line={line}", f"--at={commit}")
 
     def unchanged(self, line: str, since: str, commit: str) -> dict:
