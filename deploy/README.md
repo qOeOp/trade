@@ -95,7 +95,7 @@ which says what it does differently).
 the two things it lacks: a DoltHub repository (an empty one starts a new ledger, one holding a ledger continues it) and
 a key on your DoltHub account. **Keep it on this computer** needs neither: the ledger is new, has no remote and is never
 published, and the service backs it up every 5 minutes to `$D/dolt-backups/research/backup` instead, on this same
-disk (it survives a mistake, not a lost disk). `TRADE_RESEARCH_ORIGIN=local` in `.env` makes the same choice without
+disk (it brings back a damaged ledger, not a lost disk or a mistaken write: [the way back](../ledger/README.md#back-from-the-local-backup)). `TRADE_RESEARCH_ORIGIN=local` in `.env` makes the same choice without
 the page. An update names it in `.env` once (`TRADE_RESEARCH_ORIGIN=local`), publishes nothing, and when a version
 starts a new line keeps every archive of the earlier lines' ledgers (Updating, below), but for their market data. The ledger service makes that key in the empty `$D/dolthub` and shows its public half;
 the private half never leaves the service. Pressing **Set up public ledger** publishes a new ledger at once. `up -d`

@@ -32,7 +32,7 @@ import sys
 import tempfile
 import time
 
-from ledger import db, execution, lines, metrics, problems, strategies, trials
+from ledger import db, execution, lines, metrics, problems, server, strategies, trials
 from ledger.coverage import FORMAT as COVERAGE_FORMAT
 from shared import clock, files, paths
 from shared.errors import Refusal
@@ -195,6 +195,7 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
     mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
     written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
     is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
+    seams.outlive_the_reader()
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
@@ -473,6 +474,11 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
                     raise
                 told = True
             except Refusal as refusal:
+                if db.is_lost(refusal) and not server.may_run(server.service_config(ledger.service_root) or {}):
+                    # The watch asks a stopped server of this host only once, as this process did.
+                    print(f"trial {trial_id} is not sealed, since the ledger service was stopped. Start it again, then "
+                          f"seal the trial as interrupted with `python -m replay.watchdog --left LEDGER {workdir}` "
+                          "(LEDGER as --ledger takes it)", file=sys.stderr)
                 if not failed:
                     raise
                 print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",

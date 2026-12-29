@@ -12,7 +12,9 @@ the profile directory (`~/.local/share/trade/ledgers`, or `TRADE_LEDGER_HOME`). 
 
 The active research ledger takes writes only from the service image, through the Atelier research tools. A checkout's are refused
 (`LEDGER_WRITE_OUTSIDE_IMAGE`): it writes to a ledger from `ledger temp`, a throwaway service and database under the
-temporary root. Stop it with `ledger service stop` before deleting its directory. The Dolt integration tests start such services themselves
+temporary root. Stop it with `ledger service stop` before deleting its directory, and not while a replay writes to it: the
+finished replay is then unsealed, and only `python -m replay.watchdog --left LEDGER WORKDIR` seals it, as interrupted, once the
+service runs again. The Dolt integration tests start such services themselves
 (`tests/ledger/dolt.py`), with the Dolt 2.7.2 binary in `RESEARCH_DOLT_BINARY` or on PATH, and skip without it.
 
 ## Publishing
@@ -20,7 +22,32 @@ temporary root. Stop it with `ledger service stop` before deleting its directory
 Commands that change the ledger only commit locally. The deployment's ledger service publishes what the DoltHub copy lacks every 5
 minutes and retries a failed publish the same way; `ledger publish` publishes at once. The page's status bar names a
 copy still behind after 15 minutes. A first `--remote` that fails is not kept, so a mistyped repository can be
-corrected; once it has taken the ledger it stays.
+corrected; once it has taken the ledger it stays. Only this ledger's service may write the copy: a commit there that the
+ledger lacks is another writer's, found at the next round and refused as `PUBLISH_REJECTED` (in the service's log; the page
+shows it once the ledger has a newer commit itself).
+
+## Back from the local backup
+
+The service copies the research ledger to `<backups>/research/backup` every 5 minutes (`$TRADE_DATA/dolt-backups` under
+compose), whole history included. That copy brings back a ledger whose data directory was damaged or deleted. It undoes no
+mistaken write, which it holds too within 5 minutes, and it lies on the same disk unless a second location is named. A ledger published
+on DoltHub starts again from there instead: a local backup behind it would be refused as `PUBLISH_REJECTED`.
+
+Putting it back replaces the active ledger, so it needs the user's authority ([`AGENTS.md`](../AGENTS.md)). The accounts and
+passwords are not in it and stay valid. With `D` the deployment's data directory, from the checkout or bundle that runs it:
+
+1. Stop every session that uses the ledger, then the service: `docker compose -p trade-ide stop ledger`.
+2. Move the damaged database aside (where there is one) and restore the backup in its place:
+
+   ```sh
+   docker compose --env-file "$D/deploy/.env" -f deploy/compose.yaml run --rm --no-deps --entrypoint sh ledger -c "
+     set -e; cd /var/lib/trade-dolt
+     [ ! -e research ] || mv research '$D/dolt-backups/research-before-restore'
+     DOLT_ROOT_PATH='$D/dolt/home' dolt backup restore 'file://$D/dolt-backups/research/backup' research"
+   ```
+
+3. Start it, `docker compose -p trade-ide start ledger`, and check it with `ledger review`. Delete
+   `research-before-restore` only once the user has seen that nothing is missing.
 
 ## Reading a run again
 

@@ -131,13 +131,13 @@ COMMANDS = [
         "(a key is made in an empty key directory; a new ledger is published when that page or the configuration "
         "names an empty repository; the page, or --research-origin=local, can instead keep a new ledger on this computer "
         "only, with no repository or key), and that start's refusals go to the page; run publishes every 5 minutes "
-        "when origin is behind, or, with no origin, syncs the research ledger's backup when its head moved; otherwise "
+        "when origin is behind and fetches it otherwise, to find another writer there, or, with no origin, syncs the research ledger's backup when its head moved; otherwise "
         "never publishes",
         "action, running; start and status add pid, address, branch, ledger_commit (read from the research branch "
         "head; status gives running false "
         "when the ledger is not readable, and adds remote: where it is published, null when nowhere, and unpublished: "
         "whether that copy's last known head lacks a commit of the ledger's, behind_seconds: the age of the oldest "
-        "commit it lacks, and diverged: its head is not an ancestor of the ledger's); check adds ledger_commit; "
+        "commit it lacks, and diverged: its head is not an ancestor of the ledger's, so another writer changed it); check adds ledger_commit; "
         "run adds server_exit"),
          option("action", choices=("start", "stop", "status", "check", "run"),
                 help="start (a ledger the service holds: ledger init), stop (not a service compose runs) or status; "

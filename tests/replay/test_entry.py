@@ -287,6 +287,31 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
 
+    def test_a_replay_whose_stderr_reader_left_runs_on_and_is_sealed(self):
+        """#6605: its next progress line ended it, after the trial had used its grid point."""
+        read, write = os.pipe()
+        os.close(read)
+        stderr = os.fdopen(write, "w", encoding="utf-8")
+        with patch.object(sys, "stderr", stderr):
+            explored = self.explore("unread")
+        with contextlib.suppress(OSError):
+            stderr.close()
+        self.assertEqual((explored["status"], explored["problems"]), ("passed", []))
+
+    def test_a_seal_lost_to_a_stopped_host_service_says_what_seals_it(self):
+        lost = refuse("LEDGER_UNAVAILABLE", "the ledger service is not running")
+        lost.__cause__ = pymysql.err.OperationalError(2003, "Can't connect")
+        told = io.StringIO()
+        with patch.object(execution, "seal_capture", side_effect=lost), patch.object(server, "may_run", return_value=False), \
+                seams.use(watch=lambda *_: lambda: None), contextlib.redirect_stderr(told):
+            self.assertEqual(refused(self.explore, "stopped").code, "LEDGER_UNAVAILABLE")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        workdir = self.world.output("stopped").resolve()
+        self.assertIn(f"trial {trial_id} is not sealed", told.getvalue())
+        self.assertIn(f"`python -m replay.watchdog --left LEDGER {workdir}`", told.getvalue())
+        self.assertTrue(watchdog.left(self.world.profile, [workdir]))
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
+
     def killed(self, name: str) -> tuple[int, Path, list[str]]:
         """A replay whose process ends before it seals (a SIGKILL): its trial, working directory and the stage
         containers its watch was given."""

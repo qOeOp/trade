@@ -12,11 +12,12 @@ fetched history, measured on Dolt 2.7.2). A ledger names its version line (deplo
 A publish pushes the branch without force and then
 fetches to check that the remote's head contains the local one read before the push: it is that head,
 or descends from it when another writer on the same service committed between the head read and the
-push (the push names the branch, so it carried both commits). Publishes of one database are serialized
+push (the push names the branch, so it carried both commits). A remote's head this ledger lacks is another
+writer's on the remote, refused even while it only adds to the local history (#6605). Publishes of one database are serialized
 on its service by a named lock (`<database>/publish`), so concurrent publishers do not race their pushes;
 one that finds the head already published by another skips the branch push after the fetch confirms
 it. A rejected push is judged by that fetch too, before the rejection: a remote containing the local
-head is published, a remote whose history neither contains the local head nor is an ancestor of it is
+head is published, a remote whose history is no ancestor of the local head, nor part of the local branch, is
 refused (`PUBLISH_REJECTED`) and nothing is pushed after it, and anything else is `PUBLISH_FAILED`, to
 publish again. A ledger of another line than this code's is not published.
 
@@ -168,20 +169,22 @@ def where(profile: db.LedgerProfile) -> dict:
 def state(conn: db.LedgerConnection) -> dict:
     """Where the database is published and whether origin's last known head differs from the local branch, on a
     reader's branch connection (local reads only; no network). A version's database lists no remotes (measured), so this reads the
-    branch. It is unpublished when origin lacks a local commit: an origin ahead of the local branch holds them all (a
-    mirror between its fetch and its fast-forward). Then `behind_seconds` is the age of the oldest commit origin
-    lacks (None when origin holds no branch) and `diverged` says origin's head is not an ancestor of the local one:
-    its history changed elsewhere, which a retry cannot settle. All of it derives from the two heads."""
+    branch. It is unpublished when origin lacks a local commit: an origin ahead of the local branch holds them all.
+    Then `behind_seconds` is the age of the oldest commit origin lacks (None when origin holds no branch).
+    `diverged` says origin's head is no ancestor of the local one: its history changed elsewhere, which a retry
+    cannot settle. A reader's profile (kind None) may be a mirror's between its fetch and its fast-forward, so to it an
+    origin that is only ahead is not diverged. All of it derives from the two heads."""
     found = conn.rows("SELECT url FROM dolt_remotes WHERE name = %s", (server.REMOTE,))
     if not found:
         return {"remote": None, "unpublished": False, "behind_seconds": None, "diverged": False}
-    local = conn.rows("SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+    # Origin's first: a write published between the two reads is then behind for a moment, never ahead.
     remote = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (TRACKING,))
+    local = conn.rows("SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
     unpublished, behind, diverged = list(local) != list(remote), None, False
     if unpublished and remote:
         with conn.raw.cursor() as cursor:
             if _ancestor(cursor, local[0][0], remote[0][0]):
-                unpublished = False
+                unpublished, diverged = False, conn.profile.kind is not None
             else:
                 diverged = not _ancestor(cursor, remote[0][0], local[0][0])
         if unpublished and not diverged:
@@ -312,9 +315,9 @@ def _push(cursor, profile: db.LedgerProfile, url: str, ref: str, force: bool = F
                      missing=(url,)) from exc
 
 
-def unpublished(profile: db.LedgerProfile) -> bool:
+def where_published(profile: db.LedgerProfile) -> dict:
     with db.connect(profile, "reader") as conn:
-        return state(conn)["unpublished"]
+        return state(conn)
 
 
 def _remote_head(cursor) -> str | None:
@@ -425,6 +428,9 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
                     raise rejected
                 raise refuse("PUBLISH_FAILED", f"the head of {db.BRANCH} at {url} is {published or 'missing'}, "
                              f"which does not contain {head}", missing=(url,))
+        if not _contains(cursor, _local_head(cursor), published):
+            raise refuse("PUBLISH_REJECTED", f"{db.BRANCH} at {url} holds commits up to {published} that "
+                         f"{profile.database} lacks: another writer published there; nothing was forced", missing=(url,))
         return {"head": published, "previous_head": before}
     return _session(profile, config, step, tracked=True)
 

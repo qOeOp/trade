@@ -1,6 +1,6 @@
 """A second backup location for a ledger kept on this computer (docs/plans/product-distribution-20261208.zh.md §4.5).
 
-The service backs such a ledger up beside itself (`<backup-root>/research/backup`), which survives a mistake but not
+The service backs such a ledger up beside itself (`<backup-root>/research/backup`), which survives damaged data but not
 a lost disk; the IDE's page offers a second location, an external disk say, named by the user. It must be an existing
 directory under the media directory the deployment shares with the ledger service (`--backup-media`, the directory
 removable disks are mounted under, at the same path as on the host): the service never makes the location itself, so

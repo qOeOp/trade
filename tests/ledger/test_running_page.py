@@ -109,7 +109,7 @@ class ConnectTests(RunningLedger):
         self.assertTrue((self.service_root / "home" / ".dolt" / "creds" / f"{key}.jwk").is_file(), "the key is installed")
         profile = self.profile()
         self.assertEqual(publish.where(profile)["remote"], self.remote.as_uri())
-        self.assertFalse(publish.unpublished(profile), "the ledger is on its new copy")
+        self.assertFalse(publish.where_published(profile)["unpublished"], "the ledger is on its new copy")
         self.assertEqual(refused(self.page.key).code, "REMOTE_MISMATCH", "a published ledger needs no new key")
 
     def test_a_waiter_sees_no_exit_at_a_restart(self):
