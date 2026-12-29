@@ -286,9 +286,9 @@ def require_account_mode(snapshot: dict, manifest: dict, *, answered: dict | Non
     Reconciliation can observe existing exposure and losses even when new trading is
     disabled. This check never changes venue leverage or margin settings.
 
-    The read must be at most 30 s old on both clocks of `moment`, so a system clock set back since it neither refuses
-    a fresh read (#6693) nor passes an old one. Its age counts from its first request, or from `answered`, when its last
-    one was answered, which does not bound how old its positions are. Only a start again passes `answered`: its requests'
+    The read must be at most 30 s old on both clocks of `moment`: a system clock set back since does not refuse a fresh
+    read (#6693), and the system clock counts a host's sleep. Its age counts from its first request, or from `answered`,
+    when its last one was answered, which does not bound how old its positions are. Only a start again passes `answered`: its requests'
     bounded retries alone can outlast the limit, and the connected start reads the account again before a source
     command is admitted or a held start withdraws anything (engine.live_commands.verify_connected_account).
     """

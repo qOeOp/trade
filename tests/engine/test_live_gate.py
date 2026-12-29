@@ -650,8 +650,10 @@ class GateTests(unittest.TestCase):
         working = self.held(orders=[entry], algos=[stop])
         live_held.held_verdict(self.session, working)
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], False, False))
-        self.session.connection.withdrawn_ns = working["monotonic_ns"] - 1
-        live_held.held_verdict(self.session, working)
+        live_held.held_withdraw(self.session, Cache(), 0.0)
+        live_held.held_verdict(self.session, working)  # begun before the cancels were asked for: nothing new
+        self.assertEqual(len(verdicts()), 3)
+        live_held.held_verdict(self.session, {**working, "monotonic_ns": time.monotonic_ns()})
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], True, False))
         # An answer whose rows cannot be judged shows no stop either.
         live_held.held_verdict(self.session, self.held(algos=[{"algoId": 7}]))
