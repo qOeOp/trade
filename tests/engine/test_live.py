@@ -1105,6 +1105,7 @@ class LiveTests(unittest.TestCase):
                     # Pre-close stop_read sees 0.001 open at Binance (0.002 exchange stop fill not in cache yet).
                     stop_read = {**self.flat_snapshot(), "observed_ns": 100,
                                  "positions": [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.001"}]}
+                    session.stop_asked = {"P-1": Decimal(0)}
                     session.account_observation = SimpleNamespace(
                         purpose="stop", deadline=live.time.monotonic() + 30,
                         result=SimpleNamespace(done=lambda: True, result=lambda: stop_read, cancel=lambda: None))

@@ -13,8 +13,8 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_records import contract, journal, owned, pending_orders
-from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
+from engine.live_records import contract, journal, keep, owned, pending_orders
+from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS, STOP_SETTLE_SECONDS
 from engine.live_source import native_event, record_native
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
 from engine.order_rules import over_cap
@@ -278,36 +278,71 @@ class Observer(Strategy):
                 session.node.handle().stop()
             return
         closing = [order for order in pending if order.is_reduce_only and order.order_type == OrderType.MARKET]
-        # Read once no entry can fill any more: what one adds after the read would count as not held at Binance.
-        # Nor is an answer taken up with a close in flight: it may show a fill that the cache has not heard.
-        held = venue_held(session, positions) if positions and not entries and not closing else {}
-        if not entries and not closing and held is not None:
-            for position in [found for found in positions if str(found.id) not in session.exits and (
-                    session.mode != "finish" or priced(self, found.instrument_id, now))][:CLOSES_PER_TICK]:
-                if str(position.id) not in session.closed:  # many positions take many ticks; a close sent again gives no more time
+        # The entries and closes in flight get a moment to end; one whose outcome stays unknown then holds back no other
+        # position's close (#6707). A position is not closed again while a close of it is in flight.
+        session.stop_waited = session.stop_waited or not (entries or closing) or now - session.stop_at > STOP_SETTLE_SECONDS
+        filled = {str(found.id): entered(self.cache, found) for found in positions}
+        # The positions a close is in flight for: every one of its contract when it names none.
+        named = [(self.cache.position_id(order.client_order_id), order) for order in closing]
+        busy = {str(found.id) for found in positions for at, order in named
+                if at == found.id or at is None and order.instrument_id == found.instrument_id}
+        # No answer is taken up with one of the stop's own closes in flight: it may show a fill that the cache has not heard.
+        # Nor is a position another close is in flight for judged by it.
+        held, judged = session.stop_held, [found for found in positions if str(found.id) not in busy]
+        if judged and session.stop_waited and not (closing and session.exits):
+            held = venue_held(session, judged, filled)
+        if session.stop_waited and held is not None:
+            for position in [found for found in positions if str(found.id) not in busy
+                             and filled[str(found.id)] > session.exits.get(str(found.id), Decimal(-1)) and (
+                                 session.mode != "finish" or priced(self, found.instrument_id, now))][:CLOSES_PER_TICK]:
+                # Many positions take many ticks; a close sent again gives no more time, one of what filled since does.
+                if str(position.id) not in session.closed or str(position.id) in session.exits:
                     session.stop_at = now
                     session.closed.add(str(position.id))
-                close_held(session, position, held)
+                close_held(session, position, held, filled)
                 closing.append(position)
         # What Binance no longer holds of a position (closed outside the run: by hand, a liquidation) is not closed again;
         # what it still held is waited for, and so is a close in flight or sent in this tick.
-        if not (closing and positions) and not [found for found in positions if str(found.id) not in session.phantoms
-                or found.quantity.as_decimal() > session.phantoms[str(found.id)]] and not entries:
+        left = bool(closing and positions or [found for found in positions if str(found.id) not in session.phantoms
+                                              or found.quantity.as_decimal() > session.phantoms[str(found.id)]])
+        if session.stop_waited and not left:
             # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
             # while no event reached the cache) are not there, and their cancels could only be rejected.
             gone = live_connection.phantom(session, self.cache, session.stop_read)
             if not gone:
                 session.cancel_open(self.cache, pending, now)
-            if positions and (gone or not pending):
+            if entries:
+                pass  # one of unknown outcome may still fill: it is asked for until the stop's time runs out
+            elif positions and (gone or not pending):
                 session.stop_venue_flat = True  # engine.live.start reads Binance again once the node stops (#3727)
                 session.node.handle().stop()
             elif not pending:
                 session.native_flat = not (session.persistence_failed or session.journal_failed)
                 session.node.handle().stop()
         if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS:
-            session.failed = True
-            session.event("unresolved", reason="native_exit_timeout", strict=False)
+            session.failed, session.unsettled = True, [str(order.client_order_id) for order in entries]
+            session.event("unresolved", reason="native_exit_timeout" if left or not entries else "entry_unsettled", strict=False,
+                          **({"client_order_ids": session.unsettled} if entries else {}))
             session.node.handle().stop()
+
+
+def unsettled(session: Session, reader) -> dict:
+    """What the ending event says of the entries that still had no end when the stop's time ran out (#6707): their
+    client order IDs, and what one last account read shows of the account: the positions short of stops and the entry
+    orders still working (engine.live_held.held_cover), each None when it could not be read. `live logs` shows it."""
+    if not session.unsettled:
+        return {}
+    found: dict = {"client_order_ids": session.unsettled, "positions": None, "entries": None}
+    try:
+        snapshot = reader.snapshot(session.manifest["symbols"])
+        found["observation"] = keep(session.output, "final-account", snapshot)
+        cover = live_held.held_cover(snapshot)
+        found.update(positions=cover["positions"], entries=cover["entries"])
+    except Exception as exc:  # the run is over either way
+        found["read_failure"] = type(exc).__name__
+    print(f"the outcome of these entries is unknown: {', '.join(session.unsettled)}; Binance now shows positions without "
+          f"enough stops: {found['positions']}, entry orders: {found['entries']} (None: not read)", file=sys.stderr)
+    return found
 
 
 def priced(observer, instrument_id, now: float) -> bool:
@@ -323,17 +358,26 @@ def priced(observer, instrument_id, now: float) -> bool:
     return False
 
 
-def venue_held(session, positions: list) -> dict | None:
+def entered(cache, position) -> Decimal:
+    """How much the entries of a position have filled so far, by their orders: rc7 opens a position again under its ID
+    when its entry fills more after the close, and its own events and quantities then begin anew."""
+    return sum((order.filled_qty.as_decimal() for order in cache.orders_for_position(position.id)
+                if order.side == position.entry), Decimal(0))
+
+
+def venue_held(session, positions: list, filled: dict) -> dict | None:
     """How much of each of `positions` Binance still holds, read once before the STOP path's first close (re-judge
     C-140, doctor 20261114-25): a leg closed outside the run (by hand, a liquidation) is still open in the native
     cache, and a close of it from there can only be rejected. The run's positions on a contract and side take
-    Binance's quantity there in turn. None while the read is outstanding, for STOP_READ_SECONDS; {} from then on, or when
-    it failed or could not be read, which leaves every close to the cache. A later answer still counts: a position it
-    shows smaller is closed again, for what Binance holds. The run is never released on this read (engine.live start)."""
+    Binance's quantity there in turn; what an entry adds after the read was asked for (`filled`: entered of each) is not
+    in question. None while the read is outstanding, for STOP_READ_SECONDS; {} from then on, or when it failed or could not
+    be read, which leaves every close to the cache. A later answer still counts: a position it shows smaller is closed
+    again, for what Binance holds. The run is never released on this read (engine.live start)."""
     if session.stop_read is not None:
         return session.stop_held
     try:
         if session.account_observation is None:
+            session.stop_asked = {str(position.id): filled[str(position.id)] for position in positions}
             live_observation.start_observation(session, "stop")
             session.stop_at = time.monotonic()  # the entries' cancels had the grace until here
         snapshot = live_observation.observed_account(session, "stop")
@@ -341,10 +385,14 @@ def venue_held(session, positions: list) -> dict | None:
             return None if time.monotonic() - session.account_observation.asked <= STOP_READ_SECONDS else {}
         legs = live_connection.venue_legs(snapshot)
         held = {}
-        for position in positions:
+        for position in [found for found in positions if str(found.id) in session.stop_asked]:
             leg = (symbol_of(position.instrument_id), "LONG" if position.side == PositionSide.LONG else "SHORT")
-            held[str(position.id)] = min(position.quantity.as_decimal(), legs.get(leg, Decimal(0)))
+            added = filled[str(position.id)] - session.stop_asked[str(position.id)]
+            asked = max(position.quantity.as_decimal() - added, Decimal(0))
+            held[str(position.id)] = min(asked, legs.get(leg, Decimal(0)))
             legs[leg] = legs.get(leg, Decimal(0)) - held[str(position.id)]
+            if held[str(position.id)] < asked:
+                session.exits.pop(str(position.id), None)
     except Exception as exc:
         live_connection.discard_observation(session)
         session.event("stop_read_failed", strict=False, failure_type=type(exc).__name__)
@@ -352,32 +400,34 @@ def venue_held(session, positions: list) -> dict | None:
         return {}
     live_connection.discard_observation(session)
     session.stop_read, session.stop_held = snapshot, held
-    session.exits -= {str(position.id) for position in positions if held[str(position.id)] < position.quantity.as_decimal()}
     return held
 
 
-def close_held(session, position, held: dict) -> None:
+def close_held(session, position, held: dict, filled: dict) -> None:
     """Close `position` in full, or only what Binance still held of it (venue_held); what it no longer holds is
-    journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full. A close
+    journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full, and one
+    closed before only for what its entry filled since: no close covers the same fill twice. A close
     above the market orders' cap, which Binance refuses (order rule 9), is not sent: it is journalled `close_over_cap`
     and the run fails once the other positions are closed (STOP_GRACE_SECONDS)."""
     owner = session.owner(position.strategy_id)
-    session.exits.add(str(position.id))
-    key = str(position.id)
-    if capped := over_cap(position.instrument_id, held.get(key, position.quantity.as_decimal())):
+    key, whole = str(position.id), position.quantity.as_decimal()
+    there = min(whole, held[key] + filled[key] - session.stop_asked[key]) if key in held else whole
+    before, session.exits[key] = session.exits.get(key), filled[key]
+    close = there if before is None else min(there, session.exits[key] - before)
+    if capped := over_cap(position.instrument_id, close):
         session.failed = True
         session.event("close_over_cap", strict=False, position_id=key, reason=capped)
         return
-    if key not in held or held[key] == position.quantity.as_decimal():
+    if close == whole:
         owner.close_position(position, reduce_only=True)  # the native engine owns the order and its fills
         return
-    if key not in session.phantoms:
-        session.phantoms[key] = position.quantity.as_decimal() - held[key]
-        session.event("venue_closed", strict=False, position_id=key, native=str(position.quantity), venue=str(held[key]))
-    if held[key]:
+    if there < whole and key not in session.phantoms:
+        session.phantoms[key] = whole - there
+        session.event("venue_closed", strict=False, position_id=key, native=str(position.quantity), venue=str(there))
+    if close:
         side = OrderSide.SELL if position.side == PositionSide.LONG else OrderSide.BUY
         owner.submit_order(owner.order_factory.market(position.instrument_id, side,
-                                                      Quantity(held[key], position.quantity.precision),
+                                                      Quantity(close, position.quantity.precision),
                                                       reduce_only=True), position_id=position.id)
 
 

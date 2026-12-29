@@ -234,7 +234,7 @@ def resend_close(session, cache, event) -> None:
     if rejected:
         session.resent[position] += 1
         session.event("close_resent", strict=False, position_id=position, reason=reason)
-    session.exits.discard(position)
+    del session.exits[position]
 
 
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:

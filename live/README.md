@@ -231,22 +231,33 @@ contract for 60 seconds (`mark_missing`) stops the run, failed. The brake does n
 transfer or trade by hand during a run.**
 
 **The STOP path** disables opening decisions, cancels owned opening orders (again every 5 seconds while one stays open), waits
-for their final states and closes owned positions through Nautilus, keeping protective orders until flat.
+at most 5 seconds for their final states (`STOP_SETTLE_SECONDS`) and closes owned positions through Nautilus, keeping
+protective orders until flat.
 
-- Before its first close it reads Binance once and closes only what Binance still holds (`venue_closed` for the rest); a whole
-  account found flat ends the run `venue_flat`. If that read fails, or after 10 seconds without its answer, closes go from the cache; an
-  answer that comes later still counts.
+- Before its first close it reads Binance once and closes only what Binance still holds (`venue_closed` for the
+  rest; a position with a close already in flight is left to that close); a whole account found flat ends the run
+  `venue_flat`. If that read fails, or after 10 seconds without its answer, closes go from the cache; an answer that comes
+  later still counts.
 - It submits at most five closes a second (`engine.config.MAX_ORDER_SUBMIT_RATE`) and waits up to 30 seconds after the last position's first one. A close that rate denies was never sent and
   is submitted again; one Binance certainly did not take is sent again at most three times (`close_resent`). A close rejected
   more often, or one whose outcome could not be learned (`INFLIGHT_TIMEOUT`: Binance may have filled it), is not retried: the
   node stops **with the position open and possibly no stop on the venue**, and `status` says `unresolved`
   ([Unresolved Live runs](#unresolved-live-runs)).
+- **An entry whose outcome stays unknown** (its submission or its cancel got no usable answer) holds back no close. The stop
+  goes on asking Binance for it for up to 30 seconds after the last position's first close. What it turns out to have
+  filled is closed too, once and with 30 seconds of its own, and the run can end `clean_stop`. If nothing settles it, the run ends `unresolved`
+  (`entry_unsettled`): its last event and `live logs` give the entry's `client_order_ids` and, from one last account read,
+  the `positions` short of stops and the `entries` still working at Binance. A fill after that read has no stop and nothing
+  hears of it: check that contract at Binance.
+  An entry Binance had accepted whose cancel is refused throughout is the exception: Nautilus books it canceled after 30
+  seconds, and the run ends on the final account read (`LIVE_ACCOUNT_NOT_FLAT`) without naming it.
 - A clean stop requires the completed native state and a fresh exchange observation to agree. Unknown outcomes retain the
   account slot and private originals.
 
 **An order whose submission stays unanswered** (SUBMITTED) is asked for every 10 seconds from 10 seconds on, with entries
 closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
-(`submission_unresolved`). A held start asks for those it inherited, without the 120-second bound.
+(`submission_unresolved`), which closes the positions it knows ("The STOP path"). A held start asks for those it inherited,
+without the 120-second bound.
 
 **Other failures.** Any other failure of the Observer cancels each working entry once and ends the run unresolved, closing
 nothing. A source that leaves the running state by itself (`stop`, `fault`, `degrade`) enters the STOP path, marked failed.

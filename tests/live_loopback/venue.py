@@ -156,6 +156,7 @@ class Venue:
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
         self.user_muted = False
+        self.unheard: set[str] = set()  # contracts whose order and position events the user streams leave out
         self.user_sockets: list[Socket] = []
         self.market_sockets: list[Socket] = []
         self.side_sockets: list[Socket] = []
@@ -219,6 +220,13 @@ class Venue:
             self.faults.append({"method": method, "path": path, "lose": status, "times": times,
                                 "body": {"code": -1007, "msg": "Timeout waiting for response from backend server. "
                                                                "Send status unknown; execution status unknown."}})
+
+    def late(self, method: str, path: str, until: threading.Event, status: int = 502) -> None:
+        """Answer the next request of `method path` with `status` and handle it only once `until` is set: an order whose
+        submission failed for its sender and that the venue still places."""
+        with self.lock:
+            self.faults.append({"method": method, "path": path, "late": until, "status": status, "times": 1,
+                                "body": {"code": -1000, "msg": "Bad gateway"}, "headers": {}})
 
     def clear_faults(self) -> None:
         """Answer every request normally again."""
@@ -410,6 +418,8 @@ class Venue:
 
     def _order_update(self, order: Order, execution: str, *, last_qty=Decimal(0), last_price=Decimal(0),
                       fee=Decimal(0), trade_id=0, maker=False, realized=Decimal(0)) -> None:
+        if order.symbol in self.unheard:
+            return
         stamp = now_ms()
         self._user({"e": "ORDER_TRADE_UPDATE", "E": stamp, "T": stamp, "o": {
             "s": order.symbol, "c": order.client_id, "S": order.side, "o": order.type, "f": order.time_in_force,
@@ -430,6 +440,8 @@ class Venue:
             "ap": "0", "aq": text(algo.filled), "act": ("LIMIT" if algo.type == "STOP" else "MARKET") if algo.actual_order_id else ""}})
 
     def _account_update(self, symbol: str, position_side: str) -> None:
+        if symbol in self.unheard:
+            return
         position = self.positions.get((symbol, position_side), Position())
         stamp = now_ms()
         self._user({"e": "ACCOUNT_UPDATE", "E": stamp, "T": stamp, "a": {
@@ -859,6 +871,12 @@ class Venue:
                 if fault is not None and "lose" in fault:
                     venue.answer(method, parts.path, params)
                     status, answer, headers = fault["lose"], fault["body"], {}
+                elif fault is not None and "late" in fault:
+                    def place(until=fault["late"]):
+                        if until.wait(600):
+                            venue.answer(method, parts.path, params)
+                    threading.Thread(target=place, daemon=True).start()
+                    status, answer, headers = fault["status"], fault["body"], {}
                 elif fault is not None:
                     status, answer, headers = fault["status"], fault["body"], fault["headers"]
                 elif not public and parts.path != "/fapi/v1/listenKey" and \
