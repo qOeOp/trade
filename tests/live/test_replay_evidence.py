@@ -161,7 +161,8 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
         with patch.dict(ACCOUNT, execution="quotes"):
             review = self.world.prechecked(self.source)
             registered = self.world.register(self.world.body(["rsi@1"], {"rsi@1": review}, comparison=None),
-                                             runner_argv=[*RUNNER_ARGV, "--execution", "quotes"])
+                                             runner_argv=[*RUNNER_ARGV, "--execution", "quotes", "--initial-margin", "0.1",
+                                                          "--maintenance-margin", "0.05"])
             self.research = self.world.research_trial(registered["registration_id"], self.source)  # January 2026
 
     def found(self, symbols=("AAAUSDT",)) -> list[int]:

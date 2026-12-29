@@ -171,6 +171,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "COVERAGE_MISMATCH": ("Replay with the inputs the receipt names; report the runner if it read others.",),
     # Runs (ledger/trials.py, ledger/metrics.py, ledger/native_reports.py, ledger/sealed_runs.py)
     "TRIAL_PURPOSE_INVALID": ("Read the exploration or precheck from its directory; register to store a run.",),
+    "TRIAL_ALREADY_REPLAYED": ("Pass an --output no earlier replay used, also when the earlier directory is deleted: "
+                               "the path is part of what makes a replay a new trial.",),
     "RUN_ALREADY_INGESTED": ("Read it with `replay report --trial-id N`; a trial is stored once.",),
     "UNKNOWN_RUN": ("List runs with `research runs`, or with `ledger sql` on the `run` table.",),
     "REPORT_UNREADABLE": ("Replay again into a new directory with the runner of the runtime contract; reports are never "

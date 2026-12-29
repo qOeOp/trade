@@ -59,7 +59,8 @@ class RunnerTests(unittest.TestCase):
                                                 "--universe", "pool", "--lifecycle-bundle", "lifecycle-x"])
         self.assertEqual((universe["selection"], universe["lifecycle_bundle"]), ({"universe": True}, "lifecycle-x"))
         self.assertEqual(runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--end",
-                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes"])["tracks"], ("quote",))
+                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes",
+                                                      "--initial-margin", "0.1", "--maintenance-margin", "0.05"])["tracks"], ("quote",))
         for bad in ("2025-12-31T00:00:00", "2025-13-01T00:00:00Z", "yesterday"):
             with self.subTest(time=bad):
                 caught = refused(runner.runner_inputs, ["--start", bad, "--end", "2026-02-01T00:00:00Z",
@@ -81,6 +82,20 @@ class RunnerTests(unittest.TestCase):
         # one unsplit string, as an unquoted shell variable gives
         caught = refused(runner.runner_inputs, ["--start 2025-12-31T00:00:00Z --end 2026-02-01T00:00:00Z"])
         self.assertEqual(caught.code, "USAGE_ERROR")
+
+    def test_a_value_the_runner_refuses_is_refused_as_an_argument(self):
+        """#6605: each passed here and came back from the identity probe as an unusable runtime image."""
+        window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
+        quotes = ["--execution", "quotes"]
+        for bad, named in ((["--leverage", "500"], "--leverage"), (["--starting-balance", "-5"], "--starting-balance"),
+                           (quotes, "--initial-margin"), (["--initial-margin", "0.1"], "margin"),
+                           ([*quotes, "--initial-margin", "0.1", "--maintenance-margin", "0.2"], "--maintenance-margin")):
+            with self.subTest(bad=bad):
+                caught = refused(runner.runner_inputs, [*window, *bad])
+                self.assertEqual(caught.code, "USAGE_ERROR")
+                self.assertIn(named, caught.message)
+        off_grid = refused(runner.runner_inputs, ["--start", "2025-12-31T00:00:30Z", *window[2:]])
+        self.assertEqual(off_grid.code, "WINDOW_INVALID")
 
     def test_universe_takes_only_pool_and_excludes_symbols(self):
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z"]

@@ -119,7 +119,8 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     (the probe report). `input_coverage`: the coverage receipt bytes. `window`: start, trade_start, end in UTC
     nanoseconds. `start_context`: argv (the runner's, container paths only), workdir, source_bytes. The binder
     of a research or history trial gives its line and registration (Binder). Inside the caller's write the
-    trial joins it; otherwise this call commits it.
+    trial joins it; otherwise this call commits it. The same call again (a lost connection's) finds its trial; one
+    whose replay is sealed is refused, before any stage runs for a result the seal would refuse (#6605).
     """
     if purpose not in PURPOSES:
         raise ValueError(f"purpose must be one of {PURPOSES}")
@@ -187,6 +188,11 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
         return {"trial_id": trial_id, "start_bundle": bundle}
 
     def replay(c, row):
+        if c.rows("SELECT 1 FROM trial_capture WHERE trial_id = %s UNION SELECT 1 FROM run WHERE trial_id = %s",
+                  (row["trial_id"], row["trial_id"])):
+            raise refuse("TRIAL_ALREADY_REPLAYED", f"trial {row['trial_id']} was this same replay in "
+                         f"{payload['workdir']}, and is sealed", missing=("--output",),
+                         expected="a path no earlier replay used")
         return {"trial_id": row["trial_id"], "start_bundle": f"trial-{row['trial_id']}-start"}
 
     if start_context.get("workdir") is not None:

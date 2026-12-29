@@ -189,6 +189,10 @@ class ComparabilityTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.missing),
                          ("COMPARABILITY_MISMATCH", ("image_digest", "comparable_config_sha256", "export_sha256",
                                                      "trade_start")))
+        # imported data changes the export of a control that ran before it: the refusal says so and what clears it (#6591)
+        self.assertIn("`replay reproduce", caught.message)
+        self.assertNotIn("`replay reproduce", refused(comparability.check_comparable, {
+            **run, "trade_start": other["trade_start"]}, execution).message)
         comparability.check_comparable({**run, **other, "reproductions": [self.identity()]}, execution)
         caught = refused(comparability.check_comparable,
                          {**run, "export_sha256": other["export_sha256"],

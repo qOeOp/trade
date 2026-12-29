@@ -724,6 +724,8 @@ class BindTests(unittest.TestCase):
                 exc = self.refused_trial(registration, data,
                                          receipt=self.world.receipt(registration, effective, **identity))
                 self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", conflict))
+                self.assertEqual("a new registration" in exc.message, conflict == ("input_identity",), "#6591")
+                self.assertNotIn("`replay reproduce", exc.message, "this registration has no control")
         exc = self.refused_trial(registration, data, runtime=OTHER_RUNTIME)
         self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("runtime_image",)))
         contract = "replay-contract@v7"
@@ -867,6 +869,10 @@ class LineRecordTests(unittest.TestCase):
         self.assertEqual((stored["control_trial_id"], stored["comparison"]), (trial_id, DESIGN),
                          "the declared design reads back from storage")
         self.assertIsNone(world.plan(self.root)["comparison"], "a registration with no control declares no design")
+        exc = refused(world.research_trial, registered["registration_id"], self.child["source"], receipt=world.receipt(
+            registered["registration_id"], None, export_content_sha256="d" * 64))
+        self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("input_identity",)))
+        self.assertIn(f"`replay reproduce --trial-id {trial_id} --image {stored['execution']['image_ref']} ", exc.message)
         kept = world.publish("recovery retrofit", changed=())  # behavior-preserving: no duty line (#5668)
         body = world.body([kept["candidate"]], {kept["candidate"]: world.prechecked(kept["source"])},
                           control_trial_id=trial_id)

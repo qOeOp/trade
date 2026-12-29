@@ -101,6 +101,15 @@ def runner_inputs(runner_argv: list[str]) -> dict:
     if start is not None and end is not None and not start <= (trade_start or start) < end:
         raise refuse("WINDOW_INVALID", "runner arguments: the window needs --start <= --trade-start < --end",
                      missing=("--start", "--trade-start", "--end"), expected="--start <= --trade-start < --end")
+    # The runner's own reading of the values (leverage, balance, margins, window grid), with stand-in inputs: refused by
+    # the image it would read as an unusable image (#6605).
+    inputs = {"root": MARKET_ROOT, "membership_file": MEMBERSHIP, "identity": {"market_day": "2000-01-01"},
+              "symbols": sorted(set(known.symbols or ("ANY",)))}
+    try:
+        config.parse_configuration(["--describe", *container_runner_args(runner_argv, inputs)[0]])
+    except config.Refusal as exc:
+        raise refuse("WINDOW_INVALID" if exc.code.startswith("WINDOW") else "USAGE_ERROR",
+                     f"runner arguments: {exc}") from exc
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
     streamed = {"quote": known.execution == "quotes", "trade": known.trade_ticks, **dict.fromkeys(known.tracks or (), True)}
     return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle,
