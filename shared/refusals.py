@@ -518,7 +518,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                   "it its own research replays before `paper start`.",),
     "PAPER_RECOVERY_DIVERGES": ("Publish a new candidate whose on_save returns every state its decisions read, "
                                 "state its instances share included, and whose on_load sets it back whole (research-round "
-                                "`references/strategy-authoring.md`), then start that one.",),
+                                "`references/strategy-authoring.md`), then start that one. If they already do, look "
+                                "for an instance that acts on shared state on the bar that writes it: instances are "
+                                "called in random order, so it differs without a recovery too; act on it from the "
+                                "next bar.",),
     "PAPER_RECOVERY_UNCHECKED": ("Read the problems: repair the source if the replay refused it, or the market or "
                                  "runtime it names, then start again.",),
     "PAPER_START_FAILED": ("Read the error, repair the runtime or Docker, then start a new run.",),
