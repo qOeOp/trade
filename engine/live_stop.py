@@ -16,6 +16,7 @@ MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live 
 # until flat, or killed without a word), with no stop asked for and whose runner did not end by itself in failure,
 # starts again as itself, keeping its slot, positions and exchange stops.
 ENDED_EVENTS = frozenset({"clean_stop", "reconciled_flat", "venue_flat", "reconcile_stopped", "unresolved"})
+STOP_EVENTS = frozenset({"preflight", "resuming", "stopping"})  # the rows begun_stop and first_stop read
 
 
 def begun_stop(rows: list[dict]) -> str | None:

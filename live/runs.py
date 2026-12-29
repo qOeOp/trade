@@ -19,7 +19,7 @@ import time
 
 from engine.config import Refusal as EngineRefusal, read_universe
 from engine.live_errors import LiveRefusal
-from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
+from engine.live_stop import ENDED_EVENTS, MODES, STOP_EVENTS, begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from runtime import image
@@ -104,8 +104,8 @@ def _flat(directory: Path, run_id: str) -> str | None:
     launch = latest_launch(directory)
     if launch is None:
         return None
-    return next((FLAT[row["event"]] for row in state.journal(directory / "out" / "events.jsonl")[0]
-                 if row.get("event") in FLAT and row.get("run_id") == run_id
+    return next((FLAT[row["event"]] for row in state.journal(directory / "out" / "events.jsonl", FLAT)[0]
+                 if row.get("run_id") == run_id
                  and row.get("observed_ns", 0) >= launch["observed_ns"]), None)
 
 
@@ -121,7 +121,7 @@ def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> b
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
-    return not any(row.get("event") in ENDED_EVENTS for row in state.events(directory / "out" / "events.jsonl"))
+    return not state.events(directory / "out" / "events.jsonl", ENDED_EVENTS)
 
 
 def started(directory: Path) -> bool:
@@ -179,7 +179,7 @@ def _never_armed(root: Path, run_id: str, directory: Path, manifest: dict) -> bo
                 return False
     output = directory / "out"
     return (not os.path.lexists(output / "armed.json")
-            and not any(row.get("event") == "connecting" for row in state.journal(output / "events.jsonl")[0]))
+            and not state.journal(output / "events.jsonl", ("connecting",))[0])
 
 
 def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
@@ -607,7 +607,7 @@ def _identity(path: Path) -> tuple[int, int, int, int] | None:
 def stop_reason(directory: Path, reason=first_stop) -> str | None:
     """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
     try:
-        return reason(state.journal(directory / "out" / "events.jsonl")[0])
+        return reason(state.journal(directory / "out" / "events.jsonl", STOP_EVENTS)[0])
     except LiveRefusal:
         return None
 

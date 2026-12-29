@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import contextmanager, suppress
 import fcntl
 import json
@@ -179,19 +179,26 @@ def append_row(path: Path, row: dict) -> None:
     fsync_parent(path)
 
 
-def journal(path: Path) -> tuple[list[dict], bytes]:
-    """The journal's whole rows, and the bytes of a final line cut short (b"" without one): a write that never
-    completed, so what it was about to say never took effect. A malformed line anywhere else refuses."""
+def journal(path: Path, named: Collection[str] | None = None) -> tuple[list[dict], bytes]:
+    """The journal's whole rows, those of the events `named` when given, and the bytes of a final line cut short (b""
+    without one): a write that never completed, so what it was about to say never took effect. A malformed line
+    anywhere else refuses, whatever is named. A run's own journal grows as long as it lasts and all its rows take
+    about seven times its size, so a reader in a small container names the events it reads (#6711)."""
     if not path.exists():
         return [], b""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "rb") as stream:
-            *lines, cut = stream.read().split(b"\n")
-        result = [json.loads(line) for line in lines]
-        if any(not isinstance(row, dict) for row in result):
-            raise ValueError
-        return result, cut
+            result: list[dict] = []
+            for line in stream:
+                if not line.endswith(b"\n"):
+                    return result, line
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError
+                if named is None or row.get("event") in named:
+                    result.append(row)
+        return result, b""
     except (OSError, ValueError, TypeError) as exc:
         raise _incomplete() from exc
 
@@ -200,8 +207,8 @@ def _incomplete() -> Exception:
     return fail("LIVE_JOURNAL_UNAVAILABLE", "the Live journal is incomplete; retain it for reconciliation")
 
 
-def events(path: Path) -> list[dict]:
-    rows, cut = journal(path)
+def events(path: Path, named: Collection[str] | None = None) -> list[dict]:
+    rows, cut = journal(path, named)
     if cut:  # evidence of an unresolved action, never a completed one
         raise _incomplete()
     return rows
@@ -215,7 +222,7 @@ def set_cut_aside(path: Path, launch: dict) -> None:
     """Move a final line cut short, which the runner of `launch` left, out of the journal into
     <path>.cut-<that launch's observed_ns>, kept as evidence, so what is appended next starts a line of its own. The
     copy is durable first; a call cut short is finished by the next."""
-    _, cut = journal(path)
+    _, cut = journal(path, ())
     if not cut:
         return
     descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -230,7 +237,7 @@ def set_cut_aside(path: Path, launch: dict) -> None:
 
 def was_cut(path: Path, launch: dict) -> bool:
     """Whether the journal's final line is cut short, or the one `launch`'s runner left was set aside."""
-    if journal(path)[1]:
+    if journal(path, ())[1]:
         return True
     aside, kept = os.path.realpath(_aside(path, launch)), os.path.realpath(path.parent) + os.sep
     return not aside.startswith(kept) or os.path.lexists(aside)  # a link that leads out of the run is no whole journal

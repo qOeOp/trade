@@ -1,6 +1,7 @@
 """A run's journal whose final line is cut short (#5455): unresolved, never started again, released only once flat."""
 
 import os
+import tracemalloc
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -104,6 +105,34 @@ class CutJournalTests(LiveFixture):
         self.assertEqual(notify._trouble(run, 0, None)[0], "r:unreadable")
         run["host"]["state"] = "unresolved"
         self.assertIsNone(notify._trouble(run, 0, None), "told as unresolved")
+
+    def test_a_long_journal_is_judged_without_all_its_rows_in_memory(self):
+        """#6711: 40 MiB took some seven times that, so the release's 256 MiB check was killed and called Live unresolved."""
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id)
+        self.started(cut=b"")
+        for event in ({"event": "connecting"}, {"event": "warmup", "at_ns": 5}):
+            state.append(self.journal, event.pop("event"), self.run_id, **event)
+        with self.journal.open("ab") as stream:
+            stream.write(state.encode({"event": "order", "observed_ns": 7, "run_id": self.run_id, "native": {"x": "y" * 600}}) * 5000)
+        whole = compare._lines(self.journal)
+        self.assertEqual([compare.replayed_from(rows, 0, bound) for rows in (whole, compare.starts(self.journal)) for bound in (4, 6)],
+                         [4, 5, 4, 5])
+
+        def judged(read):
+            tracemalloc.start()
+            try:
+                return read(), tracemalloc.get_traced_memory()[1] < self.journal.stat().st_size // 2
+            finally:
+                tracemalloc.stop()
+        with docker_shows(137):
+            self.assertEqual(judged(lambda: runs.observe(self.root, self.run_id)["state"]), ("interrupted", True))
+        state.append(self.journal, "venue_flat", self.run_id)
+        with docker_shows(0):
+            self.assertEqual(judged(lambda: release.idle_locked(self.root)), ("busy", True))
+            self.assertEqual(judged(lambda: maintain(self.root, self.run_id)["state"]), ("venue_flat", True))
+            self.assertEqual(judged(lambda: release.idle_locked(self.root)), ("idle", True))
+            self.assertEqual(judged(lambda: len(daily.needed(self.root, 0)))[1], True)
+        self.assertTrue(judged(lambda: compare.starts(self.journal))[1])
 
     def test_a_damaged_line_elsewhere_or_in_the_control_s_journals_is_still_refused(self):
         self.started(cut=CUT + b"\n")

@@ -142,7 +142,9 @@ def idle_locked(root: Path) -> str:
             if (sum(row.get("event") == "prepared" for row in rows) != 1
                     or any(row.get("run_id") != item.name for row in rows)):
                 return "unavailable"
-            native = any(_events(run_dir / "out" / "events.jsonl", state.journal))  # a final line may be cut (#5455)
+            journal = run_dir / "out" / "events.jsonl"
+            _events(journal, lambda path: state.journal(path, ()))  # a final line may be cut (#5455)
+            native = journal.exists() and journal.stat().st_size > 0
             if not any(row.get("event") == "launch_requested" for row in rows) and (
                     native or os.path.lexists(run_dir / "out" / "armed.json")):
                 return "unavailable"
