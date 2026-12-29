@@ -318,6 +318,12 @@ def delisted(pack: Mapping) -> dict[str, int]:
     return found
 
 
+def never_came(events: list[dict]) -> list[dict]:
+    """The longer kline whose loss closed entries (engine.live_connection.kline_lost), as a kline its source received late."""
+    return [{"kind": "late_aggregate", "bar_type": row["bar_type"], "ts_event": row["missing_ns"], "wall_ns": row["observed_ns"]}
+            for row in events if row.get("event") == "entries_closed" and "missing_ns" in row]
+
+
 def noticed(events: list[dict]) -> dict[str, int]:
     """{symbol: when (ns) the process first gave its source the contract's PRE_CLOSE (engine.live_connection.hand) or, never
     given, the contract left the pool for its delisting (engine.membership.Membership.listed), unless Binance withdrew it:
@@ -426,7 +432,7 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
                or not ended(((snapshot.get("symbols") or {}).get(symbol) or {}).get("instrument") or {}, start)]
     market_day, archived = rerun.archive(market, at, symbols, start, end)
     lines = journal(pack, start)
-    run = shared.run_record(pack["market"], **parts(
+    run = shared.run_record(itertools.chain(pack["market"], never_came(pack["events"])), **parts(
         pack, balance, snapshot, run_journal.settlements(lines, run_journal.published_settlements(lines, end))))
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
