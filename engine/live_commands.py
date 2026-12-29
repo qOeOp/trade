@@ -187,6 +187,7 @@ def dispatch_entry(session: Session) -> None:
         if live_settlement.booking(session):
             return
         live_observation.start_observation(session, "entry")
+        return
     pending = session.pending_entries[0]
     symbol = symbol_of(pending.order.instrument_id)
     try:
@@ -198,6 +199,8 @@ def dispatch_entry(session: Session) -> None:
             deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652)
             return
         if snapshot is None:
+            return
+        if live_observation.refreshed_again(session):
             return
         observation = keep(session.output, "entry-account", snapshot)
         live_connection.contract(session, snapshot)

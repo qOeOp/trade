@@ -4,15 +4,18 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 import threading
 import time
-from nautilus_trader.model import AccountId
+from nautilus_trader.model import AccountId, TimeInForce
 from nautilus_trader.trading import Strategy
 from engine import binance_ban, live_settlement, rest_pace
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
+from engine.order_rules import GTD_MINIMUM_NS
 
 
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
+
+READ_SECONDS = 5  # what waiting for a limit's end leaves an entry's read, about 20 requests in turn
 
 
 @dataclass
@@ -24,6 +27,7 @@ class AccountObservation:
     result: Future
     asked: float
     begun: float | None = None  # set by the worker, once; read by the Observer
+    failures: int | None = None  # the reader's failed attempts when it was asked; None: not looked at (refreshed_again)
 
     @property
     def deadline(self) -> float:
@@ -64,7 +68,7 @@ def observe_account(session, purpose: str) -> AccountObservation:
         else:
             future.set_result(snapshot)
 
-    observation = AccountObservation(purpose, future, time.monotonic())
+    observation = AccountObservation(purpose, future, time.monotonic(), failures=reader.failures)
     # The worker holds no Session, strategy, order or native object: only the reader and the symbols. A late HTTP
     # response cannot re-arm the run, and shutdown never joins this read-only task.
     threading.Thread(target=read, name="live-account-observation", daemon=True).start()
@@ -75,7 +79,10 @@ def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
     origin = VENUES[session.manifest["config"]["environment"]]["rest"]
-    if purpose == "entry" and binance_ban.left(origin) > RETRY_AFTER_LIMIT_SECONDS:
+    banned = binance_ban.left(origin) if purpose == "entry" else 0.0
+    if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
+        return  # begun by a later tick (dispatch_entry): the read waits the end out, the native refresh would not (#6674)
+    if banned > RETRY_AFTER_LIMIT_SECONDS:
         # Binance lengthens a ban for an IP that keeps sending: neither the read nor the native refresh below goes out.
         # The read counts as failed at once, so the entry is never sent on a balance not refreshed for it (#6652).
         unread: Future = Future()
@@ -90,10 +97,35 @@ def start_observation(session, purpose: str) -> None:
         # Nautilus's risk engine checks the entry's margin against the native free balance, which a canceled or expired
         # order leaves reduced until the next REST refresh (Binance's stream sends no account update for it). The entry
         # is dispatched on a later Observer tick, after its own read: refresh the native account with that read.
-        try:
-            Strategy.query_account(source, AccountId(session.manifest["account_id"]))
-        except Exception as exc:  # the periodic refresh (engine.live_lifecycle) still follows
-            session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
+        query_account(session, source)
+
+
+def query_account(session, source) -> None:
+    try:
+        Strategy.query_account(source, AccountId(session.manifest["account_id"]))
+    except Exception as exc:  # the periodic refresh (engine.live_lifecycle) still follows
+        session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
+
+
+def can_wait(session, seconds: float = 0.0) -> bool:
+    """Whether the first entry, sent two ticks after another `seconds`, still passes live_connection.require_send_time."""
+    pending = session.pending_entries[0]
+    order, sent = pending.order, time.time_ns() + int((seconds + 2) * 10**9)
+    return (order.time_in_force != TimeInForce.GTD or order.expire_time_ns - sent > GTD_MINIMUM_NS) and \
+        (pending.deadline_ns is None or sent <= pending.deadline_ns)
+
+
+def refreshed_again(session) -> bool:
+    """Whether the native account is asked for once more, answered by the next tick: the entry's read succeeded only after a
+    failed attempt, which the refresh asked for beside it probably met too, and Nautilus repeats that 20 s later (#6674)."""
+    observation, source = session.account_observation, session.any_source()
+    if source is None or observation.failures in (None, session.account_reader.failures) \
+            or observation.deadline - time.monotonic() < 2 or not can_wait(session):  # overdue at the next tick
+        return False
+    observation.failures = None
+    rest_pace.sent(VENUES[session.manifest["config"]["environment"]]["rest"] + "/fapi/v2/account")
+    query_account(session, source)
+    return True
 
 
 def drop_observation(session) -> None:

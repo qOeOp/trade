@@ -53,7 +53,7 @@ class DeferredAccount:
         self.started = threading.Event()
         self.release = threading.Event()
         self.calls = []
-        self.failure = None
+        self.failure, self.failures = None, 0
 
     def clock(self):
         return venue_clock()
@@ -796,7 +796,8 @@ class NativeEntryTests(unittest.TestCase):
                 entry = self.limit(price="95.00")
                 self.source.submit_order(entry)
                 for held in reads:
-                    self.session.account_observation = SimpleNamespace(purpose="entry", deadline=float("inf"), result=Future())
+                    self.session.account_observation = SimpleNamespace(
+                        purpose="entry", failures=None, deadline=float("inf"), result=Future())
                     self.session.account_observation.result.set_result(dict(self.reader.snapshot_value, clock=venue_clock(), positions=[
                         {"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": held}]))
                     commands.dispatch_entry(self.session)
@@ -1049,6 +1050,52 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
         self.assertEqual((self.reader.calls, refresh.call_count), ([], 0))
         self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_in_a_bans_last_seconds_reads_and_refreshes_the_native_balance_once_it_is_over(self):
+        with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:
+            binance_ban.record(VENUES["live"]["rest"], 418, "5")
+            entry = self.limit(price="95.00")
+            self.source.submit_order(entry)
+            commands.dispatch_entry(self.session)  # a tick inside the ban
+            self.assertEqual((self.reader.calls, refresh.call_count, len(self.session.pending_entries)), ([], 0, 1))
+            self.assertIsNone(self.session.account_observation)
+            binance_ban._ends.clear()
+            commands.dispatch_entry(self.session)
+            self.assertEqual(refresh.call_count, 1)
+            self.finish_read(self.session.account_observation)
+            commands.dispatch_entry(self.session)
+            self.advance()
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED)
+        self.assertEqual((len(self.reader.calls), refresh.call_count), (1, 1))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_whose_read_succeeds_after_a_failed_attempt_refreshes_the_native_balance_once_more(self):
+        """Nautilus's own refresh probably met the same failure. An entry with no second to spare is sent as it is."""
+        now, gtd = time.time_ns(), TimeInForce.GTD
+        with patch.object(time, "time_ns", return_value=now):
+            for tif, expires, held, seconds, fits in ((gtd, 603, None, 0, True), (gtd, 602, None, 0, False),
+                                                      (gtd, 605, None, 4, False), (TimeInForce.GTC, 0, None, 5, True),
+                                                      (TimeInForce.GTC, 0, 3, 0, True), (TimeInForce.GTC, 0, 1, 0, False)):
+                with self.subTest(tif=tif, expires=expires, held=held, seconds=seconds):
+                    pending = SimpleNamespace(
+                        order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
+                        deadline_ns=None if held is None else now + held * 10**9)
+                    self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
+        for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
+            with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
+                    patch.object(live_observation, "can_wait", return_value=wait):
+                self.doCleanups()
+                self.setUp()
+                entry, observation = self.submit_pending(self.limit(price="95.00"))
+                self.reader.failures += 1  # met by this read, which then succeeds
+                self.finish_read(observation)
+                observation.begun += begun
+                for _ in range(refreshes):
+                    self.assert_no_orders()
+                    commands.dispatch_entry(self.session)
+                self.advance()
+                self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED)
+                self.assertEqual((len(self.reader.calls), refresh.call_count), (1, refreshes))
 
     def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
         for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),

@@ -95,6 +95,7 @@ class BinanceReadOnly:
         self.origin = origin or self.ORIGIN
         proxy = {"https": proxy_url} if proxy_url else {}
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
+        self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
     def get(self, path: str, **params):
@@ -110,6 +111,7 @@ class BinanceReadOnly:
                 return self._get_once(path, params)
             except _Passing as passing:
                 failure = str(passing)
+                self.failures += 1
                 if attempt < READ_ATTEMPTS and not binance_ban.left(self.origin):
                     time.sleep(attempt)
         raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"Binance GET {path} {failure}")
