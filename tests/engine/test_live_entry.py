@@ -34,7 +34,7 @@ from nautilus_trader.model import (
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
-from engine import binance_ban, history, live, live_brake, order_rules, protection
+from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
 from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
@@ -109,6 +109,7 @@ def with_submit_rate(rate):
 class NativeEntryTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(live.strategy_runtime.clear_failures)
+        rest_pace.clear()  # the process's weight of the last minute: other tests' reads would hold this one's back
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

@@ -361,6 +361,15 @@ class Compare(unittest.TestCase):
         self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"],
                                                 "refused": [5]})
 
+    def test_a_longer_kline_that_never_came_is_an_input_the_comparison_names(self):
+        kind, stamp = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL", 300 * 10**9 - 10**6
+        rows = compare.never_came([
+            {"event": "kline_missing", "bar_type": kind, "missing_ns": stamp, "observed_ns": 360 * 10**9},
+            {"event": "entries_closed", "reason": "bars_missing", "bar_type": kind, "observed_ns": 1}])
+        run = shared.run_record(rows, events=[])
+        self.assertEqual(shared.late_aggregates(run["late_aggregates"], 0, 300 * 10**9),
+                         {"BTCUSDT": [(300 * 10**9, kind, 60 * 10**9)]})
+
     def test_a_pack_that_agrees_with_its_replay_is_the_same_from_bars_to_equity(self):
         _, result = self.compared(Pack(self.root))
         summary = result["summary"]

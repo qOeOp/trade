@@ -155,9 +155,11 @@ reads in a row close them, or three when the first two are about different contr
 followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
 order on their contract, and entries then stay closed for the run, as after changed account modes.
 
-**A missing external bar** on any contract is not patched. Entries on every contract close and working ones are withdrawn; a
+**A missing external bar** on any contract is not patched. A longer kline that has not come a minute after its close is
+missing before the source decides on that close (`kline_missing`, a row each), and the first kline after a start is checked
+against the warm-up's end; a contract Binance does not list as trading, or whose minutes stopped too, has none to miss. Entries on every contract close and working ones are withdrawn; a
 position keeps its instance and exits, and entries meanwhile are denied natively. While the run holds no position no instance
-sees a further bar. Once nothing is held and two comparisons agree, this start ends without closing anything (`rewarming`,
+sees a further bar, nor a funding update, fed row or timer of its own that waited for one. Once nothing is held and two comparisons agree, this start ends without closing anything (`rewarming`,
 exit status 3) and the control starts the run again, whose warm-up reads Binance's complete bars; it gets one retry, and a
 second failed warm-up ends the run ([decision](../docs/plans/live-bars-missing-rewarm-20261113.zh.md)). Flat with only
 reduce-only orders left at Binance, the run waits with entries closed and cancels nothing; after ten minutes the user is told

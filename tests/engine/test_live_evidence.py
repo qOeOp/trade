@@ -319,7 +319,7 @@ class LiveEvidenceTests(unittest.TestCase):
         stamped = HOUR_NS - 1_000_000  # Binance's kline, 1 ms before its close
         hour = Bar(kind, *[Price.from_str("100.00")] * 4, Quantity.from_str("40.000"), stamped, stamped)
         source = SimpleNamespace(_live=session, _live_symbol="BTCUSDT")
-        with patch.object(live_source_runtime.live_connection, "flat_after_gap", return_value=False):
+        with patch.object(live_source_runtime.live_bars, "flat_after_gap", return_value=False):
             for late in (0, 1):  # not yet late, then late
                 with patch.object(realtime.time, "time_ns", return_value=HOUR_NS + realtime.AGGREGATE_LATE_NS + late):
                     live_source_runtime._gated("on_bar", None)(source, hour)

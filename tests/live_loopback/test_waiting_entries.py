@@ -51,7 +51,7 @@ class WaitingEntryTests(unittest.TestCase):
             self.assertEqual(run.wait_exit(120), 0)
 
     def test_two_bars_handed_at_once_enter_once(self):
-        """The 5-minute kline never comes: the minute it closes with reaches the source with the next one."""
+        """The 5-minute kline comes just before the next minute does: the minute it closes with waits for it."""
         both = FLAT_ONLY.replace("class Probe(Strategy):\n", 'class Probe(Strategy):\n    WARMUP = {"5-MINUTE": 3}\n').replace(
             "        self.subscribe_bars(self.bar_type)\n", '''        self.subscribe_bars(self.bar_type)
         self.subscribe_bars(type(self.bar_type).from_str(str(self.bar_type).replace("1-MINUTE", "5-MINUTE")))
@@ -61,6 +61,7 @@ class WaitingEntryTests(unittest.TestCase):
             run.start()
             run.ready()
             entering.append(True)
+            run.venue.withhold(SYMBOLS[0], "5m", 59)
             minute = int(time.time()) // 60 + 1  # the first planned bar's close; the five minutes' is a multiple of 5
             for _ in range(-minute % 5):
                 run.venue.bar(SYMBOLS[0], TERMS["price"])

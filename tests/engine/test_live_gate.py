@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
-from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
+from engine import live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.membership import Membership
 from engine.live_records import strategy_ids
@@ -23,6 +23,7 @@ from tests.helpers import refused
 
 SYMBOL = "BTCUSDT"
 BAR = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
+HOUR = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")
 
 
 def manifest(binding: str) -> dict:
@@ -304,7 +305,7 @@ class GateTests(unittest.TestCase):
         source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         self.session.evidence = mock.Mock()
         bar = SimpleNamespace(bar_type=BAR)
-        with mock.patch.object(live_connection, "bar", return_value=False):
+        with mock.patch.object(live_bars, "bar", return_value=False):
             on_bar(source, bar)  # the source decides on this bar: an entry it submits now carries it
             self.assertEqual(seen, [(bar, bar)])
             self.assertIsNone(self.session.deciding)
@@ -329,9 +330,9 @@ class GateTests(unittest.TestCase):
         self.session.evidence = mock.Mock()
         close = 1000 * 3_600_000_000_000
         with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
-                mock.patch.object(live_connection, "bar", return_value=False), \
+                mock.patch.object(live_bars, "bar", return_value=False), \
                 mock.patch.object(live_connection, "held_bar", return_value=False), \
-                mock.patch.object(live_connection, "flat_after_gap", return_value=False):
+                mock.patch.object(live_bars, "flat_after_gap", return_value=False):
             for kind in (BAR, hour):
                 subscribe(source, str(kind), close - 1)
             timers = live_source.LiveClock(clock, source)
@@ -366,8 +367,8 @@ class GateTests(unittest.TestCase):
         self.session.evidence = mock.Mock()
         close = 1000 * 3_600_000_000_000
         with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
-                mock.patch.object(live_connection, "bar", return_value=False), \
-                mock.patch.object(live_connection, "flat_after_gap", return_value=False):
+                mock.patch.object(live_bars, "bar", return_value=False), \
+                mock.patch.object(live_bars, "flat_after_gap", return_value=False):
             for kind in (BAR, BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")):
                 subscribe(source, str(kind), close - 1)
             for at in (1, 2):  # the close's hour never comes: the next minute hands the close's minute, then itself
@@ -817,9 +818,9 @@ class GateTests(unittest.TestCase):
         self.session.cancel_entries = mock.Mock()
         minute = 60_000_000_000
         for ts in (minute, 2 * minute):
-            live_connection.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=ts))
+            live_bars.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=ts), SYMBOL)
         self.assertTrue(live_connection.entries_open(self.session))
-        live_connection.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=4 * minute))
+        live_bars.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=4 * minute), SYMBOL)
 
     def agree_twice(self, cache, found=None):
         with mock.patch.object(live_connection, "compare", return_value=found or {}):
@@ -935,6 +936,77 @@ class GateTests(unittest.TestCase):
         self.assertEqual([(row["received_ns"], row["after_ns"]) for row in self.events() if row["event"] == "bar_repeated"],
                          [(minute, minute), (0, minute)])
         self.assertEqual(self.session.connection.closed, {})  # neither a gap nor a reason to close entries
+
+    def test_the_first_bar_follows_the_close_subscribed_from_and_each_instance_has_its_own(self):
+        minute, bar = 60_000_000_000, lambda ts: SimpleNamespace(bar_type=BAR, ts_event=ts * minute - 1_000_000)
+        for symbol in (SYMBOL, "ETHUSDT"):  # two instances subscribed to one bar type: each gets every bar
+            self.assertFalse(live_bars.bar(self.session, bar(6), symbol, 5 * minute))
+        self.assertEqual(self.session.connection.closed, {})
+        self.assertFalse(live_bars.bar(self.session, bar(9), SYMBOL, 8 * minute))  # subscribed again at the eighth
+        self.assertEqual(self.session.connection.closed, {})
+        self.assertFalse(live_bars.bar(self.session, bar(7), "SOLUSDT", 5 * minute))
+        [closed] = self.events_named("entries_closed")
+        self.assertEqual((closed["reason"], closed["after_ns"], closed["received_ns"]),
+                         ("bars_missing", 5 * minute - 1_000_000, 7 * minute - 1_000_000))
+
+    def lost_hour(self, *, minute_came: bool = True, positions=()):
+        """The minute after a close brings what waits for it: the close's own minute, its hour having never come. What
+        the source was handed, with the gate's reasons then."""
+        from nautilus_trader.trading import Strategy
+        close, minute, stamp = 1000 * 3_600_000_000_000, 60_000_000_000, 1_000_000
+        seen, alerts = [], {}
+        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: alerts.setdefault(at, callback),
+                                cancel_timer=mock.Mock())
+        on_bar = live_source._ordered({"on_bar": lambda source, bar: seen.append(
+            (bar.ts_event, set(self.session.connection.closed)))})["on_bar"]
+        source = type("Source", (), {"_runner_boundary": live_source._LiveConfigured._runner_boundary})()
+        source._live, source._live_symbol = self.session, "ETHUSDT"
+        cache = Cache(positions=positions)
+        cache.bar = lambda kind: SimpleNamespace(ts_event=close - stamp - (0 if minute_came else minute))
+        for kind in (HOUR, "ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"):
+            subscribe(source, str(kind), close - minute)
+        self.session.cancel_entries = mock.Mock()
+        with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
+                mock.patch.object(live_bars, "native_cache", return_value=cache), \
+                mock.patch.object(live_source, "native_cache", return_value=cache):
+            on_bar(source, SimpleNamespace(bar_type="ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL", ts_event=close - stamp))
+            self.assertEqual((seen, self.session.connection.closed), ([], {}))  # waited for
+            alerts.pop(close + minute)(None)
+        return seen, close - stamp
+
+    def test_a_longer_kline_that_never_came_closes_entries_before_the_source_decides_on_its_close(self):
+        self.assertEqual(self.lost_hour()[0], [])  # flat: the run starts again to warm up, the source decides no more
+        [closed], [lost] = self.events_named("entries_closed"), self.events_named("kline_missing")
+        self.assertEqual((closed["reason"], lost["bar_type"], lost["missing_ns"] - lost["after_ns"]),
+                         ("bars_missing", str(HOUR), 3_600_000_000_000))
+        self.session.cancel_entries.assert_called_once_with("bars_missing")
+        minute = str(BAR)
+        with mock.patch.object(live_bars.boundary, "behind", return_value=[
+                (kind, f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 1_000_000) for kind in (str(HOUR), minute)]), \
+                mock.patch.object(live_bars, "native_cache", return_value=mock.Mock(bar=lambda _: None)):
+            live_bars.kline_lost(self.session, SimpleNamespace(_live_symbol=SYMBOL))  # another instance's, that close
+            self.session.connection.bars["ETHUSDT", str(HOUR)] = lost["missing_ns"] + 3_600_000_000_000
+            live_bars.boundary.behind.return_value = [(str(HOUR), f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 3_600_001_000_000)]
+            live_bars.kline_lost(self.session, SimpleNamespace(_live_symbol="ETHUSDT"))  # came, but was not handed on
+        self.assertEqual([row["bar_type"] for row in self.events_named("kline_missing")], [str(HOUR), minute])  # each once
+        self.assertEqual(len(self.events_named("entries_closed")), 1)
+
+    def test_with_a_position_held_the_source_still_gets_the_close_whose_kline_never_came(self):
+        held = SimpleNamespace(strategy_id=self.strategy, is_open=True)
+        seen, stamp = self.lost_hour(positions=[held])
+        self.assertEqual(seen, [(stamp, {"bars_missing"})])
+
+    def test_a_kline_binance_has_none_of_is_not_missing(self):
+        for name in ("minutes stopped too", "not listed as trading", "halted", "delisted for good"):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.session.connection.trading = frozenset({"ETHUSDT"} if name == "not listed as trading" else {SYMBOL})
+                self.session.connection.halted = {SYMBOL: 0.0} if name == "halted" else {}
+                self.session.settlement.ended = {SYMBOL} if name == "delisted for good" else set()
+                self.assertEqual(self.lost_hour(minute_came=name != "minutes stopped too")[0],
+                                 [(1000 * 3_600_000_000_000 - 1_000_000, set())])
+                self.assertNotIn("bars_missing", self.session.connection.closed)
 
     def test_a_stop_closes_only_what_binance_still_holds_of_each_leg(self):
         # Re-judge C-140 (doctor 20261114-25): a leg closed outside the run stays open in the native cache; a close of

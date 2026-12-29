@@ -79,7 +79,9 @@ class Connection:
     disputes: list[set[str] | None] = field(default_factory=list)  # `disputed` of each disagreeing one since the last agreed
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
     last_compare: float | None = None
-    bars: dict[str, int] = field(default_factory=dict)  # external bar type -> the latest bar's ts_event
+    bars: dict[tuple[str, str], int] = field(default_factory=dict)  # (instance's contract, bar type) -> its latest ts_event
+    lost: set[tuple[str, int]] = field(default_factory=set)  # (bar type, close) of each longer kline that never came
+    trading: frozenset[str] | None = None  # every contract Binance's latest list shows TRADING (tick)
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
     orphans_since: int | None = None  # monotonic_ns of the first agreeing read finding only reduce-only orders, flat
@@ -302,30 +304,6 @@ def on_socket_state(session, event) -> None:
                 session.event("entries_checking", strict=False, reasons=sorted(state.closed))
 
 
-def bar(session, bar) -> bool:
-    """Continuity of the external bars the source receives: a missing one closes entries until a restart warms the
-    source up again (rewarm). Whether the bar is a repeat: one stamped no later than the latest of its type (Binance
-    pushing a closed kline again, revised or not; rc7's validate_data_sequence passes an equal stamp), which the
-    source must not see, or it decides twice on one bar. A replay never repeats a bar, so this keeps parity."""
-    try:
-        kind, step = str(bar.bar_type), bar.bar_type.spec.get_interval_ns()
-    except Exception:
-        return False
-    state = session.connection
-    previous = state.bars.get(kind)
-    if previous is not None and bar.ts_event <= previous:
-        session.event("bar_repeated", strict=False, bar_type=kind, after_ns=previous, received_ns=bar.ts_event)
-        return True
-    state.bars[kind] = bar.ts_event
-    if state.reconnected is not None and not state.bar_since_reconnect:
-        state.bar_since_reconnect = True
-    if previous is not None and bar.ts_event - previous > step:
-        # The source is rebuilt by the next start (rewarm): its working entries go now, while this process still
-        # protects a fill; positions keep their exits (design §3.2 item 3).
-        close_entries(session, "bars_missing", bar_type=kind, after_ns=previous, received_ns=bar.ts_event)
-    return False
-
-
 def rewarm_due(session) -> bool:
     """rewarm_pending without the cache: a missing bar closed entries, and nothing else holds them closed that a
     restart's own checks would not clear. A contract that does not trade is waited for, unless Binance has delisted it
@@ -344,14 +322,6 @@ def rewarm_pending(session, cache) -> bool:
         return False
     return not owned(cache.positions_open, session.manifest) and not owned(
         lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
-
-
-def flat_after_gap(session, cache_of, symbol: str) -> bool:
-    """A missing bar closed entries, the run holds no position and `symbol` is TRADING: an entry would be refused, not
-    denied (the user, 2026-11-13), so the source decides on no bar until the next start warms it up again, also while
-    an order of the run stays open and no restart is due yet (rewarm_pending; #4099)."""
-    return ("bars_missing" in session.connection.closed and symbol not in session.connection.halted
-            and not owned(cache_of().positions_open, session.manifest))
 
 
 def rewarm(session) -> None:
@@ -513,8 +483,11 @@ def tick(session, observer, now: float) -> None:
         if live_settlement.due(session, symbol):
             halt(session, symbol, None)
     if session.delisting is not None:  # sooner than the next account read (contract)
-        for row in session.delisting.tick(functools.partial(hand, session)) or ():
-            if isinstance(row, dict) and row.get("symbol") in session.manifest["symbols"]:
+        rows = [row for row in session.delisting.tick(functools.partial(hand, session)) or () if isinstance(row, dict)]
+        if rows:
+            state.trading = frozenset(row["symbol"] for row in rows if "symbol" in row and row.get("status") == "TRADING")
+        for row in rows:
+            if row.get("symbol") in session.manifest["symbols"]:
                 live_settlement.scheduled(session, row["symbol"], row)
         deny_scheduled(session)
     live_settlement.follow(session, observer.cache)

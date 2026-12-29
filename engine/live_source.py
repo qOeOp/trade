@@ -14,7 +14,7 @@ from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
 from engine.live_errors import LiveRefusal as Refusal
-from engine import live_commands as commands, live_connection, live_settlement
+from engine import live_bars, live_commands as commands, live_connection, live_settlement
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_session import PendingEntry, Session
 from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
@@ -189,6 +189,18 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         live.failed = True
         live.begin_stop("warmup_failed")
 
+    def _runner_boundary(self, calls, trigger) -> None:
+        """What engine.boundary releases: a longer kline that never came closes entries first (kline_lost); a flat run
+        then decides on nothing more, neither a bar nor an event due with it (flat_after_gap)."""
+        live = self._live
+        if live.observe_stop_intent():
+            return
+        live_bars.kline_lost(live, self)
+        if live_bars.flat_after_gap(live, lambda: native_cache(self), self._live_symbol):
+            return
+        for call, _ in calls:
+            call()
+
     def _warming_begin(self) -> None:
         state = self._warming_state()
         self._live.evidence.market("warmup", state["instrument_id"], state["delivered"])
@@ -272,11 +284,11 @@ def _gated(name: str, method):
             return None
         if kind == "bar":
             self._live.evidence.market("bar", args[0])
-            if live_connection.bar(self._live, args[0]):
+            if live_bars.bar(self._live, args[0], self._live_symbol, boundary.latest(self, args[0].bar_type)):
                 return None  # a repeated bar: the source decided on it already
             if live_connection.held_bar(self._live, args[0]):
                 return None  # the run ends before the source decides again (engine.live_connection.held_bar)
-            if live_connection.flat_after_gap(self._live, lambda: native_cache(self), self._live_symbol):
+            if live_bars.flat_after_gap(self._live, lambda: native_cache(self), self._live_symbol):
                 return None  # a flat source decides on nothing after a gap: the next start warms it up again
             if method is None:
                 return None
