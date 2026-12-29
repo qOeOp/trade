@@ -3,7 +3,6 @@ runs, and while it is paused and resumed after. The venue gives what Binance's p
 its deliveryDate, then trades at one price, off the contract's tick, that agrees with its index."""
 from __future__ import annotations
 
-from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal
 import gzip
@@ -229,7 +228,6 @@ class PaperPauseTests(unittest.TestCase):
         """#6637: a bar that came between the stop and the node's next look at it stayed held, and refused the checkpoint."""
         self.paused_at(-800, late=True)
 
-    # Proof only, removed before the merge.
 
 @needs_redis
 class PaperNoticeTests(unittest.TestCase):
@@ -288,9 +286,12 @@ class PaperSettlementTests(unittest.TestCase):
     def check_goes_on(self, run: PaperRun, *, resume: bool) -> None:
         """The run, or its next one (`resume`), settles nothing again and still trades; the audit of the sealed reports
         passes. Each of the two processes since the delisting gives the source one CLOSE, as one PRE_CLOSE."""
+        def closes() -> int:
+            return run.said().splitlines().count(f"probe status {IID} CLOSE")
         if resume:
             run.pause()
-            run.resume()
+            run.start()  # not resume(): the entry below comes on the first bar after it, a minute sooner
+            run.wait(lambda: closes() == 2, "the resumed source's status")
         time.sleep(window(15))
         self.assertEqual(len(run.lines("settlement")), 1)
         self.assertEqual(run.lines("refusal"), [])
@@ -298,8 +299,7 @@ class PaperSettlementTests(unittest.TestCase):
         run.wait(lambda: len(run.lines("position", type="PositionOpened", instrument_id=OTHER_IID)) == 2, "another entry")
         (run.output / "STOP").touch()
         run.end()
-        self.assertEqual(Counter(line for line in run.said().splitlines() if line.startswith("probe status"))[
-            f"probe status {IID} CLOSE"], 2)
+        self.assertEqual(closes(), 2)
         summary = json.loads((run.output / "summary.json").read_bytes())
         self.assertEqual([item["position_id"].count("-") > 0 for item in summary["positions_at_stop"]], [True, True])
         lines = run_journal.JournalFile(run.output / "events.jsonl")
