@@ -484,8 +484,11 @@ class EntryTests(unittest.TestCase):
         confirmed[0] = {"version": "0.10.1", "line": "v0.10", "from_line": "v0.9", "confirmed_at": "2026-12-20T00:00Z"}
         anyio.run(entry.watch_once, built)
         anyio.run(entry.watch_once, built)
-        self.assertEqual(len(reads), 5, "read at most once a minute")
+        self.assertEqual(len(reads), 6, "by the status, then at most once a minute")
         self.assertEqual(started, ["0.10.1"])
+        given = self.call(built, "status")[1]
+        self.assertEqual((given["research"], given["upgrade_refusal"]["code"]), ("ready", "UPGRADE_REQUIRED"))
+        self.assertNotIn("confirm=cutover", json.dumps(given["upgrade_refusal"]), "the user is not asked again")
 
     def test_a_hung_ide_port_read_delays_no_status_answer(self):
         built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
@@ -725,7 +728,7 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(refused["code"], "UPGRADE_REFUSED")
         self.assertIn("release 0.9.1 refused in the setup container (BUSY: Paper runs cannot keep running)", refused["message"])
         self.assertIn(later, refused["message"])
-        self.assertIn("?confirm=cutover&version=0.10.0", refused["next_actions"][-1])
+        self.assertNotIn("confirm=cutover", str(refused["next_actions"]), "it is given: nobody asks again")
         self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
         # Tried again: this session's older word gives way to how that ends.
         now[0] += entry.RELEASE_SECONDS + 1
@@ -750,8 +753,10 @@ class EntryTests(unittest.TestCase):
         ended[0] = held(state="refused", version="0.10.0", code="PAPER_NOT_SEALED", message="run 7")
         built.service, built.listed, built._release = lambda: services("0.9.1", []), lambda: [R("0.9.1"), R("0.10.0")], None
         refused = self.call(built, "status")[1]["upgrade_refusal"]
-        self.assertEqual(refused["code"], "CONFIRM_IN_IDE")
-        self.assertIn(later, refused["message"])
+        self.assertEqual(refused["code"], "UPGRADE_REFUSED")
+        self.assertIn(later.removeprefix("; "), refused["message"])
+        agreed[0] = None
+        self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "CONFIRM_IN_IDE", "taken back")
 
     def test_nothing_moves_while_setup_runs_on_the_newest_or_an_unreadable_list(self):
         for name, listed, setup in (("setup runs", lambda: [R("0.9.1")], held()), ("newest", lambda: [R("0.9.0")], None),
