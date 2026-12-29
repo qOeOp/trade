@@ -265,18 +265,18 @@ def replay_runtime(release: str) -> str:
     return docker("run", "--rm", "--entrypoint", "cat", RELEASES[release]["TRADE_SERVICE_IMAGE"], "/etc/trade/replay-runtime")
 
 
-def reviewed(agent: Agent, release: str, name: str, *line: str) -> int:
+def reviewed(agent: Agent, release: str, name: str, *line: str, candidate: str = "rehearsal@1") -> int:
     """The candidate's precheck on the release's runtime and its passed review: the review's id."""
     first, _, _ = quarters()
     window = ["--symbols", "BTCUSDT", "--start", f"{first + dt.timedelta(days=1)}T00:00:00Z", "--trade-start",
               f"{first + dt.timedelta(days=2)}T00:00:00Z", "--end", f"{first + dt.timedelta(days=4)}T00:00:00Z"]
-    precheck = agent.run("replay_precheck", market_day="head", candidate="rehearsal@1", output=f"precheck-{name}",
+    precheck = agent.run("replay_precheck", market_day="head", candidate=candidate, output=f"precheck-{name}",
                          runner=window, **({"line": line[0]} if line else {}))
     if precheck["status"] != "passed":
         raise RuntimeError(f"precheck: {json.dumps(precheck)[:1500]}")
     (DATA / "workspace/items.json").write_text(json.dumps(
         {item: {"status": "passed", "note": "the rehearsal's precheck"} for item in ("api", "causal", "activity", "readiness")}))
-    return agent.run("source_review", candidate="rehearsal@1", runtime=replay_runtime(release),
+    return agent.run("source_review", candidate=candidate, runtime=replay_runtime(release),
                      trial_id=precheck["trial_id"], verdict="passed", items="items.json", reviewer="rehearsal")["review_id"]
 
 
@@ -310,31 +310,47 @@ def researched(agent: Agent, release: str) -> int:
     return registration
 
 
-def registered(agent: Agent, review: int, retry_of: int | None = None) -> int:
+def registered(agent: Agent, review: int, retry_of: int | None = None, candidate: str = "rehearsal@1") -> int:
     first, last, _ = quarters()
     outcomes = dict.fromkeys(("improved", "not_significant", "loss", "zero_activity", "invalid"), "The rehearsal goes on.")
     body = {"prediction": {"mechanism": [], "outcomes": outcomes}, "control_trial_id": None, "sources": [], "comparison": None,
             "rationale": {"external": "", "local": "", "conjecture": "None: a rehearsal of the setup."},
-            "grid": ["rehearsal@1"], "conditions": "One fixed contract.", "prechecks": {"rehearsal@1": review},
+            "grid": [candidate], "conditions": "One fixed contract.", "prechecks": {candidate: review},
             **({"retry_of": retry_of} if retry_of else {})}
     (DATA / "workspace/body.json").write_text(json.dumps(body))
     return agent.run("registration_add", body="body.json", line="rehearsal", runner=[
         "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])["registration_id"]
 
 
-def replay(agent: Agent, registration: int) -> str:
+def replay(agent: Agent, registration: int, candidate: str = "rehearsal@1") -> str:
     first, last, _ = quarters()
-    return agent.submit("replay_run", candidate="rehearsal@1", registration=registration, runner=[
+    return agent.submit("replay_run", candidate=candidate, registration=registration, runner=[
         "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])
 
 
 def researches(agent: Agent, release: str, before: int) -> None:
-    """Research runs on `release`, registration `before` retried on its image and replayed: what the entry holds back
-    while the services are behind."""
-    with noted(f"registration and a research replay pass on {RELEASES[release]['version']}"):
-        ran = agent.result(replay(agent, registered(agent, reviewed(agent, release, f"after-{release}", "rehearsal"), before)))
-        check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
-              {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
+    """Research runs on `release`, what the entry holds back while the services are behind: registration `before` is
+    retried on its replay image and replayed. A release that kept the image refuses that retry, for the run passed, so
+    a new candidate is registered instead."""
+    what = f"registration and a research replay pass on {RELEASES[release]['version']}"
+    with noted(what):
+        candidate, retry_of = "rehearsal@1", before
+        [[image, review]] = agent.sql("SELECT r.image_ref, g.source_review_id FROM research_registration r JOIN "
+                                      f"registration_grid_point g USING (registration_id) WHERE registration_id = {before}")
+        if image == replay_runtime(release):
+            try:
+                answer = f"registration {registered(agent, int(review), before)}"
+            except RuntimeError as error:
+                answer = str(error)
+            check("on the same replay image a retry of the passed run is refused", '"code": "RETRY_NOT_ALLOWED"' in answer, answer)
+            made = DATA / "workspace/candidate/strategy.py"
+            made.write_text(made.read_text().replace("avg_px_open * 0.95", "avg_px_open * 0.94"))
+            candidate, retry_of = agent.ok("candidate_publish", file="candidate/strategy.py", strategy_id="rehearsal",
+                                           entry_class="Strategy1", description="the rehearsal's strategy, a wider stop")["candidate"], None
+        review = reviewed(agent, release, f"after-{release}", "rehearsal", candidate=candidate)
+        ran = agent.result(replay(agent, registered(agent, review, retry_of, candidate), candidate))
+        check(what, ran["status"] == "passed", {"candidate": candidate, "retry_of": retry_of,
+                                                **{key: ran.get(key) for key in ("trial_id", "status", "image_ref")}})
 
 
 @contextlib.contextmanager
