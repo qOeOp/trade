@@ -1,0 +1,1 @@
+- Changed — Paper and Live: a comparison no longer refuses a run whose entries differ from the replay's in size alone, in the ratio of the two accounts, after a difference with a known cause on another contract (`shared_account`). Any other size, price, time or order is refused as before (#6587).

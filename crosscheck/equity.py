@@ -1,5 +1,5 @@
 """A run's equity path against its replay's (crosscheck.comparison): each position's funding on either side, the replay's
-value at each minute, and the cause of each minute that differs."""
+value at each minute, the cause of each minute that differs, and the orders whose size follows it."""
 
 from __future__ import annotations
 
@@ -132,6 +132,54 @@ def _firsts(items: list[tuple[int, int]]) -> tuple[list[int], list[tuple[int, ..
             first = tuple(sorted((*first, position)))[:LISTED]
         firsts.append(first)
     return [fill for fill, _ in items], firsts
+
+
+def _shown(group: Mapping) -> int:
+    """When a group's two sides first showed a difference, whichever order it is in: a differing order's sending, or its fill."""
+    return min((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
+               for row in group["orders"] if row["stage"] for side in (row["run"], row["replay"])
+               if side and (row["stage"] == "decision" or side["fill"]))
+
+
+def _sized_alike(row: Mapping, equity: tuple[Decimal, Decimal], step: Decimal) -> bool:
+    """An order pair that differs in size alone, both sizes one share of their own side's equity rounded down to `step`
+    (a source's order_quantity): decided and filled within a minute at the same terms, price and fee rate, filled whole or not at all."""
+    run, replay = row["run"], row["replay"]
+    if not run or not replay or row.get("trail_unknown") or abs(run["init_ns"] - replay["init_ns"]) > MINUTE_NS or any(
+            run.get(term) != replay.get(term)
+            for term in ("type", "price", "trigger", "activation", "trailing_offset", "trailing_offset_type")):
+        return False
+    fills = run["fill"], replay["fill"]
+    if any(fills) and (not all(fills) or fills[0]["px"] != fills[1]["px"] or run["qty"] != fills[0]["qty"]
+                       or replay["qty"] != fills[1]["qty"] or abs(fills[0]["ts_ns"] - fills[1]["ts_ns"]) > MINUTE_NS):
+        return False
+    sizes = Decimal(run["qty"]), Decimal(replay["qty"])
+    if all(fills) and abs(Decimal(fills[0]["commission"]) * sizes[1] - Decimal(fills[1]["commission"]) * sizes[0]) > \
+            sum(sizes) * Decimal("1e-8"):  # each commission is rounded to eight decimals
+        return False
+    return max(size / held for size, held in zip(sizes, equity, strict=True)) < min(
+        (size + step) / held for size, held in zip(sizes, equity, strict=True))
+
+
+def of_shared_account(group: Mapping, before: Iterable[Mapping], step: Decimal | None,
+                      equity: Callable[[int], tuple[Decimal, Decimal] | None]) -> bool:
+    """Contracts share one account: whether `group` differs only as much as the two accounts did when it was decided (#6587).
+    Every order of it differs in size alone, as `equity` (the run's and the replay's by the minute before the decision, which a
+    source sizes from) does (_sized_alike); a difference with a known cause had shown on another contract by then (`before`:
+    the groups judged so far), and none without."""
+    if step is None or group["stage"] != "decision" or group.get("first") is None or \
+            group["orders"][group["first"]]["role"] != "entry" or group["orders"][group["first"]]["class"] != "quantity":
+        return False
+    entry = group["orders"][group["first"]]
+    decided = min(entry["run"]["init_ns"], entry["replay"]["init_ns"])
+    shown = [other for other in before if other.get("cause") not in (None, "consequence", "shared_account")
+             and (other["at_ns"] if other.get("first") is None else _shown(other)) < decided]
+    if not any(other["instrument"] != group["instrument"] for other in shown) or any(
+            other["cause"] == "unexplained" for other in shown):
+        return False
+    held = equity((entry["replay"]["init_ns"] + MILLISECOND_NS) // MINUTE_NS * MINUTE_NS - 2 * MINUTE_NS)
+    return held is not None and min(held) > 0 and abs(held[0] - held[1]) > native_reports.MONEY and all(
+        _sized_alike(row, held, step) for row in group["orders"])
 
 
 def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[int, Decimal],

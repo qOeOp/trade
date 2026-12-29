@@ -562,6 +562,50 @@ class Attribution(unittest.TestCase):
                          ("fill", "replay_only", True))
         self.assertEqual((later["cause"], later["follows"]), ("consequence", utc_text(close_of(1))))
 
+    def test_sizes_in_the_ratio_of_the_two_accounts_follow_another_contracts_explained_difference(self):
+        """#6587: a wrong minute stops the run out of one contract; the next entries of the others are sized from what is left."""
+        def eth(events, rate=Decimal("0.05")):
+            return [{**event, "instrument_id": "ETHUSDT-PERP.BINANCE",
+                     **({"commission": f"{Decimal(event['last_qty']) * rate} USDT"} if "last_qty" in event else {})} for event in events]
+
+        held = bracket("B", close_of(2), close_of(2), "PB")
+        stopped = [*held, fill("B-S", close_of(5), "95.0", "1", "SELL", "PB")]
+        after = lambda prefix, at, qty, **more: eth(bracket(prefix, close_of(at), close_of(at + 1), f"P{prefix}", qty=qty, **more))  # noqa: E731
+        archive = {symbol: archived(40) for symbol in ("BTCUSDT", "ETHUSDT")}
+        bars = [{**bar(i), "instrument_id": f"{symbol}-PERP.BINANCE", "ts_init": close_of(i) + 10**7,
+                 **({"low": "95.0"} if (symbol, i) == ("BTCUSDT", 5) else {})} for symbol in archive for i in range(40)]
+        clean = [{**row, "low": "99.0"} for row in bars]
+
+        def causes(run_events, *, run=990, rows=bars, replay_events=(), unbooked=()):
+            """The causes of ETH's groups: the run's equity `run` and the replay's 1000 from BTC's stop on, 1000 before."""
+            with tempfile.TemporaryDirectory() as directory:
+                Path(directory, "account.csv").write_text(f"ts_event,total\n{utc_text(START)},1000\n")
+                found = comparison.compare(
+                    {"bars": rows, "events": [*stopped, *run_events], "terms": {symbol: {"size_increment": "0.001"} for symbol in archive},
+                     "equity": [(START + i * MINUTE, Decimal(run if i >= 5 else 1000)) for i in range(40)], "unbooked": unbooked},
+                    [*held, *after("A", 10, "10.005"), *replay_events], archive, Path(directory), START, START + 40 * MINUTE)
+            return [group.get("cause") for group in found["groups"] if group["instrument"].startswith("ETH")]
+
+        fits = after("A", 10, "9.904")  # 10.005 x 0.99 = 9.90495
+        self.assertEqual(causes(fits), ["shared_account"])
+        self.assertEqual(causes(after("A", 10, "9.905")), ["shared_account"])  # one increment: either may be the rounding
+        for name, events, more in (
+                ("two increments off", after("A", 10, "9.902"), {}), ("the other way", after("A", 10, "10.105"), {}),
+                ("another price", after("A", 10, "9.904", px="100.1"), {}),
+                ("a stop at the old size", [{**event, "quantity": "10.005"} if event["client_order_id"] == "A-S" else event for event in fits], {}),
+                ("no stop", [event for event in fits if event["client_order_id"] != "A-S"], {}),
+                ("another fee rate", eth(fits, Decimal("0.02")), {}), ("equal accounts", fits, {"run": 1000}), ("no known cause before it", fits, {"rows": clean})):
+            with self.subTest(name):
+                self.assertEqual(causes(events, **more)[0], "unexplained")
+        # Nothing follows it: the next group must fit by itself, and after one that does not, none passes.
+        later = [*after("C", 20, "10.005"), *after("D", 30, "10.005")]
+        self.assertEqual(causes([*fits, *after("C", 20, "9.904"), *after("D", 30, "9.95")], replay_events=later),
+                         ["shared_account", "shared_account", "unexplained"])
+        self.assertEqual(causes([*fits, *after("C", 20, "9.95"), *after("D", 30, "9.904")], replay_events=later),
+                         ["shared_account", "unexplained", "consequence"])
+        # The run's source never saw the funding its account did not book.
+        self.assertEqual(causes(fits, run=989, unbooked=[{"settlement_ns": START, "funding": Decimal(-1)}]), ["shared_account"])
+
     def test_differences_follow_the_first_until_a_group_agrees_again(self):
         run = bracket("a", close_of(1), close_of(1), "A") + bracket("b", close_of(10), close_of(10), "B")
         run += bracket("c", close_of(20), close_of(20), "C")

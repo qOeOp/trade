@@ -44,6 +44,7 @@ replay's cadence: the first MARK update of each minute and one funding update pe
 | The Sandbox settles no funding; `events.jsonl` records each settlement with the positions it applies to, and the seal's readings add them. A source that sizes an entry from equity after a settlement it held a position over sizes it from more (a cost) or less (income) than its replay | `unbooked_funding` |
 | Nautilus writes a live mark at its instrument's price precision, while a replay values a minute at the archive's MARK close. Only a difference that is exactly that rounding on the open positions counts | `mark_rounding` |
 | A minute the run was down in | `paused` |
+| After a difference with a known cause on one contract, entries of the others are sized from an account that differs. Only sizes in the ratio of the two accounts count, to one size increment | `shared_account` |
 | What a held run no longer decided, the bars missing during the hold included | `held` |
 
 The other causes are in `crosscheck/comparison.py`; a difference none explains is `unexplained`, and no amount is tolerated.
