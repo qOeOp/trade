@@ -975,6 +975,15 @@ class LiveTests(unittest.TestCase):
                  {"event": "stopping", "reason": "drawdown"}]
         self.assertEqual(live.begun_stop(begun + rows), "drawdown")
 
+    def test_a_refused_close_left_unjudged_is_a_begun_stop(self):
+        """The start was killed before the verdict (#6718), or stopped for another reason first."""
+        rows = [{"event": "preflight", "mode": "run"}, {"event": "close_refused", "client_order_id": "O-1"}]
+        judged = [*rows, {"event": "close_unneeded", "client_order_id": "O-1"}]
+        requested, resumed = {"event": "stopping", "reason": "requested"}, {"event": "resuming", "held": True}
+        for case, reason in ((rows, "native_order_failure"), ([*rows, resumed], "native_order_failure"),
+                             ([*rows, requested], "native_order_failure"), (judged, None), ([*judged, requested], "requested")):
+            self.assertEqual(live.begun_stop(case), reason)
+
     def test_an_interrupted_finish_is_finished_by_the_next_start(self):
         args = self.armed_run()
         with mock.patch.object(live.Session, "finish_stop", autospec=True, side_effect=lambda session: (

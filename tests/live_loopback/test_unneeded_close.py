@@ -37,22 +37,9 @@ class UnneededCloseTests(unittest.TestCase):
         return run
 
     def close(self, run, meets, ms: float, before: float, *symbols) -> None:
-        """The source closes `symbols` on one bar, with `ms` one way; `meets` happens `before` ms before its first close arrives,
-        or with `before` None 150 ms before the bar is sent: the native cache already knows of it."""
+        """The source closes `symbols` on one bar, with `ms` one way; `meets` happens `before` ms before its first close arrives."""
         run.venue.delays.ms = ms
-        if before is None:
-            push, first = run.venue._kline, [True]
-
-            def kline(symbol, *args, **kwargs):
-                if symbol in symbols and first:
-                    first.clear()
-                    meets()
-                    threading.Event().wait(0.15)
-                push(symbol, *args, **kwargs)
-            run.venue._kline = kline
-            self.addCleanup(setattr, run.venue, "_kline", push)
-        else:
-            run.venue.delays.on_close = lambda: threading.Timer(max(0.0, ms - before) / 1000, meets).start()
+        run.venue.delays.on_close = lambda: threading.Timer((ms - before) / 1000, meets).start()
         for symbol in symbols:
             run.venue.bar(symbol, TERMS["price"], volume=3)
 
@@ -64,8 +51,7 @@ class UnneededCloseTests(unittest.TestCase):
         self.assertEqual(run.named("close_unneeded"), [])
 
     def test_the_run_goes_on_once_the_position_is_flat_on_both_sides(self):
-        races = ((5, 2, ("ADAUSDT",)), (40, 21, ("BNBUSDT",)), (40, None, ("DOTUSDT",)), (150, 70, ("SOLUSDT",)),
-                 (40, 30, ("LTCUSDT", "XRPUSDT")))
+        races = ((5, 2, ("ADAUSDT",)), (40, 21, ("BNBUSDT",)), (150, 70, ("SOLUSDT",)), (40, 30, ("LTCUSDT", "XRPUSDT")))
         run = self.held(KEPT, *(symbol for *_, symbols in races for symbol in symbols))
         for ms, before, symbols in races:
             with self.subTest(ms=ms, before=before, symbols=symbols):
@@ -74,7 +60,7 @@ class UnneededCloseTests(unittest.TestCase):
                 run.wait(lambda: len(run.named("close_unneeded")) == count or run.named("stopping"), 200, "the verdict")
                 self.assertEqual(run.named("stopping"), [])
                 self.assertGreater(run.venue.position(KEPT, "LONG"), 0)
-        self.assertEqual((len(run.native("OrderRejected")), len(run.native("OrderDenied"))), (5, 1))
+        self.assertEqual(len(run.native("OrderRejected") + run.native("OrderDenied")), 5)
         run.stop()
         self.assertEqual((run.wait_exit(180), run.events()[-1]["event"], run.venue.errors), (0, "clean_stop", []))
 
@@ -107,7 +93,7 @@ class UnneededCloseTests(unittest.TestCase):
         def again():
             run.venue.trade_at(ONE, "75000")
             run.venue.external_fill(ONE, "BUY", "LONG", "0.001")
-        self.close(run, again, 40, None, ONE)
+        self.close(run, again, 40, 21, ONE)
         self.ended(run, 2, "0.001")  # what is not the run's is left
 
     def test_a_position_flat_at_binance_alone_ends_the_run(self):

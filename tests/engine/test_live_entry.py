@@ -1027,6 +1027,10 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_a_close_with_nothing_left_to_close_is_no_failure_once_binance_is_read_flat(self):
         close, judge = self.refused_close()
+        self.session.pending_entries.append(Mock())
+        commands.dispatch_entry(self.session)  # an entry waits for the verdict
+        self.assertIsNone(self.session.account_observation)
+        self.session.pending_entries.clear()
         judge([], after=-1)  # a read under way at the refusal says nothing of it
         judge([{"symbol": "BTCUSDT", "positionSide": "?", "positionAmt": "1"}])  # nor one that cannot be judged
         self.assertEqual((self.read_events("close_unneeded"), self.session.stopping), ([], False))

@@ -265,10 +265,11 @@ without the 120-second bound.
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
 itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
-(`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused` and reads the account at once. It goes on
-(`close_unneeded`) once a read begun after the refusal shows nothing on that contract and side and the native cache holds the
-position closed. If Binance still holds some there, whoever's it is, if both are not found flat within 15 seconds, or if the run is
-interrupted before that, it fails as for any other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
+(`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry and reads the account as
+soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
+nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
+is, if both are not found flat within 15 seconds, or if the run is stopped, interrupted or killed before that, it fails as for any
+other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
 read, and under any other code the run fails.
 
 **Other failures.** Any other failure of the Observer cancels each working entry once and ends the run unresolved, closing
@@ -288,7 +289,7 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | its own refusal or failure (exit status 1 or 2) | once armed, the run is over and `unresolved`; before arming it is `not_armed`: prepare a new run. Never started again |
 | a STOP or lapsed duration before the connected start was verified | no source is built if none was yet; it ends through the STOP path, `clean_stop` when the account is flat, else `unresolved` |
 | a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), whose socket dropped before it was verified, or in which Nautilus could not connect or read the account's state | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails, whose socket drops or in which Nautilus could not connect ends `unresolved` |
-| killed after it journalled a stop that ends the run | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
+| killed after it journalled a stop that ends the run, or a `close_refused` without its `close_unneeded` | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
 A start again checks the clock and account modes (`resuming`). On a flat account it builds the source, warms up and trades.
