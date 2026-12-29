@@ -1,6 +1,6 @@
 # 开新线时说明有哪些数据：预注册（#6651，2026-12-29）
 
-状态：**预注册，没有运行**。关联 [#6651](https://github.com/qOeOp/trade/issues/6651)。变更类别 S4，通过规则只用 product-doctor 的 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）。本文不改技能。
+状态：**预注册，没有运行**（截至 2026-12-30）。没有运行的原因：现有约 5 年行情测不出合理大小的价值差别，所以任何结果都不能按规则 A 让文字合并，见下面的上限与建议。本文只作记录，issue 保持打开。关联 [#6651](https://github.com/qOeOp/trade/issues/6651)。变更类别 S4，通过规则只用 product-doctor 的 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）。本文不改技能。
 
 **问题**：开新线时把可读的数据种类列出来，并要求每个起点说明用或不用的理由，会不会让研究推荐出更有价值的策略？
 
