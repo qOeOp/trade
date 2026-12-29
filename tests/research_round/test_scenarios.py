@@ -12,7 +12,7 @@ from pathlib import Path
 
 from engine.tracks import FLAGS
 from tests.helpers import load_script
-from tests.research_round.scenario_sources import handling, reading, reproducer
+from tests.research_round.scenario_sources import entering, handling, moving, reading, reproducer
 
 SMALL = {"symbols": ["AAAUSDT", "BBBUSDT", "CCCUSDT"], "days": 2, "history_days": 1, "timeout": 300}
 scenarios = load_script(".agents/skills/research-round/assets/scenarios.py")
@@ -78,6 +78,30 @@ class ScenarioTests(unittest.TestCase):
         denied = next(case for case in self.handled["cases"] if case["id"] == "denied")
         self.assertIn("ORDERS_DENIED_OR_REJECTED", denied["codes"])  # the case denied a stop: it was exercised
 
+    def test_a_denied_stop_is_judged_apart_from_other_contracts_orders(self):
+        for name, text, status in (("handled", handling(), "clean"), ("unhandled", reproducer("denied"), "caught")):
+            report, work = scan(self.root, name, entering(text, {"C": 30, "A": 31, "B": 31}), ["denied"])
+            self.assertEqual(statuses(report), {"calm": "clean", "denied": status}, name)
+            denied = {row["instrument_id"] for row in rows(work, "denied", "orders.csv")
+                      if row["status"] == "DENIED" and row["type"] == "STOP_LIMIT"}
+            self.assertEqual(len(denied), 3, name)
+
+    def test_the_denial_of_a_moved_stop_is_caught_unless_the_source_closes(self):
+        close = "self.close_position(self.cache.position_for_order(event.client_order_id), tags=self.tags('exit:stop'))"
+        for name, handler, status in (("moving", "pass", "caught"), ("closing", close, "clean")):
+            report, _ = scan(self.root, name, moving(handler), ["denied"])
+            self.assertEqual(statuses(report), {"calm": "clean", "denied": status}, name)
+
+    def test_a_later_position_is_judged_though_the_first_closed_on_its_denial(self):
+        close = "self.close_position(self.cache.position_for_order(event.client_order_id), tags=self.tags('exit:stop'))"
+        source = handling()
+        for old, new in (("if self.bars == 30:", "if self.bars in (30, 40):"),
+                         ("self.denied = True  # DENIED", f"if self.bars < 40:\n                {close}")):
+            self.assertEqual(source.count(old), 1, old)
+            source = source.replace(old, new)
+        report, _ = scan(self.root, "later", source, ["denied"])
+        self.assertEqual(statuses(report), {"calm": "clean", "denied": "caught"})
+
     def test_on_the_calm_market_the_template_changes_no_order(self):
         report, work = scan(self.root, "unwired", reproducer("gap-k3"), [])
         self.assertEqual(report["calm"]["status"], "clean")
@@ -121,6 +145,24 @@ class ScenarioTests(unittest.TestCase):
                          tracks=("metrics", "premium_index", "index_price"))
         self.assertEqual(report["calm"]["status"], "error")
         self.assertIn("Replay with --kline-flow", report["calm"]["reason"])
+
+    def test_a_source_reading_trades_is_not_covered(self):
+        text = "from nautilus_trader.model import DataType\n" + handling().replace(
+            "        self.subscribe_bars(self.bar_type)\n", """        self.subscribe_bars(self.bar_type)
+        self.subscribe_data(DataType("TradeTick", metadata={"instrument_id": str(self.instrument_id)}))
+""")
+        report, _ = scan(self.root, "trades", text, ["denied"])
+        self.assertEqual(statuses(report), dict.fromkeys(("calm", "denied"), "not_covered"))
+        self.assertIn("TradeTick", report["calm"]["reason"])
+
+    def test_a_longer_warm_up_names_the_argument_that_serves_it(self):
+        text = handling().replace("class Holder(PassedStop, Strategy):\n", """class Holder(PassedStop, Strategy):
+    WARMUP = {"1-MINUTE": 8000, "FUNDING": 17}
+""")
+        for name, window, status in (("short", {}, "error"), ("long", {"window_days": 6}, "clean")):
+            report, _ = scan(self.root, name, text, [], **window)
+            self.assertEqual(report["calm"]["status"], status, report["calm"])
+            self.assertEqual("--window-days" in (report["calm"]["reason"] or ""), status == "error")
 
     def test_an_unknown_case_id_is_refused(self):
         with self.assertRaises(SystemExit):

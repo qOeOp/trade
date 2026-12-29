@@ -226,7 +226,8 @@ with `skill_read` and written there first), and
 "/reports/scenarios.json"]`, plus the flag of each signal data the source reads (`--metrics`, `--kline-flow`,
 `--premium-index`, `--index-price`; trades are not served): its rows are made up, so they test the orders,
 never the signal. A case it reports `caught` is a defect at the locators its report gives:
-fix the source and run it again until none is; `not_exercised` and `error` give their reason.
+fix the source and run it again until none is; `not_exercised`, `not_covered` and `error` give
+their reason.
 Before `replay_precheck` of a source whose signal is new or changed, test the signal for look-ahead and
 mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the window's
 daily bars (`market_bars`), given to the signal as its own bars: put the days in random order one by one,
