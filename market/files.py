@@ -388,9 +388,17 @@ def resolve_day(market: Market, ref: str | None) -> str:
 
 
 def files_digest(market: Market) -> str:
-    """A digest of the data files (path, size, modification time), which every import that writes a file changes."""
-    held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
-            for table in sorted(schema.TABLES) for entry in entries(market, table)]
+    """A digest every import that places a file changes: each file's path, size and modification time, but of a table with
+    a file per contract and month only each month folder's modification time, which a file renamed into it (place) sets,
+    as does one written there and not yet placed.
+    Those tables hold over 110,000 files, and on Docker Desktop the host is asked for each one's time (7 s)."""
+    held: list[list] = []
+    for table, definition in sorted(schema.TABLES.items()):
+        if definition.layout == "contract":
+            held += [[table, folder.name, folder.stat().st_mtime_ns] for folder in sorted((market.root / table).glob("????-??"))]
+        else:
+            held += [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
+                     for entry in entries(market, table)]
     return hashlib.sha256(json.dumps(held).encode()).hexdigest()
 
 
@@ -416,15 +424,22 @@ def visible(table: str, market_day: str | None, end_ms: int | None) -> int | Non
     return stop if end_ms is None else min(stop, end_ms)
 
 
-def file_batches(data: pa.Buffer | str, table: schema.Table, symbols: list[str] | None = None, start_ms: int | None = None,
-                 end_ms: int | None = None, columns: list[str] | None = None) -> Iterator[pa.RecordBatch]:
-    """The rows of one data file (its bytes or its path) that fall in the request, row group by row group; `columns` (by
-    default every one) includes those the request filters on."""
+def opened(data: pa.Buffer | str, table: schema.Table, columns: list[str] | None = None) -> pq.ParquetFile:
+    """One data file (its bytes or its path), refused when it lacks one of its table's `columns` (by default every one)."""
     reader = pq.ParquetFile(data if isinstance(data, str) else pa.BufferReader(data))
     held = reader.schema_arrow.names
     if absent := [n for n in table.schema.names if n not in held and (columns is None or n in columns)]:
         raise refuse("CHECK_FAILED", f"a market file lacks its table's columns {absent} (an earlier version's file or a damaged one)",
                      missing=tuple(absent))
+    return reader
+
+
+def file_batches(data: pa.Buffer | str, table: schema.Table, symbols: list[str] | None = None, start_ms: int | None = None,
+                 end_ms: int | None = None, columns: list[str] | None = None) -> Iterator[pa.RecordBatch]:
+    """The rows of one data file (its bytes or its path) that fall in the request, row group by row group; `columns` (by
+    default every one) includes those the request filters on."""
+    reader = opened(data, table, columns)
+    held = reader.schema_arrow.names
     names = sorted(set(symbols)) if symbols is not None else None
     wanted = pa.array(names, schema.STRING) if names is not None else None
     for group in range(reader.num_row_groups):

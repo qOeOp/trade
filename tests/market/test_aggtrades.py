@@ -19,6 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pyarrow.parquet as pq
 
 from cli import main
 from market import aggtrades as trades, export, files, sources, tradeimport
@@ -443,6 +444,23 @@ class StoredTradeExportTests(unittest.TestCase):
         self.assertEqual(refused(export.export_catalogs, coarse, None, ['BTCUSDT'], low, high, fresh=True,
                                  root=Path(self.temp.name), workers=1, tracks=("trade",),
                                  error=Refusal).code, 'TRADE_INEXACT')
+
+    def test_coverage_decodes_trades_only_where_the_window_cuts_their_month(self):
+        """A month's trades were decoded whole to learn their first and last time, which its footer holds."""
+        from market import coverage
+        market, read = files.open_market(self.imported('0.001'), 'reader'), files.file_batches
+        for low, high, rows in ((START - sources.DAY, day_ms(date(2025, 2, 2)), self.expected),
+                                (START + sources.DAY, day_ms(date(2025, 2, 1)), self.expected[2:])):
+            with patch.object(files, 'file_batches', side_effect=read) as decoded:
+                found = coverage._held(market, '2025-01-31', 'agg_trade', 'BTCUSDT', low, high)
+            self.assertEqual((found['first_ms'], found['last_ms'], bool(decoded.call_count)),
+                             (rows[0][1], rows[-1][1], low > START))
+        month = Path(market.root) / 'agg_trade/2025-01/BTCUSDT.parquet'
+        pq.write_table(pq.read_table(month, partitioning=None).drop_columns(['is_buyer_maker']), month)
+        for low in (START, START + sources.DAY):  # its month whole and cut: a damaged file is refused either way
+            with self.assertRaises(Refusal) as error:
+                coverage._held(market, '2025-01-31', 'agg_trade', 'BTCUSDT', low, day_ms(date(2025, 2, 1)))
+            self.assertEqual(error.exception.code, 'CHECK_FAILED')
 
 if __name__ == '__main__':
     unittest.main()

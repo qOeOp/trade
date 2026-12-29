@@ -372,6 +372,40 @@ class ImportTests(unittest.TestCase):
         facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, START + sources.DAY)
         self.assertEqual((facts["months"][0]["rows"], len(facts["months"][0]["missing_days"])), (0, 31))
 
+    def test_coverage_lists_the_market_as_often_for_many_months_as_for_one(self):
+        """Each month held listed every month's folder again: 9 of 23 s for three contracts over five years."""
+        profile = self.market()
+        market, months = files.open_market(profile, "import"), [date(2024, 11, 1), date(2024, 12, 1), JAN]
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "metrics", month, "BTCUSDT", []) for month in months])
+        later = Path(profile["root"]) / "metrics" / "2025-02" / "BTCUSDT.parquet"  # past the window and the market day: not read
+        later.parent.mkdir()
+        later.write_bytes(b"unreadable")
+        reader, listed = files.open_market(profile, "reader"), []
+        for low, high in ((JAN, date(2025, 2, 1)), (months[0], date(2025, 2, 1)), (months[0], date(9999, 12, 31))):
+            with patch.object(files, "entries", side_effect=files.entries) as entries:
+                facts = coverage.metrics_facts(reader, "2025-01-31", "BTCUSDT", day_ms(low), day_ms(high))
+            listed.append((len(facts["months"]), entries.call_count))
+        self.assertEqual(listed, [(1, listed[0][1]), (3, listed[0][1]), (3, listed[0][1])])
+
+    def test_the_market_digest_asks_no_contract_file_for_its_time_and_changes_with_each_one_placed(self):
+        profile = self.market()
+        market, seen = files.open_market(profile, "import"), []
+
+        def digest() -> str:
+            asked, stat = [], Path.stat
+            with patch.object(Path, "stat", autospec=True, side_effect=lambda path, **given: (asked.append(path), stat(path, **given))[1]):
+                found = files.files_digest(files.open_market(profile, "reader"))
+            self.assertFalse([path for path in asked if path.parent.parent.name == "metrics"])
+            return found
+
+        for symbol in ("BTCUSDT", "ETHUSDT", "BTCUSDT"):  # a new month, a new file in it, a file replaced
+            seen.append(digest())
+            self.assertEqual(digest(), seen[-1])
+            with files.lock(market):
+                files.place(market, [files.write_file(market, "metrics", JAN, symbol, [])])
+        self.assertEqual(len({*seen, digest()}), 4)
+
     def test_an_exported_ratio_is_the_value_binance_rest_shows(self):
         """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at the instant they describe: an
         account ratio is the quotient of 4-decimal shares, not the archive's ratio rounded (3.6056, 3.4981)."""
