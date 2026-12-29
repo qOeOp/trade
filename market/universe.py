@@ -10,8 +10,7 @@ non-coin underlyings (equities, commodities and other TRADIFI) and stablecoin ba
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from datetime import date, datetime, timedelta
 import json
 
 from shared import clock
@@ -21,6 +20,7 @@ from shared.refusals import refuse
 
 RULE = "usdt-perp-listed30d-v2"
 LISTED_DAYS = 30  # uncalibrated example value, fixed with the rule
+BEGUN_DAYS = 3  # how long into a month a start computes its members while the import waits for archives (market.follow.LAG_DAYS)
 STABLECOINS = frozenset({"USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD"})
 # Index contracts by name, for when exchangeInfo no longer lists them (every one has archives).
 INDEX_ALIASES = frozenset({"ALLUSDT", "BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "DOTECOUSDT", "FOOTBALLUSDT"})
@@ -176,9 +176,9 @@ def rule_of(market, market_day: str | None) -> str:
     return RULE
 
 
-def membership_path(market, market_day: str, window_end: int) -> dict:
+def membership_path(market, market_day: str, window_end: int, now_ns: int | None = None) -> dict:
     """market.membership_path: {universe_rule, membership: {symbol: [[start_ns, end_ns], ...]}} at an exact
-    market day."""
+    market day; with `now_ns`, a start's, with the month just begun (begun)."""
     from market import files
     try:
         resolved = files.resolve_day(market, market_day)
@@ -189,6 +189,8 @@ def membership_path(market, market_day: str, window_end: int) -> dict:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{market_day!r} is not an exact market day",
                      missing=(str(market_day),))
     rows = months_of(market, market_day)
+    if rows and now_ns is not None:
+        rows += begun(market, market_day, now_ns, window_end)
     if not rows:
         raise refuse("UNIVERSE_EMPTY_AT_DAY", f"market day {market_day} has no universe month", missing=(market_day,))
     last = max(month for month, _ in rows)
@@ -199,17 +201,38 @@ def membership_path(market, market_day: str, window_end: int) -> dict:
     return {"universe_rule": rule_of(market, market_day), "membership": merge_months(rows)}
 
 
+_BEGUN: dict[tuple[str, date], list[str]] = {}  # (market root, month) -> its members (begun): a begun month's do not change
+
+
+def begun(market, market_day: str, now_ns: int, until_ns: int) -> list[tuple[date, str]]:
+    """(month, symbol) rows of the month holding `now_ns` that the market does not hold yet: Binance publishes the archives
+    its import waits for (market.follow._bars_ready) hours after the month begins (#6701). By the import's own rule and
+    classification (store.begun_members), so they are the members it records. None ([]) unless `market_day` is the
+    newest, that month alone is missing, `until_ns` lies in it and it began at most BEGUN_DAYS ago: a market further
+    behind is refused as before."""
+    from market import files, store
+    month = clock.ms_day(now_ns // 10**6).replace(day=1)
+    held = files.entries(market, "universe_month")
+    if not held or clock.next_month(clock.ms_day(held[-1].start_ms)) != month or market_day != files.latest_market_day(market) \
+            or until_ns > clock.day_ns(clock.next_month(month)) or now_ns >= clock.day_ns(month + timedelta(days=BEGUN_DAYS)):
+        return []
+    key = str(market.root), month
+    if key not in _BEGUN:
+        _BEGUN[key] = store.begun_members(market, month)
+    return [(month, symbol) for symbol in _BEGUN[key]]
+
+
 def selection(market: dict, at: str | None, symbols: list[str] | None, now_ns: int,
               until_ns: int | None = None) -> tuple[str, dict, list[str]]:
     """The market day `at` (None: the latest), its membership object for the chosen contracts and the contracts: the
     given ones, or (symbols None, Paper's pool) every member held from `now_ns` to `until_ns` (default `now_ns`: a
-    Paper start's latest input start, paper.runs). The universe must cover `until_ns`. A Paper or Live run's universe
+    Paper start's latest input start, paper.runs). The universe must cover `until_ns`, a month just begun included (begun). A Paper or Live run's universe
     file; Live always names its contracts."""
     from market import files
     until_ns = now_ns if until_ns is None else until_ns
     opened = files.open_market(market, "reader")
     market_day = files.resolve_day(opened, at)
-    found = membership_path(opened, market_day, until_ns)
+    found = membership_path(opened, market_day, until_ns, now_ns)
     members = found["membership"]
     if symbols is None:  # membership changes only at month starts: both ends stand for every instant between
         symbols = sorted(symbol for symbol, intervals in members.items()
@@ -260,13 +283,7 @@ def month_file(symbols: list[str], month: str, now_ns: int) -> bytes | None:
     low, high = clock.day_ms(begins - timedelta(days=LISTED_DAYS)), clock.day_ms(begins)
     days: dict[str, set[date]] = {}
     for symbol in symbols:
-        try:  # `now_ms` past the eve: its kline counts while it is open
-            rows = sources.rest_klines("LAST", symbol, "1d", low, high, now_ms=high + 1, patient=False)
-        except Refusal as exc:
-            if exc.code != "SOURCE_UNKNOWN_SYMBOL":
-                raise
-            rows = []  # delisted
-        days[symbol] = {datetime.fromtimestamp(row[0] / 1000, UTC).date() for row in rows if Decimal(row[5]) > 0}
+        days[symbol] = sources.traded_days(symbol, low, high)
     eve = begins - timedelta(days=1)
 
     def members() -> list[str]:

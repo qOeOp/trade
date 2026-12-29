@@ -1,0 +1,1 @@
+- Changed — In a month's first three days, a Paper start and a Live preparation no longer wait until the last day's archives are imported: they compute the new month's contracts by the market's own rule from its bars and Binance's daily klines. Later, or on a market further behind, they are refused as before.

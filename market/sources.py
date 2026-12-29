@@ -13,6 +13,7 @@ import atexit
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from decimal import Decimal
 import hashlib
 import http.client
 import json
@@ -27,6 +28,7 @@ import zipfile
 
 
 from engine.config import SYMBOL
+from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -466,6 +468,18 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
             break
         cursor = following
     return rows
+
+
+def traded_days(symbol: str, start_ms: int, end_ms: int) -> set[date]:
+    """The UTC days in [start_ms, end_ms) on which `symbol` traded, by Binance's public daily klines: the last one counts
+    while it is open; none of a contract Binance no longer knows."""
+    try:
+        rows = rest_klines("LAST", symbol, "1d", start_ms, end_ms, now_ms=end_ms + 1, patient=False)
+    except Refusal as exc:
+        if exc.code != "SOURCE_UNKNOWN_SYMBOL":
+            raise
+        return set()
+    return {clock.ms_day(row[0]) for row in rows if Decimal(row[5]) > 0}
 
 
 def _off_grid(ms: int, interval: str) -> bool:

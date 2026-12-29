@@ -1411,19 +1411,22 @@ class LaterImportTests(unittest.TestCase):
         return inputs.export_fingerprint({"root": done["root"], "membership_file": membership, "symbols": ["BTCUSDT"]},
                                          True)["export_content_sha256"]
 
-    def test_on_a_months_first_day_paper_covers_now_after_the_members_and_the_market_day_does_not_change(self):
+    def test_on_a_months_first_day_paper_covers_now_before_and_after_the_members_and_the_market_day_does_not_change(self):
         profile, found, _ = self.database()
         noon = ns(MAR) + 12 * 3_600_000_000_000
         eve = date(2025, 2, 28).isoformat()
-        # Before the members: the newest day is the one before the eve, and paper refuses as it always has.
-        self.assertEqual(refused(universe.selection, profile, None, None, noon,
-                                 error=Refusal).code, "UNIVERSE_NOT_COVERING_WINDOW")
+        # Before the members (#6701): the newest day is the one before the eve, and the start computes them.
+        self.enterContext(patch.dict(universe._BEGUN, clear=True))
+        with serving(found):
+            before_import = universe.selection(profile, None, None, noon)
+        self.assertEqual((before_import[0], before_import[2]), (date(2025, 2, 27).isoformat(), ["BTCUSDT"]))
         assert_refused(self, "MARKET_DAY_UNRESOLVED", files.resolve_day, files.open_market(profile, "reader"), eve)
         self.follow_round(profile, found, MAR)
         self.assertEqual(rows(profile, "bar", ["BTCUSDT"], day_ms(MAR)).num_rows, 0)
         market_day, membership, chosen = universe.selection(profile, None, None, noon)
         self.assertEqual((market_day, chosen), (eve, ["BTCUSDT"]))
         self.assertEqual(membership["membership"]["BTCUSDT"], [[ns(FEB), ns(APR)]])
+        self.assertEqual(membership, before_import[1])  # what the import recorded is what the start computed
         # The next round brings March's first day and new terms; the eve's export stays the same.
         before = self.fingerprint(profile, eve)
         self.assertNotEqual(self.fingerprint(profile, date(2025, 2, 27).isoformat()), before)  # it sees the rows
@@ -1433,6 +1436,41 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual(files.latest_day(files.open_market(profile, "reader")), MAR)
         self.assertGreater(rows(profile, "bar", ["BTCUSDT"], day_ms(MAR)).num_rows, 0)
         self.assertEqual(self.fingerprint(profile, eve), before)
+
+    def test_a_start_computes_the_members_of_a_month_just_begun_and_no_others(self):
+        """#6701: the bars end days before the month; Binance's daily klines give the days after them."""
+        scope = ["BBBUSDT", "BTCUSDT", "CCCUSDT", "USDCUSDT"]
+        self.enterContext(patch.dict(universe._BEGUN, clear=True))
+        with on(date(2025, 2, 26)):
+            profile, found, _ = self.database(scope=tuple(scope))
+        market, day = files.open_market(profile, "reader"), date(2025, 2, 25)
+        self.assertEqual(files.latest_day(market), day)
+        whole = minutes(day_ms(FEB), day_ms(MAR))
+        for symbol, last in (("BTCUSDT", MAR), ("BBBUSDT", date(2025, 2, 28))):  # BBBUSDT does not trade on the eve
+            found.rest[("LAST", symbol)] = [row if row[0] < day_ms(last) else (*row[:5], "0.000", *row[6:]) for row in whole]
+
+        def selected(at, now, until=None):
+            with serving(found):
+                return universe.selection(profile, at, None, now, until)
+        minute = 60 * 10**9
+        found.requests.clear()
+        market_day, membership, chosen = selected(None, ns(MAR) + minute)
+        self.assertEqual((market_day, chosen), (day.isoformat(), ["BTCUSDT"]))
+        self.assertEqual(membership["membership"]["BTCUSDT"], [[ns(FEB), ns(APR)]])
+        self.assertEqual(sum("/fapi/v1/klines" in url for url in found.requests), 2)  # CCCUSDT stopped before the bars' end
+        self.assertEqual(selected(day.isoformat(), ns(MAR) + minute)[2], ["BTCUSDT"])  # the newest day by name
+        self.assertEqual(sum("/fapi/v1/klines" in url for url in found.requests), 2)  # once a process
+        for case, given in {"an older market day": (date(2025, 2, 20).isoformat(), ns(MAR) + minute),
+                            "a month not begun": (None, ns(MAR) - minute, ns(MAR) + minute),
+                            "a market further behind": (None, ns(date(2025, 3, 1 + universe.BEGUN_DAYS))),
+                            "a later month": (None, ns(APR)),
+                            "a window past it": (None, ns(MAR) + minute, ns(APR) + minute)}.items():
+            with self.subTest(case):
+                self.assertEqual(refused(selected, *given, error=Refusal).code, "UNIVERSE_NOT_COVERING_WINDOW")
+        universe._BEGUN.clear()
+        found.rest.clear()
+        with patch.object(sources, "rest_klines", side_effect=refuse("SOURCE_UNREACHABLE", "no answer")):  # no guess without it
+            self.assertEqual(refused(selected, None, ns(MAR) + minute, error=Refusal).code, "SOURCE_UNREACHABLE")
 
     def test_the_current_month_on_its_first_day_writes_its_members_only(self):
         scope = ["BBBUSDT", "BTCUSDT", "CCCUSDT"]
