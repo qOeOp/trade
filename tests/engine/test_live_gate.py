@@ -1027,10 +1027,11 @@ class GateTests(unittest.TestCase):
         self.session.account_observation = SimpleNamespace(purpose="stop", deadline=time.monotonic() + 30,
                                                            result=SimpleNamespace(done=lambda: True, result=lambda: read,
                                                                                   cancel=lambda: None))
-        held = live_lifecycle.venue_held(self.session, [a, b, c])
+        self.session.stop_asked = dict.fromkeys("ABC", Decimal(0))
+        held = live_lifecycle.venue_held(self.session, [a, b, c], self.session.stop_asked)
         self.assertEqual(held, {"A": Decimal("0.002"), "B": Decimal("0.002"), "C": Decimal(0)})
         for found in (a, b, c):
-            live_lifecycle.close_held(self.session, found, held)
+            live_lifecycle.close_held(self.session, found, held, self.session.stop_asked)
         owner.close_position.assert_called_once_with(a, reduce_only=True)  # held in full
         (order,), kwargs = owner.submit_order.call_args  # B: only the 0.002 Binance holds
         self.assertEqual((owner.order_factory.market.call_args.args[1:], kwargs["position_id"]),
@@ -1053,7 +1054,7 @@ class GateTests(unittest.TestCase):
                                         quantity=Quantity.from_str(quantity))
                         for key, quantity in (("A", "2.000"), ("B", "0.500")))
         for found in (large, small):
-            live_lifecycle.close_held(self.session, found, {})
+            live_lifecycle.close_held(self.session, found, {}, dict.fromkeys("AB", Decimal(0)))
         owner.close_position.assert_called_once_with(small, reduce_only=True)
         self.assertEqual([row["position_id"] for row in self.events() if row["event"] == "close_over_cap"], ["A"])
         self.assertTrue(self.session.failed)
@@ -1083,6 +1084,7 @@ class GateTests(unittest.TestCase):
                                   orders_inflight=lambda **_: [], orders_active_local=lambda **_: [])
                 read = {"observed_ns": 1, "positions": [
                     {"symbol": SYMBOL, "positionSide": "LONG", "positionAmt": "0.002"}]}
+                session.stop_asked = {"P": Decimal(0)}
                 session.account_observation = SimpleNamespace(
                     purpose="stop", deadline=time.monotonic() + 30,
                     result=SimpleNamespace(done=lambda: True, result=lambda read=read: read, cancel=lambda: None))
@@ -1122,7 +1124,7 @@ class GateTests(unittest.TestCase):
         entry = SimpleNamespace(client_order_id="entry", strategy_id=self.strategy, is_reduce_only=False, is_closed=False,
                                 status=OrderStatus.ACCEPTED, order_type=OrderType.LIMIT)
         orders = [entry]
-        cache = native_cache_mock(positions_open=lambda **_: [SimpleNamespace(id="P", strategy_id=self.strategy)],
+        cache = native_cache_mock(positions_open=lambda **_: [SimpleNamespace(id="P", instrument_id=None, strategy_id=self.strategy)],
                           orders=lambda **_: orders, orders_inflight=lambda **_: [], orders_active_local=lambda **_: [])
         observer = SimpleNamespace(session=self.session, last_query=time.monotonic(), cache=cache)
         with mock.patch.object(live_lifecycle, "venue_held", return_value=None) as read:
@@ -1131,26 +1133,32 @@ class GateTests(unittest.TestCase):
             orders.clear()
             live_lifecycle.Observer.observe(observer)
             read.assert_called_once()
+        # Nor for ever: one that has no end to hear of holds the stop back a moment only (#6707).
+        orders.append(entry)
+        self.session.stop_waited, self.session.stop_at = False, time.monotonic() - live_session.STOP_SETTLE_SECONDS - 1
+        with mock.patch.object(live_lifecycle, "venue_held", return_value=None) as read:
+            live_lifecycle.Observer.observe(observer)
+            read.assert_called_once()
 
     def test_a_close_binance_certainly_did_not_take_is_closed_again_a_few_times(self):
         # Re-judge D-155: a rejected close was never sent again; the run ended unresolved with the position open.
         cache = SimpleNamespace(position_id=lambda client_order_id: "P-" + client_order_id)
-        self.session.exits = {"P-1", "P-2", "P-3"}
+        self.session.exits = dict.fromkeys(("P-1", "P-2", "P-3"), Decimal(1))
 
         def answer(name, client_order_id, reason):
             event = type(name, (SimpleNamespace,), {})(client_order_id=client_order_id, reason=reason)
             live_source.resend_close(self.session, cache, event)
 
         for _ in range(live_source.CLOSE_RESENDS + 1):
-            self.session.exits.add("P-1")
+            self.session.exits["P-1"] = Decimal(1)
             answer("OrderRejected", "1", "submit-order-error: BinanceError code=-4131 PERCENT_PRICE")
         self.assertEqual(self.session.resent["P-1"], live_source.CLOSE_RESENDS)
         self.assertIn("P-1", self.session.exits)  # the same answer would come again: left to the timeout
         answer("OrderRejected", "2", "INFLIGHT_TIMEOUT")  # Binance may have filled it
         answer("OrderRejected", "3", "submit-order-error: x")
-        self.assertEqual(self.session.exits, {"P-1", "P-2"})
+        self.assertEqual(set(self.session.exits), {"P-1", "P-2"})
         answer("OrderDenied", "2", live_source.RATE_LIMITED)  # never sent at all
-        self.assertEqual(self.session.exits, {"P-1"})
+        self.assertEqual(set(self.session.exits), {"P-1"})
         answer("OrderRejected", "9", "submit-order-error: x")  # no close of the Observer's: nothing to do
         self.assertEqual([row["position_id"] for row in self.events() if row["event"] == "close_resent"],
                          ["P-1"] * live_source.CLOSE_RESENDS + ["P-3"])

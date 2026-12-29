@@ -44,7 +44,7 @@ from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
 from engine import binance_ban, delisting, klines, live_brake, live_held, live_settlement
-from engine.live_lifecycle import source_outcome
+from engine.live_lifecycle import source_outcome, unsettled
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
 from engine.signals import SIGNALS, Signals
@@ -325,7 +325,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                          or session.interrupting or session.held_flat or session.rewarming)
         except BaseException as exc:
             session.event("unresolved", failure_type=type(exc).__name__, strict=False,
-                          code=exc.code if isinstance(exc, Refusal) else None)
+                          code=exc.code if isinstance(exc, Refusal) else None, **unsettled(session, observer))
             raise
         finally:
             try:
@@ -376,7 +376,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         start_ended(session)
         return INTERRUPTED
     if session.mode in ("run", "finish") or session.mode == "held" and session.failed:
-        session.event("unresolved", mode=args.mode)
+        session.event("unresolved", mode=args.mode, **unsettled(session, observer))
         return 1
     final_snapshot = observer.snapshot(manifest["symbols"])
     observation = keep(args.output, "final-account", final_snapshot)

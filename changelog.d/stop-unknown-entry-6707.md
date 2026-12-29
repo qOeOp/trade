@@ -1,0 +1,1 @@
+- Fixed — Live's STOP path, the drawdown brake included, closes the run's positions even while one entry's outcome is unknown: after a 502 or 429 on an entry's submission it sent no close at all and ended 30 seconds later with every position open. Such a run closes what the entry turns out to have filled as well, or ends `unresolved` and names the entry.

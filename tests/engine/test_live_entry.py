@@ -108,6 +108,7 @@ def with_submit_rate(rate):
 
 class NativeEntryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(rest_pace._spent, clear=True))  # each test its own minute of Binance's weight
         self.addCleanup(live.strategy_runtime.clear_failures)
         rest_pace.clear()  # the process's weight of the last minute: other tests' reads would hold this one's back
         self.temp = tempfile.TemporaryDirectory()
@@ -171,10 +172,10 @@ class NativeEntryTests(unittest.TestCase):
         live.strategy_runtime.STRATEGIES.clear()
         gc.collect()
 
-    def advance(self, bid="100.00", ask="101.00"):
+    def advance(self, bid="100.00", ask="101.00", size="100.000"):
         self.ts += 1_000_000
         quote = QuoteTick(self.iid, Price.from_str(bid), Price.from_str(ask),
-            Quantity.from_str("100.000"), Quantity.from_str("100.000"), self.ts, self.ts)
+            Quantity.from_str("100.000"), Quantity.from_str(size), self.ts, self.ts)
         self.engine.add_data([quote], None, False, True)
         self.engine.run(None, self.ts, None, True)
         self.engine.clear_data()
@@ -607,6 +608,82 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [])
         self.assertEqual(self.read_events("venue_closed"), [])
 
+    def test_a_close_without_an_answer_holds_back_no_other_and_is_not_repeated(self):
+        """#6707: seven positions, five closes a tick; one close stays in flight, as after a 502."""
+        first, *_ = self.positions(live_lifecycle.CLOSES_PER_TICK + 2)
+        self.venue_mirrors = False
+        [row, _] = self.reader.snapshot_value["positions"] = self.venue_positions()
+        row["positionAmt"] = str(Decimal(row["positionAmt"]) - Decimal("0.020"))  # one closed at Binance, one by the lost close
+        lost = SimpleNamespace(client_order_id="lost", strategy_id=self.source.strategy_id, is_reduce_only=True,
+                               is_closed=False, order_type=OrderType.MARKET, status=OrderStatus.SUBMITTED)
+        real, native = live_lifecycle.pending_orders, self.engine.cache
+        cache = Mock(wraps=native, position_id=lambda cid: first.id if cid == "lost" else native.position_id(cid))
+        self.session.stopping, self.session.stop_at, self.session.node = True, time.monotonic() - 6, Mock()
+        observer = SimpleNamespace(session=self.session, cache=cache, last_query=0, query_account=Mock())
+        with patch.object(live_lifecycle, "pending_orders", lambda *args: [*real(native, *args[1:]), lost]):
+            for _ in range(4):
+                self.advance("99.00", "100.00")
+                live_lifecycle.Observer.observe(observer)
+                if self.session.account_observation is not None:
+                    self.session.account_observation.result.result(timeout=2)
+        self.advance("99.00", "100.00")
+        [gone] = self.read_events("venue_closed")  # Binance is still asked first, and the lost close's position not judged
+        self.assertEqual({str(found.id) for found in native.positions_open()}, {str(first.id), gone["position_id"]})
+        self.assertNotEqual(gone["position_id"], str(first.id))
+        self.assertEqual([order for order in native.orders() if order.is_reduce_only
+                          and native.position_id(order.client_order_id) == first.id], [])
+
+    def test_what_an_entry_fills_after_the_stops_read_is_not_judged_by_it(self):
+        """#6707: its answer shows less than the position holds by then, and Binance holds no less."""
+        sent = Mock()
+        self.session.owner = Mock(return_value=sent)
+        position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                   side=PositionSide.LONG, quantity=Quantity.from_str("0.030"))
+        answer = Future()
+        answer.set_result({"positions": [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.010"}]})
+        self.session.stop_asked, filled = {"P": Decimal("0.010")}, {"P": Decimal("0.030")}
+        self.session.account_observation = live_observation.AccountObservation("stop", answer, time.monotonic())
+        held = live_lifecycle.venue_held(self.session, [position], filled)
+        live_lifecycle.close_held(self.session, position, held, filled)
+        sent.close_position.assert_called_once_with(position, reduce_only=True)
+        self.assertEqual(self.session.phantoms, {})
+
+    def test_what_an_entry_fills_after_its_position_was_closed_is_closed_once_too(self):
+        """#6707: a partly filled entry whose cancel is unanswered fills the rest once the stop has closed the position. rc7
+        opens it again under the same ID, its own events begun anew."""
+        for first, rest in (("0.300", "0.200"), ("0.100", "0.400")):
+            with self.subTest(first=first):
+                entry = self.admit()
+                self.advance("99.00", "100.00", size=first)
+                self.session.stopping, self.session.stop_at, self.session.node = True, time.monotonic() - 6, Mock()
+                observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+                with patch.object(self.session, "cancel_open", lambda *_: None):
+                    self.stop_until_flat(observer)
+                    self.assertEqual([str(order.quantity) for order in self.closes()], [first])
+                    self.session.stop_at = before = time.monotonic() - 25
+                    self.advance("99.00", "100.00")
+                    self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.FILLED)
+                    self.stop_until_flat(observer)
+                self.assertEqual([str(order.quantity) for order in self.closes()], [first, rest])
+                self.assertGreater(self.session.stop_at, before + 20)  # its close gets its own time
+                self.assertEqual((self.session.phantoms, self.read_events("unresolved")), ({}, []))
+            self.doCleanups()
+            self.setUp()
+
+    def closes(self):
+        return sorted((order for order in self.engine.cache.orders() if order.is_reduce_only), key=lambda order: order.ts_init)
+
+    def stop_until_flat(self, observer):
+        """Observer ticks beside a price above the entry's, until the run holds nothing."""
+        for _ in range(20):
+            self.advance("100.50", "101.00")
+            if not self.engine.cache.positions_open():
+                return
+            live_lifecycle.Observer.observe(observer)
+            if self.session.account_observation is not None:
+                self.session.account_observation.result.result(timeout=2)
+        self.fail("the stop left a position open")
+
     @with_submit_rate("2/01:00:00")
     def test_closes_sent_again_do_not_extend_a_stop_without_end(self):
         self.positions(2)
@@ -861,7 +938,7 @@ class NativeEntryTests(unittest.TestCase):
                                                         query_account=lambda _: None))
         self.session.node.handle.return_value.stop.assert_called_once()  # the STOP path closes nothing
         self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [position])
-        self.assertEqual(self.session.exits, set())
+        self.assertEqual(self.session.exits, {})
         self.assertEqual(self.read_events("entry_refused")[-1]["code"], "LIVE_ENTRY_STOPPED")  # the waiting entry
 
     def test_an_entry_whose_second_read_agrees_with_the_cache_is_sent(self):

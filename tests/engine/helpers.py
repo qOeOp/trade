@@ -88,6 +88,7 @@ def order_indexes(orders: Callable[..., list]) -> dict[str, Callable[..., Any]]:
 def native_cache_mock(**kwargs: Any) -> mock.Mock:
     """A mock native cache whose order indexes follow whatever its `orders` is set to give."""
     cache = mock.Mock(**kwargs)
+    cache.orders_for_position.return_value = []
     cache.configure_mock(**order_indexes(lambda **filters: cache.orders(**filters)))
     return cache
 

@@ -44,6 +44,9 @@ class PendingEntry:
 
 STOP_GRACE_SECONDS = 30  # from the stop, then from the read before its first close, then from each position's first close
 CANCEL_RETRY_SECONDS = 5
+# How long a stop's read and closes wait for the working entries' ends and for a close already in flight; then they go
+# without them (#6707): an entry whose submission Binance never answered may have no end to hear of.
+STOP_SETTLE_SECONDS = 5
 # engine.protection's allowance plus its Live detection lag. A false alarm flattens a healthy trade.
 PROTECTION_NS = protection.ALLOWANCE_NS + protection.LIVE_DETECTION_NS
 # An order Binance's answer to its submission did not settle stays SUBMITTED (engine.live_node retains it: rc7
@@ -118,10 +121,14 @@ class Session:
     settlement: Settlement = field(default_factory=Settlement)  # delisted contracts (engine.live_settlement)
     cache_guard: Any = None
     canceled: dict[str, float] = field(default_factory=dict)
-    exits: set[str] = field(default_factory=set)
+    # Position ID -> how much had been entered when the STOP path's latest close of it was sent, which that close covers.
+    exits: dict[str, Decimal] = field(default_factory=dict)
     closed: set[str] = field(default_factory=set)  # positions whose first close was sent (STOP_GRACE_SECONDS)
-    # The STOP path's read of Binance before its first close (engine.live_lifecycle.venue_held): the snapshot ({} when
-    # it failed), how much of each position Binance held then, and the native quantity of each that it did not hold.
+    stop_waited: bool = False  # the STOP path's wait for entries and closes in flight is over (STOP_SETTLE_SECONDS)
+    # The STOP path's read of Binance before its first close (engine.live_lifecycle.venue_held): what had been entered of
+    # each position when it was asked, the snapshot ({} when it failed), how much of each position Binance held then,
+    # and the native quantity of each that it did not hold.
+    stop_asked: dict[str, Decimal] = field(default_factory=dict)
     stop_read: dict | None = None
     stop_held: dict = field(default_factory=dict)
     phantoms: dict[str, Decimal] = field(default_factory=dict)
@@ -134,6 +141,7 @@ class Session:
     # protect that Binance no longer holds (engine.live_connection.missing_orders).
     missing: dict[str, set[str]] = field(default_factory=dict)
     closed_at_venue: set[str] = field(default_factory=set)
+    unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
@@ -296,7 +304,7 @@ class Session:
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.status == OrderStatus.SUBMITTED}
+                 if order.status == OrderStatus.SUBMITTED or self.stopping and order.venue_order_id is None}  # a stop asked its cancel
         self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
