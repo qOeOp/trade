@@ -180,10 +180,17 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
 - When the instances share one account, the source states the capital budget and its allocation:
   how one batch of signals shares capital, what happens to an opportunity that gets none (smaller,
   later or skipped), and that exit orders only reduce. Callback order and engine denials are not an
-  allocation rule. A rule merged from another version is still allocated in the same account and
-  registered as one change. A ranking over the pool is computed by one instance subscribed to every
-  contract and shared; N instances each following N contracts cost about N³. Send each contract's
-  orders from its own bar: one sent from another contract's bar or a timer meets an earlier minute.
+  allocation rule: a shared limit (open notional, free balance, number of positions) is divided among all the
+  signals of one close by a rule that gives the same whichever instance asks first, such as a fixed ranking with ties
+  by symbol. A rule merged from another version is still allocated in the same account and registered as one change.
+  A ranking over the pool is computed by one instance subscribed to every contract and shared; N instances each
+  following N contracts cost about N³. Send each contract's orders from its own bar: one sent from another contract's
+  bar or a timer meets an earlier minute.
+- Act on state the instances share only from the next bar: keep what a bar writes under its `ts_event` and read
+  only what is stamped before your own bar; of positions and balances, count only fills stamped before it, as the
+  scaffold's `equity` does. Nautilus calls several subscribers of one bar in an order that is random in each run, and
+  Paper and Live run each instance as its own bars arrive, so a source that acts on the same
+  close can trade differently on the same input.
 - A constant, normalisation or quantile fixed in the file that scales size is estimated on the development
   period only: the full sample is look-ahead. One the source recomputes from past bars is not covered.
 - A cap on order size as a share of bar volume is a constant in the file. An entry is one order,

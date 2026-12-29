@@ -516,9 +516,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PAPER_RECOVERY_UNDECLARED": ("Declare `PAPER_RECOVERY = 1` and implement `on_save` and `on_load` (research-round "
                                   "`references/strategy-authoring.md`), then publish it as a new candidate and give "
                                   "it its own research replays before `paper start`.",),
-    "PAPER_RECOVERY_DIVERGES": ("Publish a new candidate whose on_save returns every state its decisions read, "
-                                "state its instances share included, and whose on_load sets it back whole (research-round "
-                                "`references/strategy-authoring.md`), then start that one.",),
+    "PAPER_RECOVERY_DIVERGES": ("Publish a new candidate whose on_save returns every state its decisions read, shared "
+                                "state included, whose on_load sets it back whole, and which acts on shared state only "
+                                "from the next bar, since several subscribers of one bar are called in random order "
+                                "(research-round `references/strategy-authoring.md`), then start that one.",),
     "PAPER_RECOVERY_UNCHECKED": ("Read the problems: repair the source if the replay refused it, or the market or "
                                  "runtime it names, then start again.",),
     "PAPER_START_FAILED": ("Read the error, repair the runtime or Docker, then start a new run.",),
