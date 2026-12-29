@@ -978,6 +978,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual((closed["reason"], closed["bar_type"], closed["missing_ns"] - closed["after_ns"]),
                          ("bars_missing", str(HOUR), 3_600_000_000_000))
         self.session.cancel_entries.assert_called_once_with("bars_missing")
+        minute = str(BAR)
+        with mock.patch.object(live_connection.boundary, "behind", return_value=[
+                (kind, f"{SYMBOL}-PERP.BINANCE", 0, closed["missing_ns"] + 1_000_000) for kind in (str(HOUR), minute)]), \
+                mock.patch.object(live_connection, "native_cache", return_value=mock.Mock(bar=lambda _: None)):
+            live_connection.kline_lost(self.session, None)  # another instance's, at the same close
+        self.assertEqual([row["bar_type"] for row in self.events_named("kline_missing")], [str(HOUR), minute])  # each once
+        self.assertEqual(len(self.events_named("entries_closed")), 1)
 
     def test_with_a_position_held_the_source_still_gets_the_close_whose_kline_never_came(self):
         held = SimpleNamespace(strategy_id=self.strategy, is_open=True)

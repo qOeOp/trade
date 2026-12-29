@@ -156,7 +156,7 @@ followed by another ten seconds later, not five minutes). Orders at Binance the 
 order on their contract, and entries then stay closed for the run, as after changed account modes.
 
 **A missing external bar** on any contract is not patched. A longer kline that has not come a minute after its close is
-missing before the source decides on that close (`entries_closed` names it), and the first kline after a start is checked
+missing before the source decides on that close (`kline_missing`, a row each), and the first kline after a start is checked
 against the warm-up's end; a contract Binance does not list as trading, or whose minutes stopped too, has none to miss. Entries on every contract close and working ones are withdrawn; a
 position keeps its instance and exits, and entries meanwhile are denied natively. While the run holds no position no instance
 sees a further bar, nor a funding update, fed row or timer of its own that waited for one. Once nothing is held and two comparisons agree, this start ends without closing anything (`rewarming`,

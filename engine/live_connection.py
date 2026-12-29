@@ -81,6 +81,7 @@ class Connection:
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
     last_compare: float | None = None
     bars: dict[tuple[str, str], int] = field(default_factory=dict)  # (instance's contract, bar type) -> its latest ts_event
+    lost: set[tuple[str, int]] = field(default_factory=set)  # (bar type, close) of each longer kline that never came
     trading: frozenset[str] | None = None  # every contract Binance's latest list shows TRADING (tick)
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
@@ -333,21 +334,20 @@ def bar(session, bar, symbol: str, since: int | None = None) -> bool:
 def kline_lost(session, source) -> None:
     """Before the source decides on a close whose minute of waiting is over (engine.boundary): a longer kline of a contract
     that trades which has not come by then is a missing bar (bar). Its own next one would show it up to a day later. A
-    contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send."""
+    contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send. Each is journalled once."""
     state = session.connection
-    if "bars_missing" in state.closed:
-        return
     for kind, iid, came, due in boundary.behind(source):
         symbol = symbol_of(iid)
-        if symbol in state.halted or symbol in session.settlement.ended or \
+        if (kind, due) in state.lost or symbol in state.halted or symbol in session.settlement.ended or \
                 state.trading is not None and symbol not in state.trading:
             continue
         minute = native_cache(source).bar(bar_type(iid, "1-MINUTE"))
         if minute is not None and minute.ts_event + MILLISECOND_NS < due:
             continue
-        close_entries(session, "bars_missing", bar_type=kind, after_ns=came - MILLISECOND_NS,
-                      missing_ns=due - MILLISECOND_NS)
-        return
+        state.lost.add((kind, due))
+        after_ns, missing_ns = came - MILLISECOND_NS, due - MILLISECOND_NS
+        session.event("kline_missing", strict=False, bar_type=kind, after_ns=after_ns, missing_ns=missing_ns)
+        close_entries(session, "bars_missing", bar_type=kind, after_ns=after_ns, missing_ns=missing_ns)
 
 
 def rewarm_due(session) -> bool:
