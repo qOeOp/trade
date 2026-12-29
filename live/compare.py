@@ -319,7 +319,7 @@ def delisted(pack: Mapping) -> dict[str, int]:
 
 
 def never_came(events: list[dict]) -> list[dict]:
-    """The longer klines that never came (engine.live_connection.kline_lost), as klines the source received late."""
+    """The longer klines that never came (engine.live_bars.kline_lost), as klines the source received late."""
     return [{"kind": "late_aggregate", "bar_type": row["bar_type"], "ts_event": row["missing_ns"], "wall_ns": row["observed_ns"]}
             for row in events if row.get("event") == "kline_missing"]
 

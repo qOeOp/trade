@@ -13,7 +13,7 @@ it comes, and hands them right after itself; without them within a minute it goe
 dropped if they still come. A replay needs none of this; a Paper recovery's back-fill hands
 its items in the replay's order itself (`passing`).
 
-What is released goes on through the source's `_boundary_hand(calls, trigger)` if it has one: Paper holds each call
+What is released goes on through the source's `_runner_boundary(calls, trigger)` if it has one: Paper holds each call
 until the fills of the one before are applied (engine.paper_source); Live first looks for a kline that never came
 (`behind`, engine.live_source), then runs them in order.
 """
@@ -203,7 +203,7 @@ def _alert(source, state: dict, at: int) -> None:
 
 
 def _hand(source, calls: list[tuple[Callable, bool]], trigger) -> None:
-    hand = getattr(source, "_boundary_hand", None)
+    hand = getattr(source, "_runner_boundary", None)
     if hand is None:
         for call, _ in calls:
             call()

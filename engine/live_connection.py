@@ -40,13 +40,12 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, delisting, live_observation, live_settlement, protection
+from engine import delisting, live_observation, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
-from engine.warmup import MILLISECOND_NS, bar_type
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (12 s) falls between
 COMPARE_RETRY_SECONDS = 10
@@ -305,54 +304,6 @@ def on_socket_state(session, event) -> None:
                 session.event("entries_checking", strict=False, reasons=sorted(state.closed))
 
 
-def bar(session, bar, symbol: str, since: int | None = None) -> bool:
-    """Continuity of the external bars the instance of `symbol` receives: a missing one closes entries until a restart
-    warms the source up again (rewarm); the first one follows the close its subscription counts from (`since`: the latest
-    the source had). Whether the bar is a repeat: one stamped no later than the latest of its type (Binance
-    pushing a closed kline again, revised or not; rc7's validate_data_sequence passes an equal stamp), which the
-    source must not see, or it decides twice on one bar. A replay never repeats a bar, so this keeps parity."""
-    try:
-        kind, step = str(bar.bar_type), bar.bar_type.spec.get_interval_ns()
-    except Exception:
-        return False
-    state = session.connection
-    previous = state.bars.get((symbol, kind))
-    if previous is not None and bar.ts_event <= previous:
-        session.event("bar_repeated", strict=False, bar_type=kind, after_ns=previous, received_ns=bar.ts_event)
-        return True
-    state.bars[symbol, kind] = bar.ts_event
-    if since is not None:  # later than `previous` after the source subscribed again
-        previous = max(since - MILLISECOND_NS, previous or 0)
-    if state.reconnected is not None and not state.bar_since_reconnect:
-        state.bar_since_reconnect = True
-    if previous is not None and bar.ts_event - previous > step:
-        # The source is rebuilt by the next start (rewarm): its working entries go now, while this process still
-        # protects a fill; positions keep their exits (design §3.2 item 3).
-        close_entries(session, "bars_missing", bar_type=kind, after_ns=previous, received_ns=bar.ts_event)
-    return False
-
-
-def kline_lost(session, source) -> None:
-    """Before the source decides on a close whose minute of waiting is over (engine.boundary): a longer kline of a contract
-    that trades which has not come by then is a missing bar (bar). Its own next one would show it up to a day later. A
-    contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send. Each is journalled once."""
-    state = session.connection
-    for kind, iid, came, due in boundary.behind(source):
-        symbol = symbol_of(iid)
-        if state.bars.get((source._live_symbol, kind), -1) >= due - MILLISECOND_NS:
-            continue  # it came; a flat run after a gap hands the source no bar
-        if (kind, due) in state.lost or symbol in state.halted or symbol in session.settlement.ended or \
-                state.trading is not None and symbol not in state.trading:
-            continue
-        minute = native_cache(source).bar(bar_type(iid, "1-MINUTE"))
-        if minute is not None and minute.ts_event + MILLISECOND_NS < due:
-            continue
-        state.lost.add((kind, due))
-        after_ns = came - MILLISECOND_NS
-        session.event("kline_missing", strict=False, bar_type=kind, after_ns=after_ns, missing_ns=due - MILLISECOND_NS)
-        close_entries(session, "bars_missing", bar_type=kind, after_ns=after_ns)
-
-
 def rewarm_due(session) -> bool:
     """rewarm_pending without the cache: a missing bar closed entries, and nothing else holds them closed that a
     restart's own checks would not clear. A contract that does not trade is waited for, unless Binance has delisted it
@@ -371,14 +322,6 @@ def rewarm_pending(session, cache) -> bool:
         return False
     return not owned(cache.positions_open, session.manifest) and not owned(
         lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
-
-
-def flat_after_gap(session, cache_of, symbol: str) -> bool:
-    """A missing bar closed entries, the run holds no position and `symbol` is TRADING: an entry would be refused, not
-    denied (the user, 2026-11-13), so the source decides on no bar until the next start warms it up again, also while
-    an order of the run stays open and no restart is due yet (rewarm_pending; #4099)."""
-    return ("bars_missing" in session.connection.closed and symbol not in session.connection.halted
-            and not owned(cache_of().positions_open, session.manifest))
 
 
 def rewarm(session) -> None:

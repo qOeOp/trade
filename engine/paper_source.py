@@ -280,7 +280,7 @@ def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
     HOLDING[id(self)] = self
 
 
-def _boundary_hand(self, calls, trigger) -> None:
+def _runner_boundary(self, calls, trigger) -> None:
     """The calls engine.boundary releases, in its order: each held as data, the first until the next dispatch and each
     later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay; so
     does the first when a call is held already (a row the Feed hands over on its timer, with no dispatch
@@ -307,7 +307,7 @@ def _late(self, event) -> None:
 def _repeated(self, bar) -> bool:
     """An external bar stamped no later than the latest of its type the source had: Binance pushing a closed kline
     again, revised or not (rc7's validate_data_sequence passes an equal stamp). It is journalled and the source does
-    not see it, or it decides twice on one bar, as engine.live_connection.bar does for Live. A replay never repeats a
+    not see it, or it decides twice on one bar, as engine.live_bars.bar does for Live. A replay never repeats a
     bar, so this keeps parity. A longer kline received late is journalled first (MarketRows.kline)."""
     paper_journal.MARKET.kline(bar)
     kind = bar.bar_type
@@ -400,7 +400,7 @@ def paper_callbacks(strategy_class: type) -> dict:
                  "on_order_event": on_order_event, "on_position_event": on_position_event, "on_data": on_data,
                  "_status_handed": _status_handed, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
     return {**{name: paper_journal.mutation(value) if callable(value) else value for name, value in callbacks.items()},
-            "clock": property(_paper_clock), "_boundary_hand": _boundary_hand}
+            "clock": property(_paper_clock), "_runner_boundary": _runner_boundary}
 
 
 @functools.cache
