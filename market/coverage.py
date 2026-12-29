@@ -150,14 +150,18 @@ def _edges(market: files.Market, market_day: str, table: str, symbol: str, start
            end_ms: int) -> tuple[int | None, int | None]:
     """The first and last stored time of `symbol` in `table` in [start_ms, end_ms) at the market day: a table's files
     are disjoint in time, so the earliest file holding such a row gives the first and the latest the last, and no
-    other file is read."""
+    other file is read; one that lies whole in the interval gives both from its footer."""
     definition = schema.TABLES[table]
-    stop = files.visible(table, market_day, end_ms)
+    stop = min(end_ms, files.day_end(table, market_day))
     found = files.entries(market, table, [symbol], start_ms, stop)
 
     def bounds(entry: files.DataFile) -> tuple[int, int] | None:
+        if entry.symbol == symbol and start_ms <= entry.start_ms and entry.end_ms <= stop:
+            first, last = files.last_time(market, entry, first=True), files.last_time(market, entry)
+            return None if first is None or last is None else (first, last)
         times: list[int] = []
-        for batch in files.file_batches(files.file_bytes(market, entry), definition, [symbol], start_ms, stop):
+        for batch in files.file_batches(files.file_bytes(market, entry), definition, [symbol], start_ms, stop,
+                                        ["symbol", definition.time]):
             if batch.num_rows:
                 times += [value.as_py() for value in pc.min_max(batch.column(definition.time)).values()]
         return (min(times), max(times)) if times else None
@@ -338,9 +342,10 @@ def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: 
     found = _held(market, market_day, "metrics", symbol, start_ms, end_ms, metrics.RATIOS)
     limit = clock.ms_day(files.day_end("metrics", market_day))
     gaps = []
+    stored = metrics.stored_days(market, [symbol], clock.ms_day(start_ms), clock.ms_day(end_ms) + timedelta(days=1)).get(symbol, {})
     for part in found["months"]:
         month = date.fromisoformat(f"{part['month']}-01")
-        held = {day for day in metrics.held_days(market, symbol, month) if day < limit}
+        held = {day for day in stored.get(month, ()) if day < limit}
         days = clock.month_days(month)
         part["missing_rows"] = len(held) * (sources.DAY // metrics.STEP) - part["rows"]
         part["missing_days"] = [day.isoformat() for day in days if day not in held and day < limit]

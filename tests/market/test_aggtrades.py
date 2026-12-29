@@ -416,5 +416,16 @@ class StoredTradeExportTests(unittest.TestCase):
                                  root=Path(self.temp.name), workers=1, tracks=("trade",),
                                  error=Refusal).code, 'TRADE_INEXACT')
 
+    def test_coverage_decodes_trades_only_where_the_window_cuts_their_month(self):
+        """A month's trades were decoded whole to learn their first and last time, which its footer holds."""
+        from market import coverage
+        market, read = files.open_market(self.imported('0.001'), 'reader'), files.file_batches
+        for low, high, rows in ((START - sources.DAY, day_ms(date(2025, 2, 2)), self.expected),
+                                (START + sources.DAY, day_ms(date(2025, 2, 1)), self.expected[2:])):
+            with patch.object(files, 'file_batches', side_effect=read) as decoded:
+                found = coverage._held(market, '2025-01-31', 'agg_trade', 'BTCUSDT', low, high)
+            self.assertEqual((found['first_ms'], found['last_ms'], bool(decoded.call_count)),
+                             (rows[0][1], rows[-1][1], low > START))
+
 if __name__ == '__main__':
     unittest.main()
