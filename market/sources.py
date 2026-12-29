@@ -12,6 +12,7 @@ from __future__ import annotations
 import atexit
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 import hashlib
 import http.client
 import json
@@ -112,6 +113,8 @@ def _get(url: str, path: Path | None = None, patient: bool = True, longest: floa
                 with path.open("wb") as stream:
                     while chunk := response.read(DOWNLOAD_BYTES):
                         stream.write(chunk)
+                if response.length:  # a sized read of a body cut short ends without an error
+                    raise http.client.IncompleteRead(b"", response.length)
             else:
                 body = response.read()
             if response.will_close:
@@ -241,6 +244,24 @@ def republished(cache_root: Path, key: str) -> bool | None:
         forget(cache_root, key)
         return True
     return False
+
+
+def refresh(cache_root: Path, symbol: str, month: str, held: dict[str, date | None]) -> bool:
+    """Drop the cached archives of the contract's `month` (YYYY-MM), its days' included, that Binance has published another
+    checksum of since (`republished`); whether there was one. `held`: {interval: the first day the market does not hold}
+    of the klines asked for (1m: the marks and the funding too). A held day's own archive stays: it shows where
+    a stored row came from (store._as_daily), and another one would contradict it."""
+    root, changed = Path(cache_root) / UM, False
+    for interval, first in held.items():
+        found = [path for kind in ("klines", "markPriceKlines") for frequency in ("monthly", "daily") for path in sorted(
+            (root / frequency / kind / check_symbol(symbol) / interval).glob(f"*-{month}*.zip.CHECKSUM"))
+            if frequency == "monthly" or first is None or path.name.removesuffix(".zip.CHECKSUM")[-10:] >= first.isoformat()]
+        if interval == "1m":
+            found += sorted((root / "monthly" / "fundingRate" / check_symbol(symbol)).glob(f"*-{month}.zip.CHECKSUM"))
+        for checksum in found:
+            key = checksum.relative_to(cache_root).as_posix().removesuffix(".CHECKSUM")
+            changed = bool(republished(cache_root, key)) or changed
+    return changed
 
 
 def fetch_all(cache_root: Path, keys: list[str]) -> list[Path]:

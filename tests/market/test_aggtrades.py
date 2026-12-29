@@ -5,6 +5,8 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 import hashlib
+import http.client
+import http.server
 import io
 import itertools
 import json
@@ -12,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -204,9 +207,9 @@ class CodecTests(unittest.TestCase):
         body = b'x' * (sources.DOWNLOAD_BYTES * 2 + 7)
         checksum = hashlib.sha256(body).hexdigest().encode() + b'  archive.zip\n'
 
-        def reply(data):
+        def reply(data, left=0):
             stream = io.BytesIO(data)
-            return Mock(status=200, headers={}, will_close=False, read=Mock(side_effect=stream.read))
+            return Mock(status=200, headers={}, will_close=False, length=left, read=Mock(side_effect=stream.read))
 
         replies = reply(checksum), reply(body)
         connection = Mock()
@@ -217,6 +220,31 @@ class CodecTests(unittest.TestCase):
             self.assertTrue(all(call.args == (sources.DOWNLOAD_BYTES,) for call in replies[1].read.call_args_list))
             self.assertEqual(sources.fetch_archive(Path(temp), 'test.zip'), path)
             self.assertEqual(connection.request.call_count, 2)
+
+    def test_a_download_cut_short_is_asked_again_with_backoff(self):
+        body, asked = b'x' * 5000, []
+        checksum = hashlib.sha256(body).hexdigest().encode()
+
+        class Cut(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                data = checksum if self.path.endswith('.CHECKSUM') else body
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:len(data) // 2] if asked.count(self.path) == 1 and data is body else data)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Cut)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as temp, patch.object(sources.time, 'sleep') as slept, patch.object(
+                sources, '_connection', lambda host: http.client.HTTPConnection('127.0.0.1', server.server_port)):
+            self.assertEqual(sources.fetch_archive(Path(temp), 'test.zip').read_bytes(), body)
+        self.assertEqual((len(asked), slept.call_count), (3, 1))
 
 
 def fixture_archives(cache: Path) -> list[tuple]:

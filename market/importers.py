@@ -5,12 +5,16 @@ process pool and placed in order (`contract_files`)."""
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
+import hashlib
 from pathlib import Path
+import shutil
+import tempfile
 import time
 from typing import NoReturn
 
-from market import files
+from market import files, sources
 from engine.config import SYMBOL
 from shared import clock
 from shared.errors import Refusal
@@ -67,6 +71,41 @@ def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: st
         market_day = files.latest_market_day(market)
     return {"month": f"{month:%Y-%m}", **found, "rows": sum(item["rows"] for item in found["per_symbol"].values()),
             "market_day": market_day, "seconds": round(time.monotonic() - started, 1)}
+
+
+# Refusals of what a contract's archives hold: a cached one of them may be a copy Binance has replaced since.
+REPUBLISHED = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "SCALE_LOSS", "MONTH_EXISTS"})
+
+
+def reread(cache: Path, month: date, run, held, symbols: list[str] | None = None):
+    """`run()`, and once more when it refuses what a contract's archives hold and Binance has republished one of them since
+    it was cached (sources.refresh): a cached copy agrees with its own .CHECKSUM, so nothing else fetches it again. The
+    stored rows are compared with the new copy as with any. `held(contract)`: what sources.refresh keeps by. `symbols`: the
+    contracts, by default those the refusal names. The refusal stands when Binance cannot be asked."""
+    try:
+        return run()
+    except Refusal as exc:
+        named = [] if exc.code not in REPUBLISHED else symbols or [item for item in exc.missing if SYMBOL.fullmatch(str(item))]
+        try:
+            changed = any([sources.refresh(cache, item, f"{month:%Y-%m}", held(item)) for item in named])
+        except Refusal:
+            changed = False
+        if not changed:
+            raise
+    return run()
+
+
+@contextmanager
+def working(market: files.Market):
+    """The import's working directory. One an import of this market left when it was killed goes first: the import lock is held."""
+    prefix = f"market-load-{hashlib.sha256(str(market.root.resolve()).encode()).hexdigest()[:16]}-"
+    for left in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
+        shutil.rmtree(left, ignore_errors=True)
+    work = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # One file per contract and month (complete aggTrades)

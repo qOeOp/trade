@@ -3,9 +3,9 @@ and the exporter share.
 
 Facts only, at one pinned market day: per contract its member months, the gaps and zero-volume
 minutes of its one-minute LAST and MARK bars in the input interval, how the two align, and its
-funding settlement count and bounds; `market coverage` adds the settlement spacing and the settlements
-missing inside it (`funding_spacing`), its complete trade and metrics months and stored bounds, the quote months those
-trades give
+funding settlement count and bounds; `market coverage` adds the settlement spacing, the settlements
+missing inside it (`funding_spacing`) and the ends without any (`funding_uncovered`), its complete trade
+and metrics months and stored bounds, the quote months those trades give
 (`metrics_facts`), the terms row an export of the market day trades on (`market.terms`) and, when asked, the stored
 klines and the days they differ from the minutes (`_kline_facts`); none is part of an export receipt. First
 and last data are proxies of listing and delisting, no exchange fact. Nothing here drops a contract,
@@ -192,10 +192,13 @@ class _Series:
         self.first: int | None = None
         self.last: int | None = None
         self.gaps: list[list[int]] = []
+        self.traded: list[int] | None = None  # [the first minute with volume, the end of the last)
 
     def add(self, times: np.ndarray, volume: np.ndarray | None) -> None:
         if not len(times):
             return
+        if volume is not None and len(traded := times[volume > 0]):
+            self.traded = [self.traded[0] if self.traded else int(traded[0]), int(traded[-1]) + MINUTE]
         if (np.any(times % MINUTE) or np.any(np.diff(times) <= 0) or (self.last is not None and times[0] <= self.last)):
             raise refuse("SOURCE_SHAPE", "bar open times are not whole, strictly increasing minutes")
         end = min(int(times[-1]) + MINUTE, self.end_ms)
@@ -283,6 +286,19 @@ def funding_spacing(times: list[int]) -> dict:
     return {"spacing": [{"spacing_ms": hours * store.HOUR, "from_ms": times[low], "to_ms": times[high]}
                         for hours, low, high in merged],
             "missing_settlements": missing}
+
+
+FUNDING_HOURS = 8  # the longest settlement interval Binance uses
+
+
+def funding_uncovered(times: list[int], traded: list[int] | None) -> list[list[int]]:
+    """The [from, to) parts at either end of a contract's `traded` minutes without a settlement of its funding `times`
+    (ascending) for longer than FUNDING_HOURS, each time taken at its nearest whole UTC hour; all of them without any."""
+    if traded is None:
+        return []
+    low, high = traded
+    return [[a, b] for a, b in ([(low, times[0]), (times[-1], high)] if times else [(low, high)])
+            if store.funding_slot(b) - store.funding_slot(a) > FUNDING_HOURS]
 
 
 def _held(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int, end_ms: int,
@@ -413,7 +429,8 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
     for symbol in symbols:
         bars, edges = stored[symbol]
         facts = _contract_facts(market_day, symbol, start_ms, end_ms, bars, months[symbol], funding[symbol], edges)
-        found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol])},
+        found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol]),
+                                                         "uncovered_intervals_ms": funding_uncovered(funding[symbol], bars.last.traded)},
                       **_trades(market, market_day, symbol, start_ms, end_ms),
                       "metrics": metrics_facts(market, market_day, symbol, start_ms, end_ms),
                       **{table: _held(market, market_day, table, symbol, start_ms, end_ms) for table in index_klines.SERIES},
