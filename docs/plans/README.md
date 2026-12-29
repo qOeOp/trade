@@ -142,6 +142,7 @@
 - [开线选项缺的月份归档里有，两次计数（#6093，2026-12-23、12-24，不定，全池持仓量补完后重数）](line-options-archive-months-20261223.zh.md)
 - [liq-funding-dislocation 复盘后的改进方向（2026-12-15，提案，一项等所有者决定）](liq-funding-retro-improvements-20261215.zh.md)
 - [有效独立观测数 tau_int 与 N_eff 四次尝试（#5352，2026-12-22 至 12-23，规则 A；信号检验不定，配对区间 FAIL，不采用）](neff-rule-a-experiment-20261222.zh.md)
+- [开新线时说明有哪些数据：预注册，没有运行（#6651，2026-12-29）](new-start-data-kinds-experiment-20261229.zh.md)
 - [新起点排除未关闭路线的机制族，两次实验（#5583，2026-12-19 不定、12-22 FAIL，不改）](new-starts-exclude-open-line-families-20261219.zh.md)
 - [安慰剂检查与只用开发期估计 c：复现、更正、运行时验证、用例评委（#5352，2026-12-22 至 12-25；已落地）](placebo-and-dev-only-c-reproduction-20261222.zh.md)
 - [线很少时怎样判断研究流程改动有没有用（#5352，2026-12-25；线内随机 D4 现在不采用）](process-change-decision-method-20261225.zh.md)
