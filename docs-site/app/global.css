@@ -234,7 +234,9 @@ aside [class~="bg-fd-secondary/50"][class~="empty:hidden"] {
   font-size: 11px; line-height: 1; white-space: nowrap;
 }
 .rd-badge-kind { border: 1px solid var(--line-strong); color: var(--fg-muted); }
-.rd-ref-head { scroll-margin-top: 6rem; margin-bottom: 0.25rem; }
+.rd-ref-head { margin-bottom: 0.25rem; }
+/* anchors stop below the sticky header, as headings do */
+.rd-ref-head, #nd-page a[id] { scroll-margin-top: 7rem; }
 
 .rd-example { margin: 0.5rem 0 0.75rem; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--island-alt); }
 .rd-example > p { margin: 0; }
