@@ -33,7 +33,7 @@ class FixtureReader:
 
     def __init__(self, credential_binding):
         self.credential_binding = credential_binding
-        self.calls = []
+        self.calls, self.failures = [], 0
         self.positions = []  # what Binance holds, as its position rows
 
     def clock(self):

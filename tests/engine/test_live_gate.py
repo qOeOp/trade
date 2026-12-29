@@ -401,6 +401,7 @@ class GateTests(unittest.TestCase):
         live_connection.require_send_time(held)
 
     def test_reconnect_starts_a_check_and_a_long_outage_is_noticed(self):
+        self.session.account_reader = mock.Mock()
         self.socket(SocketState.DISCONNECTED, "market")
         self.socket(SocketState.DISCONNECTED, "user")
         self.socket(SocketState.CONNECTED, "market")
