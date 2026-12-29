@@ -204,13 +204,38 @@ def membership_path(market, market_day: str, window_end: int, now_ns: int | None
 _BEGUN: dict[tuple[str, date], list[str]] = {}  # (market root, month) -> its members (begun): a begun month's do not change
 
 
+def begun_members(market, month: date) -> list[str]:
+    """The members of `month`, which has begun, before the market holds its last look-back days: those of the stored bars,
+    and Binance's daily klines for the days after them. Its import gives the same (store._computed): a day has a traded minute
+    where its kline has volume, and every contract with the whole look-back is stored once its first day is.
+    UNIVERSE_NOT_COVERING_WINDOW before, and while a contract that traded to the bars' end is not the one Binance lists
+    by its symbol now (it lists none, or one listed since): the klines would not be its own."""
+    from market import files, sources, store
+    low, stored = month - timedelta(days=LISTED_DAYS), files.last_day(market, "bar")
+    if stored is None or stored < low:
+        raise refuse("UNIVERSE_NOT_COVERING_WINDOW", f"the market's bars end on {stored}, before the {LISTED_DAYS} "
+                     f"days {month:%Y-%m} looks back on", missing=(f"{month:%Y-%m}",))
+    items = {item["symbol"]: item for item in sources.rest_exchange_info()[1]}
+    seen, days = store._terms_history(market), store.trading_days(market, None, low, month)
+    classes = [contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month) for symbol in sorted(days)]
+    held = {low + timedelta(days=at) for at in range((min(stored + timedelta(days=1), month) - low).days)}
+    left = clock.day_ms(stored + timedelta(days=1)), clock.day_ms(month)
+    whole = [item["symbol"] for item in classes if item["eligible"] and days[item["symbol"]] >= held] if left[0] < left[1] else []
+    if other := [symbol for symbol in whole if symbol not in items or (items[symbol]["onboard_date"] or 0) >= clock.day_ms(low + timedelta(days=1))]:
+        raise refuse("UNIVERSE_NOT_COVERING_WINDOW", f"{month:%Y-%m} waits for its import: Binance no longer lists the contract "
+                     f"the market holds of {', '.join(other)}", missing=(f"{month:%Y-%m}", *other))
+    for symbol in whole:
+        days[symbol] |= sources.traded_days(symbol, *left)
+    return monthly_universe(classes, days, month)
+
+
 def begun(market, market_day: str, now_ns: int, until_ns: int) -> list[tuple[date, str]]:
     """(month, symbol) rows of the month holding `now_ns` that the market does not hold yet: Binance publishes the archives
     its import waits for (market.follow._bars_ready) hours after the month begins (#6701). By the import's own rule and
-    classification (store.begun_members), so they are the members it records. None ([]) unless `market_day` is the
+    classification (begun_members), so they are the members it records. None ([]) unless `market_day` is the
     newest, that month alone is missing, `until_ns` lies in it and it began at most BEGUN_DAYS ago: a market further
     behind is refused as before."""
-    from market import files, store
+    from market import files
     month = clock.ms_day(now_ns // 10**6).replace(day=1)
     held = files.entries(market, "universe_month")
     if not held or clock.next_month(clock.ms_day(held[-1].start_ms)) != month or market_day != files.latest_market_day(market) \
@@ -218,7 +243,7 @@ def begun(market, market_day: str, now_ns: int, until_ns: int) -> list[tuple[dat
         return []
     key = str(market.root), month
     if key not in _BEGUN:
-        _BEGUN[key] = store.begun_members(market, month)
+        _BEGUN[key] = begun_members(market, month)
     return [(month, symbol) for symbol in _BEGUN[key]]
 
 

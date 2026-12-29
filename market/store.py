@@ -723,30 +723,6 @@ def _computed(market: files.Market, month: date, items: dict[str, dict]) -> set[
     return set(universe.monthly_universe(classes, days, month))
 
 
-def begun_members(market: files.Market, month: date) -> list[str]:
-    """The members of `month`, which has begun, before the market holds its last look-back days: those of the stored bars,
-    and Binance's daily klines for the days after them. Its import gives the same (_computed): a day has a traded minute
-    where its kline has volume, and every contract with the whole look-back is stored once its first day is.
-    UNIVERSE_NOT_COVERING_WINDOW before, and while a contract that traded to the bars' end is not the one Binance lists
-    by its symbol now (it lists none, or one listed since): the klines would not be its own."""
-    low, stored = month - timedelta(days=universe.LISTED_DAYS), files.last_day(market, "bar")
-    if stored is None or stored < low:
-        raise refuse("UNIVERSE_NOT_COVERING_WINDOW", f"the market's bars end on {stored}, before the {universe.LISTED_DAYS} "
-                     f"days {month:%Y-%m} looks back on", missing=(f"{month:%Y-%m}",))
-    items = {item["symbol"]: item for item in sources.rest_exchange_info()[1]}
-    seen, days = _terms_history(market), trading_days(market, None, low, month)
-    classes = [universe.contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month) for symbol in sorted(days)]
-    held = {low + timedelta(days=at) for at in range((min(stored + timedelta(days=1), month) - low).days)}
-    left = clock.day_ms(stored + timedelta(days=1)), clock.day_ms(month)
-    whole = [item["symbol"] for item in classes if item["eligible"] and days[item["symbol"]] >= held] if left[0] < left[1] else []
-    if other := [symbol for symbol in whole if symbol not in items or (items[symbol]["onboard_date"] or 0) >= clock.day_ms(low) + DAY]:
-        raise refuse("UNIVERSE_NOT_COVERING_WINDOW", f"{month:%Y-%m} waits for its import: Binance no longer lists the contract "
-                     f"the market holds of {', '.join(other)}", missing=(f"{month:%Y-%m}", *other))
-    for symbol in whole:
-        days[symbol] |= sources.traded_days(symbol, *left)
-    return universe.monthly_universe(classes, days, month)
-
-
 def _grown_universe(market: files.Market, month: date, items: dict[str, dict], added: set[str]) -> dict[date, list[str]]:
     """After adding contracts to `month`: {month: members to write} of the later months with stored members whose
     look-back reaches into it, each recomputed. One may only gain added contracts (UNIVERSE_CHANGED otherwise): a
