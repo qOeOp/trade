@@ -125,7 +125,7 @@ class ClockTests(unittest.TestCase):
         for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):
                 reader.clock.reset_mock(), reader.snapshot.reset_mock()
-                session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"]},
+                session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"], "config": {"environment": "live"}},
                                           settlement=Settlement())
                 result = live_observation.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)

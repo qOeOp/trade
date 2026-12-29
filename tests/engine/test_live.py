@@ -376,7 +376,7 @@ class LiveTests(unittest.TestCase):
         rest_pace.clear()
         self.addCleanup(rest_pace.clear)
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
-        session.account_reader = mock.Mock(origin="https://fapi.binance.com")
+        session.account_reader = mock.Mock()
         session.account_reader.clock.side_effect = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "unread")
         for purpose, counted in (("compare", 0), ("entry", 15)):  # three repeats at 5 (#6677)
             self.assertIsNotNone(live_observation.observe_account(session, purpose).result.exception(5))

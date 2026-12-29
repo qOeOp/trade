@@ -37,6 +37,7 @@ CLOCKED = frozenset({"entry", "compare"})
 def observe_account(session, purpose: str) -> AccountObservation:
     """Read-only I/O must not block native socket, protection or expiry dispatch."""
     reader, symbols = session.account_reader, list(session.manifest["symbols"])
+    origin = VENUES[session.manifest["config"]["environment"]]["rest"]
     awaited = {symbol: when for symbol, when in session.settlement.delivery.items()
                if symbol in session.settlement.awaited} \
         if purpose in ("connected", "entry", "compare", "held") else {}
@@ -58,7 +59,7 @@ def observe_account(session, purpose: str) -> AccountObservation:
                 snapshot["settlements"] = live_settlement.read(reader, snapshot, awaited)
         except BaseException as exc:
             if purpose == "entry":  # its native refresh (start_observation) probably failed too: rc7 sends it up to three times more
-                rest_pace.sent(reader.origin + "/fapi/v2/account", 3)
+                rest_pace.sent(origin + "/fapi/v2/account", 3)
             future.set_exception(exc)
         else:
             future.set_result(snapshot)
