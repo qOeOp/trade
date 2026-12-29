@@ -86,7 +86,7 @@ class Connection:
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
     orphans_since: int | None = None  # monotonic_ns of the first agreeing read finding only reduce-only orders, flat
-    phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom); no read failed since
+    phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom), since a failed one or an outage
     phantom_reads: int = 0  # how many found it, failed ones between them or not
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
@@ -298,7 +298,8 @@ def on_socket_state(session, event) -> None:
         state.connected[key] = now
         state.notified.discard("lost:" + key)  # its next outage is a notice again
         if state.disconnected.pop(key, None) is not None and not state.disconnected:
-            state.reconnected, state.bar_since_reconnect = now, False
+            # No comparison ran meanwhile, and native reconciliation's reads may have failed (#6679).
+            state.reconnected, state.bar_since_reconnect, state.phantom_ns = now, False, None
             if "disconnected" in state.closed:
                 del state.closed["disconnected"]
                 state.closed.setdefault("unverified", now)

@@ -1,10 +1,27 @@
 """Live on the loopback venue when a protective stop ends while the user stream is down, and nothing tells the run (#6603)."""
 
+import contextlib
 import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 from tests.live_loopback.test_unread_entries import unanswered
+
+
+@contextlib.contextmanager
+def refused(venue):
+    """Every socket drops, and no new one is taken within the block."""
+    def refuse(handler, parts):
+        handler.close_connection = True
+        handler.send_error(503)
+
+    whole, venue._upgrade = venue._upgrade, refuse
+    try:
+        for socket in [*venue.user_sockets, *venue.market_sockets, *venue.side_sockets]:
+            socket.close()
+        yield
+    finally:
+        venue._upgrade = whole
 
 
 class UnheardStopTests(unittest.TestCase):
@@ -49,6 +66,13 @@ class UnheardStopTests(unittest.TestCase):
 
     def test_an_unheard_stop_is_booked_after_an_outage_and_the_run_goes_on(self):
         """#6679: Nautilus's own reads failed too, so a flat read before the outage and one after it end nothing."""
+        self.booked_after(lambda venue: contextlib.nullcontext(), 27)
+
+    def test_nor_does_an_outage_of_the_sockets_too_end_it(self):
+        """No comparison runs while a socket is down, so none fails."""
+        self.booked_after(refused, 40)
+
+    def booked_after(self, sockets, seconds):
         with Loopback() as run:
             run.start()
             run.enter()
@@ -56,8 +80,8 @@ class UnheardStopTests(unittest.TestCase):
                 run.venue.drop_user_streams()
                 run.venue.trade_at(SYMBOL, "74000")
             run.wait(lambda: any("positions" in row["found"] for row in run.named("comparison")), what="a flat read")
-            with unanswered(run.venue, "GET"):
-                time.sleep(27)
+            with sockets(run.venue), unanswered(run.venue, "GET"):
+                time.sleep(seconds)
             run.wait(lambda: run.named("stopping") or run.native("PositionClosed"), what="the close in the journal")
             self.assertEqual((run.named("stopping"), run.venue.open_algos()), ([], []))
 
