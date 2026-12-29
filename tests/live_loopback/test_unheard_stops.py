@@ -4,6 +4,7 @@ import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
+from tests.live_loopback.test_unread_entries import unanswered
 
 
 class UnheardStopTests(unittest.TestCase):
@@ -45,6 +46,20 @@ class UnheardStopTests(unittest.TestCase):
             self.assertEqual(run.named("stopping"), [])
             self.assertEqual((run.venue.position(SYMBOL, "LONG") * 2, run.venue.position(other, "LONG")), (both, 0))
             self.assertEqual([row["instrument_id"] for row in run.native("PositionClosed")], [f"{SYMBOL}-PERP.BINANCE"])
+
+    def test_an_unheard_stop_is_booked_after_an_outage_and_the_run_goes_on(self):
+        """#6679: Nautilus's own reads failed too, so a flat read before the outage and one after it end nothing."""
+        with Loopback() as run:
+            run.start()
+            run.enter()
+            with run.venue.lock:
+                run.venue.drop_user_streams()
+                run.venue.trade_at(SYMBOL, "74000")
+            run.wait(lambda: any("positions" in row["found"] for row in run.named("comparison")), what="a flat read")
+            with unanswered(run.venue, "GET"):
+                time.sleep(27)
+            run.wait(lambda: run.named("stopping") or run.native("PositionClosed"), what="the close in the journal")
+            self.assertEqual((run.named("stopping"), run.venue.open_algos()), ([], []))
 
 
 if __name__ == "__main__":

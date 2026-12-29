@@ -60,6 +60,7 @@ RECOVERABLE = frozenset({"disconnected", "unverified"})
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
+PHANTOM_READS = 10  # flat reads that end a phantom however many failed between them
 ORPHAN_NS = 600 * 10**9  # flat after a missing bar, reduce-only orders still at Binance this long: a notice
 ORPHAN_SLACK_NS = COMPARE_RETRY_SECONDS * 10**9  # reads PERIODIC_SECONDS apart land a little early or late
 HOLD_NS = 60_000_000_000  # an entry is held unsent at most this long after its decision
@@ -85,7 +86,8 @@ class Connection:
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
     orphans_since: int | None = None  # monotonic_ns of the first agreeing read finding only reduce-only orders, flat
-    phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom)
+    phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom); no read failed since
+    phantom_reads: int = 0  # how many found it, failed ones between them or not
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
@@ -506,7 +508,7 @@ def tick(session, observer, now: float) -> None:
         try:
             snapshot = live_observation.observed_account(session, "compare", state.observation)
         except Refusal as exc:
-            state.observation, state.agreed = None, None
+            state.observation, state.agreed, state.phantom_ns = None, None, None  # native reconciliation's reads failed too
             session.event("comparison", strict=False, agreed=False, found={"observation": [exc.code]})
             return
         if snapshot is not None:
@@ -656,7 +658,7 @@ def judge(session, cache, snapshot: dict) -> None:
                   entries=gate_reason(session))
     if not found:
         # After two about different contracts one agreement does not end the watch: a silent stream can agree in between.
-        state.suspect, state.phantom_ns, state.disputes = len(state.disputes) > 1, None, []
+        state.suspect, state.phantom_ns, state.phantom_reads, state.disputes = len(state.disputes) > 1, None, 0, []
         orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
             return
@@ -668,16 +670,19 @@ def judge(session, cache, snapshot: dict) -> None:
         return
     state.agreed = None
     if "positions" in found and phantom(session, cache, snapshot):
-        # Two reads both find Binance flat and the cache holding a position: no fill in flight explains that, and
-        # native reconciliation had its cycle, unless its reads failed (#6679). The run ends there (venue_flat_exit).
-        if state.phantom_ns is not None and \
+        # Two reads a native position check apart both find Binance flat and the cache holding a position: no fill in
+        # flight explains that, and native reconciliation had its cycle, as no comparison failed between them (#6679), unless
+        # its own read alone did. While reads keep failing now and then, PHANTOM_READS flat ones are enough. The run ends
+        # there (venue_flat_exit).
+        state.phantom_reads += 1
+        if state.phantom_reads >= PHANTOM_READS or state.phantom_ns is not None and \
                 snapshot["monotonic_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
             venue_flat_exit(session, cache, snapshot)
             return
         if state.phantom_ns is None:
             state.phantom_ns = snapshot["monotonic_ns"]
     else:
-        state.phantom_ns = None
+        state.phantom_ns, state.phantom_reads = None, 0
     if "unknown_orders" in found:
         state.suspect = state.suspect or "stale_orders" in found  # another contract's: the next read settles it soon
         close_entries(session, "unknown_orders", orders=found["unknown_orders"])

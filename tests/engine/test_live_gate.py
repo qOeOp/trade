@@ -567,6 +567,22 @@ class GateTests(unittest.TestCase):
         self.assertEqual(query.call_count, 1)
         self.assertTrue(self.session.held_flat)
 
+    def test_a_held_start_asks_for_the_orders_again_after_a_failed_read(self):
+        """#6679: their query may have failed too; reads that keep failing now and then do not keep the hold."""
+        flat, failed = self.held(positions=()), LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503")
+        last = live_connection.PHANTOM_READS
+        for reads, queries in (([flat, failed, flat, flat], 2), ([flat, failed] * (last - 1) + [flat], last - 1)):
+            self.session.mode, self.session.connection = "held", live_connection.Connection()
+            self.session.held_flat = self.session.stopping = False
+            with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                    mock.patch.object(live_observation, "observed_account", side_effect=reads), \
+                    mock.patch.object(live_held.Strategy, "query_order") as query:
+                for number in range(len(reads)):
+                    self.assertFalse(self.session.held_flat)
+                    for now in (number * 30, number * 30 + 1):
+                        live_held.held_tick(self.session, Cache(positions=[object()], orders=[order(7)]), now)
+            self.assertEqual((query.call_count, self.session.held_flat), (queries, True))
+
     def test_a_held_start_flat_at_binance_asks_for_an_inherited_submitted_entry_before_it_ends(self):
         """#5248: an entry Binance filled while no process heard it is settled before the hold ends."""
         self.session.mode = "held"
@@ -800,6 +816,31 @@ class GateTests(unittest.TestCase):
         self.assertEqual([(row["event"], row.get("reason")) for row in ended],
                          [("venue_flat", None), ("stopping", "venue_flat")])
         self.assertTrue((self.session.output / ended[0]["observation"]).name.startswith("final-account-"))
+
+    def test_a_failed_comparison_starts_the_time_between_a_phantoms_two_reads_again(self):
+        """#6679: native reconciliation's reads failed with it, so it had no cycle. Reads that keep failing now and then do
+        not keep a run that is flat going."""
+        cache, state = Cache([self.phantom_position()]), self.session.connection
+        observer = SimpleNamespace(cache=cache)
+
+        def compared(seconds, failed=False):
+            state.observation, state.last_compare = object(), 0
+            answer = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503") if failed else \
+                dict(self.snapshot, observed_ns=self.snapshot["observed_ns"] + seconds * 10**9)
+            with mock.patch.object(live_observation, "observed_account", side_effect=[answer]), \
+                    mock.patch.object(live_connection, "require_clock"):
+                live_connection.tick(self.session, observer, seconds)
+            return self.session.venue_flat
+
+        self.assertEqual([compared(0), compared(20, failed=True), compared(40), compared(60), compared(71)],
+                         [False, False, False, False, True])
+        self.session.venue_flat, self.session.stopping = False, False
+        self.session.connection = state = live_connection.Connection()
+        ended = []
+        for number in range(live_connection.PHANTOM_READS):
+            ended.append(compared(number * 20))
+            compared(number * 20 + 10, failed=True) if not ended[-1] else None
+        self.assertEqual(ended, [False] * (live_connection.PHANTOM_READS - 1) + [True])
 
     def test_a_resumed_run_counts_its_duration_from_its_first_arming(self):
         import time
