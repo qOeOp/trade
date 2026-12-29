@@ -307,7 +307,8 @@ def on_socket_state(session, event) -> None:
 
 def bar(session, bar, symbol: str, since: int | None = None) -> bool:
     """Continuity of the external bars the instance of `symbol` receives: a missing one closes entries until a restart
-    warms the source up again (rewarm); the first one follows the close its subscription counts from (`since`). Whether the bar is a repeat: one stamped no later than the latest of its type (Binance
+    warms the source up again (rewarm); the first one follows the close its subscription counts from (`since`: the latest
+    the source had). Whether the bar is a repeat: one stamped no later than the latest of its type (Binance
     pushing a closed kline again, revised or not; rc7's validate_data_sequence passes an equal stamp), which the
     source must not see, or it decides twice on one bar. A replay never repeats a bar, so this keeps parity."""
     try:
@@ -320,8 +321,8 @@ def bar(session, bar, symbol: str, since: int | None = None) -> bool:
         session.event("bar_repeated", strict=False, bar_type=kind, after_ns=previous, received_ns=bar.ts_event)
         return True
     state.bars[symbol, kind] = bar.ts_event
-    if previous is None and since is not None:
-        previous = since - MILLISECOND_NS
+    if since is not None:  # later than `previous` after the source subscribed again
+        previous = max(since - MILLISECOND_NS, previous or 0)
     if state.reconnected is not None and not state.bar_since_reconnect:
         state.bar_since_reconnect = True
     if previous is not None and bar.ts_event - previous > step:
@@ -338,6 +339,8 @@ def kline_lost(session, source) -> None:
     state = session.connection
     for kind, iid, came, due in boundary.behind(source):
         symbol = symbol_of(iid)
+        if state.bars.get((source._live_symbol, kind), -1) >= due - MILLISECOND_NS:
+            continue  # it came; a flat run after a gap hands the source no bar
         if (kind, due) in state.lost or symbol in state.halted or symbol in session.settlement.ended or \
                 state.trading is not None and symbol not in state.trading:
             continue
