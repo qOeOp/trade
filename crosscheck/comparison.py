@@ -374,9 +374,9 @@ def _span(group: Mapping) -> tuple[int, int]:
 
 def _arose(group: Mapping) -> int:
     """When a group's sides first parted: the earliest time of an order, or a fill, in which a pair differs. An order both
-    sent and one side alone filled parts at that fill, not when it was sent."""
-    found = [at for item in group["orders"] if item["class"] != "same" for side in (item["run"], item["replay"]) if side
-             for at in [(side["fill"] or {}).get("ts_ns") if item["stage"] in ("fill", "fee") else side["init_ns"]]
+    sent and one side alone filled parts at that fill, not when it was sent; a fee alone (Live's own rates) parts nothing."""
+    found = [at for item in group["orders"] if item["stage"] in ("decision", "fill") for side in (item["run"], item["replay"]) if side
+             for at in [side["init_ns"] if item["stage"] == "decision" else (side["fill"] or {}).get("ts_ns")]
              if at is not None]
     return min(found, default=group["at_ns"])
 

@@ -511,7 +511,9 @@ class Attribution(unittest.TestCase):
                 ("a trade only the run made", stopped, [], ("unexplained", False)),
                 ("a target only the replay sent", stopped, [*stopped[:3], target, stopped[3]], ("unexplained", True)),
                 ("an entry only the replay filled, its stop sent at the end", entry[:1], late_stop, ("unexplained", True)),
-                ("a stop only the replay filled at the end", entry, stopped, ("window_end", False))):
+                ("a stop only the replay filled at the end", entry, stopped, ("window_end", False)),
+                ("the same after an entry at another fee rate", [entry[0], {**entry[1], "commission": "0.09 USDT"}, entry[2]], stopped,
+                 ("window_end", False))):
             with self.subTest(case):
                 group = compared(run, replay)["groups"][0]
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), judged)
