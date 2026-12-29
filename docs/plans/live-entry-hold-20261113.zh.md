@@ -21,6 +21,9 @@ Binance 每 24 小时断开一次连接，每次换新后闸门要等一根 K �
 5. 结束一律走 STOP 平仓路径并标记失败，记 `entry_refused`。没有入场信号的断线永远不结束运行。
    例外（用户 2026-12-28，[#6652](https://github.com/qOeOp/trade/issues/6652)）：「vx 同意改 live-entry-hold-20261113 的规则 5。开仓前读账户失败（LIVE_ACCOUNT_UNAVAILABLE）时，只原生拒绝这一笔，运行继续，后面的单各自重新读账户。」
    这一笔记 `entry_denied`（`entry_account_unavailable`），不发出。其余拒绝、没有入场闸门的运行、无法原生拒绝的入场单，仍按本条结束运行。
+   **待用户决定**（[#6605](https://github.com/qOeOp/trade/issues/6605) 第 2 项，草稿，未经同意不合并）：暂存单到限（截止时刻，或规则 4 的下一根 K 线）时，同样只原生拒绝这一笔
+   （`entry_hold_expired`、`entry_hold_bar`），先拒绝，再把 K 线交给源码，运行继续。重开需要重连后的一根 K 线再加 31 秒，决策之后的断线几乎总来不及，原规则因此会平掉全部持仓。
+   代价：只在调仓时入场的源码，这次少开这些合约，要到下次调仓才补，其间多空两边可能不均。
 
 没做：STOP 触发价预检、post-only 检查。
 

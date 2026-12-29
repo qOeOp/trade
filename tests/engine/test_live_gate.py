@@ -272,7 +272,7 @@ class GateTests(unittest.TestCase):
         # A new entry at a gate closed for such a reason is refused at once (engine.live_source).
         self.assertFalse(live_connection.holdable(session) or live_connection.deniable(session))
 
-    def test_a_held_entry_ends_the_run_at_its_deadline_or_at_the_next_bar_of_its_type(self):
+    def test_without_a_native_denial_a_held_entry_ends_the_run_at_its_deadline_or_at_the_next_bar_of_its_type(self):
         self.socket(SocketState.DISCONNECTED)
         now = time.time_ns()
         entry = self.pending(now, bar_type=BAR)
@@ -299,7 +299,31 @@ class GateTests(unittest.TestCase):
         self.assertEqual([row["detail"] for row in self.events() if row["event"] == "entry_refused"][-1],
                          "entry_hold_expired")
 
-    def test_the_bar_bound_ends_the_run_before_the_source_sees_the_bar(self):
+    def test_a_held_entry_at_its_limit_is_denied_alone_and_the_run_goes_on(self):
+        """#6605: before the source sees the next bar of the type it decided on, at the deadline, and at its own read."""
+        self.session.entry_gate = gate = mock.Mock()
+        now, hour = time.time_ns(), BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")
+        self.socket(SocketState.DISCONNECTED)
+        minute, slower, queued = self.pending(now, bar_type=BAR), self.pending(now + 5, bar_type=hour), self.pending(now, bar_type=BAR)
+        for entry in (minute, slower):
+            live_connection.hold(self.session, entry)
+        self.session.pending_entries.append(queued)  # never held: it waits on for its read (#6597)
+        self.assertFalse(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))  # the source gets the bar
+        gate.deny_order.assert_called_once_with(minute.order, "entry_hold_bar")
+        self.assertEqual(self.session.pending_entries, [slower, queued])
+        with mock.patch("engine.live_connection.time.time_ns", return_value=slower.deadline_ns + 1):
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 1.0)
+        self.assertEqual(gate.deny_order.call_args.args, (slower.order, "entry_hold_expired"))
+        self.assertEqual(self.session.pending_entries, [queued])
+        self.assertEqual([row["detail"] for row in self.events() if row["event"] == "entry_denied"],
+                         ["entry_hold_bar", "entry_hold_expired"])
+        self.assertFalse(self.session.stopping or self.session.failed)
+        gate.deny_order.side_effect = RuntimeError("native")  # not denied: the run ends and the source sees no bar
+        live_connection.hold(self.session, queued)
+        self.assertTrue(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))
+        self.assertTrue(self.session.stopping and self.session.failed)
+
+    def test_without_a_native_denial_the_bar_bound_ends_the_run_before_the_source_sees_the_bar(self):
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append((bar, self.session.deciding)))
         source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)

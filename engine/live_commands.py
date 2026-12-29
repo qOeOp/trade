@@ -215,6 +215,9 @@ def dispatch_entry(session: Session) -> None:
         equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol])
         require_entry(session, pending.order)
         require_entry_size(session, pending.order, equity)
+        if live_connection.expired(pending) and session.entry_gate is not None:
+            deny_first(session, "entry_hold_expired", "entry_hold_expired")
+            return
         live_connection.require_send_time(pending)
         differences = live_connection.entry_differences(session, snapshot)
         if differences:

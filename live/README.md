@@ -145,7 +145,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | While the gate is closed | What happens |
 |---|---|
 | a working entry | one native cancel; it can still fill if the cancel loses the race, and its source protects it as usual |
-| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 600 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise the run ends with `LIVE_CONNECTION_UNVERIFIED` before that bar reaches the source |
+| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 600 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
 | the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |
