@@ -156,12 +156,13 @@ def _edges(market: files.Market, market_day: str, table: str, symbol: str, start
     found = files.entries(market, table, [symbol], start_ms, stop)
 
     def bounds(entry: files.DataFile) -> tuple[int, int] | None:
+        data = files.file_bytes(market, entry)
+        files.opened(data, definition)
         if entry.symbol == symbol and start_ms <= entry.start_ms and entry.end_ms <= stop:
             first, last = files.last_time(market, entry, first=True), files.last_time(market, entry)
             return None if first is None or last is None else (first, last)
         times: list[int] = []
-        for batch in files.file_batches(files.file_bytes(market, entry), definition, [symbol], start_ms, stop,
-                                        ["symbol", definition.time]):
+        for batch in files.file_batches(data, definition, [symbol], start_ms, stop, ["symbol", definition.time]):
             if batch.num_rows:
                 times += [value.as_py() for value in pc.min_max(batch.column(definition.time)).values()]
         return (min(times), max(times)) if times else None
