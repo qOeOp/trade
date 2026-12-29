@@ -171,7 +171,7 @@ def deny_first(session: Session, detail: str, reason: str) -> None:
     """Deny only the entry whose account read has ended, natively; the run goes on, and the next entry reads for itself.
     Removed first, as before a submit: its callbacks run at once."""
     pending = session.pending_entries.pop(0)
-    session.account_observation = None
+    session.account_observation, session.connection.unsent_since = None, None
     live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
     live_connection.next_entry(session)
 

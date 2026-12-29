@@ -140,7 +140,7 @@ without an answer within a second, no entry is sent and none is refused for it: 
 if need be. Reductions, stops, closes and STOP go on; no comparison is judged, a start admits no source, and the run ends clean
 only after the answer. 30 seconds without one end the run (`persistence_failure`), as do at once a Redis that exited, a
 write it refused or could not save, and a changed `appendfsync`. When answers keep coming late, so that
-entries waited a minute and none was sent, the first is denied natively (`entry_hold_expired`), and so is a GTD entry that
+entries waited a minute and none was sent or denied, the first is denied natively (`entry_hold_expired`), and so is a GTD entry that
 has too little time left.
 
 Reductions require the position to be the instance's own, on the run's account and the instance's contract. Live does not

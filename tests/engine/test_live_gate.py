@@ -310,6 +310,7 @@ class GateTests(unittest.TestCase):
         live_connection.tick(self.session, observer, waits + 60.1)
         self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "the native cache kept answering late")
         self.assertEqual(self.session.pending_entries, [])
+        self.assertEqual(self.session.connection.unsent_since, waits + 60.1)  # the next one waits its own minute
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_a_late_answer_lifts_no_other_reason_and_gives_way_to_its_deadline(self):
@@ -332,6 +333,12 @@ class GateTests(unittest.TestCase):
             live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 102.0)
         read.assert_called_once_with(self.session, "compare")
         self.assertEqual((state.agreed, set(state.closed)), (1, {"unverified"}))
+
+    def test_a_late_answer_drops_a_starts_own_read_before_it_grows_stale(self):
+        self.session.account_verified, self.session.account_observation = False, (read := mock.Mock(purpose="connected"))
+        self.late(self.session)
+        read.result.cancel.assert_called_once()
+        self.assertIsNone(self.session.account_observation)  # the Observer asks again
 
     def test_two_stalls_deny_nothing_while_entries_go_out_between_them(self):
         self.session.pending_entries.append(self.pending(time.time_ns()))

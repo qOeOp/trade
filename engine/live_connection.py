@@ -92,7 +92,7 @@ class Connection:
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
-    unsent_since: float | None = None  # monotonic: entries wait since a late answer of the native cache, and none was sent yet
+    unsent_since: float | None = None  # monotonic: entries wait since a late answer of the native cache, and none was sent or denied yet
     withdrawn_ns: int | None = None  # monotonic, when a held start first asked for inherited entries' cancels (held_withdraw)
     withdraw_failed: set[str] = field(default_factory=set)  # entries whose cancel request raised, journalled once
 
@@ -155,10 +155,10 @@ def on_persistence(session) -> None:
     session.event("storage_late" if session.persistence_late else "storage_answered", strict=False)
     if not session.persistence_late:
         next_entry(session)
-    elif session.pending_entries:
-        if session.connection.unsent_since is None:
-            session.connection.unsent_since = time.monotonic()
-        hold_queued(session)
+        return
+    if session.pending_entries and session.connection.unsent_since is None:
+        session.connection.unsent_since = time.monotonic()
+    hold_queued(session)  # a start's own read is dropped too: it would grow stale meanwhile, and is asked again
 
 
 def holdable(session, symbol: str | None = None) -> bool:
@@ -533,7 +533,7 @@ def tick(session, observer, now: float) -> None:
             state.observation, state.last_compare = None, float("-inf")  # asked again at once after the answer
         if session.pending_entries and state.unsent_since is not None and (now - state.unsent_since) * 10**9 > HOLD_NS:
             # Late again and again, so that no entry's account read was finished: the first is not sent any more.
-            first = session.pending_entries[0]
+            first, state.unsent_since = session.pending_entries[0], now
             deny_staged(session, "entry_hold_expired", symbol_of(first.order.instrument_id),
                         "the native cache kept answering late")
         return
