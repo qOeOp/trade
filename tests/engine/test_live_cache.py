@@ -5,6 +5,7 @@ import io
 import socketserver
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -15,7 +16,7 @@ from engine.live_errors import LiveRefusal
 class LiveCacheTests(unittest.TestCase):
     def cache(self):
         cache = live_cache.LiveCache.__new__(live_cache.LiveCache)
-        cache.port, cache.failure, cache.closed = 1234, None, False
+        cache.port, cache.failure, cache.late, cache.closed = 1234, None, None, False
         cache.process = mock.Mock(returncode=0)
         cache.process.poll.return_value = None
         cache.log = io.BytesIO()
@@ -56,7 +57,55 @@ class LiveCacheTests(unittest.TestCase):
                 b"aof_enabled:1\r\naof_last_write_status:err\r\n") as command:
             with self.assertRaisesRegex(LiveRefusal, "LIVE_CACHE_HEALTH"):
                 cache.health()
-            command.assert_called_once_with(cache.port, "INFO", "persistence")
+            command.assert_called_once_with(cache.port, "INFO", "persistence", timeout=1)
+
+    def late(self, answer):
+        """A cache whose first probe had no reply in time and whose repeat ends with `answer` once `release` is set."""
+        cache, release = self.cache(), threading.Event()
+        self.addCleanup(release.set)
+
+        def probe(timeout):
+            if timeout == 1:
+                raise TimeoutError
+            release.wait(10)
+            if answer is not None:
+                raise answer
+        cache._probe = mock.Mock(side_effect=probe)
+        self.assertFalse(cache.health())
+        self.assertFalse(cache.health())
+        self.assertEqual(cache._probe.call_count, 2)  # asked once more, off the caller's thread, not at every check
+        return cache, release
+
+    def test_a_late_answer_is_not_a_failure_and_passes_only_once_it_confirms_a_write(self):
+        cache, release = self.late(None)
+        release.set()
+        cache.settle()
+        self.assertIsNone(cache.failure)
+        cache._probe = mock.Mock()
+        self.assertTrue(cache.health())
+        cache._probe.assert_called_once_with(1)
+
+    def test_a_late_answer_that_refuses_the_write_a_dead_child_and_thirty_seconds_without_one_are_latched(self):
+        for name in ("refused", "dead", "silent"):
+            with self.subTest(name):
+                cache, release = self.late(OSError("MISCONF") if name == "refused" else None)
+                clock = time.monotonic()
+                if name == "refused":
+                    release.set()
+                    cache.late[1].exception(10)
+                elif name == "dead":
+                    cache.process.poll.return_value = -9
+                else:
+                    with mock.patch.object(live_cache.time, "monotonic", return_value=cache.late[0] + 29.9):
+                        self.assertFalse(cache.health())
+                    clock = cache.late[0] + 30
+                with mock.patch.object(live_cache.time, "monotonic", return_value=clock):
+                    with self.assertRaisesRegex(LiveRefusal, "LIVE_CACHE_HEALTH"):
+                        cache.health()
+                release.set()
+                cache.process.poll.return_value = None
+                with self.assertRaisesRegex(LiveRefusal, "LIVE_CACHE_HEALTH"):  # an answer after it changes nothing
+                    cache.health()
 
     def test_guard_checks_durable_configuration_and_write_barrier(self):
         cache = self.cache()
@@ -64,10 +113,10 @@ class LiveCacheTests(unittest.TestCase):
         with mock.patch.object(redis_child, "command", side_effect=[
                 good, [b"appendfsync", b"always"], b"OK", good]) as command:
             cache.health()
-            self.assertEqual(command.call_args_list, [mock.call(cache.port, "INFO", "persistence"),
-                mock.call(cache.port, "CONFIG", "GET", "appendfsync"),
-                mock.call(cache.port, "SET", "trade-live-health", "1", "PX", "1000"),
-                mock.call(cache.port, "INFO", "persistence")])
+            self.assertEqual(command.call_args_list, [mock.call(cache.port, "INFO", "persistence", timeout=1),
+                mock.call(cache.port, "CONFIG", "GET", "appendfsync", timeout=1),
+                mock.call(cache.port, "SET", "trade-live-health", "1", "PX", "1000", timeout=1),
+                mock.call(cache.port, "INFO", "persistence", timeout=1)])
         self.assertIsNone(cache.failure)
 
     def test_real_socket_write_rejection_is_a_storage_failure(self):

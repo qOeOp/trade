@@ -327,7 +327,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 session.sources = {}  # none ran, so none has findings to report (source_outcome)
                 print(f"Nautilus did not start: {found}", file=sys.stderr)  # `live logs` shows the line
             source_outcome(session, node.cache)
-            session.check_storage()
+            session.settle_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.
             # Recheck the whole cache at the completed boundary, never a stale timer cut.
             observed_flat = not (pending_orders(node.cache) or node.cache.positions_open())

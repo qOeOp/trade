@@ -133,6 +133,15 @@ second at least 605 seconds after the strategy submits it, on all three paths; L
 left (`LIVE_ORDER_UNSUPPORTED`), so the other 5 are the account check's. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
+**A late answer of the run's own Redis** (`persistence_late`) closes entries; it does not end the run. Redis keeps the native
+cache and confirms each write once it is on the disk, so a disk that stalls delays every answer. From the first check
+without an answer within a second, no entry is sent and none is refused for it: those submitted or waiting are held
+(`entry_held`) and go out, each after an account read of its own, once Redis confirms a write again, past the source's next bar
+if need be. Reductions, stops, closes and STOP go on; no comparison is judged, a start admits no source, and the run ends clean
+only after the answer. 30 seconds without one end the run (`persistence_failure`), as do at once a Redis that exited, a
+write it refused or could not save, and a changed `appendfsync`. An entry still waiting after a minute, because the answers
+keep coming late, is denied natively (`entry_hold_expired`), and so is a GTD entry that has too little time left.
+
 Reductions require the position to be the instance's own, on the run's account and the instance's contract. Live does not
 claim hostile-code isolation for the source.
 

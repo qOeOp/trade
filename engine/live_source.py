@@ -81,7 +81,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         commands.require_connection(self._live)
-        if not order.is_reduce_only and not self._live.check_storage():
+        if not order.is_reduce_only and not self._live.check_storage() and not self._live.persistence_late:
             raise Refusal("LIVE_ENTRY_STOPPED", "new entries require healthy private persistence")
         if self._live.observe_stop_intent() and not order.is_reduce_only:
             raise Refusal("LIVE_ENTRY_STOPPED", "new entries are disabled while Live is stopping")
@@ -128,7 +128,8 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 # Its source, which cannot see that one in the native cache, is told as of any denial; the run goes on.
                 live_connection.deny(self._live, order, "entry_while_another_waits", reason="another entry waits")
                 return None
-            if closed:
+            # Again: require_entry may just have found the native cache's answer late, or come.
+            if self._live.persistence_late or self._live.account_verified and not live_connection.entries_open(self._live, symbol):
                 live_connection.hold(self._live, pending)
             else:
                 commands.queue_entry(self._live, pending)

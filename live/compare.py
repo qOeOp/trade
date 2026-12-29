@@ -293,7 +293,7 @@ def journal(pack: Mapping, start: int) -> list[dict]:
 # The reasons engine.live_connection closes the entry gate for, withdrawing working entries (close_entries;
 # live.views.GATE_REASONS adds those a gate event can name besides).
 WITHDRAWING_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "account_mode", "foreign",
-                                 "bars_missing"})
+                                 "bars_missing", "persistence_late"})
 
 
 def gate(events: list[dict]) -> dict:

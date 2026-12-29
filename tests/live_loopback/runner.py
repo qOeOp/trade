@@ -63,8 +63,8 @@ class MemoryCache:
         self.config = None
         self.failure = None
 
-    def health(self) -> None:
-        pass
+    def health(self) -> bool:
+        return True
 
     def close(self) -> None:
         pass

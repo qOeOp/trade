@@ -36,7 +36,7 @@ function equityOf(run: LiveRunDto): LiveRun["equity"] {
 const GATE_TEXT: Record<string, string> = {
   disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "unknown orders at Binance",
   bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "another symbol at Binance",
-  contract_status: "contract not trading",
+  contract_status: "contract not trading", persistence_late: "the run's own storage is slow",
 };
 // A process of the run ends at these, and the next one starts closed until it warms up (engine.live).
 const PROCESS_ENDS = new Set(["interrupted", "rewarming", "resuming", "finishing"]);
