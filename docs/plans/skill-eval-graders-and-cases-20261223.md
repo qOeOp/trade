@@ -101,3 +101,17 @@ Not covered: a line selected only after the registration passes `select`, which 
 Sonnet did not judge the final text. On earlier wording it failed one of the three right ones, and passed 1/6 fresh answers of one draft.
 
 The case now shows what its old grader hid: at least 9 answers in 45 break the rule. That is the skill's text, an issue of its own.
+
+## A short entry lifetime ends on a bar, not a timer (#6589, 2026-12-29)
+
+`research-round/cancel-timer-between-bars` and `research-round/live-gtd-short-entry` asked for a cancel timer. A source that ever set one cannot
+be resumed on Paper, so the skill text (#6664) now ends such a lifetime in `on_bar`, and both cases grade for that. The owner approved the
+exact diff on #6589: 「都同意」. Passes on `main` with that text and these graders, judge haiku:
+
+| Case | With the skill | Without |
+|---|---|---|
+| cancel-timer-between-bars | 8/8 | 0/3 |
+| live-gtd-short-entry | 20/23 | 0/3 |
+
+One of the three failed answers was kept: it meets every question, and two of three judge votes failed it. The other two (three votes of three
+against each) were not kept, so whether answer or judge was wrong is unknown.
