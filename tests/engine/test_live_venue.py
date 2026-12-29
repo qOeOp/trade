@@ -17,7 +17,7 @@ from engine import binance_ban, klines, rest_pace
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import (
     require_clock, require_own_symbol,
-    BinanceReadOnly, Credentials, read_credentials, require_account_mode, require_admission,
+    BinanceReadOnly, Credentials, moment, read_credentials, require_account_mode, require_admission,
 )
 from tests.helpers import refused
 
@@ -35,7 +35,7 @@ MARKET_DAY = datetime.now(UTC).date().isoformat()
 def fixture():
     credentials = Credentials("test-key", "test-secret")
     snapshot = {
-        "observed_ns": time.time_ns(), "credential_binding": credentials.binding,
+        **moment(), "credential_binding": credentials.binding,
         "config": {"canTrade": True, "dualSidePosition": True, "multiAssetsMargin": True},
         "account": {"multiAssetsMargin": True, "assets": [
             {"asset": "USDT", "walletBalance": "100", "availableBalance": "199.93889229",
@@ -401,8 +401,7 @@ class AccountModeTest(unittest.TestCase):
         observation["symbols"]["BTCUSDT"]["config"][0]["marginType"] = "ISOLATED"
         with self.assertRaises(Refusal):
             require_account_mode(observation, manifest)
-        for key, value in [("credential_binding", "other"), ("observed_ns", 0),
-                           ("observed_ns", time.time_ns() + 60_000_000_000)]:
+        for key, value in [("credential_binding", "other"), ("observed_ns", 0)]:
             observation, manifest = fixture()
             observation[key] = value
             with self.subTest(key=key), self.assertRaises(Refusal):
@@ -410,11 +409,16 @@ class AccountModeTest(unittest.TestCase):
 
     def test_an_observation_holds_thirty_seconds_and_a_start_agains_from_the_reads_last_answer(self):
         observation, manifest = fixture()
-        for observed, options in ((100_000_000_000, {}), (0, {"read_ns": 100_000_000_000})):
-            observation["observed_ns"] = observed
-            for age, held in ((0, True), (30_000_000_000, True), (30_000_000_001, False), (-1, False)):
-                with self.subTest(age=age, options=options), \
-                        patch("engine.live_venue.time.time_ns", return_value=100_000_000_000 + age):
+        at = dict.fromkeys(("observed_ns", "monotonic_ns"), 100_000_000_000)
+        for read, options in ((at, {}), (dict.fromkeys(at, 0), {"answered": at})):
+            observation.update(read)
+            for wall, passed, held in (
+                    (0, 0, True), (30_000_000_000, 30_000_000_000, True), (30_000_000_001, 30_000_000_001, False),
+                    (-2_000_000_000, 1_000_000_000, True), (29_000_000_000, 31_000_000_000, False),  # set back 2 s
+                    (31_000_000_000, 1_000_000_000, False)):  # the host slept, or its clock was set forward
+                with self.subTest(wall=wall, passed=passed, options=options), \
+                        patch("engine.live_venue.time.time_ns", return_value=100_000_000_000 + wall), \
+                        patch("engine.live_venue.time.monotonic_ns", return_value=100_000_000_000 + passed):
                     if held:
                         require_account_mode(observation, manifest, **options)
                     else:

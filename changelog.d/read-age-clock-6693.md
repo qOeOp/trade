@@ -1,0 +1,1 @@
+- Fixed — Live: a system clock set back by a second or two no longer makes a fresh account read count as stale, which ended the run at its next entry or refused a start (#6693). A read older than 30 seconds is refused as before. The waits between two reads that reopen entries or end a run Binance shows flat no longer change when the clock is set.

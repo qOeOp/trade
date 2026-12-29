@@ -169,7 +169,7 @@ class BinanceReadOnly:
 
     def wallet(self) -> dict:
         """The account alone: all the drawdown brake reads, so it pays for no order or per-contract read (#3982)."""
-        return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
+        return {**moment(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 
     def weight(self, symbols: list[str], *, fees: bool = False, wallet: bool = False, settlements: int = 0) -> int:
@@ -235,6 +235,13 @@ class BinanceReadOnly:
         return {**snapshot, "config": config, "positions": positions, "orders": orders, "algo_orders": algos,
                 "symbols": terms}
 
+
+def moment() -> dict:
+    """Now, on the system clock and on the monotonic one, which cannot be set back but may stand still while the host
+    sleeps. The monotonic value means something in this process alone: engine.live_records.keep leaves it out."""
+    return {"observed_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
+
+
 def require_clock(snapshot: dict) -> None:
     """The venue accepts timestamp < serverTime + 1000 and serverTime - timestamp <= recvWindow. Only bounds are
     knowable: the venue stamped its time between sending and receiving, so each sample caps the offset and the
@@ -273,20 +280,21 @@ def require_own_symbol(snapshot: dict, manifest: dict) -> None:
         raise Refusal("LIVE_ACCOUNT_NOT_FLAT", "an entry requires no position or open order on a symbol outside the run")
 
 
-def require_account_mode(snapshot: dict, manifest: dict, *, read_ns: int | None = None) -> None:
+def require_account_mode(snapshot: dict, manifest: dict, *, answered: dict | None = None) -> None:
     """Check current account identity and modes without requiring funds or a flat account.
 
     Reconciliation can observe existing exposure and losses even when new trading is
     disabled. This check never changes venue leverage or margin settings.
 
-    The read must be at most 30 s old: from its first request (`observed_ns`), or from `read_ns`, when its last one
-    was answered, which does not bound how old its positions are. Only a start again passes `read_ns`: its requests'
+    The read must be at most 30 s old on both clocks of `moment`, so a system clock set back since it neither refuses
+    a fresh read (#6693) nor passes an old one. Its age counts from its first request, or from `answered`, when its last
+    one was answered, which does not bound how old its positions are. Only a start again passes `answered`: its requests'
     bounded retries alone can outlast the limit, and the connected start reads the account again before a source
     command is admitted or a held start withdraws anything (engine.live_commands.verify_connected_account).
     """
     try:
-        age = time.time_ns() - (snapshot["observed_ns"] if read_ns is None else read_ns)
-        if not 0 <= age <= 30_000_000_000:
+        read, now = snapshot if answered is None else answered, moment()
+        if max(now[clock] - read[clock] for clock in now) > 30_000_000_000:
             raise Refusal("LIVE_OBSERVATION_STALE", "account checks require a fresh account observation")
         if snapshot["credential_binding"] != manifest["credential_binding"]:
             raise Refusal("LIVE_ACCOUNT_BINDING", "this run is bound to another credential identity")

@@ -36,7 +36,7 @@ from engine import strategy as strategy_runtime
 from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
-from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
+from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
 from engine.live_records import contract, journal, keep, pending_orders, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
@@ -219,7 +219,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     try:
         clock = observer.clock() if args.mode in ("preflight", "run") else None
         snapshot = observer.snapshot(manifest["symbols"], fees=True)
-        read_ns = time.time_ns()
+        answered = moment()
         if clock is not None:
             snapshot["clock"] = clock
         if resuming:
@@ -240,7 +240,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     session.event("preflight", mode=args.mode, observation=observation)
     loaded = None
     if resuming:
-        require_account_mode(snapshot, manifest, read_ns=read_ns)
+        require_account_mode(snapshot, manifest, answered=answered)
         if session.begun_stop is not None:
             session.mode = "finish"  # no source, on a flat account too: the run is over once the stop is finished
         else:

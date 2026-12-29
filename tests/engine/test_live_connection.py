@@ -22,7 +22,7 @@ from nautilus_trader.model import (
 from nautilus_trader.common import SocketState
 from engine import history, live
 from engine import live_commands as commands, live_connection, live_lifecycle, live_source as live_source_runtime
-from engine.live_venue import Credentials
+from engine.live_venue import Credentials, moment
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import MARKET_DAY, venue_clock
 from tests.engine.test_fill_model import INSTRUMENT
@@ -45,7 +45,7 @@ class FixtureReader:
     def snapshot(self, symbols, fees=False):
         self.calls.append(tuple(symbols))
         return {
-            "observed_ns": live.time.time_ns(), "credential_binding": self.credential_binding,
+            **moment(), "credential_binding": self.credential_binding,
             "config": {"canTrade": True, "dualSidePosition": True, "multiAssetsMargin": True},
             "account": {"multiAssetsMargin": True, "assets": [
                 {"asset": "USDT", "walletBalance": "100", "availableBalance": "199.93889229",
@@ -66,7 +66,7 @@ class FixtureReader:
         }
 
 
-def venue_snapshot(base: dict, cache, *, unknown: bool = False, observed_ns: int) -> dict:
+def venue_snapshot(base: dict, cache, *, unknown: bool = False, offset: int) -> dict:
     """The REST read the native cache agrees with: the open position per side and each open order's venue ID."""
     positions = [{"symbol": "AAAUSDT", "positionSide": side, "positionAmt": str(sum(
         (position.quantity.as_decimal() for position in cache.positions_open()
@@ -74,7 +74,8 @@ def venue_snapshot(base: dict, cache, *, unknown: bool = False, observed_ns: int
     orders = [{"symbol": "AAAUSDT", "orderId": str(order.venue_order_id)} for order in cache.orders_open()]
     if unknown:
         orders.append({"symbol": "AAAUSDT", "orderId": "999999"})
-    return {**base, "observed_ns": observed_ns, "positions": positions, "orders": orders, "algo_orders": [],
+    return {**base, "observed_ns": base["observed_ns"] + offset, "monotonic_ns": base["monotonic_ns"] + offset,
+            "positions": positions, "orders": orders, "algo_orders": [],
             "clock": venue_clock()}
 
 
@@ -150,7 +151,7 @@ class NativeConnectionTests(unittest.TestCase):
         now = base["observed_ns"]
 
         def judge(offset_ns, unknown=False):
-            snapshot = venue_snapshot(base, engine.cache, unknown=unknown, observed_ns=now + offset_ns)
+            snapshot = venue_snapshot(base, engine.cache, unknown=unknown, offset=offset_ns)
             with patch("engine.live_venue.time.time_ns", return_value=now + offset_ns):  # read just now
                 live_connection.judge(session, engine.cache, snapshot)
 
@@ -159,7 +160,7 @@ class NativeConnectionTests(unittest.TestCase):
         self.assertIsNone(session.connection.agreed)
         session.connection.bar_since_reconnect = True
         judge(1)
-        self.assertEqual(session.connection.agreed, now + 1)
+        self.assertEqual(session.connection.agreed, base["monotonic_ns"] + 1)
         judge(10**9)
         self.assertTrue(session.connection.closed)  # one second apart is not a native reconciliation cycle
         judge(31 * 10**9)
@@ -200,7 +201,7 @@ class NativeConnectionTests(unittest.TestCase):
                 clock.time_ns.return_value = base["observed_ns"] + offset
                 with patch("engine.live_venue.time", clock):
                     live_connection.judge(session, engine.cache, venue_snapshot(
-                        base, engine.cache, observed_ns=base["observed_ns"] + offset))
+                        base, engine.cache, offset=offset))
             self.assertTrue(live_connection.entries_open(session))
             session.account_observation.result.result(timeout=2)  # the reopened gate checks the held entry
             commands.dispatch_entry(session)

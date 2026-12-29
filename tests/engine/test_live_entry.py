@@ -38,7 +38,7 @@ from engine import binance_ban, history, live, live_brake, order_rules, protecti
 from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
-from engine.live_venue import VENUES, Credentials
+from engine.live_venue import VENUES, Credentials, moment
 from engine.membership import month_end_ns
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import fixture, venue_clock
@@ -669,7 +669,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(live_connection.rewarm_pending(self.session, self.engine.cache))
         with patch.object(live_connection, "compare", return_value={}):
             for observed in (10**12, 10**12 + 31 * 10**9):
-                live_connection.judge(self.session, self.engine.cache, {"observed_ns": observed, "orders": [], "positions": []})
+                live_connection.judge(self.session, self.engine.cache, {"observed_ns": observed, "monotonic_ns": observed, "orders": [], "positions": []})
         self.assertTrue(self.session.rewarming)
         observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
         live_lifecycle.Observer.observe(observer)
@@ -1904,6 +1904,19 @@ class NativeEntryTests(unittest.TestCase):
                 self.finish_read(observation)
                 self.assert_dispatch_refused(code)
                 self.assert_no_orders()
+
+    def test_a_system_clock_set_back_after_the_read_still_dispatches_the_entry(self):
+        self.reader.snapshot_value.update(moment())
+        order, observation = self.submit_pending()
+        self.finish_read(observation)
+        now = time.time_ns
+        with patch.object(time, "time_ns", side_effect=lambda: now() - 1_940_000_000):  # as macOS stepped it (#6693)
+            commands.dispatch_entry(self.session)
+        self.advance()
+        self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.ACCEPTED)
+        self.assertFalse(self.session.failed or self.session.stopping)
+        [kept] = self.session.output.glob("entry-account-*.json")
+        self.assertNotIn("monotonic_ns", json.loads(kept.read_text()))  # it means nothing to another process
 
     def test_observation_deadline_expiry_discards_even_completed_result(self):
         _, observation = self.submit_pending()

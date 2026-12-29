@@ -441,7 +441,7 @@ class GateTests(unittest.TestCase):
         def read(status, observed_ns):
             snapshot = json.loads(json.dumps(self.snapshot))
             snapshot["symbols"][SYMBOL]["instrument"]["status"] = status
-            return dict(snapshot, observed_ns=observed_ns)
+            return dict(snapshot, observed_ns=observed_ns, monotonic_ns=observed_ns)
         state = self.session.connection
         with mock.patch.object(live_connection, "compare", return_value={}):
             for snapshot in (read("not a status", 0), dict(self.snapshot, symbols={}), read("SETTLING", 1),
@@ -650,7 +650,7 @@ class GateTests(unittest.TestCase):
         working = self.held(orders=[entry], algos=[stop])
         live_held.held_verdict(self.session, working)
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], False, False))
-        self.session.connection.withdrawn_ns = working["observed_ns"] - 1
+        self.session.connection.withdrawn_ns = working["monotonic_ns"] - 1
         live_held.held_verdict(self.session, working)
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], True, False))
         # An answer whose rows cannot be judged shows no stop either.
@@ -779,7 +779,7 @@ class GateTests(unittest.TestCase):
         self.session.connection.last_compare = 0
 
         def read(seconds):
-            return dict(self.snapshot, observed_ns=self.snapshot["observed_ns"] + seconds * 10**9)
+            return dict(self.snapshot, monotonic_ns=self.snapshot["monotonic_ns"] + seconds * 10**9)
 
         with mock.patch("engine.live_venue.time.time_ns", side_effect=lambda: self.snapshot["observed_ns"]), \
                 mock.patch.object(live_connection, "require_clock"):
@@ -821,7 +821,7 @@ class GateTests(unittest.TestCase):
     def agree_twice(self, cache, found=None):
         with mock.patch.object(live_connection, "compare", return_value=found or {}):
             for observed in (10**12, 10**12 + 31 * 10**9):
-                live_connection.judge(self.session, cache, dict(self.snapshot, observed_ns=observed))
+                live_connection.judge(self.session, cache, dict(self.snapshot, monotonic_ns=observed))
 
     def test_a_missing_bar_withdraws_working_entries_and_never_reopens_them(self):
         self.gap()
@@ -842,10 +842,10 @@ class GateTests(unittest.TestCase):
             observe.assert_called_once()  # flat: the check runs at once, as for a reconnect
         self.session.connection.observation = None
         with mock.patch.object(live_connection, "compare", return_value={}):
-            live_connection.judge(self.session, cache, dict(self.snapshot, observed_ns=10**12))
+            live_connection.judge(self.session, cache, dict(self.snapshot, monotonic_ns=10**12))
         self.assertFalse(self.session.stopping)  # one read is not enough
         with mock.patch.object(live_connection, "compare", return_value={}):
-            live_connection.judge(self.session, cache, dict(self.snapshot, observed_ns=10**12 + 31 * 10**9))
+            live_connection.judge(self.session, cache, dict(self.snapshot, monotonic_ns=10**12 + 31 * 10**9))
         self.assertTrue(self.session.rewarming and self.session.stopping)
         self.assertFalse(self.session.failed)
         self.assertEqual([row["reason"] for row in self.events() if row["event"] == "stopping"], ["rewarming"])
@@ -1314,7 +1314,7 @@ class GateTests(unittest.TestCase):
 
         def read(cache, seconds):
             with mock.patch.object(live_connection, "compare", return_value={}):
-                live_connection.judge(self.session, cache, dict(self.snapshot, observed_ns=start + seconds * 10**9))
+                live_connection.judge(self.session, cache, dict(self.snapshot, monotonic_ns=start + seconds * 10**9))
             return [row for row in self.events() if row["event"] == "orphan_orders"]
 
         self.assertEqual(read(Cache(orders=[stop]), 0), [])

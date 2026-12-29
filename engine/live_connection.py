@@ -74,7 +74,7 @@ class Connection:
     closed: dict[str, float] = field(default_factory=dict)  # entry gate: reason -> since
     halted: dict[str, float] = field(default_factory=dict)  # contract not TRADING -> since: its entries are denied
     observation: Any = None  # engine.live_observation.AccountObservation for a comparison
-    agreed: int | None = None  # the observed_ns of the current check's first agreeing comparison
+    agreed: int | None = None  # the monotonic_ns of the current check's first agreeing comparison
     suspect: bool = False  # a periodic comparison disagreed; the next one comes soon
     disputes: list[set[str] | None] = field(default_factory=list)  # `disputed` of each disagreeing one since the last agreed
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
@@ -82,12 +82,12 @@ class Connection:
     bars: dict[str, int] = field(default_factory=dict)  # external bar type -> the latest bar's ts_event
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
-    orphans_since: int | None = None  # observed_ns of the first agreeing read finding only reduce-only orders, flat
-    phantom_ns: int | None = None  # observed_ns of the first read that found Binance flat, the cache not (phantom)
+    orphans_since: int | None = None  # monotonic_ns of the first agreeing read finding only reduce-only orders, flat
+    phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom)
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
-    withdrawn_ns: int | None = None  # when a held start first asked for its inherited entries' cancels (held_withdraw)
+    withdrawn_ns: int | None = None  # monotonic, when a held start first asked for inherited entries' cancels (held_withdraw)
     withdraw_failed: set[str] = field(default_factory=set)  # entries whose cancel request raised, journalled once
 
 
@@ -684,12 +684,12 @@ def judge(session, cache, snapshot: dict) -> None:
     if not found:
         # After two about different contracts one agreement does not end the watch: a silent stream can agree in between.
         state.suspect, state.phantom_ns, state.disputes = len(state.disputes) > 1, None, []
-        orphans(session, cache, snapshot["observed_ns"])
+        orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
             return
         if state.agreed is None:
-            state.agreed = snapshot["observed_ns"]
-        elif snapshot["observed_ns"] - state.agreed >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
+            state.agreed = snapshot["monotonic_ns"]
+        elif snapshot["monotonic_ns"] - state.agreed >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
             # Two agreeing reads since the gap: the venue holds nothing the cache does not know.
             rewarm(session) if rewarming else open_entries(session)
         return
@@ -698,11 +698,11 @@ def judge(session, cache, snapshot: dict) -> None:
         # Two reads both find Binance flat and the cache holding a position: no fill in flight explains that, and
         # native reconciliation had its cycle, unless its reads failed (#6679). The run ends there (venue_flat_exit).
         if state.phantom_ns is not None and \
-                snapshot["observed_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
+                snapshot["monotonic_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
             venue_flat_exit(session, cache, snapshot)
             return
         if state.phantom_ns is None:
-            state.phantom_ns = snapshot["observed_ns"]
+            state.phantom_ns = snapshot["monotonic_ns"]
     else:
         state.phantom_ns = None
     if "unknown_orders" in found:
@@ -732,7 +732,7 @@ def judge(session, cache, snapshot: dict) -> None:
         state.suspect = True  # the next read settles it soon, whatever holds entries closed
 
 
-def orphans(session, cache, observed_ns: int) -> None:
+def orphans(session, cache, read_ns: int) -> None:
     """Flat after a missing bar, with reduce-only orders that Binance still holds (this read agreed with the cache):
     the run cannot warm up again while they stay. After ORPHAN_NS the user is told once; nothing cancels them and
     entries stay closed (the user, 2026-11-13)."""
@@ -744,11 +744,11 @@ def orphans(session, cache, observed_ns: int) -> None:
         state.notified.discard("orphans")
         return
     if state.orphans_since is None:
-        state.orphans_since = observed_ns
-    elif observed_ns - state.orphans_since >= ORPHAN_NS - ORPHAN_SLACK_NS and "orphans" not in state.notified:
+        state.orphans_since = read_ns
+    elif read_ns - state.orphans_since >= ORPHAN_NS - ORPHAN_SLACK_NS and "orphans" not in state.notified:
         state.notified.add("orphans")
         session.event("orphan_orders", strict=False, orders=sorted(str(order.client_order_id) for order in left),
-                      seconds=(observed_ns - state.orphans_since) // 10**9)
+                      seconds=(read_ns - state.orphans_since) // 10**9)
 
 
 def renew(session, observer, now: float) -> None:
