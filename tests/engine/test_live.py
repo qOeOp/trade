@@ -19,7 +19,7 @@ from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
 
 from engine import binance_ban, live
-from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime
+from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
@@ -350,6 +350,8 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(observer.query_account.call_count, calls, now)
 
     def test_an_entrys_own_account_read_also_refreshes_the_native_account(self):
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.sources = {"BTCUSDT": object()}
         with mock.patch.object(live_observation, "Strategy") as native, mock.patch.object(live_observation, "observe_account"):
@@ -358,6 +360,11 @@ class LiveTests(unittest.TestCase):
             session.account_observation = None
             live_observation.start_observation(session, "entry")
             native.query_account.assert_called_once_with(session.sources["BTCUSDT"], AccountId(self.manifest["account_id"]))
+            # Counted beside the account reads (#6677): with it, one more unit than the minute's rest waits.
+            for units, waits in ((rest_pace.ACCOUNT_WEIGHT_PER_MINUTE - 5, 0), (rest_pace.ACCOUNT_WEIGHT_PER_MINUTE - 4, 1)):
+                sleep = mock.Mock(side_effect=lambda _: rest_pace.clear())
+                rest_pace.room("https://fapi.binance.com", units, sleep=sleep)
+                self.assertEqual(sleep.call_count, waits)
             session.account_observation, native.query_account.side_effect = None, RuntimeError("closed")
             live_observation.start_observation(session, "entry")  # a failed refresh never refuses the entry
         self.assertIsNotNone(session.account_observation)

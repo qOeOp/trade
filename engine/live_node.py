@@ -19,6 +19,11 @@ from engine.live_session import Session
 from engine.live_source import live_source
 
 ENTRY_GATE = ExecAlgorithmId("LIVE-GATE")
+# Nautilus sends a failed read again, never an order or a cancel. rc7's default, after 1, 2 and 4 seconds, made one check of
+# all open orders and algo orders (every 10 s; 80 of Binance's 2 400 weight a minute) up to four while reads failed: with the
+# entries' reads (engine.rest_pace) past 2 400, where Binance refuses stops and closes too (#6677). No check starts while one
+# is under way, so a retry after one and a half intervals takes the place of a check, and a failing minute costs no more.
+READ_RETRY_MS = 15_000
 # The native adapter's environment of each Live environment (engine.live_venue.VENUES): DEMO is Binance Demo Trading.
 NATIVE = {"live": BinanceEnvironment.LIVE, "demo": BinanceEnvironment.DEMO}
 
@@ -58,7 +63,8 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
         environment=binance, api_key=credentials.api_key, api_secret=credentials.api_secret,
         use_ws_trading=False, instrument_provider=BinanceInstrumentProviderConfig(load_all=False, load_ids=instrument_ids),
         proxy_url=proxy,
-        oms_type=OmsType.HEDGING, use_position_ids=False, futures_leverages=None, futures_margin_types=None))
+        oms_type=OmsType.HEDGING, use_position_ids=False, futures_leverages=None, futures_margin_types=None,
+        retry_delay_initial_ms=READ_RETRY_MS, retry_delay_max_ms=READ_RETRY_MS))
     node = builder.build()
     session.node = node
 

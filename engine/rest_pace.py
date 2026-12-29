@@ -19,9 +19,9 @@ import time
 import urllib.parse
 
 WEIGHT_PER_MINUTE = 1200
-# What is left of the minute is Nautilus's own reads, which this module does not see: every open order and algo order
-# each 10 s (engine.live_node; 480 a minute), positions and accounts. Past 2 400 Binance refuses every request of the IP,
-# closes and stops too (#6596).
+# What is left of the minute is Nautilus's own reads, which this module does not see but for an entry's refresh (sent):
+# every open order and algo order each 10 s (engine.live_node; 480 a minute, also while reads fail), positions and accounts.
+# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596).
 ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
@@ -70,6 +70,14 @@ def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
         budget, units, window, size = found
         _wait(budget, units, window, ACCOUNT_WEIGHT_PER_MINUTE if account else size, clock or time.monotonic,
               sleep or time.sleep, count=True)
+
+
+def sent(url: str) -> None:
+    """Count a read of `url` another client of this process sends now, at once: the account reads then leave it its room."""
+    found = cost(url)
+    if found is not None:
+        with _lock:
+            _spent.setdefault(found[0], collections.deque()).append((time.monotonic(), found[1]))
 
 
 def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,

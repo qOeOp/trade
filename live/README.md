@@ -107,7 +107,8 @@ server time; one whose read finds its contract not `TRADING` is denied natively 
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times) is denied natively as well, never sent, and the
-run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it
+run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). Nautilus sends its own
+failed reads again after 15 seconds, so the run stays within Binance's request weight and stops and closes still go out. The entries behind it
 each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
 takes, every one. During a ban with more than five seconds left they are denied without a request. Open positions keep
 their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an account read.

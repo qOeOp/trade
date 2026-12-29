@@ -1,0 +1,1 @@
+- Fixed — Live: while Binance's REST fails, Nautilus now sends each failed read again after 15 seconds instead of 1, 2 and 4. A short outage during many entries could take the run past Binance's 2,400 request weight a minute, where Binance refuses stops and closes too (#6677).

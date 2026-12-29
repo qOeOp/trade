@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import time
 import unittest
 
+from engine import rest_pace
 from tests.live_loopback.harness import TERMS, Loopback
 from tests.live_loopback.probe_source import SOURCE
 
@@ -23,7 +24,12 @@ def unanswered(venue, *methods, status=503, headers=None):
     """REST answers every request of `methods` with `status` and handles none."""
     whole = venue._fault
     fault = {"status": status, "headers": headers or {}, "body": {"code": -1001, "msg": "Internal error."}}
-    venue._fault = lambda method, path: fault if method in methods else whole(method, path)
+
+    def refused(method, path):
+        found = whole(method, path)  # asked for a refused request too: UnreadEntryTests weighs each there
+        return fault if method in methods else found
+
+    venue._fault = refused
     try:
         yield
     finally:
@@ -33,8 +39,18 @@ def unanswered(venue, *methods, status=503, headers=None):
 class UnreadEntryTests(unittest.TestCase):
     @contextmanager
     def entering(self):
-        """A run whose 13 contracts enter on one bar, once five are held with their stops; it must end flat."""
+        """A run whose 13 contracts enter on one bar, once five are held with their stops; it must end flat, and every
+        request it sent, a failed one too, must fit Binance's minute, past which stops and closes are refused (#6677)."""
+        asked: list[tuple[float, int]] = []  # (when, Binance's weight)
         with Loopback(wallet="5000", symbols=tuple(SIDES), source=BOTH_SIDES) as run:
+            fault = run.venue._fault
+
+            def weighed(method, path):
+                if method == "GET":  # by path alone: a read of one contract weighs as one of all
+                    asked.append((time.monotonic(), rest_pace.weight(path, False)))
+                return fault(method, path)
+
+            run.venue._fault = weighed
             run.start()
             run.ready()
             for symbol in SIDES:
@@ -46,6 +62,7 @@ class UnreadEntryTests(unittest.TestCase):
                 self.assertEqual(row["detail"], "entry_account_unavailable")
                 self.assertEqual(run.log().count(f"probe denied {row['client_order_id']} "), 1)
                 self.assertNotIn(row["client_order_id"], run.venue.submitted)
+        self.assertLessEqual(max(sum(weight for at, weight in asked if begin <= at < begin + 60) for begin, _ in asked), 2400)
 
     def held(self, run) -> list[str]:
         return [symbol for symbol, side in SIDES.items() if run.venue.position(symbol, side)]
