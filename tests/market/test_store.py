@@ -35,6 +35,7 @@ from shared.refusals import refuse
 from registration import inputs
 from shared import clock
 from tests.market.directory import directory, forged, read as rows, seed
+from tests.market.test_files import premiums
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, flow, minutes, native, serving, worker_pool
 from tests.helpers import assert_refused, refused, tempdir
 
@@ -1479,6 +1480,31 @@ class LaterImportTests(unittest.TestCase):
         found.rest.clear()
         with patch.object(sources, "rest_klines", side_effect=refuse("SOURCE_UNREACHABLE", "no answer")):  # no guess without it
             self.assertEqual(refused(selected, None, ns(MAR) + minute, error=Refusal).code, "SOURCE_UNREACHABLE")
+
+    def test_a_start_in_a_month_just_begun_goes_on_as_its_import_lands_and_asks_only_for_what_it_names(self):
+        self.enterContext(patch.dict(universe._BEGUN, clear=True))
+        with on(date(2025, 2, 26)):
+            profile, found, _ = self.database(scope=("BBBUSDT", "BTCUSDT"))
+        for symbol in ("BBBUSDT", "BTCUSDT"):
+            found.rest[("LAST", symbol)] = minutes(day_ms(FEB), day_ms(MAR))
+
+        def selected(symbols=None):
+            with serving(found):
+                return universe.selection(profile, None, symbols, ns(MAR) + 60 * 10**9)[2]
+        found.requests.clear()
+        self.assertEqual(selected(["BTCUSDT"]), ["BTCUSDT"])
+        self.assertEqual(sum("/fapi/v1/klines" in url for url in found.requests), 1)
+        market = files.open_market(profile, "import")
+        with files.lock(market):  # the premium index follows the bars a day behind: it holds the market day back
+            files.place(market, [files.write_file(market, "premium_index", FEB, "BTCUSDT",
+                                                  [premiums("BTCUSDT", [day_ms(date(2025, 2, 25))])])])
+        self.assertEqual(selected(), ["BBBUSDT", "BTCUSDT"])
+        with serving(found), on(MAR):
+            for month in (FEB, MAR):
+                store.import_month(profile, month, self.cache, 1, ["BBBUSDT", "BTCUSDT"], log=lambda line: None)
+        self.assertEqual(files.latest_market_day(files.open_market(profile, "reader")), "2025-02-25")
+        found.requests.clear()
+        self.assertEqual((selected(), found.requests), (["BBBUSDT", "BTCUSDT"], []))  # the recorded members
 
     def test_the_current_month_on_its_first_day_writes_its_members_only(self):
         scope = ["BBBUSDT", "BTCUSDT", "CCCUSDT"]
