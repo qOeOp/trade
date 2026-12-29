@@ -411,7 +411,9 @@ def close_held(session, position, held: dict, filled: dict) -> None:
     and the run fails once the other positions are closed (STOP_GRACE_SECONDS)."""
     owner = session.owner(position.strategy_id)
     key, whole = str(position.id), position.quantity.as_decimal()
-    there = min(whole, held[key] + filled[key] - session.stop_asked[key]) if key in held else whole
+    there = held.get(key, whole)
+    if key in held and (added := filled[key] - session.stop_asked[key]):
+        there = min(whole, there + added)
     before, session.exits[key] = session.exits.get(key), filled[key]
     close = there if before is None else min(there, session.exits[key] - before)
     if capped := over_cap(position.instrument_id, close):
