@@ -24,7 +24,7 @@ from engine import live_commands as commands, live_connection, live_lifecycle, l
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
-from engine.live_stop import first_stop
+from engine.live_stop import STOP_EVENTS, first_stop
 from engine.live_venue import Credentials, require_account_mode
 from tests.engine.test_live_venue import MARKET_DAY
 from tests.engine.helpers import native_cache_mock
@@ -982,7 +982,7 @@ class LiveTests(unittest.TestCase):
         requested, resumed = {"event": "stopping", "reason": "requested"}, {"event": "resuming", "held": True}
         for case, reason in ((rows, "native_order_failure"), ([*rows, resumed], "native_order_failure"),
                              ([*rows, requested], "native_order_failure"), (judged, None), ([*judged, requested], "requested")):
-            self.assertEqual(live.begun_stop(case), reason)
+            self.assertEqual(live.begun_stop([row for row in case if row["event"] in STOP_EVENTS]), reason)  # as the control reads it
 
     def test_an_interrupted_finish_is_finished_by_the_next_start(self):
         args = self.armed_run()
