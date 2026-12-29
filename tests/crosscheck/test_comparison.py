@@ -613,6 +613,24 @@ class Attribution(unittest.TestCase):
                          ("fill", "replay_only", True))
         self.assertEqual((later["cause"], later["follows"]), ("consequence", utc_text(close_of(1))))
 
+    def test_a_difference_after_an_agreeing_group_names_the_minutes_lost_before_it_and_is_refused(self):
+        """#6622: a longer indicator may still hold the loss, but the group between shows no harm of it."""
+        agreed = bracket("A", close_of(20), close_of(20), "PA")
+        bought = bracket("B", close_of(30), close_of(30), "PB")
+        dearer = [{**event, "commission": "0.90 USDT"} if event["type"] == "OrderFilled" else event for event in bought]
+        for skip, theirs, named in (((10, 11), None, True), ((), None, False), ((35,), None, False),  # none before the group
+                                    ((10, 11), dearer, False)):  # it decided alike: no indicator held anything
+            found = compared([*agreed, *bought], [*agreed, *(theirs or bracket("B", close_of(30), close_of(30), "PB", qty="2"))], skip=skip)
+            self.assertEqual(found["groups"][-1]["cause"], "unexplained")
+            verdict = rerun.divergence(found)
+            self.assertTrue(verdict.startswith("1 order group(s) differ for no known cause"))
+            self.assertTrue(notices.HEALTH_TEXT.fullmatch(verdict))  # the release host's notice takes it whole
+            self.assertEqual(f"(the first at {utc_text(close_of(10))})" in verdict, named)
+        at = utc_text(close_of(10))
+        with mock.patch.object(rerun, "lost_before", return_value=at), mock.patch.object(
+                rerun, "after_another", return_value={"cause": max(comparison.CAUSES, key=len), "at": at}):
+            self.assertRegex(rerun.divergence({"groups": [{"cause": "unexplained"}] * 999}), notices.HEALTH_TEXT)  # beside #6587's
+
     def test_differences_follow_the_first_until_a_group_agrees_again(self):
         run = bracket("a", close_of(1), close_of(1), "A") + bracket("b", close_of(10), close_of(10), "B")
         run += bracket("c", close_of(20), close_of(20), "C")
