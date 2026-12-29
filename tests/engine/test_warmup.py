@@ -5,6 +5,7 @@ last settlements before T, the same native updates in replay (the export) and in
 
 import concurrent.futures
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -550,6 +551,15 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(warmup_venue.start_at(10 * minute), 11 * minute)
 
 
+def laid(root: str, period: str) -> list:
+    """The bars of `period` the engine answers from the run's Catalog in the contract's turn, whose files then leave it."""
+    turns = warmup_venue.Turns()
+    turns.held[str(IID)] = {"files": turns.lay(str(IID), ("early", "at-t"), [])}
+    found = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
+    turns.leave(IID)
+    return found
+
+
 class FetchTests(unittest.TestCase):
     DECLARED = (("1-MINUTE", 3), ("15-MINUTE", 2), ("1-DAY", 0))
 
@@ -586,9 +596,9 @@ class FetchTests(unittest.TestCase):
                              [("history", "1-MINUTE"), ("history", "15-MINUTE")])
             for (_, period, first, last), found in zip(planned, answers, strict=True):
                 self.assertEqual([bar.ts_event for bar in found], list(range(first, last + 1, warmup.period_ns(period))))
-            catalog = ParquetDataCatalog(root)
-            self.assertEqual(len(catalog.query_bars([f"{IID}-1-MINUTE-LAST-EXTERNAL"])), 3)
-            self.assertEqual(len(catalog.query_bars([f"{IID}-15-MINUTE-LAST-EXTERNAL"])), 2)
+            self.assertEqual(len(laid(root, "1-MINUTE")), 3)
+            self.assertEqual(len(laid(root, "15-MINUTE")), 2)
+            self.assertEqual(list((Path(root) / "data" / "bars").iterdir()), [], "back on the shelf")
 
     def test_a_paper_recovery_back_fills_binance_s_klines_since_its_cut_and_its_history_ends_before_it(self):
         """docs/plans/venue-klines-20261208.zh.md: a recovery reads the klines of the buckets the interruption completed,
@@ -646,16 +656,18 @@ class FetchTests(unittest.TestCase):
         day = 1_767_225_600_000 * NS
         self.addCleanup(history.clear)
         # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes, the
-        # requests prime bounds, a recovery's cut: its minutes since are pre-read too)
-        for declared, at, before, reads, asks, primed, cut_ns in (
-                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 1, None),
+        # requests prime bounds, a recovery's cut: its minutes since are pre-read too, the histories written before T:
+        # those the pre-read holds whole, #6705)
+        for declared, at, before, reads, asks, primed, cut_ns, early in (
+                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 1, None, ["15-MINUTE"]),
                 # the cut 10:34 holds 5-minute bars to the one that opened 10:25; T reads the one that opened 10:30
-                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0, None),
-                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 45, 2, [day + 35 * 60_000 * NS], 1, day + 11 * 60_000 * NS),
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0, None, []),
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 45, 2, [day + 35 * 60_000 * NS], 1, day + 11 * 60_000 * NS,
+                 ["5-MINUTE"]),
                 # a bucket still open at T back-fills nothing, so its minutes are not read
-                ((("1-HOUR", 1),), day + 126 * 60_000 * NS, 45, 1, [], 0, day + 121 * 60_000 * NS),
+                ((("1-HOUR", 1),), day + 126 * 60_000 * NS, 45, 1, [], 0, day + 121 * 60_000 * NS, ["1-HOUR"]),
                 # #4222: a one-minute history alone bounds prime's read by its first bar's close, not its open
-                ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1, None)):
+                ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1, None, [])):
             found, since = [], {"5-MINUTE": day + 10 * 60_000 * NS} if primed and cut_ns else None
             for pre, prime in ((False, False), (True, False), (True, True)):
                 history.clear()
@@ -669,11 +681,15 @@ class FetchTests(unittest.TestCase):
                     if prime:  # the minutes up to T - 1 min, written and held before T; T writes only the rest
                         ranges = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, since=since, prime=True)
                         cut = at - history.MINUTE_NS - 1_000_000
-                        self.assertEqual([last for _, last in ranges], [cut] * len(ranges))
-                        self.assertEqual(len(ranges), primed)
+                        minutes = [last for period, _, last in ranges if period == "1-MINUTE"]
+                        self.assertEqual(minutes, [cut] * primed)
+                        self.assertEqual([period for period, *_ in ranges if period != "1-MINUTE"], early)
                     answers, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, since=since)
                     period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
-                    bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
+                    # what the engine requests: the history alone, not a recovery's back-fill
+                    first, last = next(row[2:] for row in history.requests(at, declared, since) if row[:2] == ("history", period))
+                    bars = [bar for bar in laid(root, period) if first <= bar.ts_event <= last]
+                    self.assertEqual(len(bars), dict(declared)[period])
                 found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))
                 if pre:  # T asks only for what closed after the cut
                     self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["startTime"] for url in asked],
@@ -724,7 +740,8 @@ class FetchTests(unittest.TestCase):
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
-        with mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)):
+        with (mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)),
+              mock.patch.object(history, "ACTORS", [mock.Mock()])):
             source._warming_go()
         with self.assertRaises(concurrent.futures.TimeoutError):  # held by the prime
             state["thread"].result(0.2)
@@ -734,26 +751,115 @@ class FetchTests(unittest.TestCase):
         state["thread"].exception(READ_WAIT_S)
         self.assertEqual(order, ["primed", "fetch"])
 
-    def test_a_contracts_prime_is_requested_once_however_often_its_timer_fires(self):
-        """#4143 on the release host: a slow node delivers the timer events it queued before the timer was cancelled,
-        and each requested the prime again (about 70 times a contract); the first live minute waited for them all."""
-        import concurrent.futures
+    def test_a_source_gets_its_histories_in_the_order_declared_though_some_were_asked_for_before_t(self):
+        """#6705: a history that closed long before T is answered before T and held; at T the source receives every history
+        in the order declared, as when all are requested then, and only the others are requested."""
+        minute, day = 60_000 * NS, 1_767_225_600_000 * NS
+        # at a day's start a quarter and the day close at T, at a quarter's only the quarter: requested at T
+        for at, early in ((day + 7 * minute, ["15-MINUTE", "1-DAY"]), (day, []), (day + 15 * minute, ["1-DAY"])):
+            history.clear()
+            declared, get = (("1-MINUTE", 2), ("15-MINUTE", 2), ("1-DAY", 3)), binance()[0]
+            warmup_read.preread([IID], declared, 0, at - 60 * history.SECOND_NS, None, get)
+            with tempfile.TemporaryDirectory() as root:
+                actor, source, seen = warmup_venue.WarmupActor(), warmup_venue.Warming(), []
+                self.addCleanup(history.clear)
+                asked: list = []  # the requests the engine holds, answered from the run's Catalog in turn
+
+                def request(_, kind, start, end, asked=asked):
+                    asked.append((kind, round(start.timestamp() * 1000) * NS, round(end.timestamp() * 1000) * NS))
+
+                def answer(root=root, asked=asked, source=source, actor=actor):
+                    while asked:
+                        kind, first, last = asked.pop(0)
+                        bars = ParquetDataCatalog(root).query_bars([str(kind)], start=first, end=last)
+                        found = actor if actor.priming.get(str(kind)) else source
+                        found.on_historical_bars(bars)
+
+                warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, declared, 0, functools.partial(
+                    warmup_read.fetch, catalog=Path(root), proxy_url=None, get=get))
+                state = history.STATES["R1-BTCUSDT"]
+                source._warming_state = lambda state=state: state  # type: ignore[method-assign]
+                source._warming_clock = lambda at=at: mock.Mock(timestamp_ns=lambda: at)  # type: ignore[method-assign]
+                source._source_on_historical_bars = lambda bars, seen=seen: seen.append(  # type: ignore[method-assign]
+                    [bar.to_dict() for bar in bars])
+                source._warming_begin = lambda: None  # type: ignore[method-assign]
+                strategy = mock.Mock(request_bars=request)
+                strategy.cache.__get__ = lambda *_: mock.Mock(instrument=lambda _: mock.Mock(price_precision=2, size_precision=3))
+                strategy.strategy_id.__get__ = lambda *_: "R1-BTCUSDT"
+                with (mock.patch.object(warmup_venue, "Strategy", strategy), mock.patch.object(history, "Strategy", strategy),
+                      mock.patch.object(actor, "request_bars", lambda kind, start, end: request(None, kind, start, end)),
+                      mock.patch.object(actor, "subscribe_bars")):
+                    source._warming_prime()
+                    state["priming"].result(READ_WAIT_S)
+                    actor.follow_reads()
+                    self.assertEqual(sorted(state["early"]), sorted(early))
+                    answer()
+                    self.assertEqual(seen, [], "nothing reaches the source before T")
+                    source._warming_go()
+                    state["thread"].result(READ_WAIT_S)
+                    actor.follow_reads()
+                    self.assertEqual([str(kind) for kind, _, _ in asked],
+                                     [f"{IID}-{period}-LAST-EXTERNAL" for period, _ in declared if period not in early])
+                    answer()
+                self.assertTrue(state["done"])
+                expected, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root) / "again", None, get)
+                self.assertEqual(seen, [[bar.to_dict() for bar in bars] for bars in expected])
+                self.assertEqual((actor.turns.held, list((Path(root) / "data" / "bars").iterdir())), ({}, []))
+
+    def test_the_run_catalog_holds_a_few_contracts_at_a_time_and_an_unanswered_one_does_not_hold_the_others(self):
+        """#6705: rc7 lists the whole Catalog for every request."""
+        turns, asked = warmup_venue.Turns(), []
+
+        def source(name, **state):
+            return mock.Mock(_warming_state=lambda: {"instrument_id": name, "done": False, **state})
+
+        for name in ("A", "B", "GONE", "C", "D"):
+            turns.take(source(name, done=name == "GONE"), ("at-t",), 2, functools.partial(asked.append, name))
+        self.assertEqual(asked, ["A", "B"])
+        turns.answered("A")
+        self.assertEqual(asked, ["A", "B"], "one of its two answers")
+        turns.answered("A")
+        self.assertEqual(asked, ["A", "B", "C"], "a contract whose warm-up is over takes no turn")
+        turns.take(source("B"), ("at-t",), 1, functools.partial(asked.append, "B at T"))
+        turns.answered("C")
+        turns.answered("C")
+        self.assertEqual(asked, ["A", "B", "C", "D", "B at T"], "a contract goes on with a turn that has not ended")
+        self.assertEqual(turns.held["B"]["left"], 3)
+        turns.take(source("E"), ("at-t",), 1, functools.partial(asked.append, "E"))
+        later = time.monotonic_ns() + turns.STUCK_NS
+        with mock.patch.object(warmup_venue.time, "monotonic_ns", lambda: later):
+            turns.advance()
+        self.assertEqual(asked[-1], "E")
+
+    def test_a_failed_read_is_tried_again_on_an_alert_until_the_deadline(self):
+        """A network failure is read again RETRY_NS later, never past T + DEADLINE_NS, and what a read is followed by runs on
+        the node's thread (WarmupActor.follow_reads)."""
         self.addCleanup(history.clear)
-        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
-        source = warmup_venue.Warming()
-        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, mock.Mock())
-        state = history.STATES["R1-BTCUSDT"]
-        state["priming"] = concurrent.futures.Future()
-        clock = mock.Mock()
+        at, now = 1_767_225_600_000 * NS, [0]
+        source, actor = warmup_venue.Warming(), warmup_venue.WarmupActor()
+        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+        state, clock = history.STATES["R1-BTCUSDT"], mock.Mock(timestamp_ns=lambda: now[0])
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
-        actor = mock.Mock()
-        with mock.patch.object(history, "ACTORS", [actor]):
-            source._warming_primed()
-            actor.prime.assert_not_called()
-            state["priming"].set_result([(at - 60_000 * NS, at - 60_000 * NS - 1_000_000)])
-            for _ in range(3):
-                source._warming_primed()
-        actor.prime.assert_called_once()
+        source._warming_failed = mock.Mock()  # type: ignore[method-assign]
+        state["read"], state["thread"] = mock.Mock(side_effect=OSError("reset")), concurrent.futures.Future()
+        actor.when_read(state["thread"], source._warming_wait)
+        actor.follow_reads()
+        clock.set_time_alert_ns.assert_not_called()  # the read has not ended
+        now[0] = at + warmup_venue.SETTLE_NS
+        state["thread"].set_exception(OSError("reset"))
+        clock.set_time_alert_ns.assert_not_called()  # not on the pool's thread
+        actor.follow_reads()
+        clock.set_time_alert_ns.assert_called_once_with("runner-warmup-again", now[0] + warmup_venue.RETRY_NS,
+                                                        source._warming_again)
+        source._warming_again()
+        state["thread"].exception(READ_WAIT_S)
+        now[0] = at + warmup_venue.DEADLINE_NS - warmup_venue.RETRY_NS
+        with mock.patch.object(warmup_venue.WarmupActor, "clock", new_callable=mock.PropertyMock, create=True) as own:
+            while not state["done"]:  # the future's callback may still be on its way
+                actor.follow_reads()
+        own.return_value.cancel_timer.assert_called_once_with("runner-warmup-reads")
+        self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_TIMEOUT")
+        self.assertIn("could not be read (OSError: reset)", source._warming_failed.call_args.args[1])
 
     def test_a_contract_without_minute_warm_up_subscribes_its_first_live_minute_at_prime_time(self):
         """A source that declares only longer periods (or none) has no one-minute history to prime, so _warming_prime
@@ -765,12 +871,12 @@ class FetchTests(unittest.TestCase):
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
 
-        for sid, declared, since, follows_now in (
-            ("R1-DAY", (("1-DAY", 8),), None, True),
-            ("R1-NONE", (), None, True),
-            ("R1-MIN1", (("1-MINUTE", 1),), None, True),
-            ("R1-SINCE1M", (("1-DAY", 8),), {"1-MINUTE": at - 60_000 * NS}, True),
-            ("R1-MIN2", (("1-MINUTE", 2),), None, False),
+        for sid, declared, since, follows_now, reads in (
+            ("R1-DAY", (("1-DAY", 8),), None, True, True),  # its history is written before T beside it (#6705)
+            ("R1-NONE", (), None, True, False),
+            ("R1-MIN1", (("1-MINUTE", 1),), None, True, False),
+            ("R1-SINCE1M", (("1-DAY", 8),), {"1-MINUTE": at - 60_000 * NS}, True, True),
+            ("R1-MIN2", (("1-MINUTE", 2),), None, False, True),
         ):
             fetch, clock, actor = mock.Mock(return_value=[]), mock.Mock(), mock.Mock()
             source = warmup_venue.Warming()
@@ -782,13 +888,14 @@ class FetchTests(unittest.TestCase):
                 source._warming_prime()
             if follows_now:
                 actor.follow.assert_called_once_with(source, IID, at)
-                self.assertIsNone(state["priming"])
-                clock.set_timer.assert_not_called()
             else:
                 actor.follow.assert_not_called()
-                self.assertIsNotNone(state["priming"])
+            if reads:
                 state["priming"].result(READ_WAIT_S)
-                clock.set_timer.assert_called_once()
+                actor.when_read.assert_called_once_with(state["priming"], source._warming_primed)
+            else:
+                self.assertIsNone(state["priming"])
+                actor.when_read.assert_not_called()
 
     def test_a_completed_warm_up_releases_what_only_the_warm_up_reads(self):
         """#4267: a Paper or Live warm-up's histories, and once every instance has warmed the pre-read, the primed
@@ -880,7 +987,7 @@ class FetchTests(unittest.TestCase):
         summary = warmup_log.summary
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(
                 warmup_log, "summary", lambda states: summaries.append(summary(states)) or summaries[-1]):
-            sources["R1-ETHUSDT"]._warming_wait()
+            sources["R1-ETHUSDT"]._warming_late()
         self.assertEqual([code for code, _ in stopped], ["WARMUP_TIMEOUT"])
         self.assertIn("(reading at T)", stopped[0][1])
         timeout, settled = summaries
@@ -896,10 +1003,11 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(settled["now"], {"complete": 1, "refused": 1})
         clock = mock.Mock()
         warmup_venue.WarmupActor.on_start(mock.Mock(clock=clock))  # type: ignore[arg-type]
-        clock.set_timer.assert_called_once()
-        history.STATES.clear()  # a held Paper start: no instance warms, so no lag timer that never stops
+        self.assertEqual([call.args[0] for call in clock.set_timer.call_args_list],
+                         ["runner-warmup-lag", "runner-warmup-reads"])
+        history.STATES.clear()  # a held Paper start: no instance warms, so no timer that never stops
         warmup_venue.WarmupActor.on_start(mock.Mock(clock=clock))  # type: ignore[arg-type]
-        clock.set_timer.assert_called_once()
+        self.assertEqual(clock.set_timer.call_count, 2)
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""

@@ -144,6 +144,9 @@ Nautilus subscribes a Binance connection's streams 300 ms apart, up to 200 a con
 subscriptions take up to a minute. From T − 45 s each contract's one-minute history up to T − 1 min is
 written and requested first, in the same order, so the native cache holds the same minutes as a replay's (rc7 skips
 a cached bar older than the newest), and only then is the minute stream subscribed (`warmup_venue.WarmupActor.prime`).
+The longer histories whose klines had all closed by the pre-read are written and requested then too; their answers are
+held, and the source gets every history after T in the order declared. rc7 lists the whole Catalog for every request, so the Catalog holds the files of only two contracts at a time,
+each while its requests are answered (`warmup_venue.Turns`).
 Binance stamps a settlement at its hour or some milliseconds after it. At a T on a settlement hour, a replay streams
 a settlement stamped after T to a source subscribed in `on_start`, and never one stamped T itself (a declared funding
 history holds it); the live stream passes it before a Paper or Live source subscribes. For a source that defines
