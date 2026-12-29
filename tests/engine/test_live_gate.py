@@ -828,7 +828,7 @@ class GateTests(unittest.TestCase):
         def compared(seconds, failed=False):
             state.observation, state.last_compare = object(), 0
             answer = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503") if failed else \
-                dict(self.snapshot, observed_ns=self.snapshot["observed_ns"] + seconds * 10**9)
+                dict(self.snapshot, monotonic_ns=self.snapshot["monotonic_ns"] + seconds * 10**9)
             with mock.patch.object(live_observation, "observed_account", side_effect=[answer]), \
                     mock.patch.object(live_connection, "require_clock"):
                 live_connection.tick(self.session, observer, seconds)
