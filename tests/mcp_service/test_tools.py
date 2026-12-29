@@ -334,6 +334,7 @@ class WorkspacePathTests(unittest.TestCase):
         (self.workspace / "AGENTS.md").write_text("mine")  # a note's name taken: found only after the run
         answer, error = self.export("new.py")
         self.assertEqual((error, answer["code"]), (True, "PATH_EXISTS"))
+        self.assertIn("does not exist yet", answer["next_actions"][0], "an export is only made again (#6605)")
         self.assertFalse((self.workspace / "new.py").exists(), "copied in part")
         self.assertEqual((self.workspace / "AGENTS.md").read_text(), "mine")
 

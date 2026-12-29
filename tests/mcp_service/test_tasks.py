@@ -197,6 +197,23 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(answer["write_status"], "unknown", "a replay sealed as interrupted has written (#5971)")
         self.assertIn("research state", answer["next_actions"][0])
 
+    def test_a_cancel_while_a_finished_replay_s_output_is_copied_keeps_its_result(self) -> None:
+        found, copying, cancelled = self.tasks(), threading.Event(), threading.Event()
+
+        def lost(*_, **__):
+            copying.set()
+            cancelled.wait(20)
+            raise OSError("disk full")
+        with patch.object(tools.Staging, "copy_out", lost):
+            task = found.submit(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"})[0]["task_id"]
+            self.release("--trial-id=1")
+            self.assertTrue(copying.wait(20))
+            found.cancel(task)
+            cancelled.set()
+            answer, error = found.result(task, 20)
+        self.assertEqual((answer["code"], answer["write_status"], error), ("TOOL_FAILED", "written", True))
+        self.assertIn("--trial-id=1", answer["answer"]["argv"], "the finished replay's result is lost (#6605)")
+
     def test_a_read_with_wait_seconds_answers_once_the_task_ends(self) -> None:
         # The service sends no notice when a task ends: an Agent that cannot wait reads blindly, and in one session
         # read its tasks 78 minutes after they had ended (#5975).

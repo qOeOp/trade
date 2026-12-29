@@ -199,7 +199,8 @@ class Tasks:
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
             answer, error = tools.tool_failed(task.tool, "running the task", f"{type(failed).__name__}: {failed}"), True
         with self._lock:
-            if task.signalled and isinstance(answer, dict) and answer.get("code") == "TOOL_FAILED":
+            if (task.signalled and isinstance(answer, dict) and answer.get("code") == "TOOL_FAILED"
+                    and "answer" not in answer and answer["write_status"] != "written"):  # else it had finished (#6605)
                 # A replay sealed as interrupted on SIGTERM exits 143 with no JSON (replay.entry).
                 answer = refuse("TASK_INTERRUPTED", f"task {task.id} was stopped with SIGTERM: {answer['message']}",
                                 write_status=answer["write_status"]).as_dict()

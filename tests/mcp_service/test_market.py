@@ -141,6 +141,12 @@ class MarketFollowTests(unittest.TestCase):
                         ["task_id"] for _ in range(2)]
         (done, bad), (unset, _) = anyio.run(session, self.market), anyio.run(session, None)
         first, again = anyio.run(twice)
+
+        async def undated():
+            async with mcp.Client(server.build(self.home, tasks=self.tasks, market=self.market)) as client:
+                return await client.call_tool("market_follow", {"bars_from": "2025-01", "symbols": ["BTCUSDT"]})
+        self.assertEqual(json.loads(anyio.run(undated).content[0].text)["missing"], ["metrics_from", "trades_from"],
+                         "its own arguments, not a command line's flags (#6605)")
         self.assertEqual(first, again)  # the same range joins the running watch
         self.assertFalse(done.is_error)
         self.assertEqual(json.loads(bad.content[0].text)["code"], "USAGE_ERROR")

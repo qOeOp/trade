@@ -61,7 +61,7 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
            follower.name: (follower.description, follower.schema, tools.ADDS),
            market_import.STATE: market_import.STATE_TOOL}
     names = [*registry, *own]
-    words = wording.Wording(registry, names, COMMANDS)
+    words = wording.Wording({**registry, follower.name: follower}, names, COMMANDS)
     tasks.words = words
 
     async def list_tools(context, params) -> types.ListToolsResult:
