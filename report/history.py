@@ -31,6 +31,9 @@ holdout added (_prior_trials). Lines opened in one quarter share a holdout, so a
 count there; searches outside this ledger do not show. Both count every candidate, also when the test of one participant
 alone is read (`source`), and every participant whose holdout ran before it lost its economic evidence: it keeps no row,
 but its look was taken (lost-evidence-look-20261226.zh.md).
+
+A closed line is judged on the trials at its closing commit (testing.judged_trials): what other lines run later moves
+neither its development bar nor its holdout's (#6585). Its source reviews are read as the ledger stands.
 """
 
 from __future__ import annotations
@@ -503,13 +506,15 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                  records: list, days: tuple[date, date, Mapping], source: str | None = None) -> dict:
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
     ordered by development-period Sharpe, and the participants without economic evidence; its research trial count and the
-    earlier searches of its holdout among `counted` (testing.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
+    earlier searches of its holdout among `counted` (testing.counted_trials' counted trials, for a closed line those at its
+    closing instead, testing.judged_trials; None: not read, `holdout_prior_trials` None, and
     no development gate or holdout is decided). `days` (market_days) are the market days the test is planned on. With `source`, the test
     of that participant alone: its row's cells and summary are the whole test's, since each participant's plan,
     segments, readings and control are its own, and of the others only their countable holdout runs are read, for the
     holdout `discount` they share, and the returns the line's multiple-testing reading takes (what decision reads,
     without loading every other participant's runs: #4911)."""
     record = lines.read_line(conn, line)
+    counted = None if counted is None else testing.judged_trials(conn, record["line_id"], counted)
     held = datetime.combine(lines.holdout_end(date.fromisoformat(record["dev_end"])), time())
     holdout_until = min(held, datetime.combine(days[1], time()))
     rows: list[dict] = []

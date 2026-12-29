@@ -134,6 +134,18 @@ def counted_trials(conn: db.LedgerConnection, matches: Callable[[int, int], bool
     return {"counted": counted, "reproductions": reproductions, "stopped_before_strategy": stopped}
 
 
+def judged_trials(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None = None) -> list[dict]:
+    """The counted trials `line` is judged on: an open line's are those of the ledger as `conn` reads it (`counted`, when
+    already read); a closed line's are those at the commit that closed it (lines.closing_commit), each with the status it
+    had then, so no trial opened or sealed later moves its verdict either way (#6585). Whether a run carries economic
+    evidence is still judged as `conn` reads it, so a source review that fails later counts."""
+    closing = lines.closing_commit(conn, line)
+    if closing is None:
+        return counted_trials(conn)["counted"] if counted is None else counted
+    with db.read_as_of(conn.profile, closing) as then:
+        return counted_trials(then)["counted"]
+
+
 def _contracts(value) -> set[str]:
     """The Binance symbols of a counted trial (counted_trials' `instruments`, from input_identity.symbols)."""
     return {item for item in value if isinstance(item, str)} if isinstance(value, (list, tuple)) else set()
@@ -302,13 +314,13 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
     """{ledger_commit, multiple_testing, deflated_sharpe}: a line's multiple-testing reading alone and, by trial ID as
     text, the deflated Sharpe range (deflated_range) of each of the line's own passed research runs with economic
     evidence, as `research status` gives them, without its comparison table and the market read behind it. Both move
-    with every overlapping trial of the ledger, so a run's sealed report cannot hold them."""
+    with every overlapping trial until the line closes (judged_trials), so a run's sealed report cannot hold them."""
     checker = availability.check_identity()
     with db.read_as_of(db.profile(ledger), at) as conn:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
         assess = report_candidates.assessor(conn, checker, records)
-        testing = multiple_testing(conn, record["line_id"], counted_trials(conn)["counted"], assess)
+        testing = multiple_testing(conn, record["line_id"], judged_trials(conn, record["line_id"]), assess)
         passed, _ = report_candidates.passed_research_runs(conn, assess, line_ids=[record["line_id"]])
         ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
