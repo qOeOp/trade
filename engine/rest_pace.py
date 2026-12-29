@@ -19,9 +19,10 @@ import time
 import urllib.parse
 
 WEIGHT_PER_MINUTE = 1200
-# What is left of the minute is Nautilus's own reads, which this module does not see but for an entry's refresh (sent):
-# every open order and algo order (engine.live_node: at most 480 a minute, also while reads fail), positions (15), and the
-# repeats of failed refreshes not counted here (105: of 14 entries read in a minute and 7 whose read failed just before).
+# What is left of the minute is for Nautilus's own reads, which this module does not see but for account refreshes (sent):
+# its checks of open orders and positions (engine.live_node: at most 495 a minute, also while reads fail) and the repeats of
+# failed refreshes not counted here (105 while Binance answers 5xx). Beyond that: open orders read again as the user stream
+# reconnects (80), trades read after a position mismatch, single orders (1 each).
 # Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596).
 ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250

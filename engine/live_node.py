@@ -21,10 +21,11 @@ from engine.live_source import live_source
 ENTRY_GATE = ExecAlgorithmId("LIVE-GATE")
 # Nautilus's check of all open orders and algo orders weighs 80 of the 2 400 Binance allows a minute, answered or not, and past
 # 2 400 stops and closes are refused too (#6677). A failed read is sent again once, 20 seconds later (rc7: after 1, 2 and 4
-# seconds), and no check starts while one runs: with a check every 12 seconds, six fit in a minute whatever fails, as when all
-# are answered every 10. Without the one repeat a single failed read would end a start, one around held positions too.
+# seconds), and no check starts while one runs: with a check every 12 seconds these checks send at most six in a minute, however
+# they fail. Without the one repeat a single failed read would end a start, one around held positions too.
 OPEN_CHECK_SECONDS = 12.0
 READ_RETRY_MS = 20_000
+RECONCILIATION_SECONDS = 45  # Nautilus's limit (rc7: 30) of a start's reconciliation, and of a check: room for two such repeats
 # The native adapter's environment of each Live environment (engine.live_venue.VENUES): DEMO is Binance Demo Trading.
 NATIVE = {"live": BinanceEnvironment.LIVE, "demo": BinanceEnvironment.DEMO}
 
@@ -41,6 +42,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     builder.with_cache_config(history.cache_config(loaded.warmup if loaded else (), flush_on_start=False))
     builder.with_cache_database_factory(cache_config)
     builder.with_load_state(False).with_save_state(False)
+    builder.with_timeout_reconciliation(RECONCILIATION_SECONDS)
     builder.with_exec_engine_config(LiveExecutionEngineConfig(
         load_cache=True, reconciliation=True, reconciliation_instrument_ids=instrument_ids,
         filter_unclaimed_external_orders=True, open_check_interval_secs=OPEN_CHECK_SECONDS,

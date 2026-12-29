@@ -112,7 +112,8 @@ each read for themselves, so a long outage denies them one by one, and an error 
 takes, every one. During a ban with more than five seconds left they are denied without a request. Open positions keep
 their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an account read.
 Nautilus sends a failed read of its own again once, after 20 seconds, so that the repeats leave stops and closes room in
-Binance's request weight; a start one of whose first reads fails takes that much longer.
+Binance's request weight. A start whose first reads fail takes 20 seconds longer for each, and ends once connecting takes
+60 seconds or reconciling 45.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks

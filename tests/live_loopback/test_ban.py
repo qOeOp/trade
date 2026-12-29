@@ -28,7 +28,7 @@ class BanTests(unittest.TestCase):
                 self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (0, []))
 
     def test_a_run_holding_nothing_hands_its_start_back_instead_of_reconciling_through_the_ban(self):
-        """#4039: rc7 reconciles open orders every 10 s through a ban (41 requests in 180 s on a flat run)."""
+        """#4039: rc7 reconciles open orders through a ban (every 10 s: 41 requests in 180 s on a flat run)."""
         with Loopback() as run:
             run.start()
             run.ready()

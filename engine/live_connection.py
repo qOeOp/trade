@@ -695,8 +695,8 @@ def judge(session, cache, snapshot: dict) -> None:
         return
     state.agreed = None
     if "positions" in found and phantom(session, cache, snapshot):
-        # Two reads a native position check apart both find Binance flat and the cache holding a position: no fill in
-        # flight explains that, and native reconciliation had its cycle. The run ends there (venue_flat_exit).
+        # Two reads both find Binance flat and the cache holding a position: no fill in flight explains that, and
+        # native reconciliation had its cycle, unless its reads failed (#6679). The run ends there (venue_flat_exit).
         if state.phantom_ns is not None and \
                 snapshot["observed_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
             venue_flat_exit(session, cache, snapshot)
