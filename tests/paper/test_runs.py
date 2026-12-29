@@ -340,6 +340,12 @@ class AdmissionTests(unittest.TestCase):
                    "container": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
 
         def answer(*argv, timeout=None):  # as docker: containers removed since they were listed fail the whole command
+            if ending and argv[0] == "stats":
+                return subprocess.CompletedProcess(argv, 1, b"", b"EOF\n")
+            if ending and argv[0] == "ps":  # the listing after that EOF; the container is gone by the next command
+                removed.add("trade-paper-x-1-runner")
+                if ending.pop() == "running" or "--all" in argv:
+                    return subprocess.CompletedProcess(argv, 0, answers["ps"].encode(), b"")
             gone = [name for name in argv if name in removed]
             if argv[0] == "stats" and (ended := unnamed.intersection(argv)):  # removed while it was read, or Docker failed
                 removed.update(unnamed - {"trade-live-r-runner"})
@@ -351,6 +357,7 @@ class AdmissionTests(unittest.TestCase):
                 "".join(f"Error response from daemon: No such container: {name}\n" for name in gone).encode())
         removed: set[str] = set()
         unnamed: set[str] = set()
+        ending: list[str] = []
         with mock.patch.object(runs, "_docker", side_effect=answer) as checked:
             self.assertEqual(runs.host_runs(), [
                 {"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner",
@@ -372,6 +379,11 @@ class AdmissionTests(unittest.TestCase):
             unnamed.add("trade-live-r-runner")  # it still runs, so the failure is Docker's
             self.assertEqual(refused(runs._usage, names, True).code, "RUNTIME_UNAVAILABLE")
             unnamed.clear()
+            for seen in ("running", "exited"):  # #6694: its removal has begun, and it is still listed
+                removed.clear()
+                ending.append(seen)
+                self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536}, seen)
+                self.assertEqual(ending, [])
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 0, "trade-live-r-runner": 2048})
             self.assertEqual(runs._usage(names, True), {"trade-live-r-runner": 1536})
             removed.update(names)
