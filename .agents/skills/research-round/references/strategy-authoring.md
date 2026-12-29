@@ -65,7 +65,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
   `on_load` sets it back whole, replacing shared state rather than merging into it; nothing rebuilds
   it from state after the save, and `on_historical_*` never write shared state (one instance's
-  warm-up may run after another's `on_load`). Before publishing, check in a script run with `replay_analyze` (below) that a new
+  warm-up may run after another's `on_load`). A source sets no timer or alert on its clock; its `on_start`
+  subscribes each instance to its contract's one-minute bars and the klines of every period `WARMUP` declares,
+  of other contracts' bars to such klines alone, and changes no subscription later. A run of any other source ends at its
+  first interruption, and neither `candidate_publish` nor `paper start` finds it. Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,
@@ -76,8 +79,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
-  stop not yet activated: its activation price), and is held as above if the interruption crossed a
-  funding settlement; an activated trailing stop (one without an activation price activates at once)
+  stop not yet activated: its activation price), which ends it; it is held as above only if the interruption
+  crossed a funding settlement; an activated trailing stop (one without an activation price activates at once)
   or a trigger on another price than the last or the mark makes every interruption end the run. A
   trailing stop needs an initial trigger price, or replay and Paper deny it (Nautilus's own `OrderDenied` reason `MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
@@ -127,13 +130,14 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   the old one still reads `ACCEPTED` and is no protection. A rejected cancel leaves it working; close
   with a reduce-only order when the new one is denied or rejected or its trigger is already passed.
   Honor a declared entry lifetime with native expiry or a
-  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel on a timer. Under `bars`,
+  cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel, never on a timer, on the first
+  one-minute bar whose `ts_event` is the lifetime or more after that of the bar it was submitted on. Under `bars`,
   native expiry fires at the first bar stamp at or after the deadline whose price differs from the
   last, but only after that bar's first price point that differs from the last has matched (its
   open when that differs from the previous close, else its first high or low leg), so a gap
   through the limit still fills, up to 59.999 s after a deadline inside the bar: through bars at an
-  unchanged price the order keeps resting and counting toward the exposure limit, so cancel on a
-  timer where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
+  unchanged price the order keeps resting and counting toward the exposure limit, so cancel it on
+  the last bar stamped before the deadline where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
   deadline reports one bar late. Never add a
   target the source lacks.
 - The audit refuses a run in which a position is larger than its resting stops (reduce-only, closing
