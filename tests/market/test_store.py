@@ -1468,6 +1468,14 @@ class LaterImportTests(unittest.TestCase):
             with self.subTest(case):
                 self.assertEqual(refused(selected, *given, error=Refusal).code, "UNIVERSE_NOT_COVERING_WINDOW")
         universe._BEGUN.clear()
+        listed = next(item for item in found.info if item["symbol"] == "BTCUSDT")
+        for case, change in {"listed since": lambda: listed.update(onboardDate=day_ms(date(2025, 2, 27))),
+                             "listed no more": lambda: found.info.remove(listed)}.items():  # the klines would not be its own
+            change()
+            with self.subTest(case):
+                refusal = refused(selected, None, ns(MAR) + minute, error=Refusal)
+                self.assertEqual((refusal.code, "BTCUSDT" in str(refusal)), ("UNIVERSE_NOT_COVERING_WINDOW", True))
+        found.info.append({**listed, "onboardDate": day_ms(JAN)})
         found.rest.clear()
         with patch.object(sources, "rest_klines", side_effect=refuse("SOURCE_UNREACHABLE", "no answer")):  # no guess without it
             self.assertEqual(refused(selected, None, ns(MAR) + minute, error=Refusal).code, "SOURCE_UNREACHABLE")
