@@ -32,8 +32,8 @@ class LostKlineTests(unittest.TestCase):
             run.venue.bar(symbol, TERMS["price"], volume=2)
         self.assertEqual(run.wait_exit(300), 3, run.log()[-3000:])
         self.assertEqual(run.events()[-1]["event"], "rewarming")
-        [closed] = run.named("entries_closed")
-        self.assertEqual((closed["reason"], closed["bar_type"], closed["missing_ns"]),
+        [closed], [lost] = run.named("entries_closed"), run.named("kline_missing")
+        self.assertEqual((closed["reason"], lost["bar_type"], lost["missing_ns"]),
                          ("bars_missing", KLINE, close * 10**9 - 10**6))
         self.assertEqual((run.venue.requested("POST", "/fapi/v1/order"), run.named("entry_refused")), (0, []))
         run.start()

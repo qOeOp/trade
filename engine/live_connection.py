@@ -348,9 +348,9 @@ def kline_lost(session, source) -> None:
         if minute is not None and minute.ts_event + MILLISECOND_NS < due:
             continue
         state.lost.add((kind, due))
-        after_ns, missing_ns = came - MILLISECOND_NS, due - MILLISECOND_NS
-        session.event("kline_missing", strict=False, bar_type=kind, after_ns=after_ns, missing_ns=missing_ns)
-        close_entries(session, "bars_missing", bar_type=kind, after_ns=after_ns, missing_ns=missing_ns)
+        after_ns = came - MILLISECOND_NS
+        session.event("kline_missing", strict=False, bar_type=kind, after_ns=after_ns, missing_ns=due - MILLISECOND_NS)
+        close_entries(session, "bars_missing", bar_type=kind, after_ns=after_ns)
 
 
 def rewarm_due(session) -> bool:

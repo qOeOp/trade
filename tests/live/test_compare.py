@@ -365,7 +365,7 @@ class Compare(unittest.TestCase):
         kind, stamp = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL", 300 * 10**9 - 10**6
         rows = compare.never_came([
             {"event": "kline_missing", "bar_type": kind, "missing_ns": stamp, "observed_ns": 360 * 10**9},
-            {"event": "entries_closed", "reason": "bars_missing", "bar_type": kind, "missing_ns": stamp, "observed_ns": 1}])
+            {"event": "entries_closed", "reason": "bars_missing", "bar_type": kind, "observed_ns": 1}])
         run = shared.run_record(rows, events=[])
         self.assertEqual(shared.late_aggregates(run["late_aggregates"], 0, 300 * 10**9),
                          {"BTCUSDT": [(300 * 10**9, kind, 60 * 10**9)]})

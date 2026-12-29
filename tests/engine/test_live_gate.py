@@ -976,17 +976,17 @@ class GateTests(unittest.TestCase):
 
     def test_a_longer_kline_that_never_came_closes_entries_before_the_source_decides_on_its_close(self):
         self.assertEqual(self.lost_hour()[0], [])  # flat: the run starts again to warm up, the source decides no more
-        [closed] = self.events_named("entries_closed")
-        self.assertEqual((closed["reason"], closed["bar_type"], closed["missing_ns"] - closed["after_ns"]),
+        [closed], [lost] = self.events_named("entries_closed"), self.events_named("kline_missing")
+        self.assertEqual((closed["reason"], lost["bar_type"], lost["missing_ns"] - lost["after_ns"]),
                          ("bars_missing", str(HOUR), 3_600_000_000_000))
         self.session.cancel_entries.assert_called_once_with("bars_missing")
         minute = str(BAR)
         with mock.patch.object(live_connection.boundary, "behind", return_value=[
-                (kind, f"{SYMBOL}-PERP.BINANCE", 0, closed["missing_ns"] + 1_000_000) for kind in (str(HOUR), minute)]), \
+                (kind, f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 1_000_000) for kind in (str(HOUR), minute)]), \
                 mock.patch.object(live_connection, "native_cache", return_value=mock.Mock(bar=lambda _: None)):
             live_connection.kline_lost(self.session, SimpleNamespace(_live_symbol=SYMBOL))  # another instance's, that close
-            self.session.connection.bars["ETHUSDT", str(HOUR)] = closed["missing_ns"] + 3_600_000_000_000
-            live_connection.boundary.behind.return_value = [(str(HOUR), f"{SYMBOL}-PERP.BINANCE", 0, closed["missing_ns"] + 3_600_001_000_000)]
+            self.session.connection.bars["ETHUSDT", str(HOUR)] = lost["missing_ns"] + 3_600_000_000_000
+            live_connection.boundary.behind.return_value = [(str(HOUR), f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 3_600_001_000_000)]
             live_connection.kline_lost(self.session, SimpleNamespace(_live_symbol="ETHUSDT"))  # came, but was not handed on
         self.assertEqual([row["bar_type"] for row in self.events_named("kline_missing")], [str(HOUR), minute])  # each once
         self.assertEqual(len(self.events_named("entries_closed")), 1)
