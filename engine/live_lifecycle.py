@@ -244,7 +244,7 @@ class Observer(Strategy):
                 rest = VENUES[session.manifest["config"]["environment"]]["rest"]
                 if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (
                         self.cache.positions_open() or pending_orders(self.cache)):
-                    # rc7 reconciles every 12 s through a ban and cannot be paused (#4039): a run holding nothing ends
+                    # rc7 reconciles every 18 s through a ban and cannot be paused (#4039): a run holding nothing ends
                     # this start as an interruption does, and its next start waits for the ban's end (engine.live).
                     session.interrupt_requested.set()
             elif session.mode == "held":

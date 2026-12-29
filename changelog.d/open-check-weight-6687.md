@@ -1,0 +1,1 @@
+- Fixed — Live: with many entries in a minute in which Binance's REST fails, the run's reads can pass Binance's request limit, past which stops and closes are refused too, in fewer cases. Nautilus checks the open orders every 18 seconds instead of 12, so a lost order message is found up to 6 seconds later (#6687).
