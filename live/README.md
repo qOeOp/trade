@@ -265,7 +265,8 @@ without the 120-second bound.
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
 itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
-(`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry and reads the account as
+(`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry (one that
+expires too soon for the wait is refused, which ends the run) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
 is, if both are not found flat within 15 seconds, or if the run is stopped, interrupted or killed before that, it fails as for any
