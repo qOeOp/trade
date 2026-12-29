@@ -190,7 +190,8 @@ that Binance no longer holds, and native reconciliation does not match it.
 - When Binance holds nothing at all (no position on any symbol, no open or conditional order) there is nothing to close: the
   run records `venue_closed` for each such position, then `venue_flat`, sends nothing and ends, and the control releases the
   slot. The next run starts from a fresh native identity. This is judged when a start again on a flat account has connected, at
-  an entry's second disagreeing read, and when two comparisons at least 30 seconds apart both find it.
+  an entry's second disagreeing read, and when two comparisons at least 30 seconds apart both find it with
+  no failed one between them, or ten do while some fail.
 
 **A delisted contract's settlement** is not such an ending (`engine/live_settlement.py`, #6394). From five seconds before the
 delisting time entries on it stay closed and, while a position is held there, the account is read every ten seconds. It is a

@@ -7,7 +7,7 @@ import time
 from nautilus_trader.trading import Strategy
 
 from engine import live_observation, live_settlement, protection
-from engine.live_connection import venue_legs
+from engine.live_connection import PHANTOM_READS, venue_legs
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import keep, owned, pending_orders
 from engine.live_venue import require_flat
@@ -111,7 +111,8 @@ def held_tick(session, cache, now: float) -> None:
     user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
     that is not flat is judged for stops and working entries (held_verdict). A flat read with a position still in the
     cache (a stop's fill rc7's reconciliation dropped), or with an inherited order still SUBMITTED (an entry Binance
-    filled while no process heard it, #5248), first queries the run's open orders natively (#4025)."""
+    filled while no process heard it, #5248), first queries the run's open orders natively (#4025), and again after a
+    failed read, as the query may have failed too, until PHANTOM_READS reads found it flat (#6679)."""
     state = session.connection
     live_settlement.follow(session, cache)
     if state.observation is None:
@@ -123,7 +124,7 @@ def held_tick(session, cache, now: float) -> None:
     try:
         snapshot = live_observation.observed_account(session, "held", state.observation)
     except Refusal:
-        state.observation = None
+        state.observation, state.phantom_ns = None, None
         return
     if snapshot is None:
         return
@@ -135,7 +136,9 @@ def held_tick(session, cache, now: float) -> None:
         if exc.code == "LIVE_ACCOUNT_NOT_FLAT":
             held_verdict(session, snapshot)
         return
-    if state.phantom_ns is None and (owned(cache.positions_open, session.manifest) or session.submitted):
+    state.phantom_reads += 1
+    if state.phantom_ns is None and state.phantom_reads < PHANTOM_READS and (
+            owned(cache.positions_open, session.manifest) or session.submitted):
         state.phantom_ns = snapshot["monotonic_ns"]
         for order in owned(cache.orders, session.manifest):
             if not order.is_closed:
