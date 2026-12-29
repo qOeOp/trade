@@ -189,7 +189,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
 - Act on state the instances share only from the next bar: keep what a bar writes under its `ts_event` and read
   only what is stamped before your own bar; of positions and balances, count only fills stamped before it, as the
   scaffold's `equity` does. Nautilus calls several subscribers of one bar in an order that is random in each run, and
-  Paper and Live take different contracts' bars of one close as they arrive, so a source that acts on the same
+  Paper and Live run each instance as its own bars arrive, so a source that acts on the same
   close can trade differently on the same input.
 - A constant, normalisation or quantile fixed in the file that scales size is estimated on the development
   period only: the full sample is look-ahead. One the source recomputes from past bars is not covered.
