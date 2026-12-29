@@ -1,9 +1,14 @@
 // One-minute bars from a paper run's journal, gathered into candles of a longer period. Times are UTC
 // seconds at each candle's open, as the chart takes them.
-import { amount } from "./format";
+import { amount, places } from "./format";
 import type { JournalLine } from "./journal";
 
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
+
+/** The most decimals a price of `bars` prints, -1 with none: a journal's bar, whose prices are text, prints its
+ *  contract's own; prices read as numbers have lost their trailing zeros, so all of them together say it. */
+export const priceDecimals = (bars: readonly (Candle | JournalLine)[]): number =>
+  bars.reduce((most, b) => Math.max(most, places(b.open), places(b.high), places(b.low), places(b.close)), -1);
 
 /** The open, in UTC seconds, of the `minutes` candle a bar stamped `tsNs` (its close) falls in. */
 export const candleOpen = (tsNs: number, minutes: number) => {
