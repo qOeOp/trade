@@ -46,11 +46,14 @@ test("the desktop launch page reads Live before its first read, not that it is n
   assert.match(unavailableReason({ ...liveTrading.get().view, reason: "LIVE_UNAVAILABLE" }), /not answering/);
 });
 
-test("a held snapshot is offline, with its prices' age in the units the phone uses elsewhere", async () => {
+test("a snapshot's prices show their age, one held while the service is offline that too", async () => {
   const { namespace } = loader({ stubs: { "icons/Icon": { Icon: () => null }, "state/market": { marketCoin: {}, useMarketView() {}, useOverviewService() {}, useSnapshot() {} }, "state/marketLocal": { useMarketLocal() {} } } });
-  const { heldAge } = await namespace("widgets/market/CoinsWindow.tsx");
+  const { PricesAge } = await namespace("widgets/market/CoinsWindow.tsx");
+  const age = (snapshot, now, offline) => renderToStaticMarkup(createElement(PricesAge, { snapshot, now, offline })).split(/<[^>]+>/).join("");
   const at = Date.UTC(2026, 10, 29, 12), snapshot = (updated) => ({ sources: { quotes: { updated, error: null } } });
-  assert.equal(heldAge(snapshot(new Date(at - 30_000).toISOString()), at), "Offline · prices from 30 s ago");
-  assert.equal(heldAge(snapshot(new Date(at - 600_000).toISOString()), at), "Offline · prices from 10 min ago");
-  assert.equal(heldAge(snapshot(null), at), "Offline · last prices held");
+  const old = snapshot(new Date(at - 600_000).toISOString());
+  assert.equal(age(old, at, true), "Offline · prices from 10 min ago");
+  assert.equal(age(snapshot(null), at, true), "Offline · last prices held");
+  assert.equal(age(old, at, false), "Updated 10 min ago", "its feed may have stopped behind a service that answers");
+  assert.equal(age(snapshot(null), at, false), "");
 });

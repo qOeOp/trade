@@ -1,24 +1,28 @@
 import { runKey } from "../lib/paperApi";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Command } from "cmdk";
 import { ACTIVE } from "../model/chain";
 import type { LineageWidget } from "../model/types";
 import { useAtom } from "../state/atom";
 import { useSnapshot } from "../state/market";
 import { showCoin, showVersion } from "../state/navigate";
-import { useSelection } from "../state/selection";
-import { paletteOpen } from "../state/shell";
+import { useLineReadings } from "../state/researchReadings";
+import { useResearchLines } from "../state/researchLines";
+import { select, useSelection } from "../state/selection";
+import { paletteOpen, showRunsPage } from "../state/shell";
 import { isStopping, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../state/paper";
+import { offered } from "../lib/lines";
 import { executionPlane } from "../lib/plane";
 import { machinesDialog, useMachines } from "../state/machines";
 import { plural } from "../lib/format";
 import { Kbd, SCRIM } from "../ui/primitives";
-import { VersionLine } from "../widgets/VersionLine";
+import { VersionLine, VersionName } from "../widgets/VersionLine";
 import type { Action } from "./commands";
 import { returnFocus } from "./returnFocus";
 
 const ITEM = "flex cursor-pointer items-center gap-3 rounded-control px-2 py-1";
-const versionValue = (n: LineageWidget["nodes"][number]) => `${n.id} ${n.trials.join(" ")} ${n.change ?? ""}`;
+/** A version the palette offers: by its reading in the graph, or by name on the release host, which draws none. */
+type Version = { id: string; value: string; mark: ReactNode; change: string | null; show: () => void };
 
 /** ⌘K: jump to any version by name or by what it changed, to a contract of the Market snapshot already read
  *  (by symbol, base or coin name; none while no snapshot is read), or run a command. Contracts show once
@@ -32,14 +36,21 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   useEffect(() => { if (!open) { setPage(null); setQuery(""); } }, [open]);
   useEffect(() => returnFocus(paletteOpen), []);
   const coins = useSnapshot()?.coins ?? [];
-  const nodes = useMemo(() => [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)), [lineage]);
+  const { lines } = useResearchLines(), { lines: readings } = useLineReadings();
+  // The release host's versions are its toolbar's (shell/toolbar/VersionWidget.tsx), and a pick does the same.
+  const versions = useMemo((): Version[] => executionPlane()
+    ? [...lines].reverse().filter((l) => !l.closed).flatMap((l) => offered(l, readings[l.name]?.recommended).map((id) => (
+      { id, value: `${id} ${l.name}`, mark: <VersionName version={id} />, change: l.name, show: () => { select(id); showRunsPage(); } })))
+    : [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)).map((n) => (
+      { id: n.id, value: `${n.id} ${n.trials.join(" ")} ${n.change ?? ""}`, mark: <VersionLine node={n} />, change: n.change ?? null, show: () => showVersion(n.id) })),
+  [lineage, lines, readings]);
   const close = (run: () => void) => () => { paletteOpen.set(false); run(); };
   const paper = usePaperService() === "present";
   const listing = usePaperRuns(), runs = listing?.runs.filter((r) => ACTIVE.has(r.state)) ?? [];
   const asked = useAtom(stopping), stoppable = runs.filter((r) => !isStopping(r, asked));
   // With a remote machine registered a running version can still start elsewhere: the dialog says where.
   const own = useAtom(starting), several = useMachines().length > 0, busy = new Set(several ? [] : [...runs.map((r) => r.candidate), ...own.keys(), ...(listing?.starting ?? [])]);
-  const idle = nodes.filter((n) => !busy.has(n.id)), first = idle.find((n) => n.id === selected);
+  const idle = versions.filter((n) => !busy.has(n.id)), first = idle.find((n) => n.id === selected);
   const pickable = first ? [first, ...idle.filter((n) => n !== first)] : idle;
   const back = (e: KeyboardEvent) => { if (page && !query && e.key === "Backspace") { e.preventDefault(); setPage(null); } };
   return (
@@ -53,8 +64,8 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
           <Command.Empty className="px-3 py-6 text-center text-fg-faint">No matching version that is not running paper</Command.Empty>
           <Command.Group heading="Run paper on">
             {pickable.map((n) => (
-              <Command.Item key={n.id} value={versionValue(n)} onSelect={close(() => startDialog.set(n.id))} className={ITEM}>
-                <VersionLine node={n} />
+              <Command.Item key={n.value} value={n.value} onSelect={close(() => startDialog.set(n.id))} className={ITEM}>
+                {n.mark}
                 <span className="min-w-0 flex-1 truncate text-small text-fg-faint">{n === first && <span className="text-fg-muted">Selected · </span>}{n.change}</span>
               </Command.Item>
             ))}
@@ -95,10 +106,10 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
             ))}
           </Command.Group>
         )}
-        <Command.Group heading={`Versions · ${nodes.length}`}>
-          {nodes.map((n) => (
-            <Command.Item key={n.id} value={versionValue(n)} onSelect={close(() => showVersion(n.id))} className={ITEM}>
-              <VersionLine node={n} />
+        <Command.Group heading={`Versions · ${versions.length}`}>
+          {versions.map((n) => (
+            <Command.Item key={n.value} value={n.value} onSelect={close(n.show)} className={ITEM}>
+              {n.mark}
               <span className="min-w-0 flex-1 truncate text-small text-fg-faint">{n.change}</span>
             </Command.Item>
           ))}

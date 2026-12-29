@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { Group, Panel, Separator, usePanelRef, type LayoutChangedMeta } from "react-resizable-panels";
 import type { LineageWidget } from "../model/types";
 import { useView, useWidget } from "../model/view";
@@ -31,7 +31,7 @@ const EDITOR_MIN = "45%";
 // either page. A hidden side takes no space; sizes are
 // pixels and come back when a side reopens. The window's width bounds every row, so a long name or
 // a wide table scrolls or truncates inside its island instead of pushing the sides off screen.
-export function Shell() {
+export function Shell({ notices }: { notices: ReactNode }) {
   const view = useView();
   const lineage = useWidget<LineageWidget>("lineage");
   const paper = usePaperPanel();
@@ -58,7 +58,11 @@ export function Shell() {
     <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden bg-frame">
       <Dimming />
       <RunDriver />
-      <MainToolbar />
+      <div className="min-w-0">
+        <MainToolbar />
+        {/* In the layout, not over it: a notice stays until it is closed and may cover no control, a run's Stop above all. */}
+        <div className="grid gap-2 px-(--stripe-w) pb-2 empty:hidden">{notices}</div>
+      </div>
       <div className="flex min-h-0 min-w-0">
         <Stripe side="left" windows={windows} actions={actions} />
         <Group orientation="horizontal" className="min-w-0 flex-1" onLayoutChanged={keep}>

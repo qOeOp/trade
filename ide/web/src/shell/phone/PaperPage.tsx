@@ -11,7 +11,7 @@ import { placeOf } from "../../lib/place";
 import { fixed, signed } from "../../lib/format";
 import { precisions } from "../../lib/journal";
 import { orders, ordersText, priceText, quantityText } from "../../model/events";
-import { follow, useStream } from "../../state/paperStream";
+import { follow, useStream, type Stream } from "../../state/paperStream";
 import { paperEquity, paperHeld, paperIssues, paperUnknown } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { awayText, machines } from "../../state/machines";
@@ -31,15 +31,15 @@ import { PhoneTop } from "./PhoneTop";
 
 /** When a paper run started and, once sealed, stopped, in ms: a sealed run's listing has no readings, its seal has both. */
 const ms = (ns: number | null | undefined) => (ns != null ? ns / 1e6 : null), span = (run: PaperRun) => ({ start: ms(run.readings?.started_ns ?? run.seal?.started_ns), stop: ms(run.seal?.stopped_ns) });
-/** The desktop's readings card for a paper run, from its listing: the max drawdown (now: on the listing's outline of
- *  the path), the return (by its stop, once sealed) and the annual return once it has run 30 days. */
-function facts(run: PaperRun, now: number): Facts {
+/** The desktop's readings card for a paper run, from its listing: the max drawdown (now: on the whole path its stream
+ *  sends, as the listing's outline of it can miss the peak), the return (by its stop, once sealed) and the annual return once it has run 30 days. */
+function facts(run: PaperRun, s: Stream | null, now: number): Facts {
   const money = paperEquity(run), { start, stop } = span(run), end = stop ?? now;
   const days = start === null ? 0 : (end - start) / DAY_MS;
   return {
     basis: "Measured on the account's minute snapshots", mdd: run.readings?.max_drawdown ?? run.max_drawdown,
     annual: annualized(money.ret, days), short: days < ANNUAL_DAYS ? days : undefined,
-    account: { ret: money.ret, dd: drawdownNow(money.starting, money.points), ended: stop !== null, stale: false },
+    account: { ret: money.ret, dd: s?.readings ? drawdownNow(money.starting, s.readings.equity) : null, ended: stop !== null, stale: !s?.readings && !s?.loaded },
   };
 }
 
@@ -91,7 +91,7 @@ export function PaperPage({ id }: { id: string }) {
         </div>
         {money.points.length > 1 && <div className="px-3 pt-3"><EquityLine points={money.points} levels={levels} places={0} /></div>}
         <div className="px-3 pt-3 text-dense">
-          <Board f={facts(run, now)} />
+          <Board f={facts(run, s, now)} />
         </div>
         <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, paperUnknown(run) && <Unknown />, places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [

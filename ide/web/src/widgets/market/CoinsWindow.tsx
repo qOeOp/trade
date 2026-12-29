@@ -45,10 +45,12 @@ const COLUMNS: Column<Row>[] = [
 export const marketDown = (service: ReturnType<typeof useOverviewService>): string | null =>
   service === "absent" ? "Market data is not served by this IDE." : service === "offline" ? "Market data offline. Reconnecting automatically." : null;
 
-/** What a page drawing a held snapshot says while the overview service is offline: that, and how old its prices are. */
-export function heldAge(snapshot: Snapshot, now: number): string {
-  const updated = snapshot.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : NaN;
-  return Number.isFinite(updated) ? `Offline · prices from ${ago(updated, now)} ago` : "Offline · last prices held";
+/** How old the prices a page draws are, which a feed that stopped behind a service still answering shows too; while the
+ *  overview service is offline, that as well. */
+export function PricesAge({ snapshot, offline, now }: { snapshot: Snapshot; offline: boolean; now: number }) {
+  const updated = snapshot.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : NaN, known = Number.isFinite(updated);
+  if (offline) return <span className="text-misses-fg">{known ? `Offline · prices from ${ago(updated, now)} ago` : "Offline · last prices held"}</span>;
+  return known ? <>Updated {ago(updated, now)} ago</> : null;
 }
 
 /** What a Market window shows before the overview's first snapshot: that the service is down, else `children`. */

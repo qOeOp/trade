@@ -34,7 +34,7 @@ const { Shell } = await loader({ stubs: {
   "shell/toolWindows": { toolWindows: () => [] },
 } }).namespace("shell/Shell.tsx");
 
-const themeLabel = () => find(render(Shell), CommandPalette).props.actions.find((a) => a.id === "theme").label;
+const themeLabel = () => find(render(Shell, {}), CommandPalette).props.actions.find((a) => a.id === "theme").label;
 
 test("the palette's theme command names the choice made after the commands were first built", () => {
   assert.equal(themeLabel(), "Switch theme (now: System)");
