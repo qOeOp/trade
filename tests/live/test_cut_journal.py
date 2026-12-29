@@ -133,6 +133,7 @@ class CutJournalTests(LiveFixture):
             self.assertEqual(judged(lambda: release.idle_locked(self.root)), ("idle", True))
             self.assertEqual(judged(lambda: len(daily.needed(self.root, 0)))[1], True)
         self.assertTrue(judged(lambda: compare.starts(self.journal))[1])
+        self.assertEqual(judged(lambda: runs.stop_reason(self.directory)), ("drawdown", True))
 
     def test_a_damaged_line_elsewhere_or_in_the_control_s_journals_is_still_refused(self):
         self.started(cut=CUT + b"\n")
