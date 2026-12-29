@@ -371,12 +371,15 @@ class ImportTests(unittest.TestCase):
         market, months = files.open_market(profile, "import"), [date(2024, 11, 1), date(2024, 12, 1), JAN]
         with files.lock(market):
             files.place(market, [files.write_file(market, "metrics", month, "BTCUSDT", []) for month in months])
+        later = Path(profile["root"]) / "metrics" / "2025-02" / "BTCUSDT.parquet"  # past the window and the market day: not read
+        later.parent.mkdir()
+        later.write_bytes(b"unreadable")
         reader, listed = files.open_market(profile, "reader"), []
-        for low in (JAN, months[0]):
+        for low, high in ((JAN, date(2025, 2, 1)), (months[0], date(2025, 2, 1)), (months[0], date(9999, 12, 31))):
             with patch.object(files, "entries", side_effect=files.entries) as entries:
-                facts = coverage.metrics_facts(reader, "2025-01-31", "BTCUSDT", day_ms(low), day_ms(date(2025, 2, 1)))
+                facts = coverage.metrics_facts(reader, "2025-01-31", "BTCUSDT", day_ms(low), day_ms(high))
             listed.append((len(facts["months"]), entries.call_count))
-        self.assertEqual(listed, [(1, listed[0][1]), (3, listed[0][1])])
+        self.assertEqual(listed, [(1, listed[0][1]), (3, listed[0][1]), (3, listed[0][1])])
 
     def test_the_market_digest_asks_no_contract_file_for_its_time_and_changes_with_each_one_placed(self):
         profile = self.market()

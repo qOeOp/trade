@@ -342,7 +342,8 @@ def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: 
     found = _held(market, market_day, "metrics", symbol, start_ms, end_ms, metrics.RATIOS)
     limit = clock.ms_day(files.day_end("metrics", market_day))
     gaps = []
-    stored = metrics.stored_days(market, [symbol], clock.ms_day(start_ms), clock.ms_day(end_ms) + timedelta(days=1)).get(symbol, {})
+    until = clock.ms_day(min(end_ms, clock.day_ms(limit)) - 1) + timedelta(days=1)  # no month found["months"] lacks
+    stored = metrics.stored_days(market, [symbol], clock.ms_day(start_ms), until).get(symbol, {})
     for part in found["months"]:
         month = date.fromisoformat(f"{part['month']}-01")
         held = {day for day in stored.get(month, ()) if day < limit}

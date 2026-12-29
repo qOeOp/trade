@@ -389,7 +389,8 @@ def resolve_day(market: Market, ref: str | None) -> str:
 
 def files_digest(market: Market) -> str:
     """A digest every import that places a file changes: each file's path, size and modification time, but of a table with
-    a file per contract and month only each month folder's modification time, which a file renamed into it (place) sets.
+    a file per contract and month only each month folder's modification time, which a file renamed into it (place) sets,
+    as does one written there and not yet placed.
     Those tables hold over 110,000 files, and on Docker Desktop the host is asked for each one's time (25 s)."""
     held: list[list] = []
     for table, definition in sorted(schema.TABLES.items()):
