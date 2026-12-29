@@ -586,7 +586,7 @@ class LiveTests(unittest.TestCase):
         return Namespace(manifest=manifest_path, credentials_file=credential_path, output=self.output, mode=mode)
 
     def flat_snapshot(self):
-        return {"observed_ns": 123, "credential_binding": self.credentials.binding,
+        return {"observed_ns": 123, "monotonic_ns": 123, "credential_binding": self.credentials.binding,
                 "account": {"assets": [{"asset": "USDT", "walletBalance": "100", "unrealizedProfit": "0"}]},
                 "positions": [], "orders": [], "algo_orders": []}
 
@@ -652,7 +652,7 @@ class LiveTests(unittest.TestCase):
                 check.side_effect = None
             build.assert_not_called()
         self.assertFalse((self.output / "armed.json").exists())
-        self.assertEqual(json.loads((self.output / "preflight-123.json").read_text()), snapshot)
+        self.assertEqual({**json.loads((self.output / "preflight-123.json").read_text()), "monotonic_ns": 123}, snapshot)
 
     def test_a_run_prepared_without_evidence_reads_the_account_then_is_refused(self):
         """G-69 (2026-11-21): the account check of a run with no replay recorded keeps its wallet observation, then
@@ -670,7 +670,7 @@ class LiveTests(unittest.TestCase):
                 admission.assert_called_once()
                 source.assert_not_called()
                 build.assert_not_called()
-            self.assertEqual(json.loads((self.output / "preflight-123.json").read_text()), snapshot)
+            self.assertEqual({**json.loads((self.output / "preflight-123.json").read_text()), "monotonic_ns": 123}, snapshot)
             self.assertFalse((self.output / "armed.json").exists())
 
     def held_snapshot(self):
@@ -1440,6 +1440,28 @@ class LiveTests(unittest.TestCase):
                         self.assertEqual(resumed["held"], bool(base["positions"]))
                     else:
                         self.assertEqual(refused(live.execute, args, error=LiveRefusal).code, code)
+
+    def test_a_system_clock_set_back_after_the_read_refuses_no_start(self):
+        args, now, keep = self.armed_run(), live.time.time_ns, live.keep
+
+        def set_back(*given):
+            clock.side_effect = lambda: now() - 1_940_000_000  # as macOS stepped it (#6693)
+            return keep(*given)
+
+        journal = (self.output / "events.jsonl").read_text()
+        terms = {"config": {"dualSidePosition": True, "multiAssetsMargin": True},
+                 "symbols": {"BTCUSDT": {"config": [{"symbol": "BTCUSDT", "marginType": "CROSSED", "leverage": 50,
+                                                     "isAutoAddMargin": False}]}}}
+        for base in (self.flat_snapshot(), self.held_snapshot()):
+            (self.output / "events.jsonl").write_text(journal)
+            with self.subTest(positions=base["positions"]), \
+                    mock.patch.object(live.BinanceReadOnly, "snapshot", return_value={**base, **terms}), \
+                    mock.patch.object(live, "require_account_mode", require_account_mode), \
+                    mock.patch.object(live, "keep", side_effect=set_back), mock.patch.object(live, "LiveCache"), \
+                    mock.patch.object(live, "build_node", side_effect=RuntimeError("built")), \
+                    mock.patch.object(live.time, "time_ns", side_effect=now) as clock, \
+                    self.assertRaisesRegex(RuntimeError, "built"):
+                live.execute(args)
 
     def test_a_start_after_one_that_ended_to_warm_up_again_may_retry_a_failed_warm_up_once(self):
         class Armed(BaseException):

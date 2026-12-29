@@ -66,7 +66,7 @@ def held_verdict(session, snapshot: dict, observation: str | None = None) -> Non
     state = session.connection
     try:
         found = held_cover(snapshot)
-        kept = bool(found["entries"]) and state.withdrawn_ns is not None and snapshot["observed_ns"] > state.withdrawn_ns
+        kept = bool(found["entries"]) and state.withdrawn_ns is not None and snapshot["monotonic_ns"] > state.withdrawn_ns
         verdict = {**found, "entries_kept": kept, "unreadable": False}
     except (Refusal, KeyError, TypeError):
         verdict = {"holding": None, "positions": [], "entries": [], "entries_kept": False, "unreadable": True}
@@ -103,7 +103,7 @@ def held_withdraw(session, cache, now: float) -> None:
             if first:
                 session.event("entry_cancel_requested", reason="held", client_order_id=cid, strict=False)
     if state.withdrawn_ns is None:
-        state.withdrawn_ns = time.time_ns()
+        state.withdrawn_ns = time.monotonic_ns()
 
 
 def held_tick(session, cache, now: float) -> None:
@@ -136,7 +136,7 @@ def held_tick(session, cache, now: float) -> None:
             held_verdict(session, snapshot)
         return
     if state.phantom_ns is None and (owned(cache.positions_open, session.manifest) or session.submitted):
-        state.phantom_ns = snapshot["observed_ns"]
+        state.phantom_ns = snapshot["monotonic_ns"]
         for order in owned(cache.orders, session.manifest):
             if not order.is_closed:
                 Strategy.query_order(session.owner(order.strategy_id), order)

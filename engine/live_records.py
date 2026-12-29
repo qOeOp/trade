@@ -13,9 +13,10 @@ def write_json(path: Path, value: dict) -> None:
 
 
 def keep(output: Path, prefix: str, snapshot: dict) -> str:
-    """Keep an account read in the run's directory as <prefix>-<observed_ns>.json; returns that name."""
+    """Keep an account read in the run's directory as <prefix>-<observed_ns>.json; returns that name. Its
+    monotonic_ns (engine.live_venue.moment) means nothing to another process and is not written."""
     name = f"{prefix}-{snapshot['observed_ns']}.json"
-    write_json(output / name, snapshot)
+    write_json(output / name, {key: value for key, value in snapshot.items() if key != "monotonic_ns"})
     return name
 
 
