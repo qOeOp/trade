@@ -10,7 +10,7 @@ from nautilus_trader.core import UUID4
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
                                    PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement, rest_pace
+from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, owned, pending_orders
@@ -227,8 +227,6 @@ class Observer(Strategy):
                 session.lose_connection("connected_account_unverified")
                 return
         if healthy and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
-            for _ in range(2):  # the read, and its repeat should it fail (engine.live_node)
-                rest_pace.sent(VENUES[session.manifest["config"]["environment"]]["rest"] + "/fapi/v2/account")
             self.query_account(AccountId(session.manifest["account_id"]))
             self.last_query = now
         if session.mode in ("run", "finish", "held"):
