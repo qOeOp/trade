@@ -61,15 +61,16 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
            follower.name: (follower.description, follower.schema, tools.ADDS),
            market_import.STATE: market_import.STATE_TOOL}
     names = [*registry, *own]
-    words = wording.Wording(registry, names, COMMANDS)
+    words = wording.Wording({**registry, follower.name: follower}, names, COMMANDS)
     tasks.words = words
 
     async def list_tools(context, params) -> types.ListToolsResult:
         listed = {**{tool.name: (tool.description, tool.schema, tools.ADDS if tool.writes else tools.READS)
                      for tool in registry.values()}, **own}
+        about = {name: words.about(registry.get(name)) for name in listed}
         return types.ListToolsResult(tools=[
-            types.Tool(name=name, description=words.text(description),
-                       input_schema=words.schema(schema), annotations=types.ToolAnnotations(
+            types.Tool(name=name, description=about[name].text(description),
+                       input_schema=about[name].schema(schema), annotations=types.ToolAnnotations(
                            read_only_hint=does == tools.READS, destructive_hint=does == tools.REMOVES,
                            open_world_hint=False))
             for name, (description, schema, does) in listed.items()])
@@ -109,7 +110,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         _, schema, does = own[name]
         try:
             jsonschema.validate(arguments, schema)
-            return answers[name](arguments)
+            # jsonschema takes 10.0 as an integer, a slice does not (tools.argv does the same for a command).
+            return answers[name]({key: int(value) if isinstance(value, float) else value
+                                  for key, value in arguments.items()})
         except jsonschema.ValidationError as unfit:
             return tools.invalid(name, schema, unfit)
         except Refusal as refusal:
@@ -144,7 +147,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         if params.name == "skill_read" and not error and "text" in answer:
             # A skill's file is its text as written, not JSON a client shows escaped on one line (#5930).
             return types.CallToolResult(content=[types.TextContent(type="text", text=answer["text"])], is_error=False)
-        answer = words.answer(answer, error)
+        if params.name == "task_result":  # it answers for the task's tool
+            tool = tasks.tool(arguments.get("task_id"))
+        answer = words.about(tool).answer(answer, error)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)

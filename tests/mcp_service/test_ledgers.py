@@ -66,7 +66,11 @@ class TemporaryLedgerTests(unittest.TestCase):
             self.addCleanup(lambda name=name: ledgers.stop(name) if (self.tmp / f"ledger-{name[5:]}").exists()
                             else None)
         self.assertEqual(len(made), ledgers.LIMIT, answers)
-        self.assertEqual([answer["code"] for answer, error in answers if error], ["TEMP_LEDGER_LIMIT"])
+        refused, = (answer for answer, error in answers if error)
+        self.assertEqual(refused["code"], "TEMP_LEDGER_LIMIT")
+        for name in made:  # a forgotten one is ended by the name the refusal gives (#6605)
+            self.assertIn(name, refused["message"])
+        self.assertIn(refused["expected"].split("ledger=")[1][:13], made)
         # One whose service ended (an earlier run's, after a restart) is no longer named.
         server.stop_service(temporary.root(made[0]) / "s")
         with self.assertRaises(Refusal) as refused:
@@ -75,7 +79,7 @@ class TemporaryLedgerTests(unittest.TestCase):
         shutil.rmtree(self.tmp / f"ledger-{made[0][5:]}")
 
     def test_past_the_limit_a_new_one_is_refused(self) -> None:
-        with patch.object(ledgers, "running", return_value=ledgers.LIMIT):
+        with patch.object(ledgers, "running", return_value=["temp-0a1b2c3d", "temp-1a2b3c4d"]):
             answer, error = ledgers.make()
         self.assertEqual((answer["code"], error), ("TEMP_LEDGER_LIMIT", True))
 

@@ -3,7 +3,7 @@
 
 A task's state lives in this process only, never in the ledger: a restart forgets every task, and the commands it was
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which
-`stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, at
+`stop` sends), so what they recorded is read from the ledger (`research state`). Tasks run in submission order, at
 most RUNNING commands at once, a bound on this service's own processes: what bounds the replays' memory in the
 Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, and a
 registration's identity probe wait in their command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM), the market reads (tools.LONG_READS) and the
@@ -199,7 +199,8 @@ class Tasks:
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
             answer, error = tools.tool_failed(task.tool, "running the task", f"{type(failed).__name__}: {failed}"), True
         with self._lock:
-            if task.signalled and isinstance(answer, dict) and answer.get("code") == "TOOL_FAILED":
+            if (task.signalled and isinstance(answer, dict) and answer.get("code") == "TOOL_FAILED"
+                    and "answer" not in answer and answer["write_status"] != "written"):  # else it had finished (#6605)
                 # A replay sealed as interrupted on SIGTERM exits 143 with no JSON (replay.entry).
                 answer = refuse("TASK_INTERRUPTED", f"task {task.id} was stopped with SIGTERM: {answer['message']}",
                                 write_status=answer["write_status"]).as_dict()
@@ -254,6 +255,12 @@ class Tasks:
             if task.state != "finished":
                 return refuse("TASK_RUNNING", f"task {task_id} is {task.state}").as_dict(), True
             return task.answer, task.error
+
+    def tool(self, task_id: Any) -> tools.Tool | None:
+        """The tool of the task `task_id`, None for no task."""
+        with self._lock:
+            task = self._tasks.get(task_id) if isinstance(task_id, str) else None
+        return task.tool if task else None
 
     def _wait_finished(self, task_id: str, wait: float) -> None:
         """Wait, holding the lock, until `task_id` is finished or unknown or the service stops, at most `wait` seconds

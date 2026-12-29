@@ -75,7 +75,12 @@ class MarketFollowTests(unittest.TestCase):
     def test_a_range_market_follow_refuses_is_refused_and_writes_nothing(self) -> None:
         for arguments, code in (({"bars_from": "2025-13"}, "USAGE_ERROR"),
                                 ({"bars_from": "2025-01", "symbols": ["BTCUSDT"]}, "USAGE_ERROR"),
-                                ({"bars_from": "2025-01", "bar_symbols": ["BTCUSDT", "BTCUSDT"]}, "EMPTY_SYMBOLS")):
+                                ({"bars_from": "2025-01", "bar_symbols": ["BTCUSDT", "BTCUSDT"]}, "EMPTY_SYMBOLS"),
+                                # dropped by the range, so the call would succeed and import neither (#6605)
+                                ({"bars_from": "2025-01", "trades_from": "2025-02"}, "USAGE_ERROR"),
+                                ({"bars_from": "2025-01", "metrics_from": "2025-02-01"}, "USAGE_ERROR"),
+                                ({"bars_from": "2025-01", "metrics_from": "2025-02-01", "metrics_pool": True,
+                                  "trades_from": "2025-02"}, "USAGE_ERROR")):
             with self.subTest(code=code), self.assertRaises(Exception) as refused:
                 self.market.range_of(self.tool, arguments)
             self.assertEqual(getattr(refused.exception, "code", None), code)
@@ -136,6 +141,12 @@ class MarketFollowTests(unittest.TestCase):
                         ["task_id"] for _ in range(2)]
         (done, bad), (unset, _) = anyio.run(session, self.market), anyio.run(session, None)
         first, again = anyio.run(twice)
+
+        async def undated():
+            async with mcp.Client(server.build(self.home, tasks=self.tasks, market=self.market)) as client:
+                return await client.call_tool("market_follow", {"bars_from": "2025-01", "symbols": ["BTCUSDT"]})
+        self.assertEqual(json.loads(anyio.run(undated).content[0].text)["missing"], ["metrics_from", "trades_from"],
+                         "its own arguments, not a command line's flags (#6605)")
         self.assertEqual(first, again)  # the same range joins the running watch
         self.assertFalse(done.is_error)
         self.assertEqual(json.loads(bad.content[0].text)["code"], "USAGE_ERROR")

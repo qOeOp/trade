@@ -25,7 +25,7 @@ from report.runs import FIRST_BRIEF, REVIEW_BRIEF
 from shared.refusals import CATALOGUE
 
 ROOT = Path(__file__).resolve().parents[2]
-FLAG = re.compile(r"(?<![\w-])--[a-z]")
+FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 MODULE = re.compile(r"python3? -m [\w.]+")  # a product module run as a command line (#5932)
 SERVED = tools.READ_ONLY + tools.WRITES
 
@@ -37,9 +37,13 @@ def words() -> wording.Wording:
 
 
 def cli_wording(text: str) -> list[str]:
-    """The flags and served command lines `text` names as a command-line Agent would type them."""
+    """The flags of tools' arguments and the served command lines `text` names as a command-line Agent would type them;
+    a command line marked as the operator's keeps its flags."""
+    text = re.sub(rf"`[^`]*`{re.escape(wording.OPERATOR)}", "", text)
     commands = [f"{noun} {verb}" for noun, verb in SERVED if re.search(rf"`{noun} {verb}[` ]", text)]
-    return FLAG.findall(text) + MODULE.findall(text) + commands
+    arguments = {option for tool in tools.registry(COMMANDS, build_parser()).values() for action in tool.actions
+                 for option in action.option_strings} | tools.WITHHELD | {"--help"}
+    return [flag for flag in FLAG.findall(text) if flag in arguments] + MODULE.findall(text) + commands
 
 
 def bare_command_lines(tree: ast.Module) -> list[str]:
@@ -106,9 +110,28 @@ class GuardTests(unittest.TestCase):
                  "--output": "output",
                  "reads its `replay report --directory`": "reads its `replay_report(directory=...)`",
                  "make one with `ledger temp`": "make one with `ledger_temp`",
-                 "make one with `ledger init`": f"make one with `ledger init`{wording.OPERATOR}"}
+                 "make one with `ledger init`": f"make one with `ledger init`{wording.OPERATOR}",
+                 # the operator types it, so its flags stay (#6605)
+                 "`market import --month 2026-01`": f"`market import --month 2026-01`{wording.OPERATOR}",
+                 "a longer --timeout-seconds": "a longer `--timeout-seconds`"}  # no tool's argument
         for cli, mcp_text in cases.items():
             self.assertEqual(rewrite.text(cli), mcp_text, cli)
+
+    def test_a_runner_argument_keeps_its_dashes_where_the_runner_takes_it(self) -> None:
+        """The `runner` list takes `--start` as written; market_bars takes `start` (#6605)."""
+        rewrite = words()
+        replay, bars = (rewrite.about(rewrite.tools[name]) for name in ("replay_run", "market_bars"))
+        self.assertEqual([found.text("--start") for found in (replay, bars)], ["--start", "start"])
+        self.assertEqual(replay.text("give --trade-start, --symbols and --output"),
+                         "give `--trade-start`, `--symbols` and `output`")
+        self.assertEqual(replay.text("see `market bars --symbol X --start T`"),
+                         "see `market_bars(symbol=X, start=T)`")
+        described = replay.schema(rewrite.tools["replay_run"].schema)["properties"]["runner"]["description"]
+        self.assertEqual(wording.RUNNER - set(FLAG.findall(described)), set())
+        for tool in rewrite.tools.values():  # so a flag of a tool with `runner` is one or the other
+            if tool.runner:
+                own = {option for action in tool.actions for option in action.option_strings}
+                self.assertEqual(wording.RUNNER & own, set(), tool.name)
 
 
 class ServerTests(unittest.TestCase):
@@ -135,7 +158,9 @@ class ServerTests(unittest.TestCase):
 
     def test_no_tool_description_names_a_flag_or_a_command_line(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
-        found = {tool.name: cli_wording(tool.description + json.dumps(tool.input_schema)) for tool in listed.tools}
+        runner = {name for name, tool in words().tools.items() if tool.runner}  # its runner arguments keep their dashes
+        found = {tool.name: [flag for flag in cli_wording(tool.description + json.dumps(tool.input_schema))
+                             if tool.name not in runner or flag not in wording.RUNNER] for tool in listed.tools}
         self.assertEqual({name: names for name, names in found.items() if names}, {})
 
     def test_a_refusal_names_the_tool_and_argument(self) -> None:
@@ -149,6 +174,17 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((answer["message"], answer["missing"]),
                          ("a search_exposure judgment needs `variants` K, K >= 0", ["variants"]))
         self.assertIn("`judgment_add(kind=interpretation)`", answer["next_actions"][0])
+
+    def test_a_task_s_refusal_names_runner_arguments_as_the_runner_takes_them(self) -> None:
+        refusal = {"code": "USAGE_ERROR", "message": "give --start", "missing": ["--start"], "next_actions": []}
+
+        async def answered(client):
+            submitted = json.loads((await client.call_tool("replay_run", {"candidate": "s@1", "registration": 1})).content[0].text)
+            result = await client.call_tool("task_result", {"task_id": submitted["task_id"], "wait_seconds": 20})
+            return json.loads(result.content[0].text)
+        with self.printing(refusal, 1):
+            answer = self.run_client(answered)
+        self.assertEqual((answer["message"], answer["missing"]), ("give `--start`", ["--start"]))
 
     def test_a_results_next_actions_are_rewritten_and_its_data_is_not(self) -> None:
         printed = {"rows": [{"body": "ran judgment add --kind interpretation", "next_actions": "--line"}],

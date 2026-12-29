@@ -36,18 +36,19 @@ TOOLS = {  # (description, input schema, what it does)
 }
 
 
-def running() -> int:
-    return sum(server.server_pid(path / "s") is not None
-               for path in Path(tempfile.gettempdir()).glob("ledger-*") if (path / "s").is_dir())
+def running() -> list[str]:
+    """The names of the temporary ledgers whose service runs, one still being made included."""
+    return sorted(f"temp-{path.name.removeprefix('ledger-')}" for path in Path(tempfile.gettempdir()).glob("ledger-*")
+                  if (path / "s").is_dir() and server.server_pid(path / "s") is not None)
 
 
 def make() -> tuple[Any, bool]:
     """ledger_temp: `ledger temp` in this service's own temporary directory (never a call's private one, which goes
     with the call), refused past LIMIT."""
     with MAKING:
-        if running() >= LIMIT:
-            return refuse("TEMP_LEDGER_LIMIT", f"{LIMIT} temporary ledgers are running",
-                          expected="`ledger_temp_stop(ledger=temp-...)` of one no longer needed").as_dict(), True
+        if len(names := running()) >= LIMIT:
+            return refuse("TEMP_LEDGER_LIMIT", f"{LIMIT} temporary ledgers are running: {', '.join(names)}",
+                          expected=f"`ledger_temp_stop(ledger={names[0]})` of one no longer needed").as_dict(), True
         try:
             made, error = _made(tools._run(tools.command(["ledger", "temp"]), None, tools.TIMEOUT_SECONDS))
         except Refusal as refusal:  # its timeout

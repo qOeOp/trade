@@ -62,8 +62,16 @@ class Market:
 
     def range_of(self, tool: tools.Tool, arguments: dict[str, Any]) -> ranges.Scope:
         """The range of one call, refused as `market follow` refuses its options (USAGE_ERROR, MONTH_INVALID,
-        EMPTY_SYMBOLS); raises jsonschema.ValidationError outside the schema."""
+        EMPTY_SYMBOLS) and when a first day or month names no contract's data; raises jsonschema.ValidationError outside the schema."""
         args = self.verb.parse_args(tools.argv(tool, arguments)[2:])
+        # scope_of drops them, so the call would succeed and import neither (#6605).
+        idle = [option for option, idle in (("--metrics-from", args.metrics_from and not args.metrics_pool),
+                                            ("--trades-from", args.trades_from)) if idle and not args.symbols]
+        if idle:
+            raise refuse("USAGE_ERROR", f"{' and '.join(idle)} without --symbols would import nothing",
+                         missing=("--symbols",), expected="the contracts whose metrics and aggTrades to keep in "
+                         "--symbols, or a call without " + " and ".join(idle)
+                         + ("; or --metrics-pool, for the pool's metrics" if "--metrics-from" in idle else ""))
         return ranges.scope_of(args.bars_from, args.symbols, args.metrics_from, args.trades_from, args.bar_symbols,
                                args.metrics_pool)
 
