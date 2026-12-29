@@ -27,7 +27,7 @@ knows, in this order (user 2026-11-12): Binance's settlement of a delisted contr
 client order IDs; #6394), a live bar missing, a live bar late, a longer kline the source received
 late (user 2026-11-21), a live bar unlike the archive's, a
 warm-up unlike the archive's (while the difference falls within the warm-up's reach), contract terms or fee rates
-unlike the replay's, a lone group at the window's end, Live's entry gate, a Paper run held after an interruption
+unlike the replay's, a lone group, order or fill that parts the sides in the window's last minute, Live's entry gate, a Paper run held after an interruption
 (its source without the recovery protocol: from the first `resumed` on it sends no entry and withdraws those it had;
 user 2026-11-17) while the group was open, or funding Paper's account did not book (`unbooked`: the Sandbox settles
 none, while a replay books each settlement into its balance, so an entry sized from equity after one differs): the
@@ -372,6 +372,15 @@ def _span(group: Mapping) -> tuple[int, int]:
     return min(found), max(found)
 
 
+def _arose(group: Mapping) -> int:
+    """When a group's sides first parted: the earliest time of an order, or a fill, in which a pair differs. An order both
+    sent and one side alone filled parts at that fill, not when it was sent; a fee alone (Live's own rates) parts nothing."""
+    found = [at for item in group["orders"] if item["stage"] in ("decision", "fill") for side in (item["run"], item["replay"]) if side
+             for at in [side["init_ns"] if item["stage"] == "decision" else (side["fill"] or {}).get("ts_ns")]
+             if at is not None]
+    return min(found, default=group["at_ns"])
+
+
 def _alone(group: Mapping, sides: tuple[str, ...]) -> bool:
     """The group's first difference is something only one of `sides` ("run_only", "replay_only") did."""
     if group["class"] in sides:
@@ -627,7 +636,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  **{name: any(evidence[f"{kind}_{name}"] for kind in fed.KINDS) for name in fed.VALUES},
                  "warmup": evidence["warmup"],
                  "contract_terms": bool(evidence["terms"]),
-                 "window_end": _alone(group, ("run_only", "replay_only")) and last >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
+                 "window_end": _alone(group, ("run_only", "replay_only")) and _arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known[name]), "unexplained")
         early = [inputs["early"][close] for close in _within(bars["early"], since, last)]

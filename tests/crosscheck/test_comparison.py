@@ -319,7 +319,8 @@ class Attribution(unittest.TestCase):
             item = comparison.bars(run["bars"], {"BTCUSDT": archived(count)}, START, START + count * MINUTE,
                                    run["kline_events"], clock=run["clock"])["BTCUSDT"]
             entry = {"instrument": BTC, "class": "replay_only", "stage": "decision", "at_ns": close_of(0),
-                     "orders": [{"run": None, "replay": {"init_ns": close_of(0), "fill": None}}]}
+                     "orders": [{"class": "replay_only", "stage": "decision", "run": None,
+                                 "replay": {"init_ns": close_of(0), "fill": None}}]}
             (group,) = comparison.attribute([entry], {"BTCUSDT": item | {"late_aggregate": []}}, {}, {}, START,
                                             START + count * MINUTE)
             return group["cause"], group["look_ahead_suspect"], len(item["late"])
@@ -498,6 +499,24 @@ class Attribution(unittest.TestCase):
     def test_a_lone_group_in_the_windows_last_minute_is_at_its_end(self):
         group = compared([], bracket("r", close_of(39), close_of(39), "R"))["groups"][0]
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("window_end", False))
+
+    def test_a_difference_is_at_the_windows_end_only_when_it_arises_there(self):
+        """#6708: an early trade of one side counted as the window's end when its last fill was in the last minute."""
+        entry = bracket("x", close_of(10), close_of(10), "X")
+        stopped = [*entry, fill("x-S", close_of(39), "95.0", "1", "SELL", "X")]
+        target = order("x-T", "TAKE_PROFIT", "SELL", close_of(20), price="102.0")
+        late_stop = [*entry[:2], {**entry[2], "ts_init": close_of(39), "ts_event": close_of(39)}]
+        for case, run, replay, judged in (
+                ("a trade only the replay made", [], stopped, ("unexplained", True)),
+                ("a trade only the run made", stopped, [], ("unexplained", False)),
+                ("a target only the replay sent", stopped, [*stopped[:3], target, stopped[3]], ("unexplained", True)),
+                ("an entry only the replay filled, its stop sent at the end", entry[:1], late_stop, ("unexplained", True)),
+                ("a stop only the replay filled at the end", entry, stopped, ("window_end", False)),
+                ("the same after an entry at another fee rate", [entry[0], {**entry[1], "commission": "0.09 USDT"}, entry[2]], stopped,
+                 ("window_end", False))):
+            with self.subTest(case):
+                group = compared(run, replay)["groups"][0]
+                self.assertEqual((group["cause"], group["look_ahead_suspect"]), judged)
 
     def test_live_entry_gate_explains_a_held_or_withdrawn_fill_and_a_refused_held_decision(self):
         # Sent after a hold: decided on time, filled later than the replay's.
