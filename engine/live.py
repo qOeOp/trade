@@ -314,7 +314,13 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 session.delisting = delisting.Poll(functools.partial(
                     klines.contracts, manifest["config"].get("proxy_url"), venue["rest"]), closes=False)
             session.event("connecting", mode=args.mode)
-            node.run()
+            try:
+                node.run()
+            except RuntimeError as exc:
+                # Nautilus could not connect or reconcile, so the Observer and the sources never ran (#6688).
+                if session.started is not None or not session.give_back("native_start_failed", running=False):
+                    raise
+                print(f"Nautilus did not start: {type(exc).__name__}", file=sys.stderr)  # `live logs` shows the line
             source_outcome(session, node.cache)
             session.check_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.

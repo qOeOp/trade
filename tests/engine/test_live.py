@@ -1311,6 +1311,51 @@ class LiveTests(unittest.TestCase):
         cancel.assert_called_once()
         self.assertEqual((status, session.mode, live.begun_stop(self.events())), (live.INTERRUPTED, "finish", "drawdown"))
 
+    def test_a_start_again_whose_native_node_never_started_is_interrupted_and_any_other_ends_the_run(self):
+        """#6688: rc7's run raises once connecting takes 60 s, before the Observer or a source has started."""
+        args = self.armed_run()
+        journal = (self.output / "events.jsonl").read_text()
+        stopping = json.dumps({"event": "preflight", "run_id": "native-test", "mode": "run", "observed_ns": 1}) + "\n" \
+            + json.dumps({"event": "stopping", "run_id": "native-test", "reason": "drawdown", "observed_ns": 1}) + "\n"
+
+        def start_again(snapshot, *, before=lambda session: None, earlier=""):
+            (self.output / "events.jsonl").write_text(journal + earlier)
+            (self.output / "STOP").unlink(missing_ok=True)
+
+            def builds(session, *_, **__):
+                node = session.node = mock.Mock(cache=native_cache_mock())
+                node.cache.orders.return_value = node.cache.positions_open.return_value = []
+
+                def run():
+                    before(session)
+                    raise RuntimeError("engines did not connect")
+                node.run.side_effect = run
+                return node
+
+            with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=snapshot), \
+                    mock.patch.object(live, "LiveCache"), mock.patch.object(live, "KlineEvents"), \
+                    mock.patch.object(live, "build_node", side_effect=builds), \
+                    mock.patch.object(live.Session, "cancel_entries") as cancel:
+                try:
+                    return live.execute(args)
+                finally:
+                    cancel.assert_not_called()  # the node takes no command
+
+        for snapshot in (self.flat_snapshot(), self.held_snapshot()):
+            for earlier, begun in (("", None), (stopping, "drawdown")):
+                with self.subTest(positions=snapshot["positions"], earlier=begun):
+                    self.assertEqual(start_again(snapshot, earlier=earlier), live.INTERRUPTED)
+                    self.assertEqual((self.events()[-1]["event"], live.begun_stop(self.events())), ("interrupted", begun))
+                    self.assertTrue(live.resumable(self.output))
+        ends = {"the Observer had started": lambda session: setattr(session, "started", 1.0),
+                "a STOP": lambda session: (self.output / "STOP").touch(),
+                "a first start": lambda session: setattr(session, "armed_ns", None)}
+        for name, before in ends.items():
+            with self.subTest(name), self.assertRaisesRegex(RuntimeError, "did not connect"):
+                start_again(self.flat_snapshot(), before=before)
+            self.assertIn("unresolved", [row["event"] for row in self.events()])
+            self.assertFalse(live.resumable(self.output))
+
     def test_a_start_again_whose_socket_disconnects_before_verification_is_interrupted(self):
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
