@@ -6,8 +6,8 @@ trades again; otherwise it holds, observing only, until the account is flat (des
 cannot yet rebuild its state around an open position). One killed in a stop that was to end the run starts again only
 to finish that stop (no source, its positions closed as the stop began to) and is over. An armed run that ends by its own refusal or failure is over
 (`unresolved`) and is never started again; only a start again whose first account read fails, or shows this clock
-outside the limits, or whose connected read fails or is overdue, or whose socket disconnects before that read is
-verified, gives the start back.
+outside the limits, or whose connected read fails or is overdue, whose socket disconnects before that read is
+verified, or in which Nautilus could not connect or read the account's state, gives the start back.
 """
 
 from __future__ import annotations
@@ -56,6 +56,13 @@ INTERRUPTED = 3  # the exit status of a run that starts again as itself
 # could not be read, or the read shows this clock outside the limits. Both pass by themselves (a host clock that
 # steps aside comes back), the account may hold a position, and the limits themselves are unchanged.
 GIVEN_BACK = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_CLOCK"})
+# How rc7's run() begins to say that a start did not reach Binance in time or could not read the account's state: these pass by
+# themselves too. A cache that does not load or a position it cannot reconcile does not, and still ends the run (#6688).
+NOT_CONNECTED = ("data-connect timeout", "exec-connect timeout", "readiness timeout while waiting for engine connections",
+                 "Startup reconciliation timeout reached", "Failed to get mass status from ")
+# What rc7 puts before those when its shutdown then failed too, as Binance's clients' does in an outage; and how it names the
+# part of that shutdown that writes to storage, whose failure ends the run.
+RECONCILING, STORAGE = "startup reconciliation failed: ", "failed while finalizing kernel shutdown"
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -314,7 +321,16 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 session.delisting = delisting.Poll(functools.partial(
                     klines.contracts, manifest["config"].get("proxy_url"), venue["rest"]), closes=False)
             session.event("connecting", mode=args.mode)
-            node.run()
+            try:
+                node.run()
+            except RuntimeError as exc:
+                said = str(exc).removeprefix(RECONCILING)
+                found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
+                if found is None or STORAGE in said or session.started is not None or not session.give_back(None):
+                    raise
+                # The Observer and the sources never ran (#6688).
+                session.sources = {}  # none ran, so none has findings to report (source_outcome)
+                print(f"Nautilus did not start: {found}", file=sys.stderr)  # `live logs` shows the line
             source_outcome(session, node.cache)
             session.check_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.

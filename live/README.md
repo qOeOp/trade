@@ -115,9 +115,11 @@ a later attempt, the refresh is asked for once more and the entry is sent a seco
 leaves no room for either is sent without the wait. Open positions keep
 their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an account read.
 Nautilus sends a failed read of its own of the account, orders, positions or trades again once, after 20 seconds, so that the
-repeats leave stops and closes room in Binance's request weight. Each such failure makes a start 20 seconds longer; it ends
-the run if the second try fails too, connecting takes 60 seconds or reconciling 45. A start's first reads, of the
-instruments, are repeated after 1, 2 and 4 seconds, so an outage of some ten seconds from there ends it (#6688).
+repeats leave stops and closes room in Binance's request weight. Each such failure makes a start 20 seconds longer; the start
+fails if the second try fails too, connecting takes 60 seconds or reconciling 45. Its first reads, of the instruments,
+are repeated after 1, 2 and 4 seconds, so an outage of some ten seconds from there fails it too. A failed first start ends the
+run; a start again is given back ([Restarts](#restarts)), but not when the native cache does not load or a position cannot be
+reconciled: those do not pass by themselves.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
@@ -276,7 +278,7 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | no ending event and no `STOP` file, a killed runner included | the control starts it again as itself, with the same credential and native cache: at most three starts again within any hour; past that `restart_limited` once, and the control starts it again when the oldest of the three is an hour old, unless the user starts or stops it sooner |
 | its own refusal or failure (exit status 1 or 2) | once armed, the run is over and `unresolved`; before arming it is `not_armed`: prepare a new run. Never started again |
 | a STOP or lapsed duration before the connected start was verified | no source is built if none was yet; it ends through the STOP path, `clean_stop` when the account is flat, else `unresolved` |
-| a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), or whose socket dropped before it was verified | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails or whose socket drops ends `unresolved` |
+| a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), whose socket dropped before it was verified, or in which Nautilus could not connect or read the account's state | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails, whose socket drops or in which Nautilus could not connect ends `unresolved` |
 | killed after it journalled a stop that ends the run | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
