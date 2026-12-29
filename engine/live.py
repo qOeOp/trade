@@ -6,8 +6,8 @@ trades again; otherwise it holds, observing only, until the account is flat (des
 cannot yet rebuild its state around an open position). One killed in a stop that was to end the run starts again only
 to finish that stop (no source, its positions closed as the stop began to) and is over. An armed run that ends by its own refusal or failure is over
 (`unresolved`) and is never started again; only a start again whose first account read fails, or shows this clock
-outside the limits, or whose connected read fails or is overdue, or whose socket disconnects before that read is
-verified, gives the start back.
+outside the limits, or whose connected read fails or is overdue, whose socket disconnects before that read is
+verified, or in which Nautilus could not connect or reconcile, gives the start back.
 """
 
 from __future__ import annotations
@@ -318,8 +318,9 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 node.run()
             except RuntimeError as exc:
                 # Nautilus could not connect or reconcile, so the Observer and the sources never ran (#6688).
-                if session.started is not None or not session.give_back("native_start_failed", running=False):
+                if session.started is not None or not session.give_back(None):
                     raise
+                session.sources = {}  # none ran, so none has findings to report (source_outcome)
                 print(f"Nautilus did not start: {type(exc).__name__}", file=sys.stderr)  # `live logs` shows the line
             source_outcome(session, node.cache)
             session.check_storage()

@@ -1318,13 +1318,14 @@ class LiveTests(unittest.TestCase):
         stopping = json.dumps({"event": "preflight", "run_id": "native-test", "mode": "run", "observed_ns": 1}) + "\n" \
             + json.dumps({"event": "stopping", "run_id": "native-test", "reason": "drawdown", "observed_ns": 1}) + "\n"
 
-        def start_again(snapshot, *, before=lambda session: None, earlier=""):
+        def start_again(snapshot, *, before=lambda session: None, earlier="", findings=()):
             (self.output / "events.jsonl").write_text(journal + earlier)
             (self.output / "STOP").unlink(missing_ok=True)
 
             def builds(session, *_, **__):
                 node = session.node = mock.Mock(cache=native_cache_mock())
                 node.cache.orders.return_value = node.cache.positions_open.return_value = []
+                session.sources = {"BTCUSDT": mock.Mock(replay_integrity_findings=mock.Mock(side_effect=findings))}
 
                 def run():
                     before(session)
@@ -1347,6 +1348,8 @@ class LiveTests(unittest.TestCase):
                     self.assertEqual(start_again(snapshot, earlier=earlier), live.INTERRUPTED)
                     self.assertEqual((self.events()[-1]["event"], live.begun_stop(self.events())), ("interrupted", begun))
                     self.assertTrue(live.resumable(self.output))
+        # A source that never ran is not asked for its findings, which may need what its start sets.
+        self.assertEqual(start_again(self.flat_snapshot(), findings=AttributeError("bars")), live.INTERRUPTED)
         ends = {"the Observer had started": lambda session: setattr(session, "started", 1.0),
                 "a STOP": lambda session: (self.output / "STOP").touch(),
                 "a first start": lambda session: setattr(session, "armed_ns", None)}
