@@ -208,9 +208,8 @@ class Warming(history.Warming):
     def _warming_prime(self, _event=None) -> None:
         """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min and
         request the longer histories that closed long before T (engine.warmup_read._early; their answers wait for T,
-        _warming_hand: #6705), both prepared on
-        POOL (engine.warmup_read.fetch with `prime`), then subscribe the first live minute's check (WarmupActor.prime): rc7 subscribes a
-        Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
+        _warming_hand: #6705), both prepared on POOL (engine.warmup_read.fetch with `prime`), then subscribe the first
+        live minute's check (WarmupActor.prime): rc7 subscribes a Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
         minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). A contract with no
         one-minute bar to prime up to T - 1 min needs no prime and subscribes at once. Nothing refuses here: without a
         primed cache a contract that primes minutes still subscribes at T + FOLLOW_NS (_warming_follow)."""
@@ -228,10 +227,19 @@ class Warming(history.Warming):
             if not any(role == "history" and period != "1-MINUTE" for role, period, _, _ in planned):
                 return
         precisions = (instrument.price_precision, instrument.size_precision)
+        wanted = self._warming_wanted()
         state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
-                                                              precisions, since=state["since"], prime=True))
+                                                              precisions, since=state["since"], prime=True,
+                                                              **wanted))
         state["priming"].add_done_callback(lambda _: warmup_log.mark(state, "prime_read"))
         actor.when_read(state["priming"], self._warming_primed)
+
+    def _warming_wanted(self) -> dict:
+        """Where fetch puts the klines' trades and taker buys, for a source that receives them. Not for a
+        thread of POOL: rc7 aborts the process when another thread than its own touches a strategy."""
+        history_too, live_too = self._runner_reads_flow
+        state = self._warming_state()
+        return {"flows": state["flows"]} if history_too or live_too and state["since"] else {}
 
     def _warming_primed(self) -> None:
         """Request what the prime wrote, in the contract's turn: the minutes for the cache (WarmupActor.prime), and
@@ -271,15 +279,13 @@ class Warming(history.Warming):
             return self._warming_stop("WARMUP_INSUFFICIENT", f"{state['instrument_id']}: the venue gave no instrument")
         precisions = (instrument.price_precision, instrument.size_precision)
 
-        priming = state["priming"]
+        priming, wanted = state["priming"], self._warming_wanted()
 
         def read():
             # after the contract's prime (queued on POOL before it, so running or done): their Catalog writes would
             # overlap, and the refused write would wait RETRY_NS
             if priming is not None:
                 priming.exception()
-            history_too, live_too = self._runner_reads_flow
-            wanted = {"flows": state["flows"]} if history_too or live_too and state["since"] else {}
             return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
                                   funding=state["funding"], follow=state["follow"], since=state["since"], **wanted)
 

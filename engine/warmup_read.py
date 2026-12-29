@@ -154,9 +154,10 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
     since = since or {}
     planned = requests(at, declared, since)
     if prime:
-        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
+        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base, flows)
     settled, following = settlements(instrument_id, at, funding, proxy_url, get, base, ended) if funding or follow else ([], [])
     written, given = {}, dict[str, dict]()
+    made: set[tuple[str, str]] = set()  # the flows made before T, of klines Binance no longer revises
     for period, (first, last) in spans(planned).items():
         found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base,
                       given=given if flows is not None else None)
@@ -165,9 +166,12 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
                                                  f"[{utc(first)}, {utc(last)}]")
         primed = PRIMED.get((str(catalog), str(instrument_id))) if period == "1-MINUTE" else None
         fresh = found if primed is None else [bar for bar in found if bar.ts_event > primed]
-        if fresh and (str(catalog), str(instrument_id), period) not in EARLY:
+        early = (str(catalog), str(instrument_id), period) in EARLY
+        if fresh and not early:
             warmup_venue.shelve(catalog, instrument_id, "at-t", fresh, first if primed is None else primed + 1, last)
         written[period] = found
+        if early and flows is not None and ("history", period) in flows:
+            made.add(("history", period))
     answers = []
     for role, period, first, last in planned:
         found = [bar for bar in written[period] if first <= bar.ts_event <= last]
@@ -177,7 +181,7 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(found)} of the {count} adjacent "
                                                  f"{period} bars that end at {utc(last)}")
         answers.append(found)
-        if flows is not None and role != "minutes" and period != "1-MINUTE":
+        if flows is not None and role != "minutes" and period != "1-MINUTE" and (role, period) not in made:
             flows[(role, period)] = [flow.of_kline(bar, given[period][bar.ts_event]) for bar in found]
     return answers, settled, following
 
@@ -222,11 +226,11 @@ def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tu
 
 
 def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
-           get=klines.get_json, base: str | None = None) -> list[tuple[str, int, int]]:
+           get=klines.get_json, base: str | None = None, flows: dict | None = None) -> list[tuple[str, int, int]]:
     """What `planned` can have written before T, as (period, first, last) of each request, in `planned`'s order: the
     one-minute requests up to the minute that closed at `at` - 1 min, none when Binance has no such minute, and each
     longer history the pre-read holds whole (_early). Their bars are written and held for fetch."""
-    early = _early(instrument_id, at, planned, precisions, catalog, base)
+    early = _early(instrument_id, at, planned, precisions, catalog, base, flows)
     cut = at - MINUTE_NS - warmup.MILLISECOND_NS
     ranges = [(first, min(last, cut)) for _, period, first, last in planned if period == "1-MINUTE" and first <= cut]
     if not ranges:
@@ -242,9 +246,9 @@ def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog
 
 
 def _early(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path,
-           base: str | None = None) -> list[tuple[str, int, int]]:
+           base: str | None = None, flows: dict | None = None) -> list[tuple[str, int, int]]:
     """The declared histories longer than a minute whose klines had all closed by the pre-read's cut, so that Binance
-    revises none of them: their bars written before T, without a read. A history the pre-read lacks a kline of, or that
+    revises none of them: their bars written before T, without a read, and their `flows` (fetch) made. A history the pre-read lacks a kline of, or that
     ends in the bucket closing at T, is left to fetch."""
     found = []
     for role, period, first, last in planned:
@@ -257,6 +261,9 @@ def _early(instrument_id, at: int, planned, precisions: tuple[int, int], catalog
             warmup_venue.shelve(catalog, instrument_id, "early", bars, first, last)
             EARLY.add((str(catalog), str(instrument_id), period))
             found.append((period, first, last))
+            if flows is not None:
+                rows = {int(row[6]) * klines.NS_PER_MS: row for row in held["rows"]}
+                flows[(role, period)] = [flow.of_kline(bar, rows[bar.ts_event]) for bar in bars]
     return found
 
 

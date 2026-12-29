@@ -633,7 +633,8 @@ class FetchTests(unittest.TestCase):
                 warmup_read.preread([IID], self.DECLARED, 0, at - 45 * history.SECOND_NS, None, get)
             with tempfile.TemporaryDirectory() as root:
                 if pre:
-                    warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get, since=since, prime=True)
+                    warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get, since=since, prime=True,
+                                      flows=flows)
                 answers, _, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get, since=since,
                                                   flows=flows)
             found.append((flows, answers, asked))
@@ -758,7 +759,7 @@ class FetchTests(unittest.TestCase):
         # at a day's start a quarter and the day close at T, at a quarter's only the quarter: requested at T
         for at, early in ((day + 7 * minute, ["15-MINUTE", "1-DAY"]), (day, []), (day + 15 * minute, ["1-DAY"])):
             history.clear()
-            declared, get = (("1-MINUTE", 2), ("15-MINUTE", 2), ("1-DAY", 3)), binance()[0]
+            declared, get = (("1-MINUTE", 2), ("15-MINUTE", 2), ("1-DAY", 3)), binance(taker=True)[0]
             warmup_read.preread([IID], declared, 0, at - 60 * history.SECOND_NS, None, get)
             with tempfile.TemporaryDirectory() as root:
                 actor, source, seen = warmup_venue.WarmupActor(), warmup_venue.Warming(), []
@@ -782,6 +783,9 @@ class FetchTests(unittest.TestCase):
                 source._warming_clock = lambda at=at: mock.Mock(timestamp_ns=lambda: at)  # type: ignore[method-assign]
                 source._source_on_historical_bars = lambda bars, seen=seen: seen.append(  # type: ignore[method-assign]
                     [bar.to_dict() for bar in bars])
+                source._runner_reads_flow = (True, False)
+                source._source_on_historical_data = lambda rows, seen=seen: seen.append(  # type: ignore[method-assign]
+                    [row.data.to_dict() for row in rows])
                 source._warming_begin = lambda: None  # type: ignore[method-assign]
                 strategy = mock.Mock(request_bars=request)
                 strategy.cache.__get__ = lambda *_: mock.Mock(instrument=lambda _: mock.Mock(price_precision=2, size_precision=3))
@@ -795,15 +799,24 @@ class FetchTests(unittest.TestCase):
                     self.assertEqual(sorted(state["early"]), sorted(early))
                     answer()
                     self.assertEqual(seen, [], "nothing reaches the source before T")
-                    source._warming_go()
-                    state["thread"].result(READ_WAIT_S)
+                    with mock.patch.object(warmup_read.flow, "of_kline", wraps=warmup_read.flow.of_kline) as made:
+                        source._warming_go()
+                        state["thread"].result(READ_WAIT_S)
+                    self.assertEqual({str(call.args[0].bar_type) for call in made.call_args_list},
+                                     {f"{IID}-{period}-LAST-EXTERNAL" for period in {"15-MINUTE", "1-DAY"} - set(early)},
+                                     "a history written before T has its trades and taker buys too")
                     actor.follow_reads()
                     self.assertEqual([str(kind) for kind, _, _ in asked],
                                      [f"{IID}-{period}-LAST-EXTERNAL" for period, _ in declared if period not in early])
                     answer()
                 self.assertTrue(state["done"])
-                expected, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root) / "again", None, get)
-                self.assertEqual(seen, [[bar.to_dict() for bar in bars] for bars in expected])
+                flows: dict = {}
+                again, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root) / "again", None, get, flows=flows)
+                expected = []
+                for (period, _), bars in zip(declared, again, strict=True):
+                    expected += [[bar.to_dict() for bar in bars]] + [[row.data.to_dict() for row in rows]
+                                 for (_, kind), rows in flows.items() if kind == period]
+                self.assertEqual(seen, expected)
                 self.assertEqual((actor.turns.held, list((Path(root) / "data" / "bars").iterdir())), ({}, []))
 
     def test_the_run_catalog_holds_a_few_contracts_at_a_time_and_an_unanswered_one_does_not_hold_the_others(self):
