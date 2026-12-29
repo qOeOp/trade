@@ -60,6 +60,9 @@ GIVEN_BACK = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_CLOCK"})
 # themselves too. A cache that does not load or a position it cannot reconcile does not, and still ends the run (#6688).
 NOT_CONNECTED = ("data-connect timeout", "exec-connect timeout", "readiness timeout while waiting for engine connections",
                  "Startup reconciliation timeout reached", "Failed to get mass status from ")
+# What rc7 puts before those when its shutdown then failed too, as Binance's clients' does in an outage; and how it names the
+# part of that shutdown that writes to storage, whose failure ends the run.
+RECONCILING, STORAGE = "startup reconciliation failed: ", "failed while finalizing kernel shutdown"
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -321,9 +324,9 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             try:
                 node.run()
             except RuntimeError as exc:
-                found = next((text for text in NOT_CONNECTED if str(exc).startswith(text)), None)
-                if found is None or "failed to finalize" in str(exc) or session.started is not None \
-                        or not session.give_back(None):
+                said = str(exc).removeprefix(RECONCILING)
+                found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
+                if found is None or STORAGE in said or session.started is not None or not session.give_back(None):
                     raise
                 # The Observer and the sources never ran (#6688).
                 session.sources = {}  # none ran, so none has findings to report (source_outcome)

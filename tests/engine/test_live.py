@@ -1353,7 +1353,10 @@ class LiveTests(unittest.TestCase):
         for says in live.NOT_CONNECTED:
             with self.subTest(says):
                 self.assertEqual(start_again(self.flat_snapshot(), says=f"{says}BINANCE"), live.INTERRUPTED)
-                self.assertIn(says.encode(), native)  # as the installed Nautilus says it
+        clients = f"{live.RECONCILING}{says}BINANCE; failed to finalize startup abort: Failed to disconnect execution clients: BINANCE"
+        self.assertEqual(start_again(self.held_snapshot(), says=clients), live.INTERRUPTED)
+        for says in (*live.NOT_CONNECTED, live.RECONCILING, live.STORAGE):
+            self.assertIn(says.encode(), native)  # as the installed Nautilus says it
         # A source that never ran is not asked for its findings, which may need what its start sets.
         self.assertEqual(start_again(self.flat_snapshot(), findings=AttributeError("bars")), live.INTERRUPTED)
         ends = {"the Observer had started": lambda session: setattr(session, "started", 1.0),
@@ -1366,7 +1369,7 @@ class LiveTests(unittest.TestCase):
             self.assertFalse(live.resumable(self.output))
 
         for says in ("Failed to load persistent cache", "Unresolved positions during startup reconciliation for BINANCE: BTCUSDT",
-                     "data-connect timeout; failed to finalize startup abort: Failed to flush persistent cache"):
+                     f"data-connect timeout; failed to finalize startup abort: {live.STORAGE}: a write failed"):
             with self.subTest(says), self.assertRaisesRegex(RuntimeError, says):  # do not pass by themselves
                 start_again(self.held_snapshot(), says=says)
             self.assertFalse(live.resumable(self.output))
