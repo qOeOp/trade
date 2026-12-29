@@ -1,0 +1,2 @@
+- Fixed — Releases: a version is no longer released without its replay runtime, on which no research could run, when the registry could not be read during its build (#6605).
+- Fixed — Releases: a version started again after a failed release carries the skills merged in between; it announced them without holding them (#6605).

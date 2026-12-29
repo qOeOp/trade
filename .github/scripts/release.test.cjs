@@ -11,7 +11,7 @@ function fixture() {
   const f = { runs: { [A]: [run('quality', A), run('ide-image', A)], [B]: [run('quality', B), run('ide-image', B)] },
     images: [run('ide-image', B), run('ide-image', A)], versions: { [A]: '0.4.4', [B]: '0.5.0' },
     staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {},
-    assessed: [], admits: false, checks: {} };
+    assessed: [], admits: false, checks: {}, pair: 'runtime' };
   const actions = {
     listWorkflowRunsForRepo() {},
     async listWorkflowRuns({ workflow_id, page }) {
@@ -45,6 +45,7 @@ function fixture() {
   f.go = (merged = B, started = A) => release({ github: f.github,
     context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77 },
     core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', now: () => clock,
+    pair: () => f.pair,
     sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); },
     assess: async (job, sha) => { f.assessed.push([sha, job.own]); return { revision: sha, image: f.admits ? 'ide' : null, service: 'assessed', runtime: 'r' }; } });
   return f;
@@ -58,6 +59,18 @@ test('the merged bump is released once main-ready admits it, and release-ready i
   assert.deepEqual(f.releases.map(({ tag_name, target_commitish, name, body }) => [tag_name, target_commitish, name, body]),
     [['v0.5.0', B, 'v0.5.0', '- An entry.\n']]);
   assert.deepEqual(f.dispatches, ['release-ready.yml']);
+});
+
+test('a commit whose service image pairs with no replay runtime is not released', async () => {
+  const f = fixture(); f.pair = '';
+  await assert.rejects(f.go(), /pairs with no replay runtime/);
+  assert.deepEqual([f.releases, f.dispatches], [[], []]);
+  for (const [failures, released] of [[4, 1], [5, 0]]) {
+    const g = fixture(); let reads = 0;
+    Object.defineProperty(g, 'pair', { get() { if (++reads <= failures) throw Error('502 Bad Gateway'); return 'runtime'; } });
+    await (released ? g.go() : assert.rejects(g.go(), /502/));
+    assert.equal(g.releases.length, released, 'a transient pull error ends no release');
+  }
 });
 
 test('a documentation-only merge releases the newest commit that built the product', async () => {

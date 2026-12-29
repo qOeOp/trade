@@ -89,8 +89,10 @@ with a version above the newest released one. Starting it is the owner's release
 
 It needs the `RELEASE_TOKEN` and `ATELIER_DEPLOY_KEY` secrets and does not start without both
 ([`release.yml`](../../.github/workflows/release.yml) says which token and why). A commit that changes only documentation
-builds no image and is never admitted: when the bump changes only the changelog, the workflow releases the newest commit at or
-before it that built the product images.
+builds no image and is never admitted: when nothing is left to bump, the workflow releases the newest commit at or before
+`main`'s that built the product images. A bump always builds them, so a version started again also carries what merged since
+it was raised, the skills included. A commit whose service image pairs with no replay runtime is not released: the workflow
+stops and says so.
 
 A version's **line** is `v0.<minor>` before 1.0 and `v<major>` from 1.0; patch versions share it. The line is raised exactly
 when the previous version's ledger can no longer be used, and a new line starts a new data generation (below). Starting the

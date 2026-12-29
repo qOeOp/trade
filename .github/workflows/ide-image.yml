@@ -50,6 +50,9 @@ on:
       - .github/scripts/check-entry-image.py
       - .github/scripts/fresh-install.sh
       - .github/scripts/fresh-setup.sh
+      # A release's bump always changes it. The images also hold the skills, which build none by themselves (.agents/
+      # skills): a version started again after one merged is released on the images of its new bump, which hold it.
+      - CHANGELOG.md
       # The tests check-native-runtime.py runs in the built images (service and ide), and the test modules they import.
       - tests/__init__.py
       - tests/cli/__init__.py
@@ -101,7 +104,9 @@ jobs:
 
   # The replay runtime a main commit's service image pairs with, decided before the image is built
   # (.github/scripts/replay-pair.py): it waits for this commit's runtime-image replay build, or an ancestor's, to
-  # publish. Any other build pairs with none.
+  # publish. Any other build pairs with none. A registry it cannot read fails it, and with it the gate: such a commit
+  # would be released without a replay runtime. Rerunning the failed jobs pairs it, unless a later replay
+  # build has published.
   pair:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
@@ -118,11 +123,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A failure or timeout here leaves the output empty, so the commit pairs with none and the gate stays green.
       - id: pair
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        timeout-minutes: 40
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
           GH_TOKEN: ${{ github.token }}

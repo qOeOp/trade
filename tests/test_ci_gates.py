@@ -692,14 +692,25 @@ class ReplayPairTests(ReplayScriptCase):
         self.registry("f" * 40, {})
         self.assertIsNone(self.decide(), "a revision this history lacks")
 
-    def test_a_registry_or_actions_failure_leaves_the_commit_without_a_pair_and_fails_nothing(self):
+    def test_a_registry_that_cannot_be_read_is_read_again_and_then_fails_the_job(self):
+        """#6605: one failed read left a release without a replay runtime, and nothing withheld it."""
         self.runs([(self.built, "completed")])
-        self.registry(self.built, {f"sha-{self.built}": OSError("502 Bad Gateway"), "main": OSError("502")})
-        self.assertIsNone(self.decide())
-        self.registry(self.built, {f"sha-{self.built}": (self.digest("x"), "d" * 40, "C")})
-        self.assertIsNone(self.decide(), "an index built from another revision than its tag says")
-        self.registry(self.built, {f"sha-{self.built}": http.client.IncompleteRead(b"")})
-        self.assertIsNone(self.decide(), "a truncated response")
+        good = {f"sha-{self.built}": (self.digest("a"), self.built, "C"), "main": (self.digest("a"), self.built, "C")}
+        for case, built, tags, why in (
+                ("a gateway error", self.built, {f"sha-{self.built}": OSError("502 Bad Gateway")}, "502"),
+                ("main-built unread", None, good, "main-built could not be read"),
+                ("another revision than its tag says", self.built, {f"sha-{self.built}": (self.digest("x"), "d" * 40, "C")},
+                 "was built from"),
+                ("a truncated response", self.built, {f"sha-{self.built}": http.client.IncompleteRead(b"")}, "Incomplete")):
+            began = self.now
+            self.registry(built, tags)
+            with self.subTest(case), self.assertRaisesRegex(Exception, why):
+                self.decide()
+            self.assertGreaterEqual(self.now - began, self.pair.FAILED_WAIT)
+        self.registry([None] * 7 + [self.built], good)
+        self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}", "a transient failure costs nothing")
+
+    def test_an_actions_api_that_never_answers_leaves_what_is_published(self):
         self.runs(None)  # the Actions API never answers: decide from what is published once the wait is over
         self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
                                    "main": (self.digest("a"), self.built, "C")})
@@ -709,7 +720,7 @@ class ReplayPairTests(ReplayScriptCase):
 
     def test_main_writes_the_pair_or_an_empty_one_to_the_step_output(self):
         self.runs([(self.built, "completed")])
-        self.registry(None, {})
+        self.registry("f" * 40, {})
         output = self.bin / "output"
         with unittest.mock.patch.object(self.pair.time, "sleep"), unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "GITHUB_REPOSITORY": "o/r",
                                                    "GITHUB_OUTPUT": str(output)}):
@@ -731,6 +742,8 @@ class ReplayPairTests(ReplayScriptCase):
         pair = section(workflow, "\n  pair:\n")
         self.assertIn("python3 .github/scripts/replay-pair.py", pair)
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", pair)
+        self.assertNotIn("continue-on-error", pair, "a pair that could not be decided withholds the commit")
+        self.assertIn("      - CHANGELOG.md\n", workflow.split("\njobs:", 1)[0], "a release's bump builds the skills it carries")
         stage = (ROOT / "deploy/Dockerfile").read_text().split("\nFROM product AS service\n", 1)[1].split("\nFROM ")[0]
         self.assertIn('ARG TRADE_REPLAY_RUNTIME=\nRUN mkdir -p /etc/trade && printf '
                       "'%s' \"$TRADE_REPLAY_RUNTIME\" > /etc/trade/replay-runtime\n\n", stage)
