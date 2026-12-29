@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+import nautilus_trader
 from nautilus_trader.common import SocketState
 from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
@@ -1318,7 +1319,7 @@ class LiveTests(unittest.TestCase):
         stopping = json.dumps({"event": "preflight", "run_id": "native-test", "mode": "run", "observed_ns": 1}) + "\n" \
             + json.dumps({"event": "stopping", "run_id": "native-test", "reason": "drawdown", "observed_ns": 1}) + "\n"
 
-        def start_again(snapshot, *, before=lambda session: None, earlier="", findings=()):
+        def start_again(snapshot, *, before=lambda session: None, earlier="", findings=(), says=live.NOT_CONNECTED[0]):
             (self.output / "events.jsonl").write_text(journal + earlier)
             (self.output / "STOP").unlink(missing_ok=True)
 
@@ -1329,7 +1330,7 @@ class LiveTests(unittest.TestCase):
 
                 def run():
                     before(session)
-                    raise RuntimeError("engines did not connect")
+                    raise RuntimeError(says)
                 node.run.side_effect = run
                 return node
 
@@ -1348,15 +1349,26 @@ class LiveTests(unittest.TestCase):
                     self.assertEqual(start_again(snapshot, earlier=earlier), live.INTERRUPTED)
                     self.assertEqual((self.events()[-1]["event"], live.begun_stop(self.events())), ("interrupted", begun))
                     self.assertTrue(live.resumable(self.output))
+        native = Path(nautilus_trader._libnautilus.__file__).read_bytes()
+        for says in live.NOT_CONNECTED:
+            with self.subTest(says):
+                self.assertEqual(start_again(self.flat_snapshot(), says=f"{says}BINANCE"), live.INTERRUPTED)
+                self.assertIn(says.encode(), native)  # as the installed Nautilus says it
         # A source that never ran is not asked for its findings, which may need what its start sets.
         self.assertEqual(start_again(self.flat_snapshot(), findings=AttributeError("bars")), live.INTERRUPTED)
         ends = {"the Observer had started": lambda session: setattr(session, "started", 1.0),
                 "a STOP": lambda session: (self.output / "STOP").touch(),
                 "a first start": lambda session: setattr(session, "armed_ns", None)}
         for name, before in ends.items():
-            with self.subTest(name), self.assertRaisesRegex(RuntimeError, "did not connect"):
+            with self.subTest(name), self.assertRaisesRegex(RuntimeError, "data-connect"):
                 start_again(self.flat_snapshot(), before=before)
             self.assertIn("unresolved", [row["event"] for row in self.events()])
+            self.assertFalse(live.resumable(self.output))
+
+        for says in ("Failed to load persistent cache", "Unresolved positions during startup reconciliation for BINANCE: BTCUSDT",
+                     "data-connect timeout; failed to finalize startup abort: Failed to flush persistent cache"):
+            with self.subTest(says), self.assertRaisesRegex(RuntimeError, says):  # do not pass by themselves
+                start_again(self.held_snapshot(), says=says)
             self.assertFalse(live.resumable(self.output))
 
     def test_a_start_again_whose_socket_disconnects_before_verification_is_interrupted(self):
