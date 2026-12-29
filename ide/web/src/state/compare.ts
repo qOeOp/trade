@@ -71,7 +71,7 @@ type Result = {
   summary: Summary; groups: Group[] | null;
   inputs: Record<string, { bars: ContractBars; metrics: ContractFed<"metrics"> | null; premium_index: ContractFed<"premium_index"> | null; index_price: ContractFed<"index_price"> | null; warmup: { same: boolean } | null;
                            terms: { differs: string[]; fees: string[] } | null }>;
-  /** `differences`: the first of the minutes that differ; the summary counts the unexplained ones in full. */
+  /** `differences`: the first of the minutes that differ, those with no known cause before the others; the summary counts the unexplained ones in full. */
   equity: { run: [number, string][]; replay: [number, string][]; differences: EquityDifference[] };
 };
 export type Comparison = {
