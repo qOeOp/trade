@@ -14,7 +14,8 @@ dropped if they still come. A replay needs none of this; a Paper recovery's back
 its items in the replay's order itself (`passing`).
 
 What is released goes on through the source's `_boundary_hand(calls, trigger)` if it has one: Paper holds each call
-until the fills of the one before are applied (engine.paper_source); Live runs them in order.
+until the fills of the one before are applied (engine.paper_source); Live first looks for a kline that never came
+(`behind`, engine.live_source), then runs them in order.
 """
 from __future__ import annotations
 
@@ -118,6 +119,23 @@ def _expected(source, close: int) -> set[str]:
     came = _state(source)["came"]
     return {kind for kind in strategy_runtime.klines_of(source)["bars"]
             if (period := _parts(kind)[1]) and came.get(kind) == close - warmup.period_ns(period)}
+
+
+def latest(source, bar_type) -> int | None:
+    """The latest close of `bar_type` that reached the source, at first the close at or before its subscription."""
+    return _state(source)["came"].get(str(bar_type))
+
+
+def behind(source) -> list[tuple[str, str, int, int]]:
+    """The klines longer than a minute subscribed by the source whose close due by the latest close handed has not come:
+    (bar type, instrument ID, latest close that came, close due). Live asks before it hands on (engine.live_source)."""
+    found, handed = [], _state(source)["handed"]
+    for kind in strategy_runtime.klines_of(source)["bars"]:
+        iid, period = _parts(kind)
+        if iid and period and (step := warmup.period_ns(period)) > MINUTE_NS and \
+                (came := latest(source, kind)) is not None and came < (due := handed // step * step):
+            found.append((kind, iid, came, due))
+    return found
 
 
 def _settle(source, state: dict, now: int, trigger) -> None:

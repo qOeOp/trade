@@ -20,6 +20,7 @@ import time
 # loopback module not named here still starts before every other module. The "Slowest modules" table at the end of a
 # run shows when this list needs changing.
 FIRST = (
+    "tests.live_loopback.test_lost_kline",
     "tests.live_loopback.test_paused_contract",
     "tests.live_loopback.test_passed_stop",
     "tests.live_loopback.test_host_faults",

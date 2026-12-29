@@ -150,6 +150,7 @@ class Venue:
         self.planned: dict[str, list[Bar]] = {symbol: [] for symbol in symbols}
         self.faults: list[dict] = []
         self.errors: list[str] = []
+        self.withheld: dict[str, float | None] = {}  # withhold: a longer kline's stream -> seconds late, None: never
         self.repeat_kline = 0
         self.missed_iocs = 0
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
@@ -250,6 +251,10 @@ class Venue:
     def repeat_next_kline(self, times: int = 1) -> None:
         """Push the next closed kline this many more times (a duplicate push)."""
         self.repeat_kline = times
+
+    def withhold(self, symbol: str, interval: str, seconds: float | None = None) -> None:
+        """Push the contract's next closed `interval` kline (longer than a minute) `seconds` late, or never."""
+        self.withheld[f"{symbol.lower()}@kline_{interval}"] = seconds
 
     def miss_next_ioc(self, times: int = 1) -> None:
         """Expire the next IOC orders unfilled: the price left them before they arrived."""
@@ -452,6 +457,21 @@ class Venue:
                     for _ in range(1 + self.repeat_kline):
                         self._kline(symbol, close_ms - MINUTE_MS, bar)
                     self.repeat_kline = 0
+            if not self.market_silent:
+                self._longer(close_ms)
+
+    def _longer(self, close_ms: int) -> None:
+        """The klines longer than a minute that close at `close_ms`, to who subscribed to them."""
+        for stream in sorted({name for found in list(self.market_sockets) for name in set(found.streams)}):
+            symbol, _, interval = stream.partition("@kline_")
+            symbol = symbol.upper()
+            if interval in ("", "1m") or symbol not in self.planned or \
+                    close_ms % (step := int(interval[:-1]) * UNIT_MS[interval[-1]]):
+                continue
+            late = self.withheld.pop(stream, 0.0)
+            if late is not None:
+                bar = Bar(*[self.last[symbol]] * 4, Decimal(1))
+                threading.Timer(late, self._kline, (symbol, close_ms - step, bar, interval, step)).start()
 
     def _seconds(self) -> None:
         """Binance pushes `<symbol>@markPrice@1s` every second."""
@@ -511,14 +531,14 @@ class Venue:
                 for at in times for name in names]
         return 200, rows[pick]
 
-    def _kline(self, symbol: str, start_ms: int, bar: Bar) -> None:
+    def _kline(self, symbol: str, start_ms: int, bar: Bar, interval: str = "1m", step_ms: int = MINUTE_MS) -> None:
         stamp = now_ms()
         message = {"e": "kline", "E": stamp, "s": symbol, "k": {
-            "t": start_ms, "T": start_ms + MINUTE_MS - 1, "s": symbol, "i": "1m", "f": 1, "L": 1,
+            "t": start_ms, "T": start_ms + step_ms - 1, "s": symbol, "i": interval, "f": 1, "L": 1,
             "o": text(bar.open), "c": text(bar.close), "h": text(bar.high), "l": text(bar.low),
             "v": text(bar.volume), "n": 1, "x": True, "q": text(bar.close * bar.volume), "V": "0", "Q": "0",
             "B": "0"}}
-        stream = f"{symbol.lower()}@kline_1m"
+        stream = f"{symbol.lower()}@kline_{interval}"
         for found in list(self.market_sockets):
             if stream in found.streams:
                 found.send(message)

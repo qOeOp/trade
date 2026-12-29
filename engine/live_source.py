@@ -189,6 +189,18 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         live.failed = True
         live.begin_stop("warmup_failed")
 
+    def _boundary_hand(self, calls, trigger) -> None:
+        """What engine.boundary releases: a longer kline that never came closes entries first (kline_lost); a flat run
+        then decides on nothing more, neither a bar nor an event due with it (flat_after_gap)."""
+        live = self._live
+        if live.observe_stop_intent():
+            return
+        live_connection.kline_lost(live, self)
+        if live_connection.flat_after_gap(live, lambda: native_cache(self), self._live_symbol):
+            return
+        for call, _ in calls:
+            call()
+
     def _warming_begin(self) -> None:
         state = self._warming_state()
         self._live.evidence.market("warmup", state["instrument_id"], state["delivered"])
@@ -272,7 +284,7 @@ def _gated(name: str, method):
             return None
         if kind == "bar":
             self._live.evidence.market("bar", args[0])
-            if live_connection.bar(self._live, args[0]):
+            if live_connection.bar(self._live, args[0], self._live_symbol, boundary.latest(self, args[0].bar_type)):
                 return None  # a repeated bar: the source decided on it already
             if live_connection.held_bar(self._live, args[0]):
                 return None  # the run ends before the source decides again (engine.live_connection.held_bar)
