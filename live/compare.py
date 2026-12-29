@@ -75,6 +75,18 @@ def _lines(path: Path) -> list[dict]:
     return list(_rows(path))
 
 
+def starts(path: Path) -> list[dict]:
+    """The journal rows that tell a run's trading starts (segments) and its latest time (live.daily._target), read row by
+    row for a control whose memory a long run's whole journal passes (#6711)."""
+    kept, latest = [], None
+    for row in _rows(path):
+        if row.get("event") in ("connecting", "warmup"):
+            kept.append(row)
+        elif isinstance(row.get("observed_ns"), int) and (latest is None or row["observed_ns"] > latest["observed_ns"]):
+            latest = row
+    return kept if latest is None else [*kept, latest]
+
+
 class Market(Iterable[dict]):
     """The evidence pack's market rows that pass every test in `kept`, read again from its file on each pass over them:
     a comparison holds one row at a time, never the pack's market (#4826; crosscheck.comparison keeps a run's bars and kline

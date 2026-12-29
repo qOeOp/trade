@@ -265,7 +265,7 @@ def runner_command(manifest: dict, directory: Path, run_id: str, credentials: Pa
     # earliest warm-up it may replay from, and when this runner was created (later, only its own starts count).
     from live import compare
     now = time.time_ns()
-    since = compare.replayed_from(compare._lines(directory / "out" / "events.jsonl"),
+    since = compare.replayed_from(compare.starts(directory / "out" / "events.jsonl"),
                                   now - container.COMPARE_CARRY_DAYS * 86_400 * 10**9, now)
     return container.live_command(
         manifest["runtime"], [(directory / "inputs", "/inputs", True), (directory / "out", "/reports", False),
