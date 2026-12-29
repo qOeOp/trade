@@ -372,6 +372,16 @@ class LiveTests(unittest.TestCase):
         self.assertEqual([row["failure_type"] for row in rows if row["event"] == "account_refresh_failed"],
                          ["RuntimeError"])
 
+    def test_a_failed_entry_read_leaves_room_for_the_repeats_of_its_native_refresh(self):
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.account_reader = mock.Mock(origin="https://fapi.binance.com")
+        session.account_reader.clock.side_effect = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "unread")
+        for purpose, counted in (("compare", 0), ("entry", 15)):  # three repeats at 5 (#6677)
+            self.assertIsNotNone(live_observation.observe_account(session, purpose).result.exception(5))
+            self.assertEqual(sum(units for spent in rest_pace._spent.values() for _, units in spent), counted, purpose)
+
     def test_pending_stop_is_applied_before_next_observer_tick(self):
         loaded = live.source_for_run(self.manifest)
         session = live.Session(self.manifest, self.output, "run", account_verified=True)

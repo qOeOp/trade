@@ -46,8 +46,9 @@ class UnreadEntryTests(unittest.TestCase):
             fault = run.venue._fault
 
             def weighed(method, path):
-                if method == "GET":  # by path alone: a read of one contract weighs as one of all
-                    asked.append((time.monotonic(), rest_pace.weight(path, False)))
+                if method == "GET":  # an order weighs 0; by path alone, so a read of one contract weighs as one of all
+                    asked.append((time.monotonic(), rest_pace.kline_weight(500) if path in rest_pace.KLINE_PATHS
+                                  else rest_pace.weight(path, False)))
                 return fault(method, path)
 
             run.venue._fault = weighed
