@@ -1,0 +1,1 @@
+- Fixed — Live: a strategy's own close that Binance or Nautilus refuses because the position's stop or target filled a moment earlier no longer ends the run and closes every other position, once that position is found flat both at Binance and in the run. Every other refused order, and one whose position is not found flat within 15 seconds, ends the run as before (#6718).

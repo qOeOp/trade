@@ -519,7 +519,7 @@ class LiveTests(unittest.TestCase):
         session.sources = {"BTCUSDT": source}
         source.replay_integrity_findings.return_value = []
         cache = native_cache_mock()
-        cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED)]
+        cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED, client_order_id="O-1")]
         live.source_outcome(session, cache)
         source.replay_integrity_findings.assert_called_once_with(True)
         self.assertTrue(session.failed)

@@ -262,6 +262,15 @@ closed until it is settled and two comparisons agree. After 120 seconds the run 
 (`submission_unresolved`), which closes the positions it knows ("The STOP path"). A held start asks for those it inherited,
 without the 120-second bound.
 
+**A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
+itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
+a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
+(`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused` and reads the account at once. It goes on
+(`close_unneeded`) once a read begun after the refusal shows nothing on that contract and side and the native cache holds the
+position closed. If Binance still holds some there, whoever's it is, if both are not found flat within 15 seconds, or if the run is
+interrupted before that, it fails as for any other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
+read, and under any other code the run fails.
+
 **Other failures.** Any other failure of the Observer cancels each working entry once and ends the run unresolved, closing
 nothing. A source that leaves the running state by itself (`stop`, `fault`, `degrade`) enters the STOP path, marked failed.
 While a run trades the control reads its key's permissions every hour: a failure is journalled once (`key_check_failed`) and

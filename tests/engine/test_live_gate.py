@@ -1427,7 +1427,7 @@ class GateTests(unittest.TestCase):
         live_connection.deny(self.session, self.pending(time.time_ns()).order, "entry_while_bars_missing")
         later = live.Session(manifest(self.binding), self.session.output, "run")  # the next start
         self.assertEqual(later.denied, set())
-        self.assertEqual(live_connection.denied_entries(later), {"O-1"})
+        self.assertEqual(live_connection.excused_orders(later), {"O-1"})
 
     def test_flat_with_reduce_only_orders_left_after_a_missing_bar_the_user_is_told_once_after_ten_minutes(self):
         stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)), is_reduce_only=True)

@@ -7,10 +7,10 @@ import time
 from nautilus_trader.trading import Strategy
 
 from engine import live_observation, live_settlement, protection
-from engine.live_connection import PHANTOM_READS, venue_legs
+from engine.live_connection import PHANTOM_READS
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import keep, owned, pending_orders
-from engine.live_venue import require_flat
+from engine.live_venue import require_flat, venue_legs
 
 
 HELD_READ_SECONDS = 30
