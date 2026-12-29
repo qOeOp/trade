@@ -16,6 +16,11 @@ lines here. A pull request that changes behavior or an interface adds one file n
 starts with `- Breaking`, and one that changes Paper names Paper in it: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
+## 0.9.10 (2026-12-29)
+
+- Fixed — Live: an entry whose own account read fails (Binance's REST answers an error or refuses the connection) no longer ends the run and closes its positions. Only that entry is denied natively and never sent; the run goes on, open positions keep their stops, and each later entry reads the account for itself. A read without an answer for 30 seconds still ends the run (#6652).
+- Fixed — Live: while Binance's REST fails, Nautilus now sends a failed read of the account, orders, positions or trades again once, after 20 seconds, instead of after 1, 2 and 4, and checks open orders every 12 seconds instead of 10. A start is that much slower for each such failure. A short outage during many entries could take the run past Binance's 2,400 request weight a minute, where Binance refuses stops and closes too (#6677). The worst minute that can be worked out is still about 2,415, just above the limit (#6687).
+
 ## 0.9.9 (2026-12-28)
 
 - Fixed — Live: when many contracts enter within a minute, the run's account reads no longer push the host past Binance's request limit, where Binance refuses everything, closes and stops included; about 14 entries a minute are checked and sent, the rest follow (#6596).
