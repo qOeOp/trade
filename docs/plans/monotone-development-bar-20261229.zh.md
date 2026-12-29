@@ -1,6 +1,6 @@
 # 开发期门槛会因为重跑相似变体而降低：预登记（#6584，2026-12-29）
 
-状态：**预登记。** 正式比较之前写定并提交，第 1–6 节之后不改。变更类别 S3（多重检验的计数与紧缩夏普），按[规则 A](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验，不改产品；采用还要所有者同意。
+状态：**第一次按登记停下，INCONCLUSIVE，没有比较（第 8 节）；第二次已预登记（第 9 节）。** 第 1–6 节是第一次的预登记，提交后没有改。变更类别 S3（多重检验的计数与紧缩夏普），按[规则 A](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验，不改产品；采用还要所有者同意。
 关联 [#6584](https://github.com/qOeOp/trade/issues/6584)、[#6585](https://github.com/qOeOp/trade/issues/6585)、[#6378](https://github.com/qOeOp/trade/issues/6378)、[#5352](https://github.com/qOeOp/trade/issues/5352)。
 所有者：「你的任务是想办法处理issue并关闭 不能因为麻烦或者有其他阻塞就直接不尝试」。
 
@@ -71,6 +71,30 @@
 ## 7. 脚本
 
 没有在校准向量或格子上跑过比较；看过的组间差别只有第 1、2 节里那 6 条线的门槛本身。第一版的冒烟在一个编造的参数上打印过三组的平均门槛、U 与 P（100 条线），独立评审前；现在的冒烟只打印正确性。独立评审后改了：门槛为 0 时照产品放行、j、判决用的 g、草图宽度、第 2 条验收、输入检查。sha256：mkbar.py `f92c2c5a53cee50c44395850338ca79e3e0ac4ea702d7f4f9675d045ef0de258`；bar_sim.py `24d1d012fad520b1bb24abd8f64f1d4c9534d1985453a3ef72d3174416160d68`；ledger_bar.py `79a12e44da27426f1fd4d324cc661eb789e5591bed1e2a2cd1c31ff282afc460`；measure_c.py 由下面的 mk 文件从 measure.py `0b2f98bd…`（[原文](https://github.com/qOeOp/trade/blob/cf81de075102a1ac3a1217522583ed8bafa1228b/docs/plans/plateau-any-registration-20261227.zh.md)）；向量 vectors.npz `316f33516fb048a16b89bddbda20289a27e645200b6ac056138c2b20b42d6331`。
+
+## 8. 第一次的结果：INCONCLUSIVE，没有比较
+
+`known` 过了（U 0.0593、P 0.0616、`save` ΔU −0.0271）；**`fall` 没过**，按登记停下，`ratchet` 与 `cur` 的 U、P 差没有算过。
+
+| 6 条线的平均 | 账本 | 模拟账本中位（中间 95%） |
+|---|---|---|
+| 最后门槛 ÷ 最高门槛 | 0.802 | 0.984（0.934–1.000） |
+| 跑完时没过、最后变成过的运行 | 1.6% | 0（0–0.8%） |
+| 不相似的运行占比（只报告） | 47% | 90%（89%–90%） |
+
+**原因**：旧模型里每次改规则都一样大，子规则与父规则的相关约 0.86，几乎每个运行都算"不相似"；账本里各线父子相关的中位是 0.85–1.00，多半是小改。没有相似变体，门槛就不会塌。
+
+## 9. 第二次的预登记（拟合与比较之前提交，之后不改）
+
+- **模型只加一件事**：改规则分大小两种。占比 `ps`（0–1）的是小改，效果、新误差、在曲面上的移动都是大改的 `es` 倍（0.02–0.6）。`ps = 0` 就是旧模型。依据是账本里父子规则的相关，和一次只看 `cur` 的试探（6 个旧向量、8 组 `ps`、`es`：小改占四到七成时"不相似占比"落到账本附近，门槛开始下降）。
+- **重新拟合**：原来的 18 项读数，加上第 8 节的三项，共 21 项，全部落在模拟账本中间 95% 之内才接受；两次独立重读都要成立。只用这 6 条线（其中 4 条有留出期读数），所以比 14 条线的校准松，范围会更宽。留出期收益取自 v0.4 与 v0.8 的存档副本，只看汇总读数，只用于校准。
+- **第四次尝试，j = 4，s = 1**：第一次停在一个与结果有关的读数上，从严计入。水平 5% ÷ 8 = 0.625%，P 的联合下端取 0.975 分位，**要至少 800 个不同向量；拟合停不下来或不足 800 个，就是 INCONCLUSIVE，不比较**。
+- 三组门槛、关线、条数、格子、判决规则、只报告的读数都同第一次；格子的中心用新向量的中位数。`known` 与 `fall` 不再用：模型变了，`fall` 已在拟合里。新种子 202612297（拟合）、202612298（比较）。
+- 若两组在总体上从不给出不同推荐，记 INCONCLUSIVE，格子照报，交所有者。
+- **预测**：不 PASS，把握约七成；ΔU 在 −0.01 至 +0.01 之间。
+- FAIL 的含义同第 4 节。再一次 INCONCLUSIVE 时，写明还缺什么；这 6 条线上不再试第五次（要 1,600 个向量）。
+
+脚本：grid2_sim.py `6133fe0b9e6c3f3591b0f9ee2c53f1bc18e6810c1b46ecccea60d267a979b8e1`、bar2_sim.py `684798bd94192244ab094e19811edf7fa78f3f781ebf58848dc2f0d283aeee42` 由 mk2.py（用到 small.py）从 grid_sim.py 与 bar_sim.py 生成；历史数据由 measure_h.py `2aed0d294d3fee86edc5a3f2c0d6dd083580e81d3f852ea4796e1d1a14ddc386` 量得，它是[旧的 measure.py](https://github.com/qOeOp/trade/blob/0f2ec4f28/docs/plans/euler-grid-rule-a-second-attempt-20261223.zh.md) 加上每条线的相关矩阵，并跳过没有波动的运行（改动见下面的 measure_h.diff）；history.json `3e44c49f82032c547e15cc3f83a13503d4c19959db3f7bed12699447d93f8947`、cross.json `13987ad0cec143ada637854652b82b0ac8416171d2a7a7acb138e80c1c5f5b4e`，由 extract_h.sh 导出的数据算得。独立评审后改了：账本的 gate_raises 改用运行自己的相关矩阵（与模拟一致），上一条的写法。拟合开始后不放宽任何一项读数。
 
 <details><summary>mkbar.py</summary>
 
@@ -295,6 +319,112 @@ q lines "SELECT l.line_id, l.name, l.dev_start, l.dev_end FROM research_line l O
 q trials "SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256 AS c, t.research_registration_id AS reg, t.trade_start AS s, t.trade_end AS e FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY t.trial_id"
 q ret "SELECT rt.trial_id, rt.ts_event_ns, rt.native_return FROM run_return rt JOIN trial t ON t.trial_id = rt.trial_id JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose = 'research' AND r.status = 'passed' ORDER BY rt.trial_id, rt.ts_event_ns"
 q cands "SELECT source_sha256 AS c, parent_source_sha256 AS parent, TO_BASE64(source) AS b64 FROM candidate"
+```
+
+</details>
+
+<details><summary>plat/mk2.py</summary>
+
+```python
+"""Second attempt. grid2_sim.py from grid_sim.py: rule changes of two sizes and three more readings to fit. bar2_sim.py from bar_sim.py: the same three bars on it."""
+t=open('grid_sim.py').read()
+def r(a,b,n=1):
+    global t
+    assert t.count(a)==n,(a,t.count(a)); t=t.replace(a,b)
+i=t.index('def change('); j=t.index('def points('); s=open('small.py').read()
+t=t[:i]+'''SIZE = 1.
+def rho(p, e): return np.sqrt(1 - e ** 2 * (1 - p["rho_c"] ** 2))
+
+
+'''+s[s.index('def change('):s.index('def install(')].replace('G.SIZE','SIZE').replace('G.drift','drift').replace('def change(p, i, R, rng, bd, bo, be, br, nn):\n','def change(p, i, R, rng, bd, bo, be, br, nn):\n    """Rule change i built on (bd, bo, be). A share ps are small: es of a full one in effect, new error and move on the surface."""\n    global SIZE\n')+'\n\n'+t[j:]
+r('S.NAMES = [*S.NAMES, "gam"]; S.LO = np.append(S.LO, -1.0); S.HI = np.append(S.HI, 1.5)','S.NAMES = [*S.NAMES, "gam", "ps", "es"]; S.LO = np.append(S.LO, [-1.0, 0.0, 0.02]); S.HI = np.append(S.HI, [1.5, 1.0, 0.6]); S.S = 128; SAME = .9')
+r('SEED = 202612247','SEED = 202612297'); r('N_PART, INIT, MAX_GEN, LAST_GEN, KEEP, MOVES, LAST_MOVES, MIN_ACC = 800, 6, 70, 40, 0.6, 3, 8, 50','N_PART, INIT, MAX_GEN, LAST_GEN, KEEP, MOVES, LAST_MOVES, MIN_ACC = 2000, 3, 70, 40, 0.6, 3, 8, 800')
+r('ADDED = ["gate_raises", "late_raises", "late_gain", "peak_drop", "late_hold"]','ADDED = ["gate_raises", "late_raises", "late_gain", "peak_drop", "late_hold", "last_over_top", "turned", "lead"]')
+b=open('bar_sim.py').read(); f=b[b.index('def fallen('):b.index('def calibrated(')].replace('Q.gate_of','Q.gate_of')
+r('raw = (min(max(l["msc"], 0), 1) * (S.S - 2) + 1) / (S.S - 1); c2 = np.full((1, T, T), raw); c2[0, np.arange(T), np.arange(T)] = 1; parts.append(line_readings(dev, order(l), c2, grids(l)))',
+  'keep, S.S = S.S, l["days"]; parts.append(line_readings(dev, order(l), np.array(l["c"])[None] ** 2, grids(l))); S.S = keep')
+r('def merge(parts, hold, ix):',f+'def ends(l): return np.cumsum([len(e["x"]) for e in l["episodes"]]) - 1\n\n\ndef merge(parts, hold, ix):')
+r('OBS.update(zip(ADDED, map(float, a[0])))','fell = np.mean([fallen(np.array([[v for e in l["episodes"] for v in e["dev"]]], float), np.array(l["c"])[None], ends(l), l["days"])[0] for l in H], 0); OBS.update(zip(ADDED, map(float, [*a[0], *fell])))')
+r('a, s = merge(parts, np.concatenate([x[0][..., 1] for _, x in kept], 1), S.G["ix"]); lo','a, s = merge(parts, np.concatenate([x[0][..., 1] for _, x in kept], 1), S.G["ix"]); a = np.concatenate([a, np.mean(fell, 0)], 1); lo')
+r('d, med = S.distance(job); parts = []','d, med = S.distance(job); parts, fell = [], []')
+r('parts.append(line_readings(read[..., 0], order(l), (z @ z.transpose(0, 2, 1)) ** 2, grids(l)))','c = z @ z.transpose(0, 2, 1); parts.append(line_readings(read[..., 0], order(l), c ** 2, grids(l))); fell.append(fallen(read[..., 0], c, ends(l), S.S))')
+r('old = np.load(f"{W}/data/start.npz")["X"]; X = np.concatenate([X, np.column_stack([old, g.uniform(LO[-1], HI[-1], len(old))])])','old = np.repeat(np.load("vectors.npz")["accepted"], 4, 0); X = np.concatenate([X, np.column_stack([old, g.uniform(LO[-2:], HI[-2:], (len(old), 2))])])')
+r('late_hold(hold, ix)[:, None]], 1), np.mean([s for','late_hold(hold, ix)[:, None]], 1), np.mean([s for')
+r('S.sim = keep; d, med','S.sim = keep; d, med')
+r('z = list(ex.map(misfit, [((calls[0], i), v, R) for i, v in enumerate(V)], chunksize=5))','z = turn(lambda: list(ex.map(misfit, [((calls[0], i), v, R) for i, v in enumerate(V)], chunksize=5)))')
+r('def fit(W, procs):','''def turn(work):
+    """One batch under the machine's test-suite lock, after every other session waiting for it."""
+    import fcntl, subprocess, time
+    while subprocess.run(["pgrep", "-f", "^lockf -k /tmp/trade-full-suite.lock"], capture_output=True).returncode == 0: time.sleep(15)
+    with open("/tmp/trade-full-suite.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX); return work()
+
+
+def fit(W, procs):''')
+open('grid2_sim.py','w').write(t)
+t=b
+r('grid_sim as G','grid2_sim as G'); r('from grid_sim import','from grid2_sim import'); r('SEED = 202612296','SEED = 202612298'); r('ATTEMPT = 3','ATTEMPT = 4')
+r('A = np.load(f"{W}/vectors.npz")["accepted"]','A = np.load(f"{W}/out/vectors.npz")["accepted"]')
+r('gates = json.load(open(f"{W}/gates.json")); assert gates["fall"] and gates["known"], "a gate did not hold: INCONCLUSIVE, no comparison"','gates = json.load(open(f"{W}/out/fit.json")); assert gates["gate"], "calibration gate not met: INCONCLUSIVE, no comparison"')
+r('list(range(470))','list(range(gates["accepted"]))'); r('there = t >= gates["turned"] / 2 and (tc >= .005).sum() >= 16','there = (D0 != 0).any()'); r('; the defect is there: %s"','; the arms differ on the population: %s"')
+r('    t = x[:, :, 0, :, COLS.index("turned")]','    D0 = x[:, :, 1, :, :2] - x[:, :, 0, :, :2]; t = x[:, :, 0, :, COLS.index("turned")]')
+i=t.index('def fallen('); j=t.index('def main():'); t=t[:i]+t[j:]; r('    if cmd == "calibrated": return calibrated(sys.argv[2], sys.argv[3:])\n','')
+i=t.index('    if stage == "known":'); j=t.index('    if stage == "population":'); t=t[:i]+t[j:]
+r('  bar_sim.py calibrated W KNOWN...;',''); r('cells | known)','cells)'); t=t.replace('bar_sim.py','bar2_sim.py')
+open('bar2_sim.py','w').write(t)
+```
+
+</details>
+
+<details><summary>plat/small.py</summary>
+
+```python
+"""grid_sim with rule changes of two sizes: a share ps are small, es of a full one in every respect (its effect, its new error, its move on the
+surface), so a small change stays close to its parent. ps = 0 is grid_sim itself in law."""
+import math, numpy as np, grid_sim as G, euler_sim as S
+def rho(p, e): return np.sqrt(1 - e ** 2 * (1 - p["rho_c"] ** 2))
+def change(p, i, R, rng, bd, bo, be, br, nn):
+    z = rng.standard_normal((R, 3)); xi = rng.standard_normal((R, nn)); bad = (rng.random(R) < p["pb"]) * rng.exponential(size=R) * p["B"]; e = np.where(rng.random(R) < p["ps"], p["es"], 1.); G.SIZE = e
+    if i == 0: return bd, bo, be
+    q, u = math.sqrt(p["phi_c"]), math.sqrt(1 - p["phi_c"]); pull = p["kap"] * (p["T"] - np.where(np.isfinite(br), br, 0)) + G.drift(p, i); c = rho(p, e)[:, None]
+    return bd + e * (pull - bad + p["tau"] * (q * z[:, 0] + u * z[:, 1])), bo + e * (p["phi_c"] * pull - bad + p["tau"] * (q * z[:, 0] + u * z[:, 2])), c * be + np.sqrt(1 - c ** 2) * xi
+def surface(p, x, flat, rng, bf, i):
+    K = len(x); f = rng.standard_normal((len(bf), K, bf.shape[1])); r = rho(p, G.SIZE) if i else np.zeros(len(bf))
+    if K == 1 or flat: c = r[:, None, None]; return np.repeat(c * bf[:, None] + np.sqrt(1 - c * c) * f[:, :1], K, 1)
+    C = np.exp(-((x[:, None] - x[None]) ** 2).sum(-1) / (2 * p["lam"] ** 2)); k = C[((x - x.mean(0)) ** 2).sum(1).argmin()]; out = np.empty_like(f)
+    for c in np.unique(r): q = r == c; out[q] = c * k[:, None] * bf[q][:, None] + np.einsum("kj,rjf->rkf", np.linalg.cholesky(C - c * c * np.outer(k, k) + 1e-8 * np.eye(K)), f[q])
+    return out
+def install(): G.change, G.surface = change, surface
+```
+
+</details>
+
+<details><summary>fit2/extract_h.sh</summary>
+
+```python
+#!/bin/zsh
+# Read-only SELECTs from one ledger copy; the daily returns of research and history trials (the holdout's among them). extract.sh LEDGER_DIR GEN OUT_DIR
+set -e
+cd $1; G=$2; O=$3
+q() { dolt sql -r csv -q "$2" > $O/$G.$1.csv }
+q lines "SELECT l.line_id, l.name, l.dev_start, l.dev_end, (SELECT MIN(c.created_at) FROM line_close c WHERE c.line_id = l.line_id) AS closed_at FROM research_line l ORDER BY l.line_id"
+q trials "SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256 AS c, t.research_registration_id AS reg, t.trade_start AS s, t.trade_end AS e FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY t.trial_id"
+q ret "SELECT rt.trial_id, rt.ts_event_ns, rt.native_return FROM run_return rt JOIN trial t ON t.trial_id = rt.trial_id JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY rt.trial_id, rt.ts_event_ns"
+q cands "SELECT source_sha256 AS c, parent_source_sha256 AS parent, TO_BASE64(source) AS b64 FROM candidate"
+```
+
+</details>
+
+<details><summary>fit2/measure_h.diff</summary>
+
+```python
+--- measure.py
++++ measure_h.py
+@@ -55 +55 @@
+-        for d, q in r.items(): z[d // 86_400_000_000_000] += (q - v.mean()) / s / len(runs)
++        for d, q in r.items() if s > 0 else (): z[d // 86_400_000_000_000] += (q - v.mean()) / s / len(runs)
+@@ -131,0 +132 @@
++            line["c"], line["days"] = C.tolist(), len(days)
 ```
 
 </details>
