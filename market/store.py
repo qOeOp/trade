@@ -29,7 +29,7 @@ import pyarrow.compute as pc
 
 from market import files, history, importers, instrument, schema, series, sources, universe
 from market.sources import DAY, MINUTE
-from shared import clock
+from shared import clock, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -456,8 +456,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     # it prepares a contract, in the same pool.
     detected = detected if jobs else []
     size, asking = min(workers, len(jobs) + len(detected)), max(1, min(workers, len(jobs)))  # detection asks no REST
-    pool = ProcessPoolExecutor(size, initializer=pace,
-                               initargs=(sources.REST_INTERVAL * asking, sources.FUNDING_INTERVAL * asking)) \
+    pool = ProcessPoolExecutor(size, initializer=pools.ends_with_parent,
+                               initargs=(pace, sources.REST_INTERVAL * asking, sources.FUNDING_INTERVAL * asking)) \
         if size > 1 else None
     try:
         # The month's placeholder minutes span contracts (#5096): found before any contract is prepared.

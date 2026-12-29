@@ -844,7 +844,8 @@ def _hold(pids, *_):
     """A round that starts an import worker of its own and runs on: its process ID and the worker's go to `pids`."""
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
-    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+    from shared import pools
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"), initializer=pools.ends_with_parent) as pool:
         worker = pool.submit(os.getpid).result()
         Path(pids).write_text(f"{os.getpid()} {worker}")
         time.sleep(120)
