@@ -267,7 +267,8 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
     restarts = run.get("restarts") or []
     latest: dict = restarts[-1] if restarts else {}
     held = next((row.get("held") for row in reversed(restarts) if row["event"] in ("resuming", "finishing")), None)
-    if host.get("state") == "interrupted" and latest.get("event") != "restart_limited":
+    if host.get("state") == "interrupted" and not (  # the limit's own notice said that the control waits up to an hour
+            latest.get("event") == "restart_limited" and now - int(latest["observed_ns"]) < runs.HOUR_NS):
         return f"{run_id}:not-restarted:{latest.get('observed_ns', 0)}", (
             "was interrupted and has not started again for over ten minutes"
             + (f" ({refusal})" if refusal else "") + ". It closed no position and cancelled no stop at Binance, and "
@@ -555,9 +556,10 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
                           "it does not trade.",
              "venue_flat_while_held": "is flat at Binance again; the next start trades.",
              "rewarming": "missed a bar and holds no position: it starts again to warm up on Binance's complete bars.",
-             "restart_limited": "was interrupted more than 3 times within an hour and is no longer started again "
-                                "automatically: it closed no position and cancelled no stop at Binance, and nothing "
-                                "checks them now. Look at the run, then start or stop it."}
+             "restart_limited": "was interrupted more than 3 times within an hour, so the control waits, at most an hour, "
+                                "before it starts the run again by itself: it closed no position and cancelled no stop "
+                                "at Binance, and nothing checks them until then. Look at the run; you can start or stop "
+                                "it sooner."}
     result: list[tuple[str, str]] = []
     rewarming = False
     for row in run.get("restarts") or []:

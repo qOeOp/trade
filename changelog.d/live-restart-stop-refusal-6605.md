@@ -1,0 +1,3 @@
+- Fixed — Live: the notice of a fourth interruption within an hour said that the run is no longer started again automatically. The control starts it again by itself, at most an hour later, and the notice now says so. A run that this start does not bring back is told as not started again, as after any other interruption (#6605).
+- Fixed — Live: a start whose connected account read is refused writes the refusal's code to the run's journal (#6605).
+- Fixed — Live: Stop on the page works while another run's journal ends in a line that a host crash cut. It was refused, though `live stop` on the host worked (#6605).

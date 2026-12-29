@@ -1296,6 +1296,10 @@ class LiveTests(unittest.TestCase):
                 with self.subTest(read=read, verify=verify):
                     status, session = start_again(snapshot, read, verify=verify)
                     self.assertNotEqual(status, live.INTERRUPTED)
+                    refused = verify or read
+                    self.assertEqual([(row["failure_type"], row["code"]) for row in self.events()
+                                      if row.get("reason") == "connected_account_unverified" and row["event"] == "unresolved"],
+                                     [(type(refused).__name__, getattr(refused, "code", None))])
                     self.assertTrue(session.connection_failed)
                     self.assertFalse(live.resumable(self.output))
         # A start that finishes an earlier start's stop still withdraws the working entry it inherited.

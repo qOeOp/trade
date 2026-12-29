@@ -39,7 +39,7 @@ REPEATABLE = {"preflight_complete", "preflight_failed"}  # no slot and no order:
 # (137 and other signal statuses) and one that gives the start back (3) did not.
 FAILED_EXITS = frozenset({1, 2})
 KEY_EVENTS = frozenset({"key_check_failed", "key_check_passed"})  # live.control.check_key_locked's lifecycle rows
-RESTARTS_PER_HOUR = 3  # automatic starts of an interrupted run; beyond them the user is told and decides (design §3.4)
+RESTARTS_PER_HOUR = 3  # automatic starts of an interrupted run; beyond them the user is told and it waits (design §3.4)
 HOUR_NS = 3600 * 10**9
 EVIDENCE_MISSING = ("no passed run, or audited explore inside a research window, of this source on these instruments in "
                     "bars runs the replay code of this execution image; replay it at the wallet's balance on a matching "
@@ -676,7 +676,9 @@ def stop_locked(root: Path, run_id: str) -> dict:
     target = directory / "out" / "STOP"
     if not target.exists():
         state.write_new(target, b"operator stop\n")
-        state.append(directory / "lifecycle.jsonl", "stop_requested", run_id)
+        journal = directory / "lifecycle.jsonl"
+        if not journal.exists() or journal.read_bytes()[-1:] in (b"", b"\n"):  # a row behind a cut line damages the whole journal
+            state.append(journal, "stop_requested", run_id)
     return {"run_id": run_id, "state": "stop_requested", "write_status": "written",
             "note": "The runner must confirm flat; no process is killed and no external order is canceled."}
 

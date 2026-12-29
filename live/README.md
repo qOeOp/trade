@@ -256,7 +256,7 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 
 | How the latest start ended | What follows |
 |---|---|
-| no ending event and no `STOP` file, a killed runner included | the control starts it again as itself, with the same credential and native cache: at most four run launches an hour, then `restart_limited` once and the user decides |
+| no ending event and no `STOP` file, a killed runner included | the control starts it again as itself, with the same credential and native cache: at most three starts again within any hour; past that `restart_limited` once, and the control starts it again when the oldest of the three is an hour old, unless the user starts or stops it sooner |
 | its own refusal or failure (exit status 1 or 2) | once armed, the run is over and `unresolved`; before arming it is `not_armed`: prepare a new run. Never started again |
 | a STOP or lapsed duration before the connected start was verified | no source is built if none was yet; it ends through the STOP path, `clean_stop` when the account is flat, else `unresolved` |
 | a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), or whose socket dropped before it was verified | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails or whose socket drops ends `unresolved` |

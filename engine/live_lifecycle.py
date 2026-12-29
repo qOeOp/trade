@@ -223,8 +223,8 @@ class Observer(Strategy):
                     # while no process heard it (finding 20261114-25). Nothing of this start is in flight.
                     live_connection.venue_flat_exit(session, self.cache, snapshot)
                 session.finish_stop()
-            except Exception:
-                session.lose_connection("connected_account_unverified")
+            except Exception as exc:
+                session.lose_connection("connected_account_unverified", exc)
                 return
         if healthy and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
             self.query_account(AccountId(session.manifest["account_id"]))

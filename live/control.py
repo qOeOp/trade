@@ -413,8 +413,10 @@ def _credential_ref(request_id: str) -> str:
 
 def _require_unused(root: Path, request_id: str, action: str, target: dict) -> None:
     """A request ID names one operation: the effect rows it already made (a preparation or launch row, or a saved
-    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT."""
-    made_rows = ((run_id, row) for run_id in state.listed(root) for row in runs.host_events(root / "runs" / run_id))
+    version) must be this action's on this target, else LIVE_REQUEST_CONFLICT. A STOP reads the whole rows of
+    a run's journal that a crash cut short, as `live stop` stops beside one: its run may hold a position."""
+    rows = runs.host_events if action != "stop" else lambda directory: state.journal(directory / "lifecycle.jsonl")[0]
+    made_rows = ((run_id, row) for run_id in state.listed(root) for row in rows(root / "runs" / run_id))
     for run_id, row in made_rows:
         if row.get("request_id") != request_id:
             continue
@@ -431,7 +433,7 @@ def _require_unused(root: Path, request_id: str, action: str, target: dict) -> N
 
 def restart_interrupted_locked(root: Path, run_id: str, now_ns: int) -> dict | None:
     """Start an interrupted run again as itself (design §3.4), with the credential it was started with; past
-    runs.RESTARTS_PER_HOUR the control records restart_limited once and leaves the run to the user."""
+    runs.RESTARTS_PER_HOUR the control records restart_limited once and waits until fewer are from the last hour."""
     directory = state.directory(root, run_id)
     if not runs.restarts_due(directory, now_ns):
         rows = state.events(directory / "lifecycle.jsonl")

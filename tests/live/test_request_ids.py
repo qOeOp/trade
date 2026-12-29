@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import os
+import shutil
 import threading
 from unittest.mock import patch
 
@@ -107,6 +108,33 @@ class RequestIdTests(LiveFixture):
         status, found = self.execute("stop", "save-request-one")
         self.assertEqual((status, found["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"))
         self.assertFalse((self.directory / "out" / "STOP").exists())
+
+    def test_another_runs_cut_journal_refuses_every_operation_but_a_stop(self):
+        """#6605 item 5: `live stop` on the host worked while the page's Stop was refused."""
+        self.start()
+        other = self.directory.parent / "other"
+        shutil.copytree(self.directory, other)
+        with (other / "lifecycle.jsonl").open("ab") as journal:
+            journal.write(b'{"event":"prepared","request_id":"other-request-one"}\n{"event":"recy')
+        for action, request_id, status in (("reconcile", "reconcile-request-one", 400), ("stop", "other-request-one", 409),
+                                           ("stop", "stop-request-one", 200)):
+            with self.subTest(action=action, request_id=request_id):
+                self.assertEqual(self.execute(action, request_id)[0], status)
+        self.assertTrue((self.directory / "out" / "STOP").exists())
+        self.assertFalse((other / "out" / "STOP").exists())
+        with (other / "lifecycle.jsonl").open("ab") as journal:
+            journal.write(b'\n{"event":"recycled"}\n')
+        self.assertEqual(self.execute("stop", "stop-request-two")[0], 400, "damaged elsewhere than at its end")
+
+    def test_a_stop_of_a_run_whose_journal_is_cut_leaves_the_journal_readable(self):
+        self.start()
+        path = self.directory / "lifecycle.jsonl"
+        with path.open("ab") as journal:
+            journal.write(b'{"event":"recy')
+        held = path.read_bytes()
+        self.assertEqual(self.execute("stop", "stop-request-one")[0], 200)
+        self.assertTrue((self.directory / "out" / "STOP").exists())
+        self.assertEqual(path.read_bytes(), held, "a row behind the cut would refuse every later Stop of any run")
 
     def test_a_new_request_adopts_a_running_launch_of_the_same_mode(self):
         self.start()
