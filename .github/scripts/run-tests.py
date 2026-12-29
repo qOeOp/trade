@@ -25,6 +25,7 @@ FIRST = (
     "tests.live_loopback.test_host_faults",
     "tests.live_loopback.test_contracts",
     "tests.live_loopback.test_unheard_stops",
+    "tests.live_loopback.test_unread_entries",
     "tests.live_loopback.test_filling_entries",
     "tests.live_loopback.test_waiting_entries",
     "tests.live_loopback.test_ended_contract",

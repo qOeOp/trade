@@ -1,0 +1,1 @@
+- Fixed — Live: an entry whose own account read fails (Binance's REST answers an error or refuses the connection) no longer ends the run and closes its positions. Only that entry is denied natively and never sent; the run goes on, open positions keep their stops, and each later entry reads the account for itself. A read without an answer for 30 seconds still ends the run (#6652).

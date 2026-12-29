@@ -1,0 +1,112 @@
+"""Entries on 13 contracts while Binance's REST answers nothing for a while, on the loopback venue (#6652)."""
+
+from contextlib import contextmanager
+import time
+import unittest
+
+from tests.live_loopback.harness import TERMS, Loopback
+from tests.live_loopback.probe_source import SOURCE
+
+# Command 2 as an IOC limit, on the contracts named S… a short with its stop 1% above.
+BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide.SELL", "self.sides[1]").replace(
+    "        self.limited = False\n", """        self.limited = False
+        self.short = str(instrument_id).startswith("S")
+        self.sides = (OrderSide.SELL, OrderSide.BUY) if self.short else (OrderSide.BUY, OrderSide.SELL)
+""", 1).replace('Decimal("1.001")', 'Decimal("0.999" if self.short else "1.001")').replace(
+    "expire = {}", "expire = dict(time_in_force=TimeInForce.IOC)").replace(
+    "position.avg_px_open * 0.99)", "position.avg_px_open * (1.01 if self.short else 0.99))")
+SIDES = {f"L{number:02d}USDT": "LONG" for number in range(3)} | {f"S{number:02d}USDT": "SHORT" for number in range(10)}
+
+
+@contextmanager
+def unanswered(venue, *methods, status=503, headers=None):
+    """REST answers every request of `methods` with `status` and handles none."""
+    whole = venue._fault
+    fault = {"status": status, "headers": headers or {}, "body": {"code": -1001, "msg": "Internal error."}}
+    venue._fault = lambda method, path: fault if method in methods else whole(method, path)
+    try:
+        yield
+    finally:
+        venue._fault = whole
+
+
+class UnreadEntryTests(unittest.TestCase):
+    @contextmanager
+    def entering(self):
+        """A run whose 13 contracts enter on one bar, once five are held with their stops; it must end flat."""
+        with Loopback(wallet="5000", symbols=tuple(SIDES), source=BOTH_SIDES) as run:
+            run.start()
+            run.ready()
+            for symbol in SIDES:
+                run.venue.bar(symbol, TERMS["price"], volume=2)
+            run.wait(lambda: len(run.venue.open_algos()) == 5, timeout=120, what="five entries with their stops")
+            yield run
+            self.assertEqual((self.held(run), run.venue.open_algos()), ([], []))
+            for row in run.named("entry_denied"):
+                self.assertEqual(row["detail"], "entry_account_unavailable")
+                self.assertEqual(run.log().count(f"probe denied {row['client_order_id']} "), 1)
+                self.assertNotIn(row["client_order_id"], run.venue.submitted)
+
+    def held(self, run) -> list[str]:
+        return [symbol for symbol, side in SIDES.items() if run.venue.position(symbol, side)]
+
+    def decided(self, run) -> None:
+        run.wait(lambda: run.named("stopping") or len(run.venue.open_algos()) + len(run.named("entry_denied")) == len(SIDES),
+                 timeout=180, what="every entry held with its stop, or denied")
+        self.assertEqual(run.named("stopping"), [])
+
+    def outage(self, seconds: float, denials: int) -> None:
+        with self.entering() as run:
+            stops = {algo.algo_id for algo in run.venue.open_algos()}
+            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE"):
+                time.sleep(seconds)
+            self.decided(run)
+            self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
+            self.assertEqual({algo.symbol for algo in run.venue.open_algos()}, set(self.held(run)))
+            self.assertIn(len(run.named("entry_denied")), range(1, denials + 1))
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
+
+    def test_six_seconds_without_an_account_read_deny_only_the_entries_that_met_them(self):
+        self.outage(6, 2)
+
+    def test_twenty_seconds_without_an_account_read_deny_only_the_entries_that_met_them(self):
+        self.outage(20, 6)
+
+    def unread(self, stop: bool, reason: str, code: int) -> None:
+        """Every read fails until the run has closed what it held."""
+        with self.entering() as run:
+            with unanswered(run.venue, "GET"):
+                self.decided(run)
+                self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
+                if stop:
+                    run.stop()
+                run.wait(lambda: not self.held(run), timeout=120, what="the closes")
+            self.assertEqual(run.wait_exit(200), code)
+            self.assertEqual([row["reason"] for row in run.named("stopping")], [reason])
+
+    def test_reads_that_keep_failing_send_no_entry_and_a_stop_still_ends_flat(self):
+        self.unread(True, "requested", 0)
+
+    def test_reads_that_keep_failing_send_no_entry_and_the_brake_still_ends_flat(self):
+        self.unread(False, "drawdown_unverified", 1)  # a minute without the account's equity counts as the brake reached
+
+    def test_a_ban_denies_the_waiting_entries_without_asking_for_each_and_reads_resume_after_it(self):
+        with self.entering() as run:
+            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE", status=418, headers={"Retry-After": "25"}):
+                self.decided(run)
+            banned = [path for _, path, status in run.venue.requests if status == 418]
+            self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
+            # Nautilus's account refresh of the entry that met the ban, and its own of each minute.
+            self.assertLessEqual(banned.count("/fapi/v2/account"), 2, banned)
+            time.sleep(25)
+            again = next(symbol for symbol in SIDES if symbol not in self.held(run))
+            run.venue.bar(again, TERMS["price"], volume=2)
+            run.wait(lambda: len(run.venue.open_algos()) == 6, timeout=120, what="a later entry, read and sent")
+            self.assertEqual(run.named("stopping"), [])
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
