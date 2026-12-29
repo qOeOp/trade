@@ -111,9 +111,10 @@ run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDen
 each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
 takes, every one. During a ban with more than five seconds left they are denied without a request. Open positions keep
 their stops at Binance, and with one open the drawdown brake still ends the run after 60 seconds without an account read.
-Nautilus sends a failed read of its own again once, after 20 seconds, so that the repeats leave stops and closes room in
-Binance's request weight. A start whose first reads fail takes 20 seconds longer for each, and ends once connecting takes
-60 seconds or reconciling 45.
+Nautilus sends a failed read of its own of the account, orders, positions or trades again once, after 20 seconds, so that the
+repeats leave stops and closes room in Binance's request weight. Each such failure makes a start 20 seconds longer; it ends
+the run if the second try fails too, connecting takes 60 seconds or reconciling 45. A start's first reads, of the
+instruments, are repeated after 1, 2 and 4 seconds, so an outage of some ten seconds from there ends it (#6688).
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks

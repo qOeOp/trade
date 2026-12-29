@@ -341,6 +341,8 @@ class LiveTests(unittest.TestCase):
             session.node, session.sources, session.entry_gate = None, {}, None
 
     def test_the_native_account_is_refreshed_every_minute(self):
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)
         session.node = mock.Mock()
         observer = SimpleNamespace(session=session, last_query=0.0, cache=native_cache_mock(), query_account=mock.Mock())
@@ -348,6 +350,8 @@ class LiveTests(unittest.TestCase):
             with mock.patch.object(live.time, "monotonic", return_value=now):
                 live_lifecycle.Observer.observe(observer)
             self.assertEqual(observer.query_account.call_count, calls, now)
+            counted = sum(units for spent in rest_pace._spent.values() for _, units in spent)
+            self.assertEqual(counted, calls * 10, now)  # the read at 5, and its possible repeat (#6677)
 
     def test_an_entrys_own_account_read_also_refreshes_the_native_account(self):
         rest_pace.clear()
