@@ -995,7 +995,8 @@ class InterruptionReadTests(unittest.TestCase):
                           mock.call("runner-warmup", at + warmup_venue.SETTLE_NS, source._warming_go)])
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
-        with mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)):
+        with (mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)),
+              mock.patch.object(history, "ACTORS", [mock.Mock()])):
             source._warming_go()
         state["thread"].exception(READ_WAIT_S)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})

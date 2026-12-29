@@ -1,6 +1,7 @@
 """Paper's and Live's side of the runner's warm-up (engine.history, steps 0, 1 and 4): from T - PRIME_LEAD_NS prime
 the native cache and subscribe the first live minute's check, at T + SETTLE_NS read Binance on POOL until
-T + DEADLINE_NS, and log where the warm-up spent its time (engine.warmup_log).
+T + DEADLINE_NS, request each contract's histories in its turn (Turns), and log where the warm-up spent its time
+(engine.warmup_log).
 
 A replay reads none of it, so it stays outside the replay image's import closure (engine.config.RUNTIME_SOURCE_PATHS):
 a fix here leaves research's runtime identity alone. Paper's and Live's runner classes put Warming where a replay's put
@@ -8,14 +9,18 @@ engine.history.Warming, and their nodes add WarmupActor.
 """
 from __future__ import annotations
 
+import collections
 import concurrent.futures
+import contextlib
 import queue
 import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 
+from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
 from engine import history, warmup, warmup_log
@@ -97,13 +102,87 @@ def start_at(now_ns: int) -> int:
     return -(-(now_ns + START_MARGIN_NS) // MINUTE_NS) * MINUTE_NS
 
 
+# (instrument ID, part) -> the files shelve wrote: (where each waits, its place in the run's Catalog).
+SHELVED: dict[tuple[str, str], list[tuple[Path, Path]]] = {}
+history.CLEARS.append(SHELVED.clear)
+
+
+def shelve(catalog, instrument_id, part: str, bars: list, first: int, last: int) -> None:
+    """Write a contract's bars of [first, last] where they wait for its turn (Turns): a Catalog of their own beside the
+    run's data, one for those written before T ("early") and one for those written at T ("at-t"), so a turn never takes
+    a file still being written."""
+    root = Path(catalog) / "shelf" / str(instrument_id) / part
+    root.mkdir(parents=True, exist_ok=True)
+    ParquetDataCatalog(str(root)).write_bars(bars, start=first, end=last)
+    SHELVED[(str(instrument_id), part)] = [(file, Path(catalog) / file.relative_to(root)) for file in root.rglob("*.parquet")]
+
+
+class Turns:
+    """The run's Catalog holds the bars of only a few contracts at a time, each while its requests are answered: rc7
+    lists the whole Catalog for every request, so with all of them there a pool's requests cost its size squared
+    (#6705: 0.8 ms a request with one contract, 25 ms with 515). First come, first served."""
+
+    WIDTH = 2  # one is answered while the next one's requests wait in the engine
+    STUCK_NS = 5 * SECOND_NS  # a turn unanswered this long no longer keeps the others waiting
+
+    def __init__(self) -> None:
+        self.waiting: collections.deque[tuple[Any, tuple[str, ...], int, Callable[[], None]]] = collections.deque()
+        self.held: dict[str, dict] = {}  # instrument ID -> its turn: requests unanswered, when it began, files moved
+
+    def take(self, source, parts: tuple[str, ...], requests: int, ask: Callable[[], None]) -> None:
+        """Call `ask`, which makes `requests` requests of the bars on the source's shelves `parts`, in its turn."""
+        self.waiting.append((source, parts, requests, ask))
+        self.advance()
+
+    def advance(self) -> None:
+        while self.waiting:
+            source, parts, requests, ask = self.waiting[0]
+            state = source._warming_state()
+            iid = str(state["instrument_id"])
+            busy = [turn for turn in self.held.values() if time.monotonic_ns() - turn["began"] < self.STUCK_NS]
+            if not state["done"] and iid not in self.held and len(busy) >= self.WIDTH:
+                return
+            self.waiting.popleft()
+            if not state["done"]:  # a contract whose turn has not ended goes on with it
+                turn = self.held.setdefault(iid, {"left": 0, "began": time.monotonic_ns(), "files": []})
+                turn["left"] += requests
+                turn["files"] += self.lay(iid, parts, turn["files"])
+                ask()
+
+    @staticmethod
+    def lay(iid: str, parts: tuple[str, ...], laid: list) -> list[tuple[Path, Path]]:
+        """Move the contract's files into the run's Catalog; returns those moved."""
+        moved = [found for part in parts for found in SHELVED.get((iid, part), ()) if found not in laid]
+        for file, place in moved:
+            place.parent.mkdir(parents=True, exist_ok=True)
+            file.rename(place)
+        return moved
+
+    def answered(self, instrument_id) -> None:
+        """One of the contract's requests was answered: after the last, its files leave the run's Catalog."""
+        turn = self.held.get(str(instrument_id))
+        if turn is not None:
+            turn["left"] -= 1
+            if turn["left"] <= 0:
+                self.leave(instrument_id)
+
+    def leave(self, instrument_id) -> None:
+        for file, place in self.held.pop(str(instrument_id), {"files": ()})["files"]:
+            place.rename(file)
+            with contextlib.suppress(OSError):  # another file of the bar type is still there
+                place.parent.rmdir()
+        self.advance()
+
+
 class Warming(history.Warming):
     """engine.history.Warming with Paper's and Live's reads (`fetch`)."""
 
-    def _warming_setup(self, *args, **kwargs) -> None:
+    def _warming_setup(self, strategy_id, instrument_id, *args, **kwargs) -> None:
         with SETUPS_LOCK:
             SETUPS[0] += 1
-        super()._warming_setup(*args, **kwargs)
+        super()._warming_setup(strategy_id, instrument_id, *args, **kwargs)
+        for part in ("early", "at-t"):  # an earlier run's in this process
+            SHELVED.pop((str(instrument_id), part), None)
 
     def on_start(self):
         state = self._warming_state()
@@ -127,9 +206,10 @@ class Warming(history.Warming):
             clock.set_time_alert_ns("runner-warmup", when, self._warming_go)
 
     def _warming_prime(self, _event=None) -> None:
-        """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min, read on
-        POOL (engine.warmup_read.fetch with `prime`), then subscribe the first live minute's check (WarmupActor.prime): rc7 subscribes a
-        Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
+        """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min and
+        request the longer histories that closed long before T (engine.warmup_read._early; their answers wait for T,
+        _warming_hand: #6705), both prepared on POOL (engine.warmup_read.fetch with `prime`), then subscribe the first
+        live minute's check (WarmupActor.prime): rc7 subscribes a Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
         minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). A contract with no
         one-minute bar to prime up to T - 1 min needs no prime and subscribes at once. Nothing refuses here: without a
         primed cache a contract that primes minutes still subscribes at T + FOLLOW_NS (_warming_follow)."""
@@ -140,27 +220,47 @@ class Warming(history.Warming):
         if instrument is None:
             return
         cut = state["at"] - MINUTE_NS - warmup.MILLISECOND_NS
-        if not any(period == "1-MINUTE" and first <= cut
-                   for _, period, first, _ in requests(state["at"], state["declared"], state["since"])):
-            cast("WarmupActor", history.ACTORS[0]).follow(self, state["instrument_id"], state["at"])
-            return
+        planned = requests(state["at"], state["declared"], state["since"])
+        actor = cast("WarmupActor", history.ACTORS[0])
+        if not any(period == "1-MINUTE" and first <= cut for _, period, first, _ in planned):
+            actor.follow(self, state["instrument_id"], state["at"])
+            if not any(role == "history" and period != "1-MINUTE" for role, period, _, _ in planned):
+                return
         precisions = (instrument.price_precision, instrument.size_precision)
+        wanted = self._warming_wanted()
         state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
-                                                              precisions, since=state["since"], prime=True))
+                                                              precisions, since=state["since"], prime=True,
+                                                              **wanted))
         state["priming"].add_done_callback(lambda _: warmup_log.mark(state, "prime_read"))
-        self._warming_clock().set_timer("runner-warmup-primed", WAIT, callback=self._warming_primed)
+        actor.when_read(state["priming"], self._warming_primed)
 
-    def _warming_primed(self, _event=None) -> None:
-        """Hand the prime's ranges to WarmupActor.prime once: a slow node delivers the WAIT timer's events it queued
-        before the timer was cancelled (#4143 on the release host: each contract's prime requested about 70 times)."""
+    def _warming_wanted(self) -> dict:
+        """Where fetch puts the klines' trades and taker buys, for a source that receives them. Not for a
+        thread of POOL: rc7 aborts the process when another thread than its own touches a strategy."""
+        history_too, live_too = self._runner_reads_flow
         state = self._warming_state()
-        if state["primed"] or not state["priming"].done() and not state["done"]:
+        return {"flows": state["flows"]} if history_too or live_too and state["since"] else {}
+
+    def _warming_primed(self) -> None:
+        """Request what the prime wrote, in the contract's turn: the minutes for the cache (WarmupActor.prime), and
+        the longer histories for the source."""
+        state = self._warming_state()
+        if state["done"] or state["priming"].exception() is not None or not state["priming"].result():
             return
-        state["primed"] = True
-        self._warming_clock().cancel_timer("runner-warmup-primed")
-        if not state["done"] and state["priming"].exception() is None and state["priming"].result():
+        found, actor = state["priming"].result(), cast("WarmupActor", history.ACTORS[0])
+        minutes = [(first, last) for period, first, last in found if period == "1-MINUTE"]
+        early = [row for row in found if row[0] != "1-MINUTE"]
+        state["early"] = {period: None for period, _, _ in early}
+
+        def ask() -> None:
             warmup_log.mark(state, "prime_requested")
-            cast("WarmupActor", history.ACTORS[0]).prime(self, state["instrument_id"], state["at"], state["priming"].result())
+            if minutes:
+                actor.prime(self, state["instrument_id"], state["at"], minutes)
+            for period, first, last in early:
+                Strategy.request_bars(self, warmup.bar_type(state["instrument_id"], period),  # type: ignore[arg-type]
+                                      start=utc(first), end=utc(last))
+
+        actor.turns.take(self, ("early",), len(found), ask)
 
     def _warming_follow(self, _event=None) -> None:
         """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
@@ -179,46 +279,53 @@ class Warming(history.Warming):
             return self._warming_stop("WARMUP_INSUFFICIENT", f"{state['instrument_id']}: the venue gave no instrument")
         precisions = (instrument.price_precision, instrument.size_precision)
 
-        priming = state["priming"]
+        priming, wanted = state["priming"], self._warming_wanted()
 
         def read():
             # after the contract's prime (queued on POOL before it, so running or done): their Catalog writes would
             # overlap, and the refused write would wait RETRY_NS
             if priming is not None:
                 priming.exception()
-            history_too, live_too = self._runner_reads_flow
-            wanted = {"flows": state["flows"]} if history_too or live_too and state["since"] else {}
             return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
                                   funding=state["funding"], follow=state["follow"], since=state["since"], **wanted)
 
         state["read"] = read
         state["thread"] = POOL.submit(state["read"])
         state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
-        self._warming_clock().set_timer("runner-warmup-wait", WAIT, callback=self._warming_wait)
+        cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait)
+        # history.Warming cancels it by this name once the warm-up is over
+        self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + DEADLINE_NS, self._warming_late)
 
-    def _warming_wait(self, _event=None) -> None:
-        """The warm-up's read, on POOL: a network failure (OSError) is read again RETRY_NS later, on this timer
-        rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
+    def _warming_late(self, _event=None) -> None:
+        """WARMUP_TIMEOUT at T + DEADLINE_NS."""
         state = self._warming_state()
         if state["done"]:
-            return self._warming_clock().cancel_timer("runner-warmup-wait")
+            return
+        found = state["result"]
+        warmup_log.report(history.STATES, "timeout")
+        self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
+                           f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
+                           + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
+
+    def _warming_again(self, _event=None) -> None:
+        state = self._warming_state()
+        if not state["done"]:
+            state["thread"] = POOL.submit(state["read"])
+            cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait)
+
+    def _warming_wait(self) -> None:
+        """The warm-up's read, on POOL, has ended: a network failure (OSError) is read again RETRY_NS later, on a clock
+        alert rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
+        state = self._warming_state()
+        if state["done"]:
+            return None
         now = self._warming_clock().timestamp_ns()
         if now >= state["at"] + DEADLINE_NS:
-            found = state["result"]
-            warmup_log.report(history.STATES, "timeout")
-            return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
-                                      f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
-                                      + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
-        if state["requested"] or not state["thread"].done():
-            return None
+            return self._warming_late()
         failed = state["thread"].exception()
         if isinstance(failed, OSError) and now + RETRY_NS < state["at"] + DEADLINE_NS:
             state["result"] = failed
-            if state.get("retry_at") is None:
-                state["retry_at"] = now + RETRY_NS
-            elif now >= state["retry_at"]:
-                state["retry_at"] = None
-                state["thread"] = POOL.submit(state["read"])
+            self._warming_clock().set_time_alert_ns("runner-warmup-again", now + RETRY_NS, self._warming_again)
             return None
         if isinstance(failed, Refusal):
             return self._warming_stop(failed.code, str(failed))
@@ -228,8 +335,63 @@ class Warming(history.Warming):
         answers, state["settlements"], state["following"] = state["thread"].result()
         return self._warming_request(requests(state["at"], state["declared"], state["since"]), answers)
 
+    def _warming_request(self, planned, answers) -> None:
+        """history.Warming's requests in the contract's turn, without the histories requested before T (`early`)."""
+        state = self._warming_state()
+        early = state.get("early", {})
+        kept = [index for index, (role, period, _, _) in enumerate(planned) if role != "history" or period not in early]
+        asked = sum(planned[index][0] == "history" for index in kept)
+
+        def ask() -> None:
+            for index, (role, period, _, _) in enumerate(planned):
+                if index not in kept:
+                    state["pending"].add((role, period))
+                    state["expected"][(role, period)] = answers[index]
+            super(Warming, self)._warming_request([planned[index] for index in kept],
+                                                  None if answers is None else [answers[index] for index in kept])
+            self._warming_hand()
+
+        if not asked:
+            return ask()
+        state["requested"] = True
+        return cast("WarmupActor", history.ACTORS[0]).turns.take(self, ("early", "at-t"), asked, ask)
+
+    def _warming_hand(self) -> None:
+        """Give history.Warming the early answers whose place it is: the source receives its histories in the order
+        declared, each once those before it have come, as when all are requested at T."""
+        state = self._warming_state()
+        early = state.get("early", {})
+        for period, _ in state["declared"]:
+            if ("history", period) in state["pending"]:
+                if early.get(period) is None:
+                    return
+                super().on_historical_bars(early.pop(period))
+
+    def on_historical_bars(self, bars):
+        state = self._warming_state()
+        if not bars:
+            return None
+        early, period = state.get("early", {}), str(bars[0].bar_type).removeprefix(
+            f"{state['instrument_id']}-").removesuffix("-LAST-EXTERNAL")
+        if history.ACTORS:
+            cast("WarmupActor", history.ACTORS[0]).turns.answered(state["instrument_id"])
+        if period in early and not state["done"]:
+            early[period] = list(bars)
+            if None not in early.values():
+                warmup_log.mark(state, "prime_answered")
+        else:
+            super().on_historical_bars(bars)
+        return self._warming_hand()
+
+    def _warming_stop(self, code: str, text: str) -> None:
+        super()._warming_stop(code, text)
+        if history.ACTORS:
+            cast("WarmupActor", history.ACTORS[0]).turns.leave(self._warming_state()["instrument_id"])
+
     def _warming_mark(self, state: dict, phase: str) -> None:
         warmup_log.mark(state, phase)
+        if phase == "complete" and history.ACTORS:
+            cast("WarmupActor", history.ACTORS[0]).turns.leave(state["instrument_id"])
 
     def _warming_over(self, *, completed: bool) -> None:
         """Once every instance's warm-up is over, a completed one drops the pre-read, the primed minutes and the funding
@@ -249,10 +411,26 @@ class WarmupActor(history.WarmupActor):
         super().__init__(config)
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
+        self.turns = Turns()
+        self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
 
     def on_start(self) -> None:
         if history.STATES:  # a held Paper start warms nothing: no timer that would never stop
             warmup_log.watch(self.clock, lambda: all(state["done"] for state in history.STATES.values()))
+            self.clock.set_timer("runner-warmup-reads", WAIT, callback=self.follow_reads)
+
+    def when_read(self, future: concurrent.futures.Future, then: Callable[[], None]) -> None:
+        """Call `then` on the node's thread once `future`, a read on POOL, has ended. One timer serves every contract: a
+        timer each, 515 of them every WAIT, kept a slow node from its data until the last read was in (#6705)."""
+        future.add_done_callback(lambda _: self.read.put(then))
+
+    def follow_reads(self, _event=None) -> None:
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self.read.get_nowait()()
+        self.turns.advance()
+        if all(state["done"] for state in history.STATES.values()):
+            self.clock.cancel_timer("runner-warmup-reads")
 
     def prime(self, source, instrument_id, at: int, ranges) -> None:
         """Request the one-minute bars engine.warmup_read.fetch wrote for `ranges` (with `prime`), in the warm-up's
@@ -269,6 +447,8 @@ class WarmupActor(history.WarmupActor):
             return None
         stamps = [bar.ts_event for bar in bars]
         primes = self.priming.get(str(bars[0].bar_type), [])
+        if primes:
+            self.turns.answered(bars[0].bar_type.instrument_id)
         for index, (first, last, source, at) in enumerate(primes):
             if first <= stamps[0] and stamps[-1] <= last:
                 del primes[index]

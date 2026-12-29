@@ -13,8 +13,6 @@ import threading
 import time
 from pathlib import Path
 
-from nautilus_trader.persistence import ParquetDataCatalog
-
 from engine import flow, history, klines, rest_pace, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
 from engine.history import HOUR_NS, SECOND_NS, requests, utc
@@ -27,6 +25,8 @@ PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by th
 PREREAD: dict[tuple[str, str, str], dict] = {}
 # (Catalog, instrument ID) -> the last one-minute ts_event prime wrote there: fetch writes only the minutes after it.
 PRIMED: dict[tuple[str, str], int] = {}
+# (Catalog, instrument ID, period) of each longer history prime wrote whole: fetch writes none of its bars again.
+EARLY: set[tuple[str, str, str]] = set()
 
 
 class FundingPending(OSError):
@@ -148,15 +148,16 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
     Binance lacks a declared history. `since`: see requests. `base`: the REST origin
-    (engine.klines.bars). `ended`: see settlements. `prime`: see prime; the one-minute bars it wrote are not written
-    again. `flows`: filled with the trades and taker buys (engine.flow) of each longer history's and back-fill's klines,
-    from the rows its bars are of."""
+    (engine.klines.bars). `ended`: see settlements. `prime`: see _prime; the bars it wrote are not written again. The
+    files wait beside the Catalog's own until the contract's turn (engine.warmup_venue.shelve). `flows`: filled with the
+    trades and taker buys (engine.flow) of each longer history's and back-fill's klines, from the rows its bars are of."""
     since = since or {}
     planned = requests(at, declared, since)
     if prime:
-        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
+        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base, flows)
     settled, following = settlements(instrument_id, at, funding, proxy_url, get, base, ended) if funding or follow else ([], [])
     written, given = {}, dict[str, dict]()
+    made: set[tuple[str, str]] = set()  # the flows made before T, of klines Binance no longer revises
     for period, (first, last) in spans(planned).items():
         found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base,
                       given=given if flows is not None else None)
@@ -165,9 +166,12 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
                                                  f"[{utc(first)}, {utc(last)}]")
         primed = PRIMED.get((str(catalog), str(instrument_id))) if period == "1-MINUTE" else None
         fresh = found if primed is None else [bar for bar in found if bar.ts_event > primed]
-        if fresh:
-            ParquetDataCatalog(str(catalog)).write_bars(fresh, start=first if primed is None else primed + 1, end=last)
+        early = (str(catalog), str(instrument_id), period) in EARLY
+        if fresh and not early:
+            warmup_venue.shelve(catalog, instrument_id, "at-t", fresh, first if primed is None else primed + 1, last)
         written[period] = found
+        if early and flows is not None and ("history", period) in flows:
+            made.add(("history", period))
     answers = []
     for role, period, first, last in planned:
         found = [bar for bar in written[period] if first <= bar.ts_event <= last]
@@ -177,7 +181,7 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(found)} of the {count} adjacent "
                                                  f"{period} bars that end at {utc(last)}")
         answers.append(found)
-        if flows is not None and role != "minutes" and period != "1-MINUTE":
+        if flows is not None and role != "minutes" and period != "1-MINUTE" and (role, period) not in made:
             flows[(role, period)] = [flow.of_kline(bar, given[period][bar.ts_event]) for bar in found]
     return answers, settled, following
 
@@ -222,22 +226,45 @@ def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tu
 
 
 def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
-           get=klines.get_json, base: str | None = None) -> list[tuple[int, int]]:
-    """The one-minute requests of `planned` up to the minute that closed at `at` - 1 min (see prime): their bars
-    written into `catalog` and held for fetch; returns each request's [first, last] so bounded, in `planned`'s order.
-    None written when Binance has no such minute."""
+           get=klines.get_json, base: str | None = None, flows: dict | None = None) -> list[tuple[str, int, int]]:
+    """What `planned` can have written before T, as (period, first, last) of each request, in `planned`'s order: the
+    one-minute requests up to the minute that closed at `at` - 1 min, none when Binance has no such minute, and each
+    longer history the pre-read holds whole (_early). Their bars are written and held for fetch."""
+    early = _early(instrument_id, at, planned, precisions, catalog, base, flows)
     cut = at - MINUTE_NS - warmup.MILLISECOND_NS
     ranges = [(first, min(last, cut)) for _, period, first, last in planned if period == "1-MINUTE" and first <= cut]
     if not ranges:
-        return []
+        return early
     first = min(low for low, _ in ranges)  # a history's bound is a bar's ts_event; the read starts at its open
     found = _bars(instrument_id, "1-MINUTE", warmup.bucket_start(first, "1-MINUTE"), cut, precisions, proxy_url, get,
                   base, keep=True)
     if not found:
-        return []
-    ParquetDataCatalog(str(catalog)).write_bars(found, start=first, end=cut)
+        return early
+    warmup_venue.shelve(catalog, instrument_id, "early", found, first, cut)
     PRIMED[(str(catalog), str(instrument_id))] = cut
-    return ranges
+    return [("1-MINUTE", low, high) for low, high in ranges] + early
+
+
+def _early(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path,
+           base: str | None = None, flows: dict | None = None) -> list[tuple[str, int, int]]:
+    """The declared histories longer than a minute whose klines had all closed by the pre-read's cut, so that Binance
+    revises none of them: their bars written before T, without a read, and their `flows` (fetch) made. A history the pre-read lacks a kline of, or that
+    ends in the bucket closing at T, is left to fetch."""
+    found = []
+    for role, period, first, last in planned:
+        held = PREREAD.get((base or klines.REST_BASE, str(instrument_id), period))
+        if role != "history" or period == "1-MINUTE" or held is None or held["last"] < klines.last_open(period, last):
+            continue
+        held.update(bars=klines.to_bars(instrument_id, period, held["rows"], at, precisions), precisions=precisions)
+        bars = [bar for bar in held["bars"] if first <= bar.ts_event <= last]
+        if len(bars) == (last - first) // warmup.period_ns(period) + 1:
+            warmup_venue.shelve(catalog, instrument_id, "early", bars, first, last)
+            EARLY.add((str(catalog), str(instrument_id), period))
+            found.append((period, first, last))
+            if flows is not None:
+                rows = {int(row[6]) * klines.NS_PER_MS: row for row in held["rows"]}
+                flows[(role, period)] = [flow.of_kline(bar, rows[bar.ts_event]) for bar in bars]
+    return found
 
 
 def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str | None,
@@ -308,6 +335,7 @@ def forget(setups: int | None) -> None:
             return
         PREREAD.clear()
         PRIMED.clear()
+        EARLY.clear()
     with TABLE.lock, warmup_venue.SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
         if setups is None or setups == warmup_venue.SETUPS[0]:
             TABLE.held.clear()
