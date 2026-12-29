@@ -634,7 +634,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "window_end": _alone(group, ("run_only", "replay_only")) and last >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known.get(name)), "unexplained")
-        if cause == "unexplained" and of_shared_account(group, compared[:number], (steps or {}).get(symbol), equity):
+        if cause == "unexplained" and of_shared_account(group, compared[:number], steps or {}, equity):
             # Nothing follows it: the next group is judged by itself, on the inputs since this one, which decided alike.
             cause = "shared_account"
             agreed[symbol] = max(first, since)

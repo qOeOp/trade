@@ -161,25 +161,45 @@ def _sized_alike(row: Mapping, equity: tuple[Decimal, Decimal], step: Decimal) -
         (size + step) / held for size, held in zip(sizes, equity, strict=True))
 
 
-def of_shared_account(group: Mapping, before: Iterable[Mapping], step: Decimal | None,
+def _of_accounts(group: Mapping, step: Decimal | None, equity: Callable[[int], tuple[Decimal, Decimal] | None]) -> bool:
+    """Whether every order of `group`, and its funding, differs in size alone, as the two sides' equity by the minute before the
+    decision (_before) does."""
+    entry = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
+    if step is None or entry is None or (entry["role"], entry["class"]) != ("entry", "quantity"):
+        return False
+    held, sizes = equity(_before(group)), [Decimal(entry[side]["qty"]) for side in ("run", "replay")]
+    funding = [Decimal(group["funding"][side]) for side in ("run", "replay")]
+    return held is not None and min(held) > 0 and all(
+        _sized_alike(row, held, step) for row in group["orders"]) and \
+        abs(funding[0] - funding[1] * sizes[0] / sizes[1]) <= native_reports.MONEY
+
+
+def _before(group: Mapping) -> int:
+    """The minute before the one at whose close `group` was decided: the last a source sizes an entry from."""
+    decided = min(row[side]["init_ns"] for row in group["orders"][:1] for side in ("run", "replay") if row[side])
+    return (decided + MILLISECOND_NS) // MINUTE_NS * MINUTE_NS - 2 * MINUTE_NS
+
+
+def of_shared_account(group: Mapping, before: Iterable[Mapping], steps: Mapping[str, Decimal],
                       equity: Callable[[int], tuple[Decimal, Decimal] | None]) -> bool:
     """Contracts share one account: whether `group` differs only as much as the two accounts did when it was decided (#6587).
-    Every order of it differs in size alone, as `equity` (the run's and the replay's by the minute before the decision, which a
-    source sizes from) does (_sized_alike); a difference with a known cause had shown on another contract by then (`before`:
-    the groups judged so far), and none without."""
-    if step is None or group["stage"] != "decision" or group.get("first") is None or \
-            group["orders"][group["first"]]["role"] != "entry" or group["orders"][group["first"]]["class"] != "quantity":
+    It does so in size alone (_of_accounts; `equity`: a minute's, the run's and the replay's). Of the groups judged so far
+    (`before`), one of another contract had shown a difference with a known cause by that minute's close, and none had shown
+    by the decision a difference with no cause, or one that only follows another (`consequence`) and is no such size itself:
+    what it did to the account is not explained."""
+    if not _of_accounts(group, steps.get(symbol_of(group["instrument"])), equity):
         return False
-    entry = group["orders"][group["first"]]
-    decided = min(entry["run"]["init_ns"], entry["replay"]["init_ns"])
-    shown = [other for other in before if other.get("cause") not in (None, "consequence", "shared_account")
-             and (other["at_ns"] if other.get("first") is None else _shown(other)) < decided]
-    if not any(other["instrument"] != group["instrument"] for other in shown) or any(
-            other["cause"] == "unexplained" for other in shown):
-        return False
-    held = equity((entry["replay"]["init_ns"] + MILLISECOND_NS) // MINUTE_NS * MINUTE_NS - 2 * MINUTE_NS)
-    return held is not None and min(held) > 0 and abs(held[0] - held[1]) > native_reports.MONEY and all(
-        _sized_alike(row, held, step) for row in group["orders"])
+    decided, explained = min(_shown(group), group["at_ns"]), False
+    for other in before:
+        cause, at = other.get("cause"), other["at_ns"] if other.get("first") is None else _shown(other)
+        if cause in (None, "shared_account") or at >= decided:
+            continue
+        if cause == "unexplained" or cause == "consequence" and not _of_accounts(
+                other, steps.get(symbol_of(other["instrument"])), equity):
+            return False
+        explained |= (cause != "consequence" and other.get("first") is not None and at < _before(group) + MINUTE_NS
+                      and other["instrument"] != group["instrument"])
+    return explained
 
 
 def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[int, Decimal],

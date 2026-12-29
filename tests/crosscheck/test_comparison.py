@@ -576,14 +576,14 @@ class Attribution(unittest.TestCase):
                  **({"low": "95.0"} if (symbol, i) == ("BTCUSDT", 5) else {})} for symbol in archive for i in range(40)]
         clean = [{**row, "low": "99.0"} for row in bars]
 
-        def causes(run_events, *, run=990, rows=bars, replay_events=(), unbooked=()):
+        def causes(run_events, *, run=990, rows=bars, replay_events=(), first=None, btc=(stopped, held), **more):
             """The causes of ETH's groups: the run's equity `run` and the replay's 1000 from BTC's stop on, 1000 before."""
             with tempfile.TemporaryDirectory() as directory:
                 Path(directory, "account.csv").write_text(f"ts_event,total\n{utc_text(START)},1000\n")
                 found = comparison.compare(
-                    {"bars": rows, "events": [*stopped, *run_events], "terms": {symbol: {"size_increment": "0.001"} for symbol in archive},
-                     "equity": [(START + i * MINUTE, Decimal(run if i >= 5 else 1000)) for i in range(40)], "unbooked": unbooked},
-                    [*held, *after("A", 10, "10.005"), *replay_events], archive, Path(directory), START, START + 40 * MINUTE)
+                    {"bars": rows, "events": [*btc[0], *run_events], "terms": {symbol: {"size_increment": "0.001"} for symbol in archive},
+                     "equity": [(START + i * MINUTE, Decimal(run if i >= 5 else 1000)) for i in range(40)], **more},
+                    [*btc[1], *(first or after("A", 10, "10.005")), *replay_events], archive, Path(directory), START, START + 40 * MINUTE)
             return [group.get("cause") for group in found["groups"] if group["instrument"].startswith("ETH")]
 
         fits = after("A", 10, "9.904")  # 10.005 x 0.99 = 9.90495
@@ -597,12 +597,46 @@ class Attribution(unittest.TestCase):
                 ("another fee rate", eth(fits, Decimal("0.02")), {}), ("equal accounts", fits, {"run": 1000}), ("no known cause before it", fits, {"rows": clean})):
             with self.subTest(name):
                 self.assertEqual(causes(events, **more)[0], "unexplained")
+        whole = after("A", 10, "10.005")
+        part = lambda events, qty: [{**event, "last_qty": qty, "commission": f"{Decimal(qty) * Decimal('0.05')} USDT"}  # noqa: E731
+                                    if "last_qty" in event else event for event in events]
+        moved = lambda events, name, by: [{**event, "ts_init": event.get("ts_init", event["ts_event"]) + by, "ts_event": event["ts_event"] + by}  # noqa: E731
+                                          if (event["client_order_id"], event["type"]) == name else event for event in events]
+        dear = [{**event, "last_px": "100.1"} if "last_px" in event else event for event in fits]
+        trailing = lambda events: [{**event, "order_type": "TRAILING_STOP_MARKET"} if event["client_order_id"] == "A-S" else event for event in events]  # noqa: E731
+        closed = lambda qty, at: eth([fill("A-S", close_of(at), "95.0", qty, "SELL", "PA")])  # noqa: E731
+        settled = {"settlements": [{"positions": {"PA": Decimal("9.904")}, "rate": Decimal("0.001"), "mark": Decimal(100)}]}
+        again = bracket("R", close_of(7), close_of(7), "PR", qty="50")
+        swapped = [{**row, "instrument_id": f"{'ETH' if row['instrument_id'].startswith('BTC') else 'BTC'}USDT-PERP.BINANCE"} for row in bars]
+        own, agreed = after("Z", 1, "1"), after("Y", 6, "1")
+        stopped_out = eth([fill("Z-S", close_of(5), "95.0", "1", "SELL", "PZ")])
+        for name, events, more in (
+                ("another fill price", dear, {}), ("another limit, filled alike", [{**event, "price": "100.1"} if event["client_order_id"] == "A-E" else event for event in fits], {}),
+                ("a stop filled two minutes later", [*fits, *closed("9.904", 22)], {"first": [*whole, *closed("10.005", 20)]}),
+                ("a stop filled by the run alone", [*fits, *closed("9.904", 20)], {}),
+                ("filled in part by the run", part(fits, "4.952"), {}), ("filled in part by the replay", fits, {"first": part(whole, "5.002")}),
+                ("one increment off on equal accounts", after("A", 10, "10.004"), {"run": 1000}),
+                ("funding alone on the other contract", fits, {"btc": (bracket("B", close_of(4), close_of(6), "PB"),) * 2, "settlements": [
+                    {"positions": {"PB": Decimal(1)}, "rate": Decimal("0.001"), "mark": Decimal(100)}]}),
+                ("a stop sent two minutes later", moved(fits, ("A-S", "OrderInitialized"), 2 * MINUTE), {}),
+                ("filled in part on both sides", part(fits, "4.952"), {"first": part(whole, "5.002")}),
+                ("a trail neither side records", trailing(fits), {"first": trailing(whole)}),
+                ("funding the replay did not have", fits, settled),
+                ("an entry on the explained contract that nothing explains", fits, {"btc": ([*stopped, *again], held)}),
+                ("an explained difference on its own contract alone", [*own, *stopped_out, *agreed, *fits],
+                 {"btc": ([], []), "rows": swapped, "first": [*own, *agreed, *whole]}),
+                ("one that came after the account was read", fits, {"btc": ([*held, fill("B-S", close_of(10) - 10**9, "95.0", "1", "SELL", "PB")], held)})):
+            with self.subTest(name):
+                self.assertNotIn("shared_account", causes(events, **more))
         # Nothing follows it: the next group must fit by itself, and after one that does not, none passes.
         later = [*after("C", 20, "10.005"), *after("D", 30, "10.005")]
         self.assertEqual(causes([*fits, *after("C", 20, "9.904"), *after("D", 30, "9.95")], replay_events=later),
                          ["shared_account", "shared_account", "unexplained"])
         self.assertEqual(causes([*fits, *after("C", 20, "9.95"), *after("D", 30, "9.904")], replay_events=later),
                          ["shared_account", "unexplained", "consequence"])
+        # What had not shown by its decision does not count against it.
+        self.assertEqual(causes([*own, *agreed, *fits, *eth([fill("Z-S", close_of(20), "95.0", "1", "SELL", "PZ")])],
+                                first=[*own, *agreed, *whole]), ["unexplained", None, "shared_account"])
         # The run's source never saw the funding its account did not book.
         self.assertEqual(causes(fits, run=989, unbooked=[{"settlement_ns": START, "funding": Decimal(-1)}]), ["shared_account"])
 
