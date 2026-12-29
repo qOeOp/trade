@@ -4,7 +4,7 @@ docs/plans/live-continuous-operation-design-20261110.zh.md §3.2. While any Bina
 and the native cache agree again, entries are closed: working entries are withdrawn. An entry the source submits, or
 one still waiting for its account check, is held unsent (docs/plans/live-entry-hold-20261113.zh.md): it is sent once,
 unchanged, when the gate reopens within HOLD_NS of its decision and before the source receives another bar of the
-type it decided on; otherwise it alone is denied natively and the run goes on (#6605). A gate closed for a reason a check
+type it decided on; otherwise it alone is denied natively and the run goes on (the owner, 2026-12-30; #6605). A gate closed for a reason a check
 cannot clear refuses at once and ends the run (rc7's Python Strategy has no native deny_order), except a
 missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an entry staged then, and a new one (after a
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
