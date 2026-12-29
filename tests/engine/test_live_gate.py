@@ -281,8 +281,8 @@ class GateTests(unittest.TestCase):
         pending, now = self.pending(time.time_ns(), bar_type=BAR), time.monotonic()
         self.session.pending_entries.append(pending)
         self.assertFalse(self.late(self.session))
-        self.assertEqual((set(self.session.connection.closed), pending.deadline_ns), ({"persistence_late"}, None))
-        self.assertIsNotNone(pending.held)
+        self.assertEqual((live_connection.reasons(self.session), pending.held, pending.deadline_ns),
+                         ({"persistence_late"}, True, None))
         self.assertFalse(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))  # the next bar goes on
         with mock.patch.object(live_observation, "start_observation") as start:
             self.session.connection.observation = read = mock.Mock()
@@ -295,7 +295,7 @@ class GateTests(unittest.TestCase):
             start.assert_called_once_with(self.session, "entry")
         self.assertEqual((self.session.connection.closed, self.session.pending_entries), ({}, [pending]))
         self.assertFalse(self.session.stopping or self.session.failed)
-        self.assertEqual([row["event"] for row in self.events()], ["entries_closed", "entry_held", "entries_opened"])
+        self.assertEqual([row["event"] for row in self.events()], ["storage_late", "entry_held", "storage_answered"])
 
     def test_a_cache_late_again_and_again_denies_the_entry_alone_after_a_minute(self):
         pending = self.pending(time.time_ns())
@@ -304,10 +304,10 @@ class GateTests(unittest.TestCase):
         for late in (True, False, True):
             with mock.patch.object(live_observation, "start_observation"):
                 self.late(self.session, late)
-        observer = SimpleNamespace(cache=Cache())
-        live_connection.tick(self.session, observer, pending.held + 60)
+        observer, waits = SimpleNamespace(cache=Cache()), self.session.connection.unsent_since
+        live_connection.tick(self.session, observer, waits + 60)
         self.session.entry_gate.deny_order.assert_not_called()
-        live_connection.tick(self.session, observer, pending.held + 60.1)
+        live_connection.tick(self.session, observer, waits + 60.1)
         self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "the native cache kept answering late")
         self.assertEqual(self.session.pending_entries, [])
         self.assertFalse(self.session.stopping or self.session.failed)
@@ -320,7 +320,31 @@ class GateTests(unittest.TestCase):
         self.assertEqual(pending.deadline_ns, pending.order.ts_init + live_connection.HOLD_NS)
         self.assertTrue(self.late(self.session, False))
         self.assertEqual(set(self.session.connection.closed), {"disconnected"})
-        self.assertEqual([row["event"] for row in self.events()], ["entries_closed", "entry_held", "entries_closed"])
+        self.assertEqual([row["event"] for row in self.events()], ["storage_late", "entry_held", "entries_closed", "storage_answered"])
+
+    def test_a_late_answer_keeps_an_agreeing_comparison_and_the_next_is_asked_at_once(self):
+        state = self.session.connection
+        state.closed, state.agreed, state.last_compare, state.observation = {"unverified": 0.0}, 1, 100.0, mock.Mock()
+        self.late(self.session)
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 101.0)
+        self.late(self.session, False)
+        with mock.patch.object(live_observation, "observe_account") as read:
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 102.0)
+        read.assert_called_once_with(self.session, "compare")
+        self.assertEqual((state.agreed, set(state.closed)), (1, {"unverified"}))
+
+    def test_two_stalls_deny_nothing_while_entries_go_out_between_them(self):
+        self.session.pending_entries.append(self.pending(time.time_ns()))
+        self.late(self.session)
+        self.session.pending_entries.clear()
+        commands.dispatch_entry(self.session)  # the queue emptied
+        self.session.pending_entries.append(self.pending(time.time_ns()))
+        with mock.patch.object(live_observation, "start_observation"):
+            self.late(self.session, False)
+        with mock.patch.object(live_connection.time, "monotonic", return_value=time.monotonic() + 61):
+            self.late(self.session)
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), time.monotonic())
+        self.assertEqual(len(self.session.pending_entries), 1)
 
     def test_an_entry_whose_own_check_finds_the_answer_late_is_held_unsent(self):
         pending = self.pending(time.time_ns())
@@ -339,6 +363,9 @@ class GateTests(unittest.TestCase):
         self.session.cache_guard = mock.Mock()
         self.session.cache_guard.health.side_effect = [False, False, True]
         self.assertTrue(self.session.settle_storage())
+        self.session.persistence_late = self.session.journal_failed = True  # both on one disk: no wait without end
+        self.assertFalse(self.session.settle_storage())
+        self.session.journal_failed = False
         self.session.cache_guard.health.side_effect = [False, LiveRefusal("LIVE_CACHE_HEALTH", "silent")]
         self.assertFalse(self.session.settle_storage())
         self.assertTrue(self.session.persistence_failed and self.session.stopping)

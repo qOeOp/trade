@@ -46,7 +46,7 @@ class LateStorageTests(unittest.TestCase):
                 run.venue.bar(symbol, TERMS["price"], volume=2)
             run.wait(lambda: run.venue.open_algos(), what="the first entry's stop at the venue")
             self.assertLess(time.monotonic() - paused[0], 10)  # while Redis is paused
-            run.wait_event("entries_closed", reason="persistence_late")
+            run.wait_event("storage_late")
             while time.monotonic() - paused[0] < 25:
                 self.assertEqual(run.venue.requested(*ORDER), 1)
                 time.sleep(0.5)
@@ -56,7 +56,7 @@ class LateStorageTests(unittest.TestCase):
             decided, released = run.named("entry_held"), run.named("entry_released")
             self.assertEqual([row["client_order_id"] for row in released], [row["client_order_id"] for row in decided])
             self.assertGreater(released[-1]["held_ns"], 60 * 10**9)
-            self.assertEqual([row["reasons"] for row in run.named("entries_opened")], [["persistence_late"]])
+            self.assertEqual((len(run.named("storage_answered")), run.named("entries_closed")), (1, []))
             self.assertEqual(run.named("stopping"), [])
             run.stop()
             self.assertEqual(run.wait_exit(120), 0)

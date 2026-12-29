@@ -177,7 +177,10 @@ def deny_first(session: Session, detail: str, reason: str) -> None:
 
 
 def dispatch_entry(session: Session) -> None:
-    if not session.pending_entries or session.refused_closes:  # none goes out while a refused close may end the run
+    if not session.pending_entries:
+        session.connection.unsent_since = None
+        return
+    if session.refused_closes:  # none goes out while a refused close may end the run
         return
     if not live_connection.entries_open(session):
         if not live_connection.holdable(session):
@@ -220,7 +223,7 @@ def dispatch_entry(session: Session) -> None:
         if live_connection.expired(pending) and session.entry_gate is not None:
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return
-        if pending.held is not None and pending.deadline_ns is None and session.entry_gate is not None and not live_connection.in_time(
+        if pending.held and pending.deadline_ns is None and session.entry_gate is not None and not live_connection.in_time(
                 pending.order):
             deny_first(session, "entry_hold_expired", "its expiry came too close while the native cache did not answer")
             return
@@ -257,8 +260,8 @@ def dispatch_entry(session: Session) -> None:
         # Native submit may synchronously dispatch callbacks. Remove this
         # unsubmitted intent first; no retries or fabricated native events.
         session.pending_entries.pop(0)
-        session.account_observation = None
-        if pending.held is not None:
+        session.account_observation, session.connection.unsent_since = None, None
+        if pending.held:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
         pending.submit(pending.order, client_id=pending.client_id)

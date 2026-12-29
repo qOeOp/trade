@@ -35,12 +35,12 @@ class PendingEntry:
     # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
     differed: dict = field(default_factory=dict)
     disagreed: int = 0
-    held: float | None = None  # when it first waited at a closed gate (monotonic; engine.live_connection.hold)
+    held: bool = False  # it waited at a closed gate (engine.live_connection.hold)
     deadline_ns: int | None = None  # the latest send time of one held for more than a late answer of the native cache
 
     def held_ns(self) -> int | None:
         """How long a held entry has waited since its decision; None for one never held."""
-        return time.time_ns() - self.order.ts_init if self.held is not None else None
+        return time.time_ns() - self.order.ts_init if self.held else None
 
 
 STOP_GRACE_SECONDS = 30  # from the stop, then from the read before its first close, then from each position's first close
@@ -205,8 +205,9 @@ class Session:
 
     def check_storage(self) -> bool:
         """Whether the journal and the native cache keep what is written now. An answer that is late (persistence_late)
-        closes entries until it comes; a failure ends the run."""
+        holds entries until it comes; a failure ends the run."""
         if self.persistence_failed or self.journal_failed:
+            self.persistence_late = False  # nothing asks for the answer any more
             return False
         try:
             late = self.cache_guard is not None and not self.cache_guard.health()
