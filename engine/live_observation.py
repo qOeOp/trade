@@ -58,8 +58,8 @@ def observe_account(session, purpose: str) -> AccountObservation:
             if awaited:
                 snapshot["settlements"] = live_settlement.read(reader, snapshot, awaited)
         except BaseException as exc:
-            if purpose == "entry":  # its native refresh (start_observation) probably failed too: rc7 sends it up to three times more
-                rest_pace.sent(origin + "/fapi/v2/account", 3)
+            if purpose == "entry":  # its native refresh (start_observation) probably failed too and is sent again
+                rest_pace.sent(origin + "/fapi/v2/account")
             future.set_exception(exc)
         else:
             future.set_result(snapshot)

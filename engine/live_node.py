@@ -19,11 +19,12 @@ from engine.live_session import Session
 from engine.live_source import live_source
 
 ENTRY_GATE = ExecAlgorithmId("LIVE-GATE")
-# Nautilus sends a failed read again, up to three times, never an order or a cancel. rc7's default, after 1, 2 and 4 seconds,
-# made one check of all open orders and algo orders (every 10 s; 80 of Binance's 2 400 weight a minute) up to four while reads
-# failed: with the entries' reads (engine.rest_pace) past 2 400, where Binance refuses stops and closes too (#6677). After 10
-# seconds, rc7's longest delay and the check's own interval, a minute of failures has one check more: none starts while one runs.
-READ_RETRY_MS = 10_000
+# Nautilus's check of all open orders and algo orders weighs 80 of the 2 400 Binance allows a minute, answered or not, and past
+# 2 400 stops and closes are refused too (#6677). A failed read is sent again once, 20 seconds later (rc7: after 1, 2 and 4
+# seconds), and no check starts while one runs: with a check every 12 seconds, six fit in a minute whatever fails, as when all
+# are answered every 10. Without the one repeat a single failed read would end a start, one around held positions too.
+OPEN_CHECK_SECONDS = 12.0
+READ_RETRY_MS = 20_000
 # The native adapter's environment of each Live environment (engine.live_venue.VENUES): DEMO is Binance Demo Trading.
 NATIVE = {"live": BinanceEnvironment.LIVE, "demo": BinanceEnvironment.DEMO}
 
@@ -42,7 +43,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     builder.with_load_state(False).with_save_state(False)
     builder.with_exec_engine_config(LiveExecutionEngineConfig(
         load_cache=True, reconciliation=True, reconciliation_instrument_ids=instrument_ids,
-        filter_unclaimed_external_orders=True, open_check_interval_secs=10.0,
+        filter_unclaimed_external_orders=True, open_check_interval_secs=OPEN_CHECK_SECONDS,
         # While a source trades, a position difference no trade explains stays one, for engine.live_connection to find:
         # rc7 would else invent a fill, which opens an opposite position in hedge mode (#6558). A start around positions
         # has no source, and without the invented fill rc7 refuses to start on such a difference.
@@ -64,7 +65,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
         use_ws_trading=False, instrument_provider=BinanceInstrumentProviderConfig(load_all=False, load_ids=instrument_ids),
         proxy_url=proxy,
         oms_type=OmsType.HEDGING, use_position_ids=False, futures_leverages=None, futures_margin_types=None,
-        retry_delay_initial_ms=READ_RETRY_MS))
+        max_retries=1, retry_delay_initial_ms=READ_RETRY_MS, retry_delay_max_ms=READ_RETRY_MS))
     node = builder.build()
     session.node = node
 

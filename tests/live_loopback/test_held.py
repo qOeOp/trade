@@ -48,6 +48,18 @@ class HeldTests(unittest.TestCase):
             self.assertEqual(run.wait_exit(180), 3, run.log()[-3000:])
             self.assertEqual((run.events()[-1]["event"], run.venue.position(SYMBOL, "LONG")), ("held_flat", Decimal(0)))
 
+    def test_one_failed_native_read_does_not_end_a_start_around_a_position(self):
+        """Nautilus reads the positions as it starts; without its one repeat the run would be over, unresolved (#6677)."""
+        with Loopback() as run:
+            run.start()
+            run.enter()
+            run.interrupt()
+            self.assertEqual(run.wait_exit(), 3)
+            run.venue.fail("GET", "/fapi/v2/positionRisk", 503, {"code": -1001, "msg": "Internal error."})
+            run.start()
+            run.wait_event("held", 90)
+            self.assertEqual(([fault["times"] for fault in run.venue.faults], len(run.venue.open_algos())), ([0], 1))
+
     def test_an_entry_filled_while_the_run_was_down_is_in_the_journal(self):
         """#6578: native startup reconciliation books the fill before any strategy runs, so none is told of it."""
         with Loopback() as run:
