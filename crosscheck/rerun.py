@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
+from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
@@ -314,6 +314,14 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
     return max(earlier, key=seen, default=None)
 
 
+def lost_before(result: Mapping, group: Mapping) -> str | None:
+    """The first minute `group`'s contract lost before `group`, which differs in a decision, was decided. For an
+    unexplained group it lies before an agreeing one, so it is no cause: that group shows the loss had done no harm
+    yet, not that a longer indicator had forgotten it (#6622). Named beside the refusal, which stands."""
+    bars = ((result.get("inputs") or {}).get(symbol_of(group.get("instrument") or "")) or {}).get("bars") or {}
+    return next((at for at in bars.get("missing", ())[:1] if at < group["at"] and group["stage"] == "decision"), None)
+
+
 def divergence(result: Mapping) -> str | None:
     """Why a comparison (comparison.json) shows the run deciding unlike its replay, or None: an order group that differs
     for no known cause, a look-ahead suspect or an equity minute that differs for no known cause. A difference with a
@@ -323,8 +331,10 @@ def divergence(result: Mapping) -> str | None:
     groups = [group for group in result.get("groups") or [] if group]
     unexplained = [group for group in groups if group.get("cause") == "unexplained"]
     if unexplained:
+        lost = sorted(at for group in unexplained if (at := lost_before(result, group)))
         follow = [other for group in unexplained if (other := after_another(groups, group))]
         return f"{len(unexplained)} order group(s) differ for no known cause" + (
+            f"; {len(lost)} of them after minutes lost on the contract (the first at {lost[0]})" if lost else "") + (
             f"; {len(follow)} of them in the quantity of an entry alone, after an explained difference of another contract "
             f"({follow[0]['cause']}, its group of {follow[0]['at']})" if follow else "")
     if summary.get("look_ahead_suspects"):
