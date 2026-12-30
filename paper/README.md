@@ -55,6 +55,9 @@ minute left, which the replay's cannot (`engine/fill.py`, #5317). The Sandbox ta
 MARK fires on the bars' last prices. It does not generate position IDs (`use_position_ids=False`, as Live's client): the execution engine gives each entry's position its `P-…` ID, which survives a
 recovery, and the comparison masks the IDs.
 
+A connection older than 23 hours is renewed natively in the middle of a minute, open positions or not, as Binance cuts it at 24:
+a cut over a minute's last MARK would leave the minute's equity at an earlier one and the comparison `diverged`.
+
 ## How a run ends
 
 | End | What happens |

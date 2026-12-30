@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from nautilus_trader.adapters.binance import BinanceBar
+from nautilus_trader.common import SocketState
 from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 from nautilus_trader.trading import Strategy
@@ -581,6 +582,57 @@ class CacheLivenessTests(unittest.TestCase):
         health.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["STOP_FILE"])
         self.assertEqual([call.args[0] for call in journal.call_args_list], ["stop_requested"])
+
+
+class RenewalTests(unittest.TestCase):
+    """#6605: Binance's cut after 24 h could fall over a minute's last MARK, and a sound run's comparison diverged."""
+
+    def setUp(self):
+        self.now, self.second, self.old = 1000.0, 30, paper_recorder.RENEW_AFTER_SECONDS
+        session = mock.MagicMock(ready=True, held=False)
+        self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        for target, name, value in (
+                (paper_journal, "SESSION", session), (paper_recorder.time, "monotonic", lambda: self.now),
+                (paper_recorder.time, "gmtime", lambda: SimpleNamespace(tm_sec=self.second)),
+                (self.recorder, "_protection", mock.Mock()), (self.recorder, "_check_terms", mock.Mock()),
+                (paper_recorder.Recorder, "clock", mock.Mock()), (paper_recorder.Recorder, "cache", mock.Mock()),
+                (paper_recorder.Recorder, "subscribe_socket_state", mock.Mock()),
+                (paper_recorder.Recorder, "reconnect_socket", mock.Mock())):
+            self.enterContext(mock.patch.object(target, name, value))
+        self.renewed = paper_recorder.Recorder.reconnect_socket
+
+    def socket(self, state, endpoint="market"):
+        self.recorder.on_socket_state(SimpleNamespace(client_id="BINANCE", endpoint=endpoint, state=state, ts_event=1))
+
+    def renewals(self, now: float, second: int = 30) -> list[str]:
+        self.now, self.second = now, second
+        self.recorder.on_stop_timer(None)
+        found = [call.args[1] for call in self.renewed.call_args_list]
+        self.renewed.reset_mock()
+        return found
+
+    def test_the_first_connections_are_heard_of(self):
+        """rc7 hands on the events of the startup only to who subscribes at once."""
+        paper_journal.SESSION.start.side_effect = lambda *_: self.recorder.subscribe_socket_state.assert_called_once_with()
+        self.recorder.on_start()
+        paper_journal.SESSION.start.assert_called_once()
+
+    def test_an_old_connection_is_renewed_in_the_middle_of_a_minute(self):
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual([self.renewals(999 + self.old), self.renewals(1000 + self.old, 19), self.renewals(1000 + self.old, 41)],
+                         [[], [], []])
+        self.assertEqual(self.renewals(1000 + self.old, 20), ["market"])
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual([self.renewals(1001 + self.old), self.renewals(1000 + 2 * self.old, 40)], [[], ["market"]])
+
+    def test_none_is_renewed_while_another_is_down(self):
+        self.socket(SocketState.CONNECTED)
+        self.socket(SocketState.CONNECTED, "public")
+        self.assertEqual([self.renewals(1000 + self.old), self.renewals(1001 + self.old)], [["market"], []])
+        self.socket(SocketState.DISCONNECTED)
+        self.assertEqual(self.renewals(1060 + self.old), [])
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual(self.renewals(1120 + self.old), ["public"])
 
 
 class PauseTests(unittest.TestCase):
