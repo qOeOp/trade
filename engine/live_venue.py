@@ -35,9 +35,10 @@ READ_ATTEMPTS = 3
 RETRY_AFTER_LIMIT_SECONDS = 5
 USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on Binance's answers: the IP's weight in Binance's current minute, every process's
 WEIGHT_CAP = 2400  # past it Binance refuses every request of the IP, closes and stops too
-# What an entry's read leaves of it (BinanceReadOnly.crowded): for what is left of the minute, Nautilus's own checks of two
-# runs (340 a minute each, engine.rest_pace; they come 80 at a time), and another run's observation (117) begun since.
-CHECKS_PER_MINUTE, CHECKS_AT_ONCE, UNREPORTED = 2 * 340, 170, 120
+# What an entry's read leaves of it (BinanceReadOnly.crowded): Nautilus's own checks of two runs (340 a minute each,
+# engine.rest_pace) from the last report to the minute's end, and what else may have come since: another run's entry read
+# and a comparison of each run (120).
+CHECKS_PER_MINUTE, UNREPORTED = 2 * 340, 370
 ENTRY_WEIGHT = 125  # an entry's snapshot (117), clock (3) and native refresh (5)
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
@@ -103,7 +104,7 @@ class BinanceReadOnly:
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
         self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
-        self.used, self.resets = 0, 0.0  # the weight Binance last reported, and when its minute then ended (monotonic)
+        self.used, self.reported, self.resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
 
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
@@ -139,7 +140,7 @@ class BinanceReadOnly:
                                          headers=headers, method="GET")
         try:
             with self.opener.open(request, timeout=15) as response:
-                self.used = int(response.headers.get(USED_HEADER, 0))
+                self.used, self.reported = int(response.headers.get(USED_HEADER, 0)), time.monotonic()
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             status, retry_after = exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None
@@ -208,7 +209,7 @@ class BinanceReadOnly:
         """Seconds until Binance's next minute if the weight it last reported for the IP, another run's and Nautilus's included,
         leaves no room for `units` in this one; else 0 (#6758). It asks nothing: every signed read reports both."""
         left = self.resets - time.monotonic()
-        checks = max(CHECKS_PER_MINUTE * left / 60, CHECKS_AT_ONCE)
+        checks = CHECKS_PER_MINUTE * (self.resets - self.reported) / 60
         return left if left > 0 and self.used + units + UNREPORTED + checks > WEIGHT_CAP else 0.0
 
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:

@@ -1250,7 +1250,7 @@ class NativeEntryTests(unittest.TestCase):
                 self.source.submit_order(self.limit(price="95.00"))
                 commands.dispatch_entry(self.session)
                 self.assertEqual((self.session.account_observation is None, len(self.session.pending_entries)), (fits, 1))
-                self.assertEqual(asked.call_args.args[1], 45)
+                self.assertEqual(asked.call_args.args[1:], (45, 1))
                 self.reader.wait = 0.0  # Binance's next minute
                 commands.dispatch_entry(self.session)
                 self.finish_read(self.session.account_observation)
@@ -1273,6 +1273,10 @@ class NativeEntryTests(unittest.TestCase):
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
+            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 606 * 10**9), deadline_ns=None)
+                           for tif in (TimeInForce.GTC, gtd))
+            for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
         for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
             with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
                     patch.object(live_observation, "can_wait", return_value=wait):

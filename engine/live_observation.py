@@ -15,6 +15,7 @@ from engine.order_rules import GTD_MINIMUM_NS
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
+ENTRY_SECONDS = 3  # an entry that reads twice takes about this long before the next one's turn
 READ_SECONDS = 5  # what waiting for a limit's end leaves an entry's read, about 20 requests in turn
 
 
@@ -83,7 +84,9 @@ def start_observation(session, purpose: str) -> None:
     banned = binance_ban.left(origin) if purpose == "entry" else 0.0
     if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
         return  # begun by a later tick (dispatch_entry): the read waits the end out, the native refresh would not (#6674)
-    if purpose == "entry" and (left := session.account_reader.crowded()) and can_wait(session, left + READ_SECONDS):
+    if purpose == "entry" and (left := session.account_reader.crowded()) \
+            and can_wait(session, left + READ_SECONDS, len(session.pending_entries)):
+        session.connection.unsent_since = None  # the native cache did not hold it up (live_connection.tick)
         return  # begun by a later tick too: what is left of the IP's minute is for closes and stops (#6758)
     if banned > RETRY_AFTER_LIMIT_SECONDS:
         # Binance lengthens a ban for an IP that keeps sending: neither the read nor the native refresh below goes out.
@@ -110,12 +113,15 @@ def query_account(session, source) -> None:
         session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
-def can_wait(session, seconds: float = 0.0) -> bool:
-    """Whether the first entry, sent two ticks after another `seconds`, still passes live_connection.require_send_time."""
-    pending = session.pending_entries[0]
-    order, sent = pending.order, time.time_ns() + int((seconds + 2) * 10**9)
-    return (order.time_in_force != TimeInForce.GTD or order.expire_time_ns - sent > GTD_MINIMUM_NS) and \
-        (pending.deadline_ns is None or sent <= pending.deadline_ns)
+def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
+    """Whether the first `entries`, sent two ticks after another `seconds` and ENTRY_SECONDS apart, still pass
+    live_connection.require_send_time: one that does not ends the run."""
+    for place, pending in enumerate(session.pending_entries[:entries]):
+        order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
+        if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_MINIMUM_NS or \
+                pending.deadline_ns is not None and sent > pending.deadline_ns:
+            return False
+    return True
 
 
 def refreshed_again(session) -> bool:

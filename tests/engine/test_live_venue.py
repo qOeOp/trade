@@ -558,7 +558,7 @@ class ReadWeightTest(unittest.TestCase):
 
     def test_too_little_left_of_the_ips_minute_is_told_until_that_minute_ends(self):
         """Another run's reads and Nautilus's are in Binance's count alone, which each signed read reports (#6758)."""
-        for others, second, left in ((1460, 0, 0), (1500, 0, 60), (1500, 30, 0), (1970, 58, 0), (2000, 58, 2)):
+        for others, second, left in ((1210, 0, 0), (1230, 0, 60), (1230, 30, 0), (1870, 58, 0), (1890, 58, 2)):
             with self.subTest(others=others, second=second):
                 self.sent.clear()
                 self.now, self.others, client = float(second), {0: others}, self.client()
@@ -566,13 +566,15 @@ class ReadWeightTest(unittest.TestCase):
                 client.wallet()
                 asked = len(self.sent)
                 self.assertEqual(client.crowded(), left)
-                self.now = 60.0
+                self.now += 1  # the checks since the report still count
+                self.assertEqual(client.crowded(), left and left - 1)
+                self.now = 61.0
                 self.assertEqual(client.crowded(), 0)  # another minute
                 self.assertEqual(len(self.sent), asked)  # it asks nothing
 
-    def test_a_run_alone_on_its_ip_reads_twelve_times_in_a_row(self):
+    def test_a_run_alone_on_its_ip_reads_nine_times_in_a_row(self):
         client = self.client()
-        for second in range(12):  # one a second, beside them Nautilus's checks and an entry's native refresh
+        for second in range(9):  # one a second, beside them Nautilus's checks and an entry's native refresh
             self.others = {0: 90 + second * 340 // 60 + 5 * (second + 1)}
             self.assertEqual(client.crowded(), 0, second)
             client.clock()
