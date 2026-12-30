@@ -72,7 +72,9 @@ class StopLateFillTests(StopCase):
             for path in ("/fapi/v1/order", "/fapi/v1/allOpenOrders"):
                 run.venue.fail("DELETE", path, 429, times=10_000)
             run.stop()
-            run.wait(lambda: self.flat(run), timeout=live_session.STOP_GRACE_SECONDS, what="every position closed")
+            # Before its old stop's cancel is heard, the reopened position's own stop would be refused (engine.order_rules) and the source fail.
+            run.wait(lambda: self.flat(run) and len(run.native("OrderCanceled")) == len(HELD) + 1,
+                     timeout=live_session.STOP_GRACE_SECONDS, what="every position closed, every stop's cancel heard")
             with run.venue.lock:
                 run.venue._fill(entry, entry.price, maker=True)
             self.assertEqual(run.wait_exit(timeout=2 * live_session.STOP_GRACE_SECONDS + 60), 0)
