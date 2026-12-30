@@ -49,6 +49,6 @@ def check_comparable(run: Mapping, execution: Mapping) -> None:
         klines = "".join(f" {interval}" for interval in execution.get("klines") or ())
         raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (export_changed(
             f"`replay reproduce --trial-id {run['trial_id']} --image {execution['image_ref']}{klines and ' --klines' + klines} "
-            f"--output /tmp/reproduce-{run['trial_id']}` (a new directory) gives run {run['trial_id']} the new identity; then "
+            f"--output DIR` (DIR a new directory) gives run {run['trial_id']} the new identity; then "
             "give this command again") if "export_sha256" in conflicts else ""),
                      missing=tuple(conflicts))

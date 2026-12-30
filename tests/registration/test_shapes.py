@@ -190,7 +190,7 @@ class ComparabilityTests(unittest.TestCase):
                          ("COMPARABILITY_MISMATCH", ("image_digest", "comparable_config_sha256", "export_sha256",
                                                      "trade_start")))
         # imported data changes the export of a control that ran before it: the refusal says so and what clears it (#6591)
-        self.assertIn(f"`replay reproduce --trial-id 1 --image trade-runtime@{DIGEST} --output /tmp/reproduce-1`", caught.message)
+        self.assertIn(f"`replay reproduce --trial-id 1 --image trade-runtime@{DIGEST} --output DIR`", caught.message)
         self.assertIn(" --klines 3m 5m --output ", refused(comparability.check_comparable, {**run, "export_sha256": "f" * 64},
                                                            {**execution, "klines": ["3m", "5m"]}).message)
         self.assertNotIn("`replay reproduce", refused(comparability.check_comparable, {

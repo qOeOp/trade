@@ -175,6 +175,22 @@ class ServerTests(unittest.TestCase):
                          ("a search_exposure judgment needs `variants` K, K >= 0", ["variants"]))
         self.assertIn("`judgment_add(kind=interpretation)`", answer["next_actions"][0])
 
+    def test_the_repair_of_a_control_over_other_klines_is_a_call_its_tool_takes(self) -> None:
+        """#6591: every interval reaches the tool, as the list it takes, and the path is one in the workspace."""
+        from registration import comparability
+        from shared.errors import Refusal
+        execution = {**dict.fromkeys(comparability.IDENTITY, "same"), "image_ref": "trade-runtime@sha256:1", "klines": ["3m", "5m"]}
+        run = {**execution, "trial_id": 7, "status": "passed", "purpose": "research", "export_sha256": "other"}
+        with self.assertRaises(Refusal) as caught:
+            comparability.check_comparable(run, execution)
+        self.assertIn('`replay_reproduce(trial_id=7, image=trade-runtime@sha256:1, klines=["3m", "5m"], output=DIR)`',
+                      words().text(caught.exception.message))
+        workspace = Path(tempfile.mkdtemp())
+        self.addCleanup(workspace.rmdir)
+        line = tools.argv(tools.registry(COMMANDS, build_parser())["replay_reproduce"], {
+            "trial_id": 7, "image": "trade-runtime@sha256:1", "klines": ["3m", "5m"], "output": "DIR"}, workspace=workspace)
+        self.assertEqual(build_parser().parse_args(line).klines, ["3m", "5m"])
+
     def test_a_task_s_refusal_names_runner_arguments_as_the_runner_takes_them(self) -> None:
         refusal = {"code": "USAGE_ERROR", "message": "give --start", "missing": ["--start"], "next_actions": []}
 
