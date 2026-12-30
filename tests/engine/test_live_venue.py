@@ -19,15 +19,7 @@ from engine.live_venue import (
     require_clock, require_own_symbol,
     BinanceReadOnly, Credentials, moment, read_credentials, require_account_mode, require_admission,
 )
-from tests.helpers import refused
-
-
-class Answer(io.BytesIO):
-    """An HTTP 200 answer, with the IP's weight in Binance's minute when `used` is given."""
-
-    def __init__(self, body, used=None):
-        super().__init__(json.dumps(body).encode())
-        self.headers = {} if used is None else {"X-MBX-USED-WEIGHT-1M": str(used)}
+from tests.helpers import Answer, refused
 
 
 def venue_clock() -> list[dict]:

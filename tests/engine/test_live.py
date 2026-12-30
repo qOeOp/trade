@@ -57,7 +57,8 @@ class LiveTests(unittest.TestCase):
         live.strategy_runtime.clear_failures()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        clock = mock.patch.object(live.BinanceReadOnly, "clock", side_effect=self.good_clock)  # Never the venue.
+        self.enterContext(mock.patch.object(live.BinanceReadOnly, "wait_room"))  # Never the venue.
+        clock = mock.patch.object(live.BinanceReadOnly, "clock", side_effect=self.good_clock)
         clock.start()
         self.addCleanup(clock.stop)
         # The wallet comparison is tests/live/test_replay_evidence.py's; here every run is backed.
