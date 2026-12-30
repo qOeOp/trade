@@ -98,7 +98,7 @@ class LiveCacheTests(unittest.TestCase):
                 else:
                     with mock.patch.object(live_cache.time, "monotonic", return_value=cache.late[0] + 29.9):
                         self.assertFalse(cache.health())
-                    clock = cache.late[0] + 30
+                    clock = cache.late[0] + 30.1  # (late + 30) - late may round to under 30
                 with mock.patch.object(live_cache.time, "monotonic", return_value=clock):
                     with self.assertRaisesRegex(LiveRefusal, "LIVE_CACHE_HEALTH"):
                         cache.health()
