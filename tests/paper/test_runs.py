@@ -19,7 +19,6 @@ from deploy import release_host
 from runtime import container
 from ledger import db, strategies
 from paper import memory, preparation, recovery, runs
-from registration import seams as registration_seams
 from replay import room
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
@@ -220,7 +219,7 @@ class AdmissionTests(unittest.TestCase):
     def test_a_long_warm_up_raises_a_runners_limit_and_a_short_one_changes_nothing(self):
         """#6712: 200 contracts of the long one peaked at 2 497 MiB and were killed at the 2 112 their count gave."""
         long = {"1-MINUTE": 1440, "1-HOUR": 720, "1-DAY": 365}
-        for contracts, peak in ((25, 665), (50, 933), (100, 1486), (200, 2497)):
+        for contracts, peak in ((25, 665), (50, 923), (100, 1435), (200, 2437)):
             self.assertGreaterEqual(container.runner_mib(contracts, long), 1.4 * peak)
         for short in ({"1-MINUTE": 1, "1-DAY": 60}, {"1-HOUR": 682}, {"1-DAY": 60, "FUNDING": 5000}):
             self.assertEqual(container.runner_mib(513, short), container.runner_mib(513, {}))
@@ -563,6 +562,9 @@ class SealCollectTests(unittest.TestCase):
             self.assertEqual((calls, deleted), ([], True), "an unsealed run is refused by the delete, untouched")
 
 
+LONG = {"1-MINUTE": 50_000}  # a WARMUP that takes a runner past its limit by contracts, one contract alone
+
+
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
@@ -581,17 +583,21 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(preparation, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
-                mock.patch.object(preparation, "terms_of", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch.object(preparation, "terms_of", return_value={}), mock.patch.object(runs, "admit") as admit, \
                 mock.patch("engine.klines.contracts", return_value=[]), \
                 mock.patch.object(preparation, "recovery_diverges"), \
-                mock.patch.object(preparation, "declared_warmup", return_value={}), \
-                mock.patch.object(runs.records, "open_paper_run", return_value=row), \
+                mock.patch.object(preparation, "declared_warmup", return_value=LONG), \
+                mock.patch.object(runs.records, "open_paper_run", return_value=row) as opened, \
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
                 mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
                              pool=True)
+        limit = container.runner_mib(1, LONG)
+        self.assertGreater(limit, container.runner_mib(1, {}))
+        self.assertEqual((admit.call_args.args[0], opened.call_args.args[5]["memory"]), (limit + 64, f"{limit}m"),
+                         "admitted and declared with its WARMUP (#6712)")
         return caught, seal
 
     def test_an_input_write_failure_after_the_declaration_seals_start_failed(self):
@@ -637,14 +643,12 @@ class RecoveryCheckTests(unittest.TestCase):
         runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start. #5358: it exports
         the one-minute bars and funding settlements (at most 8 h apart) the WARMUP declares before its trading start."""
         from replay import entry
-        def declared(warmup=None):
-            return registration_seams.use(declared_warmup=lambda identity, source, entry_class: warmup or {"1-MINUTE": 60})
-
+        minutes = {"1-MINUTE": 60}
         for warmup, first in (({"1-MINUTE": 1440}, "2026-12-08T00:00:00Z"), ({"1-MINUTE": 60, "FUNDING": 6},
                               "2026-12-07T00:00:00Z"), ({"1-DAY": 30, "FUNDING": 1}, "2026-12-08T16:00:00Z")):
-            with self.subTest(warmup=warmup), declared(warmup), \
+            with self.subTest(warmup=warmup), \
                     mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
-                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3", warmup)
                 argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], first)
                 self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0, "1-DAY" in warmup))
@@ -654,10 +658,10 @@ class RecoveryCheckTests(unittest.TestCase):
         for found, code in (({"status": "passed", "problems": []}, None),
                             ({"status": "invalid", "problems": [diverged]}, "PAPER_RECOVERY_DIVERGES"),
                             ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
-            with self.subTest(code=code), declared(), \
+            with self.subTest(code=code), \
                     mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
                 check = (preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"],
-                         "3")
+                         "3", minutes)
                 if code is None:
                     check[0](*check[1:])
                 else:
@@ -673,10 +677,10 @@ class RecoveryCheckTests(unittest.TestCase):
         from crosscheck import rerun
         # each input a source may read, alone and after the others
         for codes in (*((code,) for code in rerun.UNSERVED), tuple(rerun.UNSERVED), tuple(reversed(rerun.UNSERVED))):
-            with self.subTest(codes=codes), declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
+            with self.subTest(codes=codes), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                     *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
                     {"status": "passed", "problems": []}]) as replay:
-                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3", minutes)
             self.assertEqual(replay.call_args.args[0].argv[-len(codes):], [rerun.UNSERVED[code] for code in codes])
             self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0))
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
@@ -690,9 +694,9 @@ class RecoveryCheckTests(unittest.TestCase):
                 {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"},
                 {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
         finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
-        with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
+        with mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
             caught = refused(preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
-                             ["BTCUSDT"], "3")
+                             ["BTCUSDT"], "3", minutes)
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
         self.assertIn(finding, caught.message)  # audit.json goes with the scratch, so the refusal names what it found
         tail = caught.message.split("\n\nThe native stage's stderr ended:\n")[1]

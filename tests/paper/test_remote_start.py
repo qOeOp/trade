@@ -133,10 +133,10 @@ class ReceiveTests(unittest.TestCase):
                 mock.patch.object(runs.records, "copy_source") as self.copied, \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row) as self.opened, \
                 mock.patch.object(runs.image, "resolve", side_effect=lambda name, execution: {"image_ref": name}), \
-                mock.patch.object(preparation, "declared_warmup", return_value={"1-MINUTE": 1440, "1-DAY": 365}), \
+                mock.patch.object(preparation, "declared_warmup", return_value={"1-MINUTE": 50_000}), \
                 mock.patch.object(runs, "containers", return_value=list(present)), \
                 mock.patch.object(runs, "paused_runs", return_value=set()), \
-                mock.patch.object(runs, "admit"), mock.patch.object(runs, "run_dir", return_value=self.root), \
+                mock.patch.object(runs, "admit") as self.admitted, mock.patch.object(runs, "run_dir", return_value=self.root), \
                 mock.patch.object(runs, "_run_containers", return_value=["c"]):
             return remote_start.receive(SimpleNamespace(database="paper"), value, runtime, OP)
 
@@ -148,7 +148,8 @@ class ReceiveTests(unittest.TestCase):
         self.assertEqual(recovery.bound_terms(self.root),
                          hashlib.sha256((self.root / "inputs/terms.json").read_bytes()).hexdigest())
         self.assertEqual((self.opened.call_args.args[5]["scope"], self.opened.call_args.args[5]["memory"]),
-                         ("symbols", f"{container.runner_mib(1, {'1-MINUTE': 1440, '1-DAY': 365})}m"))
+                         ("symbols", f"{container.runner_mib(1, {'1-MINUTE': 50_000})}m"))
+        self.assertEqual(self.admitted.call_args.args[0], container.runner_mib(1, {"1-MINUTE": 50_000}) + 64)
 
     def test_nothing_is_declared_for_a_start_it_does_not_take(self):
         def but(**changed):

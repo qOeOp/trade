@@ -611,8 +611,11 @@ class Sending(Base):
         minute = 60 * 10**9
         damaged = [{"source": "native", "state": "invalid"}, {"source": "custody", "state": "complete"}]
         held, quiet = {"archived": False, "released": False}, [[str(DAY), "1"]]
+        killed = run(state_="interrupted")
+        killed["host"]["memory_killed"] = True
         cases = (("unreadable", run(state_=None, evidence=damaged, custody=held), "out/events.jsonl is damaged"),
                  ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
+                 ("not-restarted", killed, "(LIVE_KEY_UNVERIFIED), killed at its memory limit. It closed no position"),
                  ("not-restarted", run(state_="interrupted", restarts=[
                      {"event": "restart_limited", "observed_ns": str(DAY)}]), "The control keeps trying"),  # its hour is over
                  ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),

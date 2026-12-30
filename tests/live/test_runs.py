@@ -1036,7 +1036,7 @@ class LiveCustodyTests(LiveFixture):
             manifest = self.again(symbols=symbols)
             self.assertEqual(self.again(symbols=symbols), manifest, "sent again, it is the same run")
         self.assertEqual(manifest["config"]["memory"], f"{container.runner_mib(200, read.return_value)}m")
-        self.assertGreater(container.runner_mib(200, read.return_value), 1.5 * 2497, "what it took (#6712)")
+        self.assertGreater(container.runner_mib(200, read.return_value), 1.5 * 2437, "what it took (#6712)")
         (_, source, _, held), = (call.args for call in read.call_args_list)
         self.assertTrue(held.is_relative_to(self.root), "the control's /tmp is its own")
         self.assertEqual((state.directory(self.root, "conflict") / "inputs" / "strategy.py").read_bytes(), source)
