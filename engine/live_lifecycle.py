@@ -293,8 +293,6 @@ class Observer(Strategy):
         held, judged = session.stop_held, [found for found in positions if str(found.id) not in busy]
         if judged and session.stop_waited and not (closing and session.exits):
             held = venue_held(session, judged, filled)
-        elif session.stop_read is None and session.account_observation is None and session.exits:
-            held = None  # Binance is to be read again (engine.live_source.resend_close) once the closes in flight end
         if session.stop_waited and held is not None:
             for position in [found for found in positions if str(found.id) not in busy
                              and filled[str(found.id)] > session.exits.get(str(found.id), Decimal(-1)) and (
@@ -307,9 +305,8 @@ class Observer(Strategy):
                 closing.append(position)
         # What Binance no longer holds of a position (closed outside the run: by hand, a liquidation) is not closed again;
         # what it still held is waited for, and so is a close in flight or sent in this tick.
-        left = bool(held is None or closing and positions or [
-            found for found in positions if str(found.id) not in session.phantoms
-            or found.quantity.as_decimal() > session.phantoms[str(found.id)]])
+        left = bool(closing and positions or [found for found in positions if str(found.id) not in session.phantoms
+                                              or found.quantity.as_decimal() > session.phantoms[str(found.id)]])
         if session.stop_waited and not left:
             # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
             # while no event reached the cache) are not there, and their cancels could only be rejected.
@@ -375,8 +372,8 @@ def venue_held(session, positions: list, filled: dict) -> dict | None:
     C-140, doctor 20261114-25): a leg closed outside the run (by hand, a liquidation) is still open in the native
     cache, and a close of it from there can only be rejected. The run's positions on a contract and side take
     Binance's quantity there in turn; what an entry adds after the read was asked for (`filled`: entered of each) is not
-    in question. Binance is read again before the next close of a position it held less of and whose close failed (#6786).
-    None while the read is outstanding, for STOP_READ_SECONDS; {} from then on, or when it failed or could not be read, which leaves every close to the cache. A later answer still counts: a position it shows smaller is closed
+    in question. None while the read is outstanding, for STOP_READ_SECONDS; {} from then on, or when it failed or could not
+    be read, which leaves every close to the cache. A later answer still counts: a position it shows smaller is closed
     again, for what Binance holds. The run is never released on this read (engine.live start)."""
     if session.stop_read is not None:
         return session.stop_held
@@ -396,8 +393,6 @@ def venue_held(session, positions: list, filled: dict) -> dict | None:
             asked = max(position.quantity.as_decimal() - added, Decimal(0))
             held[str(position.id)] = min(asked, legs.get(leg, Decimal(0)))
             legs[leg] = legs.get(leg, Decimal(0)) - held[str(position.id)]
-            if str(position.id) in session.phantoms:  # read again after a close that failed
-                session.phantoms[str(position.id)] = asked - held[str(position.id)]
             if held[str(position.id)] < asked:
                 session.exits.pop(str(position.id), None)
     except Exception as exc:
@@ -413,13 +408,13 @@ def venue_held(session, positions: list, filled: dict) -> dict | None:
 def close_held(session, position, held: dict, filled: dict) -> None:
     """Close `position` in full, or only what Binance still held of it (venue_held); what it no longer holds is
     journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full, and one
-    closed before only for what its entry filled since: no close covers the same fill twice. None is for more than is left by
-    now, and with no answer to a second read one leaves out what Binance did not hold at the first. A close
+    closed before only for what its entry filled since: no close covers the same fill twice. None is for
+    more than is left by now (#6786). A close
     above the market orders' cap, which Binance refuses (order rule 9), is not sent: it is journalled `close_over_cap`
     and the run fails once the other positions are closed (STOP_GRACE_SECONDS)."""
     owner = session.owner(position.strategy_id)
     key, whole = str(position.id), position.quantity.as_decimal()
-    there = min(whole, held.get(key, max(whole - session.phantoms.get(key, Decimal(0)), Decimal(0))))
+    there = min(whole, held.get(key, whole))
     if key in held and (added := filled[key] - session.stop_asked[key]):
         there = min(whole, there + added)
     before, session.exits[key] = session.exits.get(key), filled[key]

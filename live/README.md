@@ -253,8 +253,7 @@ protective orders until flat.
   `venue_flat`. If that read fails, or after 10 seconds without its answer, closes go from the cache; an answer that comes
   later still counts.
 - It submits at most five closes a second (`engine.config.MAX_ORDER_SUBMIT_RATE`) and waits up to 30 seconds after the last position's first one. A close that rate denies was never sent and
-  is submitted again; one Binance certainly did not take, or ended as `EXPIRED` with some of it unfilled, is sent again for what is left at most three times (`close_resent`); where Binance had held
-  less of it than the native cache, Binance is read again first. A close that ends so
+  is submitted again; one Binance certainly did not take, or ended as `EXPIRED` with some of it unfilled, is sent again for what is left at most three times (`close_resent`). A close that ends so
   more often, or one whose outcome could not be learned (`INFLIGHT_TIMEOUT`: Binance may have filled it), is not retried: the
   node stops **with the position open and possibly no stop on the venue**, and `status` says `unresolved`
   ([Unresolved Live runs](#unresolved-live-runs)).
