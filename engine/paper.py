@@ -96,9 +96,10 @@ from collections.abc import Callable
 
 from nautilus_trader.adapters.sandbox import SandboxExecutionClientConfig, SandboxExecutionClientFactory
 from nautilus_trader.common import Environment
+from nautilus_trader.core import UUID4
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.live import LiveRiskEngineConfig
-from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, Venue
+from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, PositionChanged, PositionClosed, PositionOpened, Venue
 
 from engine import delisting, feed, history, index_klines, index_read, klines, paper_terms, settlement, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.kline_events import KlineEvents
@@ -118,7 +119,7 @@ from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, lev
 from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
 from engine import membership as membership_months
 from engine import paper_journal
-from engine.paper_source import Holder, Membership, PaperInputs, fetch_at, paper_class, release_before
+from engine.paper_source import Holder, Membership, PaperInputs, _event_fields, fetch_at, paper_class, release_before
 from engine.paper_recorder import VENUE, Recorder, RecorderConfig, signed, watch
 
 EXECUTION = "paper-bars"
@@ -302,6 +303,30 @@ def summary(args, loaded: LoadedStrategy, planned: list[PaperInputs], recorder: 
 REPORTS = "reports"
 
 
+def record_missed(output: Path, cache) -> None:
+    """Journal the native order events the journal lacks (#6636), with the event of each position such a fill touched: the
+    node matches a queued bar for up to 100 ms after the sources and the recorder stopped, so an order can fill unheard,
+    as in Live (engine.live_lifecycle.record_missed). A pause then publishes no checkpoint: its source would go on
+    without the event."""
+    with (output / "events.jsonl").open(encoding="utf-8") as lines:
+        known = {row["event"] for line in lines if '"kind": "order"' in line and (row := json.loads(line))["kind"] == "order"}
+    missed = set()
+    for order in cache.orders():
+        events = order.events()
+        for event in events[max((i + 1 for i, event in enumerate(events) if repr(event) in known), default=0):]:
+            missed.add(repr(event))
+            paper_journal.journal("order", strategy_id=str(event.strategy_id), **_event_fields(event))
+    for position in cache.positions():
+        found = [repr(fill) in missed for fill in position.events()]
+        if any(found):
+            kind = PositionClosed if position.is_closed else PositionOpened if found[0] else PositionChanged
+            last = position.events()[-1]
+            event = kind.create(position, last, UUID4(), last.ts_init)
+            paper_journal.journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
+    if missed:
+        paper_journal.SESSION.pause_error = "an order's event came after the sources had stopped; no checkpoint holds it"
+
+
 def write_native_reports(output: Path, cache, account: PaperAccount) -> None:
     """``<output>/reports/``: the native cache's orders, fills, positions and order events and the run's account report
     (engine.paper_account), as a replay writes them (engine.realtime.write_cache_reports), replaced whole: an earlier
@@ -443,6 +468,7 @@ def _run(args) -> bool:
                                               json.dumps(result, default=str, indent=2, sort_keys=True).encode()))
             paper_journal.journal("summary_written", stop_reason=result["stop_reason"])
             try:
+                paper_journal.disk(lambda: record_missed(args.output, node.cache))
                 write_native_reports(args.output, node.cache, session.account)
             except Exception as exc:  # the seal then audits nothing and says so
                 paper_journal.journal("reports_failed", error=f"{type(exc).__name__}: {exc}")

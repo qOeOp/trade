@@ -1,0 +1,1 @@
+- Fixed — Paper: an order filled in the moment the node takes to stop, after the strategy had stopped, is now in the journal and in the comparison. Such a pause leaves no checkpoint, so the run is sealed instead of going on with a strategy that never heard of the fill (#6636).
