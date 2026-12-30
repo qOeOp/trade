@@ -49,11 +49,12 @@ The runner takes the strategy reference, the inputs, the window and the account,
   `--universe` (the membership file it wrote) and the symbols; the runner checks each Catalog's
   `export.json` against the market day, the window and the one-minute timeframe. Every strategy instance
   receives its contract's membership as `universe_membership` ([UTC start, end) nanosecond
-  intervals, cut at the listing and at the first PRE_CLOSE or termination of its lifecycle
-  episode); the source manages exits, and the independent audit requires only-reduce orders
+  intervals), as known at its clock (`engine.load.KnownMembership`): from the listing to the end of the current UTC month,
+  and cut at the first PRE_CLOSE of its lifecycle episode only from that time on. A termination without a PRE_CLOSE cuts it at
+  the termination itself; the audit then refuses an order or position still open there. The source manages exits, and the independent audit requires only-reduce orders
   outside those intervals and checks that old entry residuals have ended. A contract whose episode does not intersect the window gets no instance.
-  In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
-  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and ends at the first read of Binance's contract list that
+  In Paper and Live the months come from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
+  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and a membership ends at the first read of Binance's contract list that
   shows the contract's delisting scheduled, until a read shows it withdrawn (`delisting_scheduled`): an entry outside it is not sent in
   Paper and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
 - **Window.** `--start`, `--trade-start` and `--end` need an explicit `Z` or UTC offset (whole

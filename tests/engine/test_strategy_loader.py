@@ -492,7 +492,7 @@ class StrategyLoaderTests(unittest.TestCase):
         self.assertEqual(set(strategy.received[3]), {"trade_start_ns", "execution_bar_minutes", "strategy_id",
                                                      "universe_membership"})
         self.assertEqual(strategy.received[3]["execution_bar_minutes"], 1)
-        self.assertEqual(strategy.received[3]["universe_membership"], ((100, 200),))
+        self.assertEqual(tuple(strategy.received[3]["universe_membership"]), ((100, 200),))
         self.assertEqual(str(strategy.config.strategy_id), "R1-BTC")
 
     def test_a_raising_callback_or_constructor_leaves_a_structured_receipt(self):
