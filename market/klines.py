@@ -258,7 +258,7 @@ def _gather(market: files.Market, month: date, cache: Path, symbol: str, interva
             answered = series._rest("LAST", symbol, a, b, False, interval)
             return store.bar_rows(answered, symbol, "LAST")[0] if answered.num_rows else store._empty_bars()
         archived = {name: values.copy() for name, values in bars.items()}
-        reading = check(label, interval, bars, minutes, step, rest, own)
+        reading = check(label, interval, bars, minutes, step, rest)
         used = dict(used)
         settled = reading.pop("settled")
         for opened in settled:  # REST's now, no longer the archive's (#5126)
@@ -287,8 +287,8 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
                     archived: dict[str, np.ndarray], settled: set[int]) -> int:
     """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise), but for one stored as
     the archive gives it that public REST settles now (`settled`): the minutes under it were restated (#5122), and REST's
-    replaces it, or one short of volume that REST gives whole (#6231). Nothing is added before the last stored one (#5520), as for the minutes (store._compare_bars). The
-    count of those restated."""
+    replaces it, or one short of volume that REST gives whole (#6231). Nothing is added before the last stored one (#5520),
+    as for the minutes (store._compare_bars). The count of those restated."""
     index = {int(ts): i for i, ts in enumerate(bars["ts_open"])}
     held = set(own.column("ts_open").to_pylist())
     last = max(held, default=-1)
@@ -309,7 +309,7 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
 
 
 def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray],
-          step: int, rest=None, stored: pa.Table | None = None) -> dict:
+          step: int, rest=None) -> dict:
     """Readings of the klines against the stored minutes; SOURCE_CONFLICT when a kline whose bucket holds every minute
     has another open, high, low or close than those minutes give (market.derive_bars). `volume_short`
     counts those that end holding less volume than their minutes (compare), stored as Binance gives them.
@@ -322,8 +322,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     `checked` counts the klines over every minute that end equal in price to them (#5126).
 
     One short of volume alone is replaced likewise by REST's when that has the same prices and a volume within
-    KLINE_VOLUME_SHORT of the minutes' (`volume_replaced`), or, where REST holds none any more, by such a one already
-    `stored`, REST's of an earlier import."""
+    KLINE_VOLUME_SHORT of the minutes' (`volume_replaced`); else it stays."""
     derived, index, (checked, unchecked, without, differs, short) = compare(klines, minutes, step)
     settled, unlike, replaced = [], 0, 0
     if (differs or short) and rest is not None:
@@ -339,19 +338,15 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
             answered.update({int(ts): {name: int(found[name][k]) for name in series.COLUMNS}
                              for k, ts in enumerate(found["ts_open"].tolist()) if int(ts) in wanted})
         rows = {int(ts): k for k, ts in enumerate(klines["ts_open"].tolist())}
-        kept = {row["ts_open"]: row for row in stored.filter(pc.is_in(stored.column("ts_open"), pa.array(
-            sorted(short), pa.int64()))).to_pylist()} if stored is not None else {}
         prices = set(differs)
-        for ts in sorted(wanted):
-            row = answered.get(ts) or (kept.get(ts) if ts not in prices else None)
+        for ts, row in answered.items():
             whole = {name: int(derived[name][index[ts]]) for name in (*PRICES, "volume")}
-            if row is None or ts not in prices and (any(row[name] != whole[name] for name in PRICES) or abs(
+            if ts not in prices and (any(row[name] != whole[name] for name in PRICES) or abs(
                     row["volume"] - whole["volume"]) > whole["volume"] * KLINE_VOLUME_SHORT):
                 continue
             for name in series.COLUMNS:
                 klines[name][rows[ts]] = row[name]
-            if ts in answered:
-                settled.append(ts)
+            settled.append(ts)
             unlike += any(row[name] != whole[name] for name in PRICES)
             replaced += ts not in prices
         differs = [ts for ts in differs if ts not in answered]

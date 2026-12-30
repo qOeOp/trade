@@ -1935,11 +1935,6 @@ class KlineTests(unittest.TestCase):
         self.assertEqual((held(), reading["volume_replaced"], reading["volume_short"], reading["rows"], reading["source_rows"]),
                          (whole, 1, 0, 0, {"monthly": 30, "daily": 0, "rest": 1}))
         self.assertEqual(self.flows(), self.given(DAY, "1d"))
-        # REST drops a delisted contract: what it gave stays, and the month can still be imported again.
-        self.found.rest[("LAST", "BTCUSDT")] = []
-        reading = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
-        self.assertEqual((held(), reading["volume_short"]), (whole, 0))
-        self.assertEqual([row for row in self.flows() if row[0] == "1d"], self.given(DAY, "1d"))
 
     def flows(self) -> list[tuple]:
         """(interval, open, trades, quote volume, taker buys, their quote volume) as stored."""
@@ -2057,7 +2052,7 @@ class KlineTests(unittest.TestCase):
     def test_stored_klines_the_sources_now_contradict_refuse_the_import(self):
         self.imported(["1d"])
         wrong = native(self.minutes, DAY)
-        wrong[0] = (*wrong[0][:5], str(Decimal(wrong[0][5]) + 9), *wrong[0][6:])
+        wrong[0] = (*wrong[0][:5], "9.0", *wrong[0][6:])
         self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
         shutil.rmtree(self.cache / "data", ignore_errors=True)
         for path in self.cache.rglob("*"):
