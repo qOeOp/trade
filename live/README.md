@@ -442,7 +442,8 @@ To settle an unresolved run:
    duration or a `live stop` (after any `live stop` of this run, at once), checks the account again and ends
    `unresolved`: act at Binance and reconcile again.
 
-A run that is flat but failed (exit code 1) takes step 3 alone.
+A run that did not end cleanly (exit code 1) but whose latest ending event is a flat one takes step 3 alone; `status` and
+Telegram say so instead of warning of exposure.
 
 A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved` too and
 takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first moves that line to

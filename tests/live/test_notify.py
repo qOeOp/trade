@@ -495,6 +495,18 @@ class Sending(Base):
         self.assertEqual(self.record()["done"], ["@daily:2026-11-09", "run-b:unresolved:run"])
         self.assertEqual(self.tick(DAY + 20).calls, [])
 
+    def test_a_run_that_did_not_end_cleanly_but_flat_is_not_told_as_open_exposure(self):
+        self.tick(DAY)
+        for number, (event, flat) in enumerate((("clean_stop", True), ("venue_flat", True), ("reconciled_flat", True),
+                                                ("unresolved", False), ("reconcile_stopped", False))):
+            with self.subTest(event):
+                self.facts = [run(f"run-{number}", "unresolved", stop_reason="native_order_failure",
+                                  terminal={"event": event, "observed_ns": "9"})]
+                (text,) = self.tick(DAY + 10 + number).texts()
+                self.assertEqual("exposure may remain" in text, not flat)
+                self.assertEqual("did not end cleanly" in text and "Reconcile account" in text, flat)
+                self.assertIn("native_order_failure", text)
+
     def test_entries_closed_beyond_a_brief_reconnect_are_noticed_and_so_is_their_reopening(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["disconnected"], "socket": "BINANCE user"},
                 {"event": "entries_opened", "observed_ns": "2", "reasons": ["unverified"], "socket": None},

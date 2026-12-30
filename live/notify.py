@@ -397,13 +397,15 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
             attention.append(f"exit code {host['exit_code']}")
-        if terminal.get("source_failed") is True:
-            attention.append("the strategy source failed")
         value = _result(run)
         text = f"{name} ended: {NAMES[current]}.{reason}" + (f" Result: {value} USDT." if value is not None else "")
         if attention:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
+    elif current == "unresolved" and terminal.get("event") in runs.FLAT:
+        result.append((f"{run_id}:unresolved:{mode}",
+                       f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
+                       f"Live page frees the account.{reason}"))
     elif current == "unresolved":
         result.append((f"{run_id}:unresolved:{mode}",
                        f"{name} is UNRESOLVED and needs attention now: exposure may remain at Binance and nothing "
