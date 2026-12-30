@@ -125,7 +125,7 @@ class ClockTests(unittest.TestCase):
         for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):
                 reader.clock.reset_mock(), reader.snapshot.reset_mock()
-                session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"], "config": {"environment": "live"}},
+                session = SimpleNamespace(account_reader=reader, mode="run", manifest={"symbols": ["BTCUSDT"], "config": {"environment": "live"}},
                                           settlement=Settlement())
                 result = live_observation.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)
@@ -133,3 +133,7 @@ class ClockTests(unittest.TestCase):
                 self.assertEqual(reader.snapshot.called, purpose != "brake")  # the brake reads the wallet alone (#3982)
                 if purpose != "brake":  # each contract's commission: a connected start's read alone (#4225)
                     self.assertEqual(reader.snapshot.call_args.kwargs, {"fees": purpose == "connected"})
+        for mode in ("held", "finish", "reconcile"):  # trades nothing (#6735)
+            session.mode = mode
+            live_observation.observe_account(session, "connected").result.result(timeout=2)
+            self.assertEqual(reader.snapshot.call_args.kwargs, {"fees": False})

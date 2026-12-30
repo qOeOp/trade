@@ -294,7 +294,9 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | killed after it journalled a stop that ends the run, or a `close_refused` without its `close_unneeded` | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
-A start again checks the clock and account modes (`resuming`). On a flat account it builds the source, warms up and trades.
+A start again reads the account first and checks the clock. On a flat account it then reads every contract's commission, which
+takes minutes with 75 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
+warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
 during a hold ends it as `reconcile` does.
@@ -395,8 +397,8 @@ kept: `live compare` settles funding at Binance's published rates.
 except `account.csv`: Nautilus purges account states older than a day, so for a node that ran over an hour it holds the last
 day.
 
-The account, its settings, the wallet and Binance's instrument terms and commission at start are the `preflight-*.json` and
-`connected-account-*.json` observations beside it. Recording never changes the run: a failed write journals
+The account, its settings, the wallet and Binance's instrument terms at start are the `preflight-*.json` and
+`connected-account-*.json` observations beside it, with each contract's commission if that start could trade. Recording never changes the run: a failed write journals
 `evidence_unavailable` once per part and the run goes on.
 
 ## Unresolved Live runs

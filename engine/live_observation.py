@@ -45,18 +45,19 @@ def observe_account(session, purpose: str) -> AccountObservation:
     awaited = {symbol: when for symbol, when in session.settlement.delivery.items()
                if symbol in session.settlement.awaited} \
         if purpose in ("connected", "entry", "compare", "held") else {}
+    fees = purpose == "connected" and session.mode == "run"  # one that trades nothing never read them (engine.live)
     future: Future = Future()
 
     def read():
         if not future.set_running_or_notify_cancel():
             return
         try:
-            reader.wait_room(symbols, fees=purpose == "connected", clock=purpose in CLOCKED, wallet=purpose == "brake",
+            reader.wait_room(symbols, fees=fees, clock=purpose in CLOCKED, wallet=purpose == "brake",
                              settlements=len(awaited))
             observation.begun = time.monotonic()
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
-            snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols, fees=purpose == "connected")
+            snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols, fees=fees)
             if clock is not None:
                 snapshot["clock"] = clock
             if awaited:

@@ -564,7 +564,7 @@ class Venue:
                    "i": text(self.last[symbol]), "P": text(self.last[symbol]), "r": "0.0001",
                    "T": self.next_funding(stamp)}
         for found in list(self.market_sockets):
-            if any(stream.lower().startswith(f"{symbol.lower()}@markprice") for stream in found.streams):
+            if any(stream.lower().startswith(f"{symbol.lower()}@markprice") for stream in tuple(found.streams)):
                 found.send(message)
 
     # -- REST -----------------------------------------------------------------------------------------------------
