@@ -1,8 +1,10 @@
 """Native readback is checked after the FIFO marker, including adapter error and representation cases."""
 import copy
+from decimal import Decimal
 import json
 from pathlib import Path
 import tempfile
+import tracemalloc
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -12,9 +14,8 @@ from engine.paper_redis import NativeCache
 
 
 def account(events, flag=True, total="100 USDT", margin="4 USDT"):
-    return SimpleNamespace(to_dict=lambda: copy.deepcopy({"calculate_account_state": flag, "events": events}),
-                           last_event=SimpleNamespace(to_dict=lambda: copy.deepcopy(events[-1])),
-                           balance_total=lambda _: total, balance_free=lambda _: "96 USDT",
+    return SimpleNamespace(events=[SimpleNamespace(to_dict=lambda event=event: copy.deepcopy(event)) for event in events],
+                           calculate_account_state=flag, balance_total=lambda _: total, balance_free=lambda _: "96 USDT",
                            balance_locked=lambda _: "4 USDT", margins=lambda: {"BTC": margin},
                            account_margins=dict)
 
@@ -25,7 +26,7 @@ class NativeReadbackTests(unittest.TestCase):
         before = NativeCache._native([account([a, b])])
         self.assertEqual(before, NativeCache._native([account([a, a, b], flag=False)]))
         self.assertNotEqual(before, NativeCache._native([account([a, b, a])]))
-        self.assertEqual(json.loads(before[0])["last_event"], b)
+        self.assertNotEqual(before, NativeCache._native([account([a])]))
 
     def test_margins_with_no_event_behind_them_are_not_compared(self):
         # rc7's initialize_positions sets an open position's maintenance margin in memory only, so after a resume
@@ -35,6 +36,40 @@ class NativeReadbackTests(unittest.TestCase):
                          NativeCache._native([account([a, b], total="99 USDT", margin="5 USDT")]))
         self.assertNotEqual(NativeCache._native([account([a, b])]),
                             NativeCache._native([account([a, dict(b, margins=["5 USDT"])])]))
+
+    def test_a_native_accounts_states_are_compared_without_holding_them_all(self):
+        """#6713: one dict of a day's states took a run of dense trading past its memory limit at a checkpoint."""
+        from nautilus_trader.core import UUID4
+        from nautilus_trader.model import (AccountBalance, AccountId, AccountState, AccountType, Currency, InstrumentId,
+                                           MarginAccount, MarginBalance, Money)
+        usdt = Currency.from_str("USDT")
+
+        def state(ts, initial="1"):
+            return AccountState(AccountId("BINANCE-001"), AccountType.MARGIN,
+                                [AccountBalance(Money(100, usdt), Money(0, usdt), Money(100, usdt))],
+                                [MarginBalance(Money(Decimal(initial), usdt), Money(1, usdt),
+                                               InstrumentId.from_str(f"S{n}USDT-PERP.BINANCE")) for n in range(50)],
+                                False, UUID4(), ts, ts, None)
+
+        def account(states):
+            made = MarginAccount(states[0], True)
+            for item in states[1:]:
+                made.apply(item)
+            return made
+        states = [state(ts) for ts in range(200)]
+        held = account(states)
+        # Native's dict of an account has nothing the comparison leaves out: an upgrade that adds a field fails here.
+        whole = held.to_dict()
+        self.assertEqual(set(whole), {"calculate_account_state", "events"})
+        self.assertEqual(whole["events"], [event.to_dict() for event in held.events])
+        self.assertEqual(NativeCache._native([held]), NativeCache._native([account([states[0], *states])]))
+        self.assertNotEqual(NativeCache._native([held]), NativeCache._native([account([*states[:-1], state(199, "2")])]))
+        del whole
+        one = len(json.dumps(states[0].to_dict()))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        NativeCache._native([held])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 100 * one)
 
     def test_an_unfilled_orders_liquidity_side_is_not_compared_and_a_filled_ones_is(self):
         # rc7's Sandbox sets MAKER on a resting limit order without an event; Redis rebuilds it from its events.

@@ -190,29 +190,30 @@ class NativeCache:
     def _native(values) -> list[str]:
         found = []
         for value in values:
-            data = value.to_dict()
-            if "calculate_account_state" in data:
-                # rc7's native account loader constructs a non-calculating account, then
-                # Sandbox/portfolio owns its runtime calculation mode. Native Redis also
-                # appends repeated historical AccountState entries with the same UUID.
-                data.pop("calculate_account_state")
-                events: dict[str, dict] = {}
-                compact: list[dict] = []
-                for event in data["events"]:
-                    key = event["event_id"]
-                    if key in events and events[key] != event:
-                        raise checkpoint.fail("a native account event UUID has conflicting payloads")
-                    events[key] = event
-                    if not compact or compact[-1] != event:
-                        compact.append(event)
-                data["events"] = compact
-                # The account as Redis keeps it: its events, the last of which carries the balances and margins.
-                # rc7's Portfolio.initialize_positions sets the maintenance margin of every open position in memory
-                # and drops the AccountState it generates, so after a resume the owner's margins and locked balance
-                # have no event behind them and Redis never gets them. Compared, they refused every cut until the
-                # positions carried across the resume closed, and a kill then lost the run (finding 20261115-03).
+            if hasattr(value, "calculate_account_state"):
+                # rc7's native account loader constructs a non-calculating account, then Sandbox/portfolio owns its
+                # runtime calculation mode, which is not compared. Native Redis also appends repeated historical
+                # AccountState entries with the same UUID.
+                # The account is compared as Redis keeps it: its events, the last of which carries the balances and
+                # margins. rc7's Portfolio.initialize_positions sets the maintenance margin of every open position in
+                # memory and drops the AccountState it generates, so after a resume the owner's margins and locked
+                # balance have no event behind them and Redis never gets them. Compared, they refused every cut until
+                # the positions carried across the resume closed, and a kill then lost the run (finding 20261115-03).
                 # A restore recomputes them from the positions the readback does compare.
-                data["last_event"] = value.last_event.to_dict()
+                # One event at a time, kept as its digest: a day of them, each with a margin for every contract held,
+                # took a run past its memory limit as one dict (#6713). rc7's to_dict of an account holds no more.
+                events: dict[str, str] = {}
+                compact: list[str] = []
+                for event in value.events:
+                    row = event.to_dict()
+                    digest = hashlib.sha256(json.dumps(row, sort_keys=True, default=str).encode()).hexdigest()
+                    if events.setdefault(row["event_id"], digest) != digest:
+                        raise checkpoint.fail("a native account event UUID has conflicting payloads")
+                    if not compact or compact[-1] != digest:
+                        compact.append(digest)
+                found.append(json.dumps(compact))
+                continue
+            data = value.to_dict()
             if "liquidity_side" in data and Decimal(str(data.get("filled_qty") or 0)) == 0:
                 # Without a fill an order has no liquidity side. rc7's Sandbox sets MAKER on a resting limit order
                 # without an event, and the order Redis rebuilds from its events has NO_LIQUIDITY_SIDE, so an unfilled
