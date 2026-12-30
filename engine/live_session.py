@@ -203,6 +203,20 @@ class Session:
         elif source_reason is not None:
             self.event("source_shutdown", source_reason=source_reason, strict=False)
 
+    def _on_persistence(self) -> None:
+        """The native cache's answer became late, or came (check_storage). Entries wait meanwhile and go on with the
+        answer, unless the gate is closed: no socket was lost and no order went unheard, so there is nothing to compare.
+        Working entries stay."""
+        if self.stopping:
+            return  # no entry is sent any more
+        self.event("storage_late" if self.persistence_late else "storage_answered", strict=False)
+        if not self.persistence_late:
+            live_connection.next_entry(self)
+            return
+        if self.pending_entries and self.connection.unsent_since is None:
+            self.connection.unsent_since = time.monotonic()
+        live_connection.hold_queued(self)  # a start's own read is dropped too: it would grow stale meanwhile, and is asked again
+
     def check_storage(self) -> bool:
         """Whether the journal and the native cache keep what is written now. An answer that is late (persistence_late)
         holds entries until it comes; a failure ends the run."""
@@ -213,7 +227,7 @@ class Session:
             late = self.cache_guard is not None and not self.cache_guard.health()
             if late != self.persistence_late:
                 self.persistence_late = late
-                live_connection.on_persistence(self)
+                self._on_persistence()
             return not late
         except (Refusal, OSError):
             self.failed, self.persistence_failed, self.native_flat = True, True, False

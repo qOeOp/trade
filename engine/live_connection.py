@@ -55,7 +55,7 @@ HELD_SECONDS = 600  # entries held closed this long by a failing check is a noti
 RENEW_AFTER_SECONDS = 23 * 3600  # Binance closes a connection after 24 h (design §1)
 RENEW_SECONDS = range(20, 41)  # seconds of the minute, away from the bar boundary
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
-LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late, on_persistence)
+LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
@@ -144,21 +144,6 @@ def open_entries(session) -> None:
     state.notified -= {"held"}
     session.event("entries_opened", strict=False, reasons=reasons)
     next_entry(session)  # the held entries, in order, as any queued entry
-
-
-def on_persistence(session) -> None:
-    """The native cache's answer became late, or came (Session.check_storage). Entries wait meanwhile and go on with the
-    answer, unless the gate is closed: no socket was lost and no order went unheard, so there is nothing to compare.
-    Working entries stay."""
-    if session.stopping:
-        return  # no entry is sent any more
-    session.event("storage_late" if session.persistence_late else "storage_answered", strict=False)
-    if not session.persistence_late:
-        next_entry(session)
-        return
-    if session.pending_entries and session.connection.unsent_since is None:
-        session.connection.unsent_since = time.monotonic()
-    hold_queued(session)  # a start's own read is dropped too: it would grow stale meanwhile, and is asked again
 
 
 def holdable(session, symbol: str | None = None) -> bool:
