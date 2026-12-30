@@ -606,7 +606,7 @@ class KlineFlowTests(unittest.TestCase):
         self.assertEqual(memory.skipped, {("kline_flow", f"BTCUSDT {name}"): [JAN] for name in ("1h", "1d")})
 
     def test_a_month_refused_at_its_write_is_skipped_or_left_never_caught_up(self):
-        for code, left, skipped in (("CONCURRENT_IMPORT", 4, []), ("CHECK_FAILED", 0, ["BTCUSDT 1d", "BTCUSDT 1h", "ETHUSDT 1h"])):
+        for code, left, skipped in (("CONCURRENT_IMPORT", 4, []), ("CHECK_FAILED", 2, ["BTCUSDT 1d", "BTCUSDT 1h", "ETHUSDT 1h"])):
             memory = follow.Memory()
             _, entry = self.filled(memory, lambda symbol: {"rows": 1, "quote_outside": 0, "refused": {}},
                                    write=Mock(side_effect=refusal(code)))

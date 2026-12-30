@@ -1,9 +1,10 @@
 """A preliminary comparison's market (user 2026-11-17, 「加初步对账」): the market with the minutes Binance has not
 archived yet read from its public REST endpoints, as a working copy (`working`).
 
-`overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, Binance's
-klines and what it gives with them (market.kline_flow), funding and, for a source that read them, the run's contracts' metrics and index klines' closes) and rewrites, beside them, only the
-months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
+`overlay` makes a new market directory. Contract terms, members, bars, funding and the older months of the other tables are links
+to the market's own files; Binance's klines, what it gives with them (market.kline_flow) and, for a source that read them, metrics
+and the index klines' closes are, from SEARCH_MS before the window on, files of the run's contracts alone (`_own`). The months the
+window reaches past what the market holds are rewritten there: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement, metrics or index kline row, the REST rows up to the window's end (market.sources:
 klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). The months' members the market lacks yet come from REST too (`_members`). Nothing reaches the market directory: every file written lies under the
 new directory, and a link is replaced, never written through. `working` removes that directory with its comparison. A comparison on it is labelled preliminary

@@ -296,7 +296,10 @@ def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple
             moved = write(market, month, found)
         except Exception as exc:
             for symbol in found:
+                left = entry["left"]
                 refused(symbol, asked[symbol], exc)
+                if month == newest and entry["left"] == left:  # skipped nowhere: asked again, and until then missing
+                    entry["left"] += 1
             moved = list(found)
         else:
             entry["left"] += len(moved)

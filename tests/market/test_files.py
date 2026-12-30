@@ -186,6 +186,21 @@ class PoolFiles(Directory):
         self.add("metrics", {}, only={"ETHUSDT", "NEWUSDT"})
         self.assertEqual(self.held("metrics").keys(), {"ETHUSDT", "NEWUSDT"})
 
+    def test_contracts_given_as_functions_are_merged_one_at_a_time(self):
+        """#6630: a whole pool's month merged at once held two copies of it, near the import container's limit."""
+        self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])]})
+        market, steps = self.importer(), []
+
+        def merged(symbol):
+            def rows(stored):
+                steps.append(("merged", symbol, stored.num_rows))
+                return files.contract_rows("kline", JAN_1, symbol, [*stored.to_batches(), klines(symbol, [JAN + DAY])])
+            return rows
+        with files.lock(market), patch.object(pq.ParquetWriter, "write_table", autospec=True) as write:
+            write.side_effect = lambda own, table, **more: steps.append(("written", table["symbol"][0].as_py(), table.num_rows))
+            files.write_contracts(market, "kline", JAN_1, {name: merged(name) for name in ("ETHUSDT", "BTCUSDT")})
+        self.assertEqual(steps, [("merged", "BTCUSDT", 1), ("written", "BTCUSDT", 2), ("merged", "ETHUSDT", 0), ("written", "ETHUSDT", 1)])
+
     def test_a_contract_without_rows_is_named_only_where_none_differs_from_not_imported(self):
         self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])], "ETHUSDT": []})
         self.assertEqual(self.held("kline").keys(), {"BTCUSDT"})
