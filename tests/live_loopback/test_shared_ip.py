@@ -26,7 +26,7 @@ class SharedIpTests(unittest.TestCase):
             run.wait(lambda run=run: len(run.venue.open_algos()) == len(SYMBOLS), 300, "every entry's stop")
         self.assertLess(time.time(), close + 200)
         self.assertEqual(shared.refused, [])
-        self.assertGreater(shared.most, 1800)  # one run alone never gets here: the two did meet
+        self.assertGreater(time.time(), close + 60)  # a run alone is done by then: the two did meet
         for run in runs:
             self.assertEqual(run.named("entry_denied"), [])
         for run in runs:  # one at once, in the minute of the last entries: room for both to stop in one minute is not kept
