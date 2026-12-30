@@ -112,11 +112,11 @@ def combine(found: list[dict]) -> dict:
 # One run
 
 def _target(pack: Mapping, status: dict, today: int) -> int | None:
-    """Y (as its day's start) for a run: yesterday while it runs, the day it ended once it has, whenever it was
-    reconciled after that."""
+    """Y (as its day's start) for a run: yesterday while it runs or is to start again, else the day it ended, whether or
+    when it was reconciled after that."""
     from live import compare
     yesterday = today - DAY_NS
-    if status.get("state") not in runs.ENDED and status.get("mode") != "reconcile":
+    if status.get("state") in ("running", "interrupted"):
         return yesterday
     ended = compare.ended_ns(pack["events"])
     return None if ended is None else min(ended // DAY_NS * DAY_NS, yesterday)

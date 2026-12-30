@@ -204,6 +204,18 @@ class Daily(unittest.TestCase):
                 self.assertEqual((self.day(today) or {}).get("day"), "2026-11-11")
                 self.assertEqual({call[2] for call in self.calls}, {ended})
                 self.assertEqual(daily.needed(self.root, clock.day_ns(date.fromisoformat(today))), {}, "once")
+        # Not reconciled yet, and its day's archive late: the next days still wait for that day, not for one it never ran.
+        journal.write_text("".join(json.dumps(row) + "\n" for row in trading))
+        (journal.parents[1] / daily.RECORD).unlink()
+        self.status = {"state": "unresolved", "mode": "run"}
+        self.results = {1: refuse("COMPARE_UNCOVERED", "not yet")}
+        self.assertEqual([(found["day"], found["state"]) for found in (self.day() or {}, self.day("2026-11-13") or {})],
+                         [("2026-11-11", "waiting")] * 2)
+        self.results = {}
+        self.assertEqual((self.day("2026-11-14") or {}).get("state"), "done")
+        self.assertIsNone(self.day("2026-11-15"), "once")
+        self.status["state"] = "interrupted"  # it starts again
+        self.assertEqual((self.day("2026-11-15") or {}).get("day"), "2026-11-14")
 
 
 class Pass(unittest.TestCase):

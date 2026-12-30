@@ -1,1 +1,1 @@
-- Fixed — Live: the daily comparison covers the day a run failed also when the run was reconciled before it ran. It skipped every reconciled run, without a word (#6785).
+- Fixed — Live: the daily comparison covers the day a run failed also when the run was reconciled before it ran. It skipped every reconciled run, without a word. A failed run not reconciled yet is compared once, for the day it failed, not again for each day after it (#6785).
