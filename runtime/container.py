@@ -301,12 +301,14 @@ def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], modul
 # reads it (engine.load.load_strategy, which a replay runs): each kline period's bars and FUNDING's settlements when it
 # declares any. A preliminary comparison fetches the periods' klines; Paper's recovery check exports the history before
 # its start. What the source prints while it loads goes to stderr. A source the loader refuses answers {"REFUSED": the
-# refusal's text, which starts with its code}.
+# refusal's text, which starts with its code}; a file it cannot read, or other bytes than given, fails the probe.
 DECLARED_WARMUP = ("import contextlib, json, pathlib, sys; from engine import config, load\n"
                    "try:\n"
                    "    with contextlib.redirect_stdout(sys.stderr):\n"
                    "        loaded = load.load_strategy(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3])\n"
                    "except config.Refusal as refusal:\n"
+                   "    if refusal.code in ('SOURCE_UNREADABLE', 'CONTENT_HASH_MISMATCH'):\n"
+                   "        raise\n"
                    "    sys.exit(print(json.dumps({'REFUSED': str(refusal)})))\n"
                    "print(json.dumps(dict(loaded.warmup) | ({'FUNDING': loaded.funding} if loaded.funding else {})"
                    " | {'METRICS': getattr(loaded, 'metrics', '5-MINUTE')}))")
