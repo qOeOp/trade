@@ -272,7 +272,8 @@ class Observer(Strategy):
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
             timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS
             session.awaiting_cancels = session.interrupting and bool(entries) and not timed_out
-            if not entries:
+            if not entries or timed_out and session.interrupting and all(order.venue_order_id is None for order in entries):
+                # An entry Binance never answered is the next start's to follow (Session.follow_submissions, #6605).
                 session.node.handle().stop()
             elif timed_out:
                 session.failed = True
