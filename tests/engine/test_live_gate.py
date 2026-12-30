@@ -305,7 +305,7 @@ class GateTests(unittest.TestCase):
             with mock.patch.object(live_observation, "start_observation"):
                 self.late(self.session, late)
         observer, waits = SimpleNamespace(cache=Cache()), self.session.connection.unsent_since
-        live_connection.tick(self.session, observer, waits + 60)
+        live_connection.tick(self.session, observer, waits + 59.9)  # (waits + 60) - waits may round to over 60
         self.session.entry_gate.deny_order.assert_not_called()
         with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 60.1):
             live_connection.tick(self.session, observer, waits + 60.1)
