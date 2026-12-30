@@ -1,0 +1,1 @@
+- Changed — Paper and Live: when an order group differs for no known cause in an entry's quantity alone, after another contract's explained difference, the verdict names that difference: contracts share one account. The group stays unexplained and the run is refused as before (#6587).
