@@ -168,6 +168,11 @@ class Market:
         from market import files
         return files.track_months(self._open(), market_day, table)
 
+    def klines_unimported(self, market_day: str, end_ms: int, intervals=None) -> dict[str, list[date]]:
+        """market.klines.unimported, of the intervals a market keeps unasked unless others are given."""
+        from market import klines
+        return klines.unimported(self._open(), market_day, end_ms, klines.PREPARED if intervals is None else intervals)
+
     def listed_day(self, market_day: str, symbol: str) -> date | None:
         from market import coverage
         return coverage.listed_day(self._open(), market_day, symbol)

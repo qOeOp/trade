@@ -89,6 +89,9 @@ class FakeMarket:
         """Every universe member holds every contract table in its months, unless `tracks` names the table."""
         return list(getattr(self, "tracks", {}).get(table, self.market_days[market_day]))
 
+    def klines_unimported(self, market_day, end_ms, intervals=None):
+        return dict(getattr(self, "unimported", {}))
+
     def membership_path(self, market_day, window_end):
         return {"universe_rule": "usdt-perp-listed30d-v1", "membership": universe.merge_months(
             [(date.fromisoformat(month + "-01"), symbol) for month, symbol in self.market_days[market_day]])}

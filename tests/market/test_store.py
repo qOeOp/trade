@@ -34,7 +34,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs
 from shared import clock
-from tests.market.directory import directory, forged, read as rows, seed
+from tests.market.directory import directory, forged, read as rows, seed, seed_klines
 from tests.market.test_files import premiums
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, flow, minutes, native, serving, worker_pool
 from tests.helpers import assert_refused, refused, tempdir
@@ -1778,6 +1778,20 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(self.imported(["1h"])["rows"], 0)
         self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
                          {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
+
+    def test_a_month_no_contract_holds_an_interval_of_to_its_end_is_not_imported_yet(self):
+        """A replay traded on without the klines of months a market built anew had not imported yet."""
+        market = files.open_market(self.profile, "reader")
+
+        def unimported(day="2025-01-31", end=None):
+            return klines.unimported(market, day, end or day_ms(FEB), ("1h", "1d"))
+        self.assertEqual(unimported(), {"1h": [JAN], "1d": [JAN]})
+        seed_klines(self.profile, "BTCUSDT", [date(2025, 1, day) for day in range(1, 31)])
+        self.assertEqual(unimported(), {"1h": [JAN], "1d": [JAN]}, "the 31st is still to come")
+        self.assertEqual(unimported("2025-01-30"), {"1h": [JAN]}, "nor asked for at an earlier market day")
+        self.assertEqual(unimported(end=day_ms(FEB) - 1), {"1h": [JAN]}, "or a window that ends before its close")
+        seed_klines(self.profile, "ETHUSDT", [date(2025, 1, 31)])
+        self.assertEqual(unimported(), {"1h": [JAN]}, "BTCUSDT's was refused at the import others passed")
 
     def test_export_gives_each_kline_its_trades_and_taker_buys_only_on_request(self):
         """engine.flow reads them as Nautilus's own type, each beside its exported bar with that bar's values."""

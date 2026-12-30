@@ -119,6 +119,27 @@ def due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: l
     return found
 
 
+def unimported(market: files.Market, market_day: str, end_ms: int, intervals) -> dict[str, list[date]]:
+    """{interval of `intervals`: the months of bars before `end_ms` at the market day not imported yet}: no contract there holds the
+    interval's last kline that closes in the month's bars. A month is written whole, so a contract that lacks an interval others hold
+    was refused at its import, which is not told here (15 of the 208,762 contract months and intervals of 2020 to 2026)."""
+    found: dict[str, list[date]] = {}
+    for entry in files.month_files(market, "bar", None, None, files.visible("bar", market_day, end_ms)):
+        month, stop = clock.ms_day(entry.start_ms), min(entry.end_ms, end_ms, files.day_end("bar", market_day))
+        last = {interval: stop // step * step - step for interval, step in schema.KLINE_INTERVALS.items() if interval in intervals}
+        last = {interval: opened for interval, opened in last.items() if opened >= entry.start_ms}
+        for _, batch in files.contract_batches(market, files.entries(market, "kline", None, entry.start_ms, entry.end_ms),
+                                               ["interval", "ts_open"]):
+            for interval, latest in zip(*_latest(batch), strict=True):
+                if latest >= last.get(interval, latest + 1):
+                    del last[interval]
+            if not last:
+                break
+        for interval in last:
+            found.setdefault(interval, []).append(month)
+    return found
+
+
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
                  log=print) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its

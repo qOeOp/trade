@@ -198,6 +198,13 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
     return [[max(lo, start), min(hi, end)] for lo, hi in intervals if lo < end and start < hi]
 
 
+def _on_demand(root: Path) -> list[str]:
+    """The intervals beyond those a market keeps unasked whose klines the export `root` holds."""
+    from market import klines
+    return [interval for interval, period in klines.PERIODS.items() if interval not in klines.PREPARED
+            and next(Path(root).glob(f"**/*-{period}-LAST-EXTERNAL"), None) is not None]
+
+
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None,
@@ -207,8 +214,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
     trade_start and end in UTC nanoseconds; `selection` is {"universe": True} or {"symbols": [...]}; `tracks` are
     market.tracks names.
-    Returns {identity, root, membership_file, symbols, fresh, export_bytes_sha256} (the last, every byte as exported,
-    is no part of the identity); the membership path handed to the strategy is the
+    Returns {identity, root, membership_file, symbols, fresh, export_bytes_sha256, klines_unimported} (the last two, every byte
+    as exported and what replay.entry.stage_trial refuses by, are no part of the identity); the membership path handed to the strategy is the
     membership file, cut to the input window, or from its start to `membership_end` when a comparison's replay
     gives the strategy the membership its Paper or Live run had (crosscheck.rerun.replay), whose contracts also
     stay whole across a halt, as the run traded them; `terms_day` the market day whose contract terms the instruments
@@ -243,6 +250,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     # On Docker Desktop a service that sets TRADE_EXPORTS exports there, in its own file system: in a shared directory each
     # file holds a host file open (#6550). Its stages read the export from an inputs volume all the same.
     own = os.environ.get("TRADE_EXPORTS") if runtime_inputs.wanted() else None
+    end_ms = window["end"] // 1_000_000
+    unimported = adapter.klines_unimported(market_day, end_ms)  # before the export, which a later import would not be in
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
                                        lifecycle_files, fresh, root=Path(own) if own else None, tracks=tracks,
                                        split_halts=membership_end is None, terms_day=terms_day, settlements=settlements,
@@ -264,6 +273,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         membership_file.write_bytes(_encoded({"market_day": market_day, "universe_rule": rule, "membership": {
             symbol: _clipped(intervals, window["start"], end) for symbol, intervals in membership.items()}}))
         content, raw = _fingerprints(inputs, semantic=True)
+        if held := _on_demand(Path(exported["root"])):
+            unimported |= adapter.klines_unimported(market_day, end_ms, held)
     except BaseException:
         cleanup(inputs)
         raise
@@ -278,4 +289,5 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     if notices:
         identity["run_notices"] = dict(sorted(notices.items()))
     # Every byte as exported: a sealed replay compares the export with it once its stages ran (replay.entry.seal).
-    return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh, "export_bytes_sha256": raw}
+    return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh, "export_bytes_sha256": raw,
+            "klines_unimported": unimported}
