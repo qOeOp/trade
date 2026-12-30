@@ -349,7 +349,7 @@ class Session:
                 side = PositionSide.LONG if order.side == OrderSide.SELL else PositionSide.SHORT
                 stops[order.instrument_id, side, cache.position_id(order.client_order_id)] += stop.leaves
         symbols = {str(position): symbol_of(contract) for (contract, side, position), quantity in stops.items()
-                   if held.get((contract, side), {}).keys() - {position}
+                   if str(position) not in self.closed_at_venue and held.get((contract, side), {}).keys() - {position}
                    and quantity > held[contract, side].get(position, 0)}
         for position in self.excess.update(round(now * 1_000_000_000), dict.fromkeys(symbols, (Decimal(0), False))):
             self.event("stops_exceed_position", strict=False, symbol=symbols[position], position=position)
