@@ -283,7 +283,7 @@ def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
 
 def _settings(body: dict) -> dict:
     """The run settings of a preparation's body (runs._settings)."""
-    return {**configuration.run_config(body["config"]), "memory": configuration.runner_memory(len(body["symbols"]))}
+    return configuration.run_config(body["config"])
 
 
 def _published(root: Path, body: dict, request_id: str) -> bool:

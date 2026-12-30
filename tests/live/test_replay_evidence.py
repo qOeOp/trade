@@ -53,10 +53,11 @@ class ReplayEvidenceTests(LiveFixture):
                 patch.object(runs.image, "resolve",
                              side_effect=lambda ref, **_: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=described), \
-                patch.object(runs.image, "require_main_build"):
+                patch.object(runs.image, "require_main_build"), \
+                patch.object(runs.image, "declared_warmup", return_value={}):
             return prepare(self.root, run_id, self.world.profile, db.head_commit(self.world.conn),
                            self.candidate["candidate"], ["AAAUSDT"], b"{}", self.credentials, IDENTITY["image_ref"],
-                           scope=self.scope, environment="live", drawdown_brake="0.15", duration_seconds=60, memory="2g", leverage=leverage,
+                           scope=self.scope, environment="live", drawdown_brake="0.15", duration_seconds=60, leverage=leverage,
                            market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-" + run_id,
                            **options)
 

@@ -189,7 +189,7 @@ def memory_state(present: list[dict], paused: Collection[int] = (), fresh: bool 
         room = free + reserved  # with every run of this ledger stopped: their use and growth come back
         if cap is not None:
             free, room = min(free, cap - reserved), min(room, cap)
-    smallest = container.runner_mib(1) + mib(EGRESS_MEMORY)
+    smallest = container.runner_mib(1, {}) + mib(EGRESS_MEMORY)
     state |= {"reserved": reserved, "free": max(free, 0), "room": max(room, 0), "smallest": smallest}
     return state | {"full": shortfall(smallest, state)}
 
@@ -437,7 +437,8 @@ def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runti
         raise refuse("EXEC_MACHINE_VERSION", "this machine's runtime image changed while the start was prepared")
     room = Room(profile, given["candidate"])
     room.source(given["source_sha256"])
-    room.memory(preparation.reservation(len(given["symbols"])))
+    given = {**given, "warmup": preparation.declared_warmup(identity, given["source"], given["entry_class"])}
+    room.memory(preparation.reservation(given))
     return _launch(profile, identity, given, op_id, None, prepared=True)
 
 
@@ -448,7 +449,7 @@ def _launch(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str |
     from market.instrument import ASSUMED
     require_held(profile)
     records.copy_source(profile, given)
-    chosen, market_day, memory = given["symbols"], given["market_day"], f"{container.runner_mib(len(given['symbols']))}m"
+    chosen, market_day, memory = given["symbols"], given["market_day"], f"{container.runner_mib(len(given['symbols']), given['warmup'])}m"
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": given["membership"]["universe_rule"], "memory": memory,
               "duration_seconds": duration_seconds,

@@ -24,7 +24,7 @@ from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from runtime import image
 from live import host as host_runtime
-from live import admission, key, state
+from live import admission, configuration, key, state
 
 
 # The runner's flat events and the states they end a run in; venue_flat is the whole account at Binance only.
@@ -329,10 +329,11 @@ def _credentials(path: Path, binding: str | None = None) -> str:
 
 
 def _settings(root: Path, run_id: str, environment: str, drawdown_brake: str, duration_seconds: int | None,
-              memory: str, leverage: str) -> dict:
-    """A run's settings as its manifest records them, as configuration.run_config checked them."""
+              leverage: str) -> dict:
+    """A run's settings as its manifest records them, as configuration.run_config checked them; its runner's `memory`
+    is no choice and joins them in stage."""
     return {"environment": environment, "drawdown_brake": drawdown_brake,
-            "duration_seconds": duration_seconds, "memory": memory, "leverage": leverage,
+            "duration_seconds": duration_seconds, "leverage": leverage,
             "proxy_url": f"http://{host_runtime.resource_names(root, run_id)['egress']}:3128"}
 
 
@@ -350,7 +351,7 @@ def prepared_locked(root: Path, run_id: str, request_id: str, candidate: str, sy
         raise state.fail("LIVE_RUN_CONFLICT", "run-id was already prepared by another request")
     if (f"{prior['candidate']['strategy_id']}@{prior['candidate']['revision']}" != candidate
             or prior["symbols"] != symbols or prepared.get("credential_ref") != credential_ref
-            or prior["config"] != _settings(root, run_id, **settings)):
+            or {key: value for key, value in prior["config"].items() if key != "memory"} != _settings(root, run_id, **settings)):
         raise state.fail("LIVE_REQUEST_CONFLICT", "request-id already prepared this run with other choices")
     return prior
 
@@ -396,6 +397,10 @@ def stage(root: Path, run_id: str, universe: bytes, symbols: list[str], credenti
         # Its evidence may be none: a run without it may still check the account (and read the wallet a replay must
         # start near), but never starts (launch_locked, engine.live_venue.require_evidence).
         found = material(probed)
+        source = found["source_text"].encode()
+        state.write_new(staging / "inputs" / "strategy.py", source)
+        warmup = image.declared_warmup(probed.identity, source, found["source"]["entry_class"], staging / "inputs")
+        config["memory"] = configuration.runner_memory(len(symbols), warmup)
         key = hashlib.sha256(run_id.encode()).hexdigest()[:12]
         manifest = {"format": MANIFEST_FORMAT, "run_id": run_id, "research_at": found["research_at"],
                     "candidate": found["candidate"], "source": found["source"],
@@ -404,7 +409,6 @@ def stage(root: Path, run_id: str, universe: bytes, symbols: list[str], credenti
                     "strategy_file": "/inputs/strategy.py", "universe_file": "/inputs/universe.json",
                     "universe_sha256": hashlib.sha256(universe).hexdigest(), "market": found["market"],
                     "evidence": found["evidence"]}
-        state.write_new(staging / "inputs" / "strategy.py", found["source_text"].encode())
         state.write_new(staging / "inputs" / "manifest.json", state.encode(manifest))
         state.append(staging / "lifecycle.jsonl", "prepared", run_id, request_id=request_id,
                      credential_ref=credential_ref)
@@ -579,7 +583,9 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
 
 
 def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: dict | None, *,
-             release: bool = True) -> tuple[str, int | None]:
+             release: bool = True) -> tuple[str, int | None, bool]:
+    """The run's state, its runner's exit code, and whether an interrupted one was killed at its memory limit, as Docker
+    says it: Docker misses some such kills (engine.signals.supervise), and False says nothing."""
     actual = inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     if release:
         _release_if_resolved(root, run_id, directory)
@@ -592,7 +598,8 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
               else "unresolved" if launch else "prepared")
     if launch and launch["mode"] == "preflight" and actual and not running:
         result = "preflight_complete" if actual["State"].get("ExitCode") == 0 else "preflight_failed"
-    return result, actual["State"].get("ExitCode") if actual else None
+    return (result, actual["State"].get("ExitCode") if actual else None,
+            result == "interrupted" and bool(actual and actual["State"].get("OOMKilled")))
 
 
 def _identity(path: Path) -> tuple[int, int, int, int] | None:
@@ -643,14 +650,15 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
     # A slot taken after the record belongs to a start that never launched, and needs its release check.
     recorded = recycled(directory) if active_run(root) != run_id else None
     settled = settled_state(root, run_id, launch)
+    killed = False
     if recorded:
         result, exit_code = recorded["state"], recorded["exit_code"]
     elif settled:
         result, exit_code = settled, 0 if settled != "not_armed" else None
     elif maintain:
-        result, exit_code = _outcome(root, run_id, directory, manifest, launch)
+        result, exit_code, killed = _outcome(root, run_id, directory, manifest, launch)
     else:
-        result, exit_code = _outcome(root, run_id, directory, manifest, launch, release=False)
+        result, exit_code, killed = _outcome(root, run_id, directory, manifest, launch, release=False)
     if maintain and launch and result in ENDED and active_run(root) != run_id:
         _recycle(root, run_id, directory, result, launch)
     state.declared(manifest, *SHOWN)
@@ -658,7 +666,7 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
             "account_owned": active_run(root) == run_id, "container": launch["container"] if launch else None,
             "candidate": manifest["candidate"], "source": manifest["source"],
             "image_ref": manifest["runtime"]["image_ref"], "symbols": manifest["symbols"],
-            "exit_code": exit_code,
+            "exit_code": exit_code, **({"memory_killed": True} if killed else {}),
             **({"note": UNRESOLVED_NOTE} if result == "unresolved" else {})}
 
 

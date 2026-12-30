@@ -34,9 +34,16 @@ def scope_of(symbols: list[str] | None, pool: bool) -> str:
     return "symbols" if symbols is not None else "pool" if pool else "last"
 
 
-def reservation(contracts: int) -> int:
-    """What a run of this many contracts reserves in MiB: its runner's and its egress proxy's limits."""
-    return container.runner_mib(contracts) + mib(EGRESS_MEMORY)
+def reservation(given: dict) -> int:
+    """What a prepared run reserves in MiB: its runner's limit, by its contracts and its source's WARMUP, and its
+    egress proxy's."""
+    return container.runner_mib(len(given["symbols"]), given["warmup"]) + mib(EGRESS_MEMORY)
+
+
+def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
+    """The WARMUP `source` declares, as the image that runs it reads it (runtime.image.declared_warmup)."""
+    from registration import seams
+    return seams.current.declared_warmup(identity, source, entry_class)
 
 
 def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
@@ -74,21 +81,19 @@ def _stopped(symbols: list[str]) -> dict[str, str] | None:
 
 
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
-                      symbols: list[str], leverage: str) -> None:
+                      symbols: list[str], leverage: str, declared: dict[str, int]) -> None:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
-    `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP declares, then
+    `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP (`declared`) declares, then
     recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
     PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
     import tempfile
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
-    from registration import seams
     from crosscheck import rerun
     from replay import entry
     from shared import clock
     start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
-    end, declared, image_ref = start + 25 * 3600 * 10**9, seams.current.declared_warmup(identity, source, entry_class), \
-        identity["image_ref"]
+    end, image_ref = start + 25 * 3600 * 10**9, identity["image_ref"]
     first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
@@ -168,9 +173,10 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
             f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
     chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
     terms = terms_of(market, market_day, chosen)
-    room.memory(reservation(len(chosen)))
-    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage)
-    return identity, {"candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
+    warmup = declared_warmup(identity, runnable["source"], runnable["entry_class"])
+    room.memory(reservation({"symbols": chosen, "warmup": warmup}))
+    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage, warmup)
+    return identity, {"warmup": warmup, "candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
                       "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
                       "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,
                       "scope": scope_of(symbols, pool)}

@@ -61,7 +61,8 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
   the cash floor, 85% of the USDT wallet at the run's first arming (a start again keeps it); other collateral is not an entry allowance. The venue's leverage is observed, never
   changed. CROSS does not isolate this budget from the rest of the account.
 - **The host's memory**: a runner's limit is Paper's for as many contracts (`runtime.container.runner_mib`: 512 MiB and 8 MiB a
-  contract, so 4672 MiB for 513), at least 2 GiB. An account check and a first start are refused `LIVE_MEMORY` before the account
+  contract, so 4672 MiB for 513; a source whose `WARMUP` declares more than 682 klines a contract takes 4 MiB and 6 KiB a kline
+  for each), at least 2 GiB. An account check and a first start are refused `LIVE_MEMORY` before the account
   slot, the key and any order when the host's available memory, less what other running Paper and Live containers may still
   grow to their limits, does not hold that and the egress's 256 MiB, and for a run prepared with less than its contracts take
   (`live/host.py require_room`). A started run that was
@@ -286,7 +287,7 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 
 | How the latest start ended | What follows |
 |---|---|
-| no ending event and no `STOP` file, a killed runner included | the control starts it again as itself, with the same credential and native cache: at most three starts again within any hour; past that `restart_limited` once, and the control starts it again when the oldest of the three is an hour old, unless the user starts or stops it sooner |
+| no ending event and no `STOP` file, a killed runner included | the control starts it again as itself, with the same credential and native cache: at most three starts again within any hour; past that `restart_limited` once, and the control starts it again when the oldest of the three is an hour old, unless the user starts or stops it sooner. The notice and `live status` (`memory_killed`) say when Docker reports that the runner was killed at its memory limit |
 | its own refusal or failure (exit status 1 or 2) | once armed, the run is over and `unresolved`; before arming it is `not_armed`: prepare a new run. Never started again |
 | a STOP or lapsed duration before the connected start was verified | no source is built if none was yet; it ends through the STOP path, `clean_stop` when the account is flat, else `unresolved` |
 | a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), whose socket dropped before it was verified, or in which Nautilus could not connect or read the account's state | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails, whose socket drops or in which Nautilus could not connect ends `unresolved` |

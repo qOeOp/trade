@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from collections.abc import Mapping
 import re
 
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, is_leverage
@@ -123,7 +124,7 @@ def parse(value: dict) -> Configuration:
                          admission_only=value["format"] == installed.ADMISSION)
 
 
-def runner_memory(contracts: int) -> str:
-    """The memory limit of a Live runner of `contracts` contracts: Paper's for as many (runtime.container.runner_mib),
-    at least RUNNER_MIN_MIB."""
-    return f"{max(RUNNER_MIN_MIB, container.runner_mib(contracts))}m"
+def runner_memory(contracts: int, warmup: Mapping[str, int]) -> str:
+    """The memory limit of a Live runner of `contracts` contracts whose source declares `warmup`: Paper's for the same
+    (runtime.container.runner_mib), at least RUNNER_MIN_MIB."""
+    return f"{max(RUNNER_MIN_MIB, container.runner_mib(contracts, warmup))}m"

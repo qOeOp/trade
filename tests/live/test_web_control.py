@@ -34,7 +34,7 @@ class FootprintTests(unittest.TestCase):
             "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
             "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
             "try: runs.stage(root, 'run', universe, ['BTCUSDT'], root / 'c', 'image', None, "
-            "environment='demo', drawdown_brake='0.1', duration_seconds=None, memory='1g', leverage='3', "
+            "environment='demo', drawdown_brake='0.1', duration_seconds=None, leverage='3', "
             "credential_ref='c', request_id='r')\n"
             "except Reached: pass\n"
             "else: raise SystemExit('preparation did not reach the image')\n")
