@@ -18,6 +18,7 @@ from unittest import mock
 
 from engine.live_venue import MANIFEST_FORMAT
 from runtime import container
+from ledger import native_reports
 from live import compare, daily, state
 from registration import seams
 from shared import clock
@@ -174,6 +175,35 @@ class Daily(unittest.TestCase):
         self.status = {"state": "clean_stopped", "mode": "run"}
         self.assertIsNone(self.day("2026-11-30"))
         self.assertEqual(self.calls, [])
+
+
+    def test_a_failed_run_reconciled_later_is_compared_to_the_end_of_the_day_it_failed(self):
+        journal = self.root / "runs" / self.pack.run_id / "out" / "events.jsonl"
+        manifest = journal.parents[1] / "inputs" / "manifest.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "format": MANIFEST_FORMAT}))
+        trading = [{**row, "mode": "run"} if row.get("event") == "connecting" else row for row in compare._lines(journal)]
+        trading.append({"event": "unresolved", "observed_ns": RESTART + 13 * MINUTE})
+        ended = clock.day_ns(date.fromisoformat(TODAY))  # the end of 2026-11-11
+        for days, connected, status in ((0, True, "reconciled_flat"), (0, False, "venue_flat"), (3, True, "reconciled_flat"),
+                                        (8, False, "venue_flat"), (3, True, "unresolved")):
+            at = RESTART + 20 * MINUTE + days * DAY
+            rows = [{"event": "preflight", "mode": "reconcile", "observed_ns": at},
+                    *([{"event": "connecting", "mode": "reconcile", "observed_ns": at + 1}] if connected else []),
+                    {"event": "reconcile_stopped" if status == "unresolved" else status, "observed_ns": at + 2}]
+            journal.write_text("".join(json.dumps(row) + "\n" for row in [*trading, *rows]))
+            today = native_reports.utc_day(max(ended, clock.day_ns(date.fromisoformat(TODAY)) + min(days, 5) * DAY))
+            with self.subTest(days=days, connected=connected, status=status):
+                self.calls.clear()
+                (journal.parents[1] / daily.RECORD).unlink(missing_ok=True)
+                state.append(journal.parents[1] / "lifecycle.jsonl", "launch_requested", self.pack.run_id, mode="reconcile",
+                             container="runner")
+                self.status = {"state": "running", "mode": "reconcile"}
+                self.assertEqual((self.day(today), daily.needed(self.root, clock.day_ns(date.fromisoformat(today)))), (None, {}))
+                self.status = {"state": status, "mode": "reconcile"}
+                self.assertEqual(list(daily.needed(self.root, clock.day_ns(date.fromisoformat(today)))), [self.pack.run_id])
+                self.assertEqual((self.day(today) or {}).get("day"), "2026-11-11")
+                self.assertEqual({call[2] for call in self.calls}, {ended})
+                self.assertEqual(daily.needed(self.root, clock.day_ns(date.fromisoformat(today))), {}, "once")
 
 
 class Pass(unittest.TestCase):
