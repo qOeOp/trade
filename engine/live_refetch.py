@@ -2,12 +2,14 @@
 drop of the market stream at a close does not cost the source that close (#6704).
 
 FETCH_NS after a close, by when Binance's REST gives a closed kline's final values, each kline due at it that has not come is
-read: one request of weight 1 each, all of them or, when they do not fit what is left of the minute for public reads
-(engine.rest_pace), none; none during a ban. The bar goes the way of a warm-up's (engine.warmup_venue): into the run's
+read: one request of weight 1 each, all of them or none. None when they do not fit what is left of the minute for public reads
+(engine.rest_pace), during a ban, or once the weight Binance reports for the IP, another run's included, leaves too little
+(Pace): what was read by then is dropped. The bar goes the way of a warm-up's (engine.warmup_venue): into the run's
 Catalog, from which each instance that waits for it requests it natively, so Nautilus puts it into its cache; the instance then gets it as a pushed one, with the trades and taker buys if it follows them, in the
 replay's order (engine.boundary). A Python data client could hand it over at once, but rc7 refuses one beside the Redis cache. A
 push that still comes is a repeat (engine.live_bars.bar), which Nautilus would count again in an indicator registered with it:
-a run whose source has one reads nothing here. What is not read within the minute is missing, as before.
+a run whose source has one reads nothing here. What a source does not have within the minute is missing, as before, and a
+later answer reaches none.
 
 Only a kline whose last one was pushed is read, so never two closes of a kline in a row: a stream that stays silent is no
 stream to trade on, and a kline read here does not show that klines arrive again after a reconnect.
@@ -15,6 +17,7 @@ stream to trade on, and a kline read here does not show that klines arrive again
 from __future__ import annotations
 
 import functools
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +36,28 @@ from engine.warmup_venue import POOL
 FETCH_NS = 15 * 1_000_000_000
 HANDED = 4  # klines in the Catalog and requested at a time: rc7 lists all of it for every request (engine.warmup_venue.Turns)
 
+USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on every answer: the IP's weight in Binance's current minute, of 2 400
+USED = 1400  # these reads take it no further: the rest is for the account's reads (770 beside 1 030 klines) and Nautilus's own
+
+
+class Pace:
+    """What is left to send of a close's reads, and whether Binance's minute still has room for all of it."""
+
+    def __init__(self, left: int = 0) -> None:
+        self.left, self.used, self.stopped, self.lock = left, 0, False, threading.Lock()
+
+    def start(self) -> None:
+        """Before each read, on POOL: at most its few threads' reads are on their way unreported."""
+        with self.lock:
+            self.stopped = self.stopped or self.used + self.left > USED
+            if self.stopped:
+                raise OSError("not sent: too little of Binance's minute is left")
+            self.left -= 1
+
+    def heard(self, headers) -> None:
+        with self.lock:
+            self.used = max(self.used, int(headers.get(USED_HEADER, USED)))
+
 
 @dataclass
 class Asked:
@@ -47,6 +72,7 @@ class Asked:
 class Refetch:
     close: int = -1  # the latest close looked at
     reading: dict[str, tuple[Any, list]] = field(default_factory=dict)  # bar type -> its kline's running read, and who waited
+    pace: Pace = field(default_factory=Pace)
     asked: dict[str, Asked] = field(default_factory=dict)  # bar type -> its kline, on its way
     fetched: dict[str, int] = field(default_factory=dict)  # bar type -> the latest close read here
     handed: list[str] = field(default_factory=list)  # since the last klines_fetched event
@@ -57,11 +83,8 @@ def tick(session, now: int) -> None:
     """From the Observer's 1 s timer: at a close's FETCH_NS read what has not come, then hand over what was read."""
     state, close = session.refetch, now // MINUTE_NS * MINUTE_NS
     if state.close != close:
-        if state.reading:  # read too late: missing
-            for read, _ in state.reading.values():
-                read.cancel()  # one still queued would hold back the other reads of POOL
-            state.failed += sorted(state.reading)
-            state.reading.clear()
+        _drop(state)  # read or handed over too late: missing
+        state.failed += sorted(state.asked)
         _tell(session)
         for asked in state.asked.values():
             asked.file.unlink(missing_ok=True)
@@ -73,6 +96,13 @@ def tick(session, now: int) -> None:
     _tell(session)
 
 
+def _drop(state: Refetch) -> None:
+    for read, _ in state.reading.values():
+        read.cancel()  # one still queued would hold back the other reads of POOL
+    state.failed += sorted(state.reading)
+    state.reading.clear()
+
+
 def _tell(session) -> None:
     """At most once a tick: an event is a write to disk."""
     state = session.refetch
@@ -82,8 +112,12 @@ def _tell(session) -> None:
 
 
 def _hand(session) -> None:
-    """Request the next klines read, HANDED at a time; each answer calls for more (answered)."""
+    """Once every read has been sent, request the klines read, HANDED at a time; each answer calls for more (answered)."""
     state = session.refetch
+    if state.pace.stopped:
+        _drop(state)
+    if state.pace.left or time.time_ns() >= state.close + MINUTE_NS:
+        return
     # One no source waits for any more was pushed meanwhile.
     for kind in [kind for kind, (read, _) in state.reading.items() if read.done()][:HANDED - len(state.asked)]:
         read, sources = state.reading.pop(kind)
@@ -93,7 +127,6 @@ def _hand(session) -> None:
                 waiting := [source for source in sources if kind in boundary.expected(source, state.close)]):
             try:
                 _ask(session, kind, waiting, *read.result())
-                state.handed.append(kind)
             except OSError:  # the Catalog could not be written
                 state.failed.append(kind)
 
@@ -130,10 +163,11 @@ def _read(session, close: int) -> None:
     if None in terms.values() or binance_ban.left(base) > 0 or not rest_pace.claim(base, len(wanted)):
         session.event("klines_fetched", strict=False, close_ns=close, bar_types=[], unread=wanted)
         return
-    get = functools.partial(klines.get_json, paced=False)
+    state.pace = Pace(len(wanted))
+    get = functools.partial(klines.get_json, paced=False, heard=state.pace.heard)
     for kind, instrument in terms.items():
         state.reading[kind] = POOL.submit(_kline, kind, close, (instrument.price_precision, instrument.size_precision),
-                                          session.manifest["config"].get("proxy_url"), get, base), missing[kind]
+                                          session.manifest["config"].get("proxy_url"), get, base, state.pace), missing[kind]
 
 
 def _parts(kind: str) -> tuple[str, str]:
@@ -142,8 +176,10 @@ def _parts(kind: str) -> tuple[str, str]:
     return found["iid"], found["period"]
 
 
-def _kline(kind: str, close: int, precisions: tuple[int, int], proxy_url: str | None, get, base: str) -> tuple[Bar, list]:
+def _kline(kind: str, close: int, precisions: tuple[int, int], proxy_url: str | None, get, base: str,
+           pace: Pace) -> tuple[Bar, list]:
     """On POOL: Binance's kline of `kind` that closed at `close`, as its bar and its row."""
+    pace.start()
     iid, period = _parts(kind)
     opened = close - warmup.period_ns(period)
     [row] = klines.rows(iid, period, opened, opened, proxy_url, get, base)
@@ -162,22 +198,25 @@ def _ask(session, kind: str, sources: list, bar: Bar, row: list) -> None:
 
 
 def answered(source, bars) -> bool:
-    """Whether `bars`, which the source requested, are a kline read here; it gets the bar as a pushed one."""
+    """Whether `bars`, which the source requested, are a kline read here; it gets the bar as a pushed one, unless its minute is over."""
     state = source._live.refetch
-    asked = state.asked.get(str(bars[0].bar_type)) if bars else None
-    if asked is None or source not in asked.sources or bars[0].ts_event != asked.bar.ts_event:
+    if not bars or bars[0].ts_init != state.fetched.get(kind := str(bars[0].bar_type)):
         return False
+    asked = state.asked.get(kind)
+    if asked is None or source not in asked.sources or time.time_ns() >= state.close + MINUTE_NS:
+        return True
     asked.sources.remove(source)
     if not asked.sources:
-        del state.asked[str(asked.bar.bar_type)]
+        del state.asked[kind]
+        state.handed.append(kind)
         asked.file.unlink(missing_ok=True)
     bar = asked.bar
     bar = Bar(bar.bar_type, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.ts_event, time.time_ns())
-    if _parts(str(bar.bar_type))[1] == "1-MINUTE":
+    if _parts(kind)[1] == "1-MINUTE":
         for actor in history.ACTORS:  # it checks the first live minute
             actor.on_bar(bar)
     source.on_bar(bar)
-    if str(bar.bar_type) in strategy_runtime.klines_of(source)["flows"]:
+    if kind in strategy_runtime.klines_of(source)["flows"]:
         source.on_data(flow.of_kline(bar, asked.row))
     if not asked.sources:
         _hand(source._live)

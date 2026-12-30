@@ -36,6 +36,8 @@ import threading
 import time
 import urllib.parse
 
+from engine import rest_pace
+
 MINUTE_MS = 60_000
 FUNDING_MS = 28_800_000  # the venue's contracts settle funding every 8 hours (fundingInfo), at 00:00, 08:00 and 16:00 UTC
 UNIT_MS = {"m": MINUTE_MS, "h": 60 * MINUTE_MS, "d": 1_440 * MINUTE_MS}
@@ -124,6 +126,23 @@ class Delays:
         return rng.uniform(0, 0.3) if kind < 0.9 else rng.uniform(0.3, 3) if kind < 0.99 else rng.uniform(3, 10)
 
 
+class Weight:
+    """The request weight of an IP in Binance's current minute, as its answers report it: one venue's, or shared by the
+    venues of two runs on one IP."""
+
+    def __init__(self):
+        self.lock, self.minute, self.used = threading.Lock(), 0, 0
+
+    def add(self, method: str, path: str, query: str) -> int:
+        found = rest_pace.cost(f"http://venue{path}?{query}") if method == "GET" else None
+        with self.lock:
+            minute = now_ms() // MINUTE_MS
+            if minute != self.minute:
+                self.minute, self.used = minute, 0
+            self.used += found[1] if found else 0
+            return self.used
+
+
 class Venue:
     """One fake account and its market. `start()` serves it; `close()` ends every thread and socket."""
 
@@ -153,6 +172,7 @@ class Venue:
         self.withheld: dict[str, float | None] = {}  # withhold: a longer kline's stream -> seconds late, None: never
         self.repeat_kline = 0
         self.missed_iocs = 0
+        self.weight = Weight()
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
         self.unpushed: dict[tuple[str, int], Bar] = {}  # (symbol, open ms) -> the minute a silent market did not push
@@ -868,6 +888,7 @@ class Venue:
                 public = not ("signature" in params or parts.path == "/fapi/v1/listenKey")
                 if venue.delays is not None:
                     time.sleep(venue.delays.draw(f"to {method} {parts.path}"))
+                used = venue.weight.add(method, parts.path, parts.query)
                 fault = venue._fault(method, parts.path)
                 if fault is not None and "hang" in fault:
                     held = fault["hang"]
@@ -905,7 +926,7 @@ class Venue:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
-                self.send_header("X-MBX-USED-WEIGHT-1M", "1")
+                self.send_header("X-MBX-USED-WEIGHT-1M", str(used))
                 for name, value in headers.items():
                     self.send_header(name, value)
                 self.end_headers()

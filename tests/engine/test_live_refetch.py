@@ -47,10 +47,13 @@ class RefetchTests(unittest.TestCase):
 
         def submit(_, kind, close, *rest):
             self.asked.append((kind, close))
+            rest[-1].start()
             return self.read(self.rows.pop(0), kind)
         self.enterContext(mock.patch.object(live_refetch.POOL, "submit", submit))
         self.enterContext(mock.patch.object(live_refetch, "native_cache", return_value=SimpleNamespace(
             instrument=lambda _: SimpleNamespace(price_precision=1, size_precision=3))))
+        self.now = CLOSE
+        self.enterContext(mock.patch.object(live_refetch, "time", SimpleNamespace(time_ns=lambda: self.now)))
         self.requested = self.enterContext(mock.patch.object(live_refetch.Strategy, "request_bars"))
 
     def read(self, found, kind=KIND):
@@ -64,6 +67,7 @@ class RefetchTests(unittest.TestCase):
         return len(list(self.root.rglob("*.parquet")))
 
     def tick(self, seconds, close=CLOSE):
+        self.now = close + seconds * 10**9
         live_refetch.tick(self.session, close + seconds * 10**9)
 
     def test_a_missing_kline_is_read_once_at_its_time_and_never_two_closes_in_a_row(self):
@@ -73,6 +77,8 @@ class RefetchTests(unittest.TestCase):
         self.tick(16)
         self.tick(17)
         self.assertEqual((self.asked, self.requested.call_count), ([(KIND, CLOSE)], 1))
+        self.assertTrue(live_refetch.answered(self.source, [bar(CLOSE)]))
+        self.tick(18)
         self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[KIND], unread=[])
         self.came[KIND] = CLOSE
         self.tick(16, CLOSE + STEP)  # the stream stays silent: this one is missing
@@ -91,7 +97,7 @@ class RefetchTests(unittest.TestCase):
         self.assertFalse(live_refetch.answered(self.source, [bar(CLOSE - STEP)]))  # another request's
         with mock.patch.object(live_refetch.flow, "of_kline", return_value="flow"):
             self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
-        self.assertFalse(live_refetch.answered(self.source, [kline[0]]))
+        self.assertTrue(live_refetch.answered(self.source, [kline[0]]))  # and nothing more
         self.assertEqual(self.files(), 1)
         self.assertTrue(live_refetch.answered(other, [kline[0]]))
         self.assertEqual(self.files(), 0)
@@ -119,7 +125,8 @@ class RefetchTests(unittest.TestCase):
         kinds = {KIND.replace("BTC", f"C{number}") for number in range(live_refetch.HANDED + 2)}
         self.source._runner_klines["bars"], self.came = kinds, self.source._boundary["came"]
         self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
-        with mock.patch.object(live_refetch.POOL, "submit", lambda _, kind, *rest: self.read((bar(CLOSE, kind), []))):
+        with mock.patch.object(live_refetch.POOL, "submit",
+                               lambda _, kind, *rest: rest[-1].start() or self.read((bar(CLOSE, kind), []))):
             self.tick(16)
         for left in range(len(kinds), 0, -1):
             self.assertEqual(self.files(), min(left, live_refetch.HANDED))
@@ -140,6 +147,7 @@ class RefetchTests(unittest.TestCase):
         with mock.patch.object(live_refetch.history, "ACTORS", [actor]):
             for period, calls in (("5-MINUTE", 0), ("1-MINUTE", 1)):
                 kline = bar(CLOSE, KIND.replace("5-MINUTE", period))
+                self.session.refetch.close = self.session.refetch.fetched[str(kline.bar_type)] = CLOSE
                 self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none", [self.source])
                 self.assertTrue(live_refetch.answered(self.source, [kline]))
                 self.assertEqual(actor.on_bar.call_count, calls)
@@ -153,11 +161,48 @@ class RefetchTests(unittest.TestCase):
         self.tick(16)
         self.assertEqual(self.asked, [])
 
-    def test_an_answer_that_never_comes_is_given_up_with_its_file_at_the_next_minute(self):
-        self.rows = [kline := self.kline()]
-        self.tick(16)
-        self.tick(61)
-        self.assertFalse(self.files() or live_refetch.answered(self.source, [kline[0]]))
+    def test_an_answer_after_its_minute_reaches_no_source_and_the_kline_is_missing(self):
+        for ticked in (False, True):  # the loop may be late with the tick too
+            with self.subTest(ticked=ticked):
+                self.session.refetch, self.rows = live_refetch.Refetch(), [kline := self.kline()]
+                self.session.event.reset_mock()
+                self.tick(16)
+                if ticked:
+                    self.tick(61)
+                self.now = CLOSE + MINUTE_NS
+                self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
+                self.tick(62)
+                self.assertEqual(self.files(), 0)
+                self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=[KIND])
+        self.source.on_bar.assert_not_called()
+
+    def test_the_reads_stop_where_binance_reports_too_little_left_and_a_part_is_never_handed_over(self):
+        kinds = {KIND.replace("BTC", f"C{number}") for number in range(4)}
+        for used, sent in (({}, 1), ({live_refetch.USED_HEADER: str(live_refetch.USED - 3)}, 4),
+                           ({live_refetch.USED_HEADER: str(live_refetch.USED - 2)}, 1)):
+            with self.subTest(used=used):
+                self.source._runner_klines["bars"] = kinds
+                self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
+                self.session.refetch, jobs = live_refetch.Refetch(), []
+                self.session.event.reset_mock()
+                self.requested.reset_mock()
+                with mock.patch.object(live_refetch.POOL, "submit", lambda _, kind, *rest: jobs.append((kind, rest[-1])) or self.read("running")):
+                    self.tick(16)
+                done = 0
+                for kind, pace in jobs:
+                    self.tick(17)
+                    self.requested.assert_not_called()  # some are not sent yet
+                    try:
+                        pace.start()
+                    except OSError:
+                        break
+                    done += 1
+                    pace.heard(used)
+                    self.session.refetch.reading[kind] = self.read((bar(CLOSE, kind), [])), [self.source]
+                self.tick(18)
+                self.assertEqual((done, self.requested.call_count), (sent, 4 if sent == 4 else 0))
+                if sent == 1:
+                    self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=sorted(kinds))
 
     def test_nothing_is_read_past_the_budget_during_a_ban_after_a_missing_bar_or_on_a_halted_contract(self):
         self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
