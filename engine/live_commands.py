@@ -223,10 +223,6 @@ def dispatch_entry(session: Session) -> None:
         if live_connection.expired(pending) and session.entry_gate is not None:
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return
-        if pending.held and pending.deadline_ns is None and session.entry_gate is not None and not live_connection.in_time(
-                pending.order):
-            deny_first(session, "entry_hold_expired", "its expiry came too close while the native cache did not answer")
-            return
         live_connection.require_send_time(pending)
         differences = live_connection.entry_differences(session, snapshot)
         if differences:

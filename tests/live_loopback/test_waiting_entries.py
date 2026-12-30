@@ -50,6 +50,28 @@ class WaitingEntryTests(unittest.TestCase):
             run.stop()
             self.assertEqual(run.wait_exit(120), 0)
 
+    def test_gtd_entries_that_lapse_behind_others_are_denied_alone_and_the_position_stays(self):
+        """#6750: each asks for Binance's shortest life, about 605 seconds, and the reads before it spend that."""
+        symbols = (*SYMBOLS, "BNBUSDT", "XRPUSDT")
+        with Loopback(wallet="1000", symbols=symbols) as run:
+            entering = slow(run, 0.4)
+            run.start()
+            run.ready()
+            run.venue.bar(symbols[0], TERMS["price"], volume=2)
+            run.wait(lambda: run.venue.position(symbols[0], "LONG") and run.venue.open_algos(), what="a position and its stop")
+            entering.append(True)
+            for symbol in symbols[1:]:
+                run.venue.bar(symbol, TERMS["price"], volume=7)
+            run.wait(lambda: len(run.named("entry_denied")) + len(run.venue.open_orders()) == 4 or run.named("stopping"), 120,
+                     "every entry's end")
+            self.assertEqual({row["detail"] for row in run.named("entry_denied")}, {"entry_hold_expired"})
+            self.assertEqual((run.named("stopping"), run.named("entry_refused")), ([], []))
+            self.assertEqual((str(run.venue.position(symbols[0], "LONG")), len(run.venue.open_algos())), ("0.002", 1))
+            print("sent", len(run.venue.open_orders()), "denied", len(run.named("entry_denied")))
+            entering.clear()
+            run.stop()
+            self.assertEqual(run.wait_exit(120), 0)
+
     def test_two_bars_handed_at_once_enter_once(self):
         """The 5-minute kline comes just before the next minute does: the minute it closes with waits for it."""
         both = FLAT_ONLY.replace("class Probe(Strategy):\n", 'class Probe(Strategy):\n    WARMUP = {"5-MINUTE": 3}\n').replace(

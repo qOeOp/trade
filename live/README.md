@@ -130,7 +130,9 @@ limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 600 seconds
-left (`LIVE_ORDER_UNSUPPORTED`), so the other 5 are the account check's. The order can end up to a second early, or late in
+left, so the other 5 are the account check's. Entries decided together are sent one after another, about 14 a minute; one that
+has 600 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+`entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
 **A late answer of the run's own Redis** (`storage_late`, `storage_answered`) holds entries; it does not end the run. Redis keeps the native
@@ -277,7 +279,7 @@ without the 120-second bound.
 itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
 (`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry (one that
-expires too soon for the wait is refused, which ends the run) and reads the account as
+expires too soon for the wait is denied alone) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
 is, if both are not found flat within 15 seconds (counted again once a late Redis answers), or if the run is stopped, interrupted or killed before that, it fails as for any

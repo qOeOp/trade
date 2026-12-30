@@ -1206,6 +1206,35 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_hold_expired"])
         self.assertFalse(self.session.stopping or self.session.failed)
 
+    def test_a_gtd_entry_that_lapses_in_the_queue_is_denied_alone_during_its_read_and_behind_another(self):
+        """#6750; never held. Without a native gate to deny it, it still ends the run."""
+        expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
+        gtd = {"time_in_force": TimeInForce.GTD, "expire_time": expiry}
+        first, observation = self.submit_pending(self.limit(price="95.00", **gtd))
+        at = SimpleNamespace(time_ns=lambda: expiry - 600 * 10**9, monotonic=time.monotonic)  # Binance's own minimum
+        behind, last = self.limit(price="94.00", **gtd), self.limit(price="96.00")
+        self.source.submit_order(behind)
+        self.source.submit_order(last)
+        self.finish_read(observation)
+        with patch.object(live_connection, "time", at):
+            commands.dispatch_entry(self.session)  # its read has ended
+            live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())  # no read for this one
+        self.assertEqual(([row["detail"] for row in self.read_events("entry_denied")], self.read_events("entry_held")),
+                         (["entry_hold_expired"] * 2, []))
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (first, behind, last)],
+                         [OrderStatus.DENIED, OrderStatus.DENIED, OrderStatus.ACCEPTED])
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed)
+        self.session.entry_gate = None
+        lapsed = self.limit(price="93.00", **gtd)
+        self.source.submit_order(lapsed)
+        with patch.object(live_connection, "time", at):
+            live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())
+        self.assertTrue(self.session.stopping and self.session.failed)
+
     def test_an_entry_decided_in_a_ban_is_denied_even_when_the_ban_ends_before_its_dispatch(self):
         """Neither its read nor the native balance's refresh goes out, so it is not checked against an older balance."""
         with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:

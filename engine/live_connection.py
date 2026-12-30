@@ -263,13 +263,15 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
-def expired(pending) -> bool:
-    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
-
-
 def in_time(order) -> bool:
     """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
     return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+
+
+def expired(pending) -> bool:
+    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
+    denied alone."""
+    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns or not in_time(pending.order)
 
 
 def require_send_time(pending) -> None:
