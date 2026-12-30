@@ -1704,6 +1704,8 @@ class NativeEntryTests(unittest.TestCase):
         self.advance()
         self.assertEqual(self.engine.cache.order(first.client_order_id).status, OrderStatus.ACCEPTED)
         self.assertEqual([pending.order for pending in self.session.pending_entries], [second])
+        self.assertIsNone(self.session.account_observation)  # a read begun now would miss the first one's fill (#6758)
+        commands.dispatch_entry(self.session)
         self.session.account_observation.result.result(timeout=2)
         commands.dispatch_entry(self.session)
         self.advance()

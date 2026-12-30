@@ -265,7 +265,7 @@ def dispatch_entry(session: Session) -> None:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
         pending.submit(pending.order, client_id=pending.client_id)
-        live_connection.next_entry(session)
+        # The next tick begins the next entry's read: one begun now would miss this entry's fill and be read again (#6758).
     except Exception as exc:
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.

@@ -29,9 +29,10 @@ class SharedIpTests(unittest.TestCase):
         self.assertGreater(shared.most, 1800)  # one run alone never gets here: the two did meet
         for run in runs:
             self.assertEqual(run.named("entry_denied"), [])
+        for run in runs:  # one at once, in the minute of the last entries: room for both to stop in one minute is not kept
             run.stop()
-        for run in runs:
             self.assertEqual(run.wait_exit(180), 0)
+            time.sleep(61 - time.time() % 60)
         self.assertEqual(shared.refused, [])
 
 

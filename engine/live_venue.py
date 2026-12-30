@@ -36,9 +36,9 @@ RETRY_AFTER_LIMIT_SECONDS = 5
 USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on Binance's answers: the IP's weight in Binance's current minute, every process's
 WEIGHT_CAP = 2400  # past it Binance refuses every request of the IP, closes and stops too
 # What an entry's read leaves of it (BinanceReadOnly.crowded): Nautilus's own checks of two runs (340 a minute each,
-# engine.rest_pace) from the last report to the minute's end, and what else may have come since: another run's entry read
-# and a comparison of each run (120).
-CHECKS_PER_MINUTE, UNREPORTED = 2 * 340, 370
+# engine.rest_pace) from the last report to the minute's end, what else may have come since: another run's entry read
+# and a comparison of each run (120), and the two reads of a run that stops (240).
+CHECKS_PER_MINUTE, UNREPORTED = 2 * 340, 610
 ENTRY_WEIGHT = 125  # an entry's snapshot (117), clock (3) and native refresh (5)
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
