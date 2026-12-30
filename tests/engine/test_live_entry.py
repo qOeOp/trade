@@ -670,6 +670,75 @@ class NativeEntryTests(unittest.TestCase):
             self.doCleanups()
             self.setUp()
 
+    def expiring(self, *fills):
+        """A stopped run with one position of 0.500, whose closes Binance ends as EXPIRED one after another, each with only
+        its amount of `fills` done; the quantities of the closes the run sends, and its Observer."""
+        position = self.owned_position()
+        sent, left, submit, close = [], list(fills), Strategy.submit_order, Strategy.close_position
+
+        def ended(quantity, whole) -> None:
+            sent.append(str(quantity))
+            if not left:
+                whole()
+                return
+            order = self.source.order_factory.market(self.iid, OrderSide.SELL, Quantity.from_str(left.pop(0)), reduce_only=True)
+            submit(self.source, order, position_id=position.id)
+            self.advance("100.50", "101.00")
+            live_source_runtime.record_native(self.session, self.source, "order", type("OrderExpired", (SimpleNamespace,), {})(
+                client_order_id=order.client_order_id), stop=True)
+        for name, call in (
+                ("close_position", lambda found, **kwargs: ended(found.quantity, lambda: close(self.source, found, **kwargs))),
+                ("submit_order", lambda order, **kwargs: ended(order.quantity, lambda: submit(self.source, order, **kwargs)))):
+            self.enterContext(patch.object(self.source, name, call))
+        self.session.stopping, self.session.stop_at, self.session.node = True, time.monotonic() - 6, Mock()
+        return sent, SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+
+    def test_a_stops_close_that_binance_expires_is_sent_again_for_what_is_left(self):
+        """#6786: nothing sent the rest again, and the run ended unresolved with it open."""
+        sent, observer = self.expiring("0.200", "0.100")
+        self.stop_until_flat(observer)
+        self.assertEqual(sent, ["0.500", "0.300", "0.200"])
+        self.assertEqual([row["reason"] for row in self.read_events("close_resent")], ["EXPIRED"] * 2)
+        live_lifecycle.Observer.observe(observer)
+        self.assertTrue(self.session.native_flat)
+        self.assertFalse(self.session.failed)
+
+    def test_an_expired_close_is_never_sent_again_for_more_than_binance_holds(self):
+        """#6786: Binance held 0.300 of the 0.500 at the stop, and 0.200 of that is closed now."""
+        self.venue_mirrors = False
+        sent, observer = self.expiring("0.200")
+        self.reader.snapshot_value["positions"] = [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.300"}]
+        for _ in range(6):
+            live_lifecycle.Observer.observe(observer)
+            if self.session.account_observation is not None:
+                self.session.account_observation.result.result(timeout=2)
+            self.advance("100.50", "101.00")
+        self.assertEqual(sent, ["0.300", "0.100"])
+        self.assertEqual([str(found.quantity) for found in self.engine.cache.positions_open()], ["0.200"])
+        self.assertTrue(self.session.stop_venue_flat)
+
+    def test_only_an_expired_close_of_the_stops_own_is_sent_again_and_a_few_times(self):
+        def order(kind=OrderType.MARKET, reduce_only=True):
+            return SimpleNamespace(order_type=kind, is_reduce_only=reduce_only)
+        orders = {"close": order(), "stop": order(OrderType.STOP_MARKET), "target": order(OrderType.LIMIT),
+                  "entry": order(reduce_only=False), "gone": None}
+        cache = SimpleNamespace(order=orders.get, position_id=lambda _: "P")
+
+        def expire(name):
+            live_source_runtime.resend_close(self.session, cache, type("OrderExpired", (SimpleNamespace,), {})(client_order_id=name))
+        expire("close")  # the run is not stopping: the source's own
+        self.session.exits["P"] = Decimal(1)
+        for name in ("stop", "target", "entry", "gone"):
+            expire(name)
+        self.assertEqual(self.session.exits, {"P": Decimal(1)})
+        for _ in range(live_source_runtime.CLOSE_RESENDS):
+            self.session.exits["P"] = Decimal(1)
+            expire("close")
+            self.assertEqual(self.session.exits, {})
+        self.session.exits["P"] = Decimal(1)
+        expire("close")
+        self.assertEqual(self.session.exits, {"P": Decimal(1)})  # left to the timeout
+
     def closes(self):
         return sorted((order for order in self.engine.cache.orders() if order.is_reduce_only), key=lambda order: order.ts_init)
 

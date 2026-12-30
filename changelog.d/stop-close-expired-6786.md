@@ -1,0 +1,1 @@
+- Fixed — Live: a close of the STOP path that Binance ends as expired, unfilled or with a remainder, is sent again for what is still held, at most three times (`close_resent`). The run used to wait 30 seconds and end `unresolved` with the position open (#6786).
