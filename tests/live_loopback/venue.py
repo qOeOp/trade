@@ -473,8 +473,10 @@ class Venue:
     # -- market streams -------------------------------------------------------------------------------------------
 
     def _minutes(self) -> None:
+        close_ms = 0
         while not self.stopping.is_set():
-            close_ms = (now_ms() // MINUTE_MS + 1) * MINUTE_MS
+            # Each minute once, also when the host's clock is set back over its close.
+            close_ms = max((now_ms() // MINUTE_MS + 1) * MINUTE_MS, close_ms + MINUTE_MS if close_ms else 0)
             if self.stopping.wait((close_ms - now_ms()) / 1000 + 0.15):
                 return
             for symbol in list(self.planned):
