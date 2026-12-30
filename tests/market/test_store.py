@@ -1792,7 +1792,9 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(unimported(end=day_ms(FEB) - 1), {"1h": [JAN]}, "or a window that ends before its close")
         seed_klines(self.profile, "ETHUSDT", [date(2025, 1, 31)])
         self.assertEqual(unimported(), {"1h": [JAN]}, "BTCUSDT's was refused at the import others passed")
-        seed(self.profile, month="2025-01", through="2025-02-01", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (JAN, "ETHUSDT"), (JAN, "NEWUSDT")])
+        opens = np.arange(day_ms(JAN), day_ms(date(2025, 1, 2)), 60_000)
+        seed(self.profile, month="2025-01", through="2025-02-01", terms=[], members=[(JAN, "BTCUSDT"), (JAN, "NEWUSDT")], bars={("NEWUSDT", "LAST"): {
+            "ts_open": opens, **{name: np.full(len(opens), 10**10) for name in ("open", "high", "low", "close")}, "volume": np.ones(len(opens), np.int64)}})
         self.assertEqual(unimported(), {"1h": [JAN]})
         self.assertEqual(unimported(symbols=("BTCUSDT", "NEWUSDT")), {"1h": [JAN], "1d": [JAN]}, "an import stopped before NEWUSDT")
 
@@ -1805,6 +1807,9 @@ class KlineTests(unittest.TestCase):
         for days, due in (([1], {"1d": [JAN]}), ([2], {})):
             seed_klines(profile, "OLDUSDT", [date(2025, 1, day) for day in days])
             self.assertEqual(klines.unimported(market, "2025-01-31", day_ms(FEB), ("1d",), ("OLDUSDT",)), due)
+        seed(profile, month="2025-01", through="2025-02-01", terms=[], members=[(JAN, "GONEUSDT")], bars={("GONEUSDT", "LAST"): {
+            "ts_open": opens[:10], **{name: np.full(10, price) for name in ("open", "high", "low", "close")}, "volume": np.ones(10, np.int64)}})
+        self.assertEqual(klines.unimported(market, "2025-01-31", day_ms(FEB), ("1d",), ("GONEUSDT",)), {}, "no day of it closed")
 
     def test_export_gives_each_kline_its_trades_and_taker_buys_only_on_request(self):
         """engine.flow reads them as Nautilus's own type, each beside its exported bar with that bar's values."""

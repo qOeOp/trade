@@ -123,8 +123,9 @@ def due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: l
 def unimported(market: files.Market, market_day: str, end_ms: int, intervals: Collection[str], symbols: Collection[str]) -> dict[str, list[date]]:
     """{interval of `intervals`: the months of bars before `end_ms` at the market day not imported yet}: no contract holds the
     interval's last kline that closes in the month's bars, or one of `symbols`, a member that month, holds no kline at all, left out
-    by an import that stopped. A member that lacks one interval was refused it at its import (15 of the 208,762 contract
-    months and intervals of 2020 to 2026), or `import-klines --symbols` left it out, which nothing stored tells: neither is named."""
+    by an import that stopped. Not told: a contract that holds others but lacks an interval others hold, or its latest
+    klines. Its import was refused (15 of the 208,762 contract months and intervals of 2020 to 2026), left it out (`--symbols`) or
+    stopped before it, which nothing stored tells apart."""
     found: dict[str, list[date]] = {}
     members: dict[date, set[str]] = {}
     for month, symbol in universe.months_of(market, market_day):
@@ -137,7 +138,9 @@ def unimported(market: files.Market, market_day: str, end_ms: int, intervals: Co
         month, stop = clock.ms_day(entry.start_ms), min(entry.end_ms, end_ms, files.day_end("bar", market_day))
         held = files.entries(market, "kline", None, entry.start_ms, entry.end_ms)
         reached: dict[str, int] = {}
-        if not (members.get(month, set()) & set(symbols)) - {str(own.symbol) for own in held}:
+        absent = (members.get(month, set()) & set(symbols)) - {str(own.symbol) for own in held}
+        ends = bar_contracts(market, month) if absent else {}
+        if not any(last(entry, ends.get(symbol, 0)) for symbol in absent):  # one whose minutes reach no close has none to come
             for _, batch in files.contract_batches(market, held, ["interval", "ts_open"]):
                 for interval, latest in zip(*_latest(batch), strict=True):
                     reached[interval] = max(latest, reached.get(interval, latest))
