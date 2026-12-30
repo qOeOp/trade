@@ -749,6 +749,8 @@ class NativeEntryTests(unittest.TestCase):
                 tick(binance)  # another position's close is in flight: the answer could show a fill the cache has not heard
                 self.assertEqual(sent, ["0.300"])
                 orders.clear()
+                tick("late")  # its answer is waited for: nothing is sent and the run does not end
+                self.assertEqual((sent, session.stop_venue_flat), (["0.300"], False))
                 with patch.object(live_lifecycle, "STOP_READ_SECONDS", -1 if binance == "late" else 10):
                     tick(binance)
                 self.assertEqual(sent, ["0.300"] + ([expected] if expected else []))

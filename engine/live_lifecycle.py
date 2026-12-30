@@ -313,7 +313,7 @@ class Observer(Strategy):
         if session.stop_waited and not left:
             # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
             # while no event reached the cache) are not there, and their cancels could only be rejected.
-            gone = bool(session.stop_read) and live_connection.phantom(session, self.cache, session.stop_read)
+            gone = live_connection.phantom(session, self.cache, session.stop_read)
             if not gone:
                 session.cancel_open(self.cache, pending, now)
             if entries:
