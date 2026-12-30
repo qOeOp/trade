@@ -1958,6 +1958,11 @@ class KlineTests(unittest.TestCase):
         self.assertEqual((found["rows"], found["flow"]["rows"]), (31, 0))
         self.assertEqual(kline_flow.due(files.open_market(self.profile, "reader"), JAN), {"BTCUSDT": ["1d"]})
 
+    def test_a_flow_not_written_for_another_imports_lock_fails_no_import_of_its_klines(self):
+        with patch.object(kline_flow, "write", side_effect=refuse("CONCURRENT_IMPORT", "held")):
+            found = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
+        self.assertEqual((found["rows"], found["flow"]), (31, {"rows": 0, "quote_outside": 0, "refused": {"1d": "CONCURRENT_IMPORT: held"}}))
+
     def test_stored_klines_the_sources_now_contradict_refuse_the_import(self):
         self.imported(["1d"])
         wrong = native(self.minutes, DAY)

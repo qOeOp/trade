@@ -178,7 +178,7 @@ dropped, and nothing is filled in.
 
 A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS` while its bars show trades, so that a
 market day never reads a hole that fills in later; then it is a hole. A member's month nobody has anything of, while others
-hold rows of it, is a file without rows; no file means not imported. [The plan](../docs/plans/premium-index-20261224.zh.md)
+hold rows of it, is stored as such (`none` in the month file's footer), unlike one not imported. [The plan](../docs/plans/premium-index-20261224.zh.md)
 has the measurements and the decision.
 
 ## Quotes

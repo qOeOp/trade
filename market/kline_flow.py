@@ -91,11 +91,14 @@ def write(market: files.Market, month: date, found: dict[str, Gathered]) -> list
         return []
     with files.lock(market):
         moved = [symbol for symbol, own in found.items() if not own.basis.stands()]
-        rows = {symbol: _in_order([stored, found[symbol].rows]) for symbol, stored in files.month_rows(
-            market, "kline_flow", month, [symbol for symbol in found if symbol not in moved]).items()}
+        rows = {symbol: functools.partial(_with, own.rows) for symbol, own in found.items() if symbol not in moved}
         if rows:
             files.place(market, [files.write_contracts(market, "kline_flow", month, rows)])
     return moved
+
+
+def _with(rows: pa.Table, stored: pa.Table) -> pa.Table:
+    return _in_order([stored, rows])
 
 
 def _in_order(tables: list[pa.Table]) -> pa.Table:
@@ -104,17 +107,25 @@ def _in_order(tables: list[pa.Table]) -> pa.Table:
 
 def import_month(market: files.Market, month: date, cache: Path, wanted: dict[str, list[str]], log) -> dict[str, dict]:
     """{contract: Gathered.report} of the `wanted` {contract: intervals} once written. A refused contract keeps its klines
-    without: market.follow asks again."""
+    without: market.follow asks again; so do all when the month cannot be written."""
     reports, left = {}, list(wanted)
+
+    def refused(symbol: str, exc: Refusal) -> None:
+        reports[symbol] = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted[symbol]}}
     while left:  # again for one another import changed meanwhile
         found = {}
         for symbol in left:
             try:
                 found[symbol] = gather(market, month, cache, symbol, wanted[symbol], log)
             except Refusal as exc:
-                reports[symbol] = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted[symbol]}}
+                refused(symbol, exc)
         reports.update({symbol: own.report for symbol, own in found.items()})
-        left = write(market, month, found)
+        try:
+            left = write(market, month, found)
+        except Refusal as exc:  # the klines are stored: their import does not fail with it
+            for symbol in found:
+                refused(symbol, exc)
+            break
     return reports
 
 
@@ -252,7 +263,7 @@ def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple
     market = files.open_market(profile, "import")
     entry.update(left=0, quote_outside=0)
     for month in sorted(months, reverse=True):
-        found, ended = {}, False
+        found, asked, ended = {}, {}, False
 
         def refused(symbol: str, intervals: list[str], exc: Exception, month: date = month) -> None:
             nonlocal ended
@@ -274,6 +285,7 @@ def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple
             if time.monotonic() >= until or superseded():
                 entry["left"] += 1
                 continue
+            asked[symbol] = wanted
             try:
                 found[symbol] = gather(market, month, cache, symbol, wanted, log)
             except Exception as exc:
@@ -284,7 +296,7 @@ def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple
             moved = write(market, month, found)
         except Exception as exc:
             for symbol in found:
-                refused(symbol, [], exc)
+                refused(symbol, asked[symbol], exc)
             moved = list(found)
         else:
             entry["left"] += len(moved)

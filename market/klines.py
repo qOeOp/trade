@@ -144,6 +144,7 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                     break
             left = write(market, month, found)
             per_symbol.update({symbol: own.report for symbol, (own,) in found.items() if symbol not in left})
+            found = {}  # not held while kline_flow gathers its own
             if stopped:
                 break
         for symbol, flow in kline_flow.import_month(market, month, cache, dict.fromkeys(per_symbol, wanted), log).items():
@@ -179,15 +180,18 @@ def write(market: files.Market, month: date, found: dict[str, list[Gathered]]) -
         return []
     with files.lock(market):
         moved = [symbol for symbol, parts in found.items() if not all(part.basis.stands() for part in parts)]
-        rows, changed = {}, {}
-        for symbol, stored in files.month_rows(market, "kline", month, [symbol for symbol in found if symbol not in moved]).items():
-            new = pa.concat_tables([part.rows for part in found[symbol]])
-            kept = stored.filter(pc.invert(pc.is_in(stored.column("interval"), pc.unique(new.column("interval")))))
-            rows[symbol] = pa.concat_tables([kept, new]).sort_by([(name, "ascending") for name in schema.KLINE.key]).combine_chunks()
-            changed[symbol] = {interval: opens for part in found[symbol] for interval, opens in part.changed.items()}
+        rows = {symbol: partial(_merged, parts) for symbol, parts in found.items() if symbol not in moved}
+        changed = {symbol: {interval: opens for part in found[symbol] for interval, opens in part.changed.items()} for symbol in rows}
         if rows:
             files.place(market, [*kline_flow.without(market, month, changed), files.write_contracts(market, "kline", month, rows)])
     return moved
+
+
+def _merged(parts: list[Gathered], stored: pa.Table) -> pa.Table:
+    """A contract's `stored` rows with those of the gathered intervals in place of its own."""
+    new = pa.concat_tables([part.rows for part in parts])
+    kept = stored.filter(pc.invert(pc.is_in(stored.column("interval"), pc.unique(new.column("interval")))))
+    return pa.concat_tables([kept, new]).sort_by([(name, "ascending") for name in schema.KLINE.key]).combine_chunks()
 
 
 def _gather(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> Gathered:

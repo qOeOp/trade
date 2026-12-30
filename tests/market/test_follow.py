@@ -14,7 +14,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from engine import load, run
 from engine.config import Refusal as RunnerRefusal, parse_window, utc_text
@@ -556,7 +556,7 @@ class BarsReadyTests(unittest.TestCase):
 class KlineFlowTests(unittest.TestCase):
     """What the stored klines lack in kline_flow, filled after everything else of a round, newest month first."""
 
-    def filled(self, memory, answer, clock_=lambda: 0.0) -> tuple[list, dict]:
+    def filled(self, memory, answer, clock_=lambda: 0.0, write=None) -> tuple[list, dict]:
         calls, entry = [], {"rows": 0}
 
         def gather(market, month, cache, symbol, intervals, log):
@@ -564,7 +564,7 @@ class KlineFlowTests(unittest.TestCase):
             return SimpleNamespace(report=answer(symbol))
         with patch.object(kline_flow.files, "open_market"), patch.object(kline_flow.time, "monotonic", clock_), \
                 patch.object(kline_flow, "due", return_value={"BTCUSDT": ["1h", "1d"], "ETHUSDT": ["1h"]}), \
-                patch.object(kline_flow, "gather", side_effect=gather), patch.object(kline_flow, "write", return_value=[]):
+                patch.object(kline_flow, "gather", side_effect=gather), patch.object(kline_flow, "write", write or (lambda *args: [])):
             follow._round_kline_flow({}, {"bars": {JAN: FEB, FEB: MAR}}, None, Path("."), memory, None, lambda line: None,
                                      {"kline_flow": {"*": entry}}, lambda: None)
         return calls, entry
@@ -604,6 +604,14 @@ class KlineFlowTests(unittest.TestCase):
         calls, entry = self.filled(memory, broken)
         self.assertEqual((len(calls), entry["rows"], memory.stopped), (4, 2, {}))
         self.assertEqual(memory.skipped, {("kline_flow", f"BTCUSDT {name}"): [JAN] for name in ("1h", "1d")})
+
+    def test_a_month_refused_at_its_write_is_skipped_or_left_never_caught_up(self):
+        for code, left, skipped in (("CONCURRENT_IMPORT", 4, []), ("CHECK_FAILED", 0, ["BTCUSDT 1d", "BTCUSDT 1h", "ETHUSDT 1h"])):
+            memory = follow.Memory()
+            _, entry = self.filled(memory, lambda symbol: {"rows": 1, "quote_outside": 0, "refused": {}},
+                                   write=Mock(side_effect=refusal(code)))
+            self.assertEqual((entry["rows"], entry["left"], memory.skipped, memory.stopped),
+                             (0, left, {("kline_flow", name): [JAN] for name in skipped}, {}))
 
     def test_a_new_range_ends_the_backfill_at_the_next_contract(self):
         with tempfile.TemporaryDirectory() as name:

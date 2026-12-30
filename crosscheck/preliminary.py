@@ -35,7 +35,7 @@ from market.sources import DAY, MINUTE
 from shared import clock
 
 MS = 1_000_000
-LINKED = ("instrument", "universe_month", "bar", "kline", "funding")
+LINKED = ("instrument", "universe_month", "bar", "funding")
 SEARCH_MS = 32 * DAY  # how far before the window a contract's last settlement, metrics or index kline row is looked for
 
 
@@ -51,13 +51,29 @@ def working(output: Path) -> Iterator[Path]:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _link(real: files.Market, root: Path, table: str, symbols: list[str] | None) -> None:
-    """Link each file of `table` (that may hold `symbols`) into `root`, in directories of its own: a write there replaces
+def _link(real: files.Market, root: Path, table: str) -> None:
+    """Link each file of `table` into `root`, in directories of its own: a write there replaces
     the link."""
-    for entry in files.month_files(real, table, symbols):
+    for entry in files.month_files(real, table):
         target = root / entry.relative
         target.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(real.root / entry.relative, target)
+
+
+def _own(real: files.Market, copy: files.Market, table: str, symbols: list[str], since: int) -> None:
+    """Each month file of the pool `table` ending after `since` with the rows of `symbols` alone, the others linked: the real
+    one is replaced whenever market import writes any contract, and this one is read again after minutes of requests."""
+    written = []
+    for entry in files.month_files(real, table):
+        if entry.end_ms <= since:
+            (copy.root / entry.relative).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(real.root / entry.relative, copy.root / entry.relative)
+            continue
+        month = clock.ms_day(entry.start_ms)
+        held = [str(found.symbol) for found in files.entries(real, table, symbols, entry.start_ms, entry.end_ms)]
+        if held:
+            written.append(files.write_contracts(copy, table, month, files.month_rows(real, table, month, held)))
+    files.place(copy, written)
 
 
 def _by_month(rows: Iterable[tuple], at: Callable[[tuple], int]) -> dict[date, list[tuple]]:
@@ -237,14 +253,13 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     real = files.open_market(market, "reader")
     root.mkdir(mode=0o700)
     for table in LINKED:
-        _link(real, root, table, None)
-    _link(real, root, "kline_flow", symbols)
-    for table in received:
-        _link(real, root, table, symbols)
+        _link(real, root, table)
     copy = files.open_market({"root": str(root)}, "import")
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
+        for table in ("kline", "kline_flow", *received):
+            _own(real, copy, table, symbols, low - SEARCH_MS)
         written = _members(copy, symbols, low, high) + _funding(copy, symbols, low, high, fetched)
         new: dict[tuple[str, date], dict[str, list[pa.RecordBatch]]] = {}
 

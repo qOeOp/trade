@@ -685,8 +685,10 @@ def contract_rows(table: str, month: date, symbol: str, batches: Iterable[pa.Rec
     return pa.Table.from_batches(rows, schema.TABLES[table].schema).combine_chunks()
 
 
-def write_contracts(market: Market, table: str, month: date, rows: Mapping[str, pa.Table], only: Collection[str] | None = None) -> Written:
-    """A pool table's file of `month` written beside its place with the contracts of `rows` (contract_rows) in place of what
+def write_contracts(market: Market, table: str, month: date, rows: Mapping[str, pa.Table | Callable[[pa.Table], pa.Table]],
+                    only: Collection[str] | None = None) -> Written:
+    """A pool table's file of `month` written beside its place with the contracts of `rows` (contract_rows, or a function of
+    the rows it held, called as its turn comes so that one contract's are merged at a time) in place of what
     it held of them, and every other's (of `only`, when given) as it was. A contract given no rows is named in NONE where
     its table has it, else left out. The import reads it as that file from now on; `place` puts it there."""
     _held(market)
@@ -695,13 +697,18 @@ def write_contracts(market: Market, table: str, month: date, rows: Mapping[str, 
     if entry.relative in market.pending or (market.root / entry.relative).is_file():
         reader = opened(file_bytes(market, entry), definition)
         held = {symbol: found for symbol, found in _contracts(reader, definition).items()
-                if symbol not in rows and (only is None or symbol in only)}
-    none = sorted({*(symbol for symbol, (group, _) in held.items() if group is None),
-                   *(symbol for symbol, own in rows.items() if definition.none and not own.num_rows)})
+                if symbol in rows or only is None or symbol in only}
+    none = []
     with _writing(market, entry) as (writer, written):
-        for symbol in sorted({*held, *rows} - set(none)):
-            own = rows[symbol] if symbol in rows else reader.read_row_group(held[symbol][0])
-            if own.num_rows:
+        for symbol in sorted({*held, *rows}):
+            own = rows.get(symbol)
+            if not isinstance(own, pa.Table):
+                group = held[symbol][0] if symbol in held else None
+                stored = definition.schema.empty_table() if group is None else reader.read_row_group(group)
+                own = stored if own is None else own(stored)
+            if not own.num_rows:
+                none += [symbol] if definition.none else []
+            else:
                 writer.write_table(pa.Table.from_batches([_checked(entry, symbol, own.combine_chunks().to_batches()[0], None)]),
                                    row_group_size=own.num_rows)
         if none:
