@@ -202,6 +202,46 @@ def membership_path(market, market_day: str, window_end: int, now_ns: int | None
     return {"universe_rule": rule_of(market, market_day), "membership": merge_months(rows)}
 
 
+def terms_history(market) -> dict[str, list[dict]]:
+    """Each contract's stored terms rows, the earliest observed first."""
+    from market import files
+    found: dict[str, list[dict]] = {}
+    for batch in files.scan(market, None, "instrument"):
+        for row in batch.to_pylist():
+            found.setdefault(row["symbol"], []).append(row)
+    return {symbol: sorted(rows, key=lambda row: row["observed_at"]) for symbol, rows in found.items()}
+
+
+def trading_days(market, symbols: list[str] | None, low: date, high: date) -> dict[str, set[date]]:
+    """Each contract's UTC days in [low, high) with at least one traded one-minute LAST bar; with `symbols` None, of
+    every contract that has one."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    from market import files, sources
+    found: dict[str, set[date]] = {symbol: set() for symbol in symbols or ()}
+    if symbols is not None and not symbols:
+        return found
+    for batch in files.scan(market, None, "bar", symbols, clock.day_ms(low), clock.day_ms(high)):
+        traded = batch.filter(pc.and_(pc.equal(batch.column("price_type"), "LAST"),
+                                      pc.greater(batch.column("volume"), 0)))
+        days = pa.table({"symbol": traded.column("symbol"),
+                         "day": pc.divide(traded.column("ts_open"), sources.DAY)}).group_by(["symbol", "day"]).aggregate([])
+        for symbol, day in zip(days.column("symbol").to_pylist(), days.column("day").to_pylist(), strict=True):
+            found.setdefault(symbol, set()).add(date(1970, 1, 1) + timedelta(days=int(day)))
+    return found
+
+
+def stored_members(market, month: date) -> set[str]:
+    """The members the market holds of `month`."""
+    import pyarrow.compute as pc
+    from market import files
+    found: set[str] = set()
+    for batch in files.scan(market, None, "universe_month", None, clock.day_ms(month),
+                            clock.day_ms(clock.next_month(month))):
+        found.update(batch.filter(pc.equal(batch.column("universe_rule"), RULE)).column("symbol").to_pylist())
+    return found
+
+
 _BEGUN: dict[tuple, list[str]] = {}  # (market root, month, files.files_digest, contracts asked for) -> the members (begun)
 
 
@@ -211,13 +251,13 @@ def begun_members(market, month: date, symbols: list[str] | None = None) -> list
     where its kline has volume, and every contract with the whole look-back is stored once its first day is (one `market follow` was told to drop after the bars' end is not known here and still counts).
     UNIVERSE_NOT_COVERING_WINDOW before, and while a contract that traded to the bars' end is not the one Binance lists
     by its symbol now (it lists none, or one listed since): the klines would not be its own."""
-    from market import files, sources, store
+    from market import files, sources
     low, stored = month - timedelta(days=LISTED_DAYS), files.last_day(market, "bar")
     if stored is None or stored < low:
         raise refuse("UNIVERSE_NOT_COVERING_WINDOW", f"the market's bars end on {stored}, before the {LISTED_DAYS} "
                      f"days {month:%Y-%m} looks back on", missing=(f"{month:%Y-%m}",))
     items = {item["symbol"]: item for item in sources.rest_exchange_info(patient=False)[1]}
-    seen, days = store._terms_history(market), store.trading_days(market, symbols, low, month)
+    seen, days = terms_history(market), trading_days(market, symbols, low, month)
     classes = [contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month) for symbol in sorted(days)]
     held = {low + timedelta(days=at) for at in range((min(stored + timedelta(days=1), month) - low).days)}
     left = clock.day_ms(stored + timedelta(days=1)), clock.day_ms(month)
@@ -237,7 +277,7 @@ def begun(market, market_day: str, now_ns: int, until_ns: int, symbols: list[str
     premium and index series are in too (files.day_end). None ([]) unless `market_day` is the
     newest, that month alone may be missing, `until_ns` lies in it and it began at most BEGUN_DAYS ago: a market further
     behind is refused as before."""
-    from market import files, store
+    from market import files
     month = clock.ms_day(now_ns // 10**6).replace(day=1)
     held = files.entries(market, "universe_month")
     newest = clock.ms_day(held[-1].start_ms) if held else None
@@ -245,7 +285,7 @@ def begun(market, market_day: str, now_ns: int, until_ns: int, symbols: list[str
             or until_ns > clock.day_ns(clock.next_month(month)) or now_ns >= clock.day_ns(month + timedelta(days=BEGUN_DAYS)):
         return []
     if newest == month:
-        return [(month, symbol) for symbol in sorted(store._members(market, month))]
+        return [(month, symbol) for symbol in sorted(stored_members(market, month))]
     key = str(market.root), month, files.files_digest(market), tuple(symbols) if symbols is not None else None
     if key not in _BEGUN:
         _BEGUN[key] = begun_members(market, month, symbols)
