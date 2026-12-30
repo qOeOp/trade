@@ -226,7 +226,7 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
         run["inputs_damaged"] = _inputs_damaged(config.root, run)
-        with suppress(LiveRefusal):
+        with suppress(Exception):  # damaged records hide no run's notices
             run["launched_ns"] = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         result.append(run)
     return result

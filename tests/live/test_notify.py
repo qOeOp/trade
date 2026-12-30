@@ -843,3 +843,7 @@ class Collecting(LiveViewFixture):
                      observed_ns=7)
         (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
         self.assertEqual(fact["launched_ns"], 7)
+        with (self.directory / "lifecycle.jsonl").open("a") as stream:
+            stream.write("{}\n")  # a damaged row hides no run
+        self.assertEqual(len(notify.collect(SimpleNamespace(root=self.root,
+                                                            runtime=self.manifest["runtime"]["image_ref"]), set())), 1)
