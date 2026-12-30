@@ -326,7 +326,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 said = str(exc).removeprefix(RECONCILING)
                 if UNANSWERED in said and STORAGE not in said and (
                         session.interrupting or session.held_flat or session.rewarming):
-                    print(said, file=sys.stderr)  # `live logs` shows the line; the next start asks for it (#6605)
+                    # `live logs` shows the line; the next start asks for them (#6605). Of the text only this: it may hold a signed URL.
+                    print(UNANSWERED + said.partition(UNANSWERED)[2].partition("]")[0] + "]", file=sys.stderr)
                 else:
                     found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
                     if found is None or STORAGE in said or session.started is not None or not session.give_back(None):

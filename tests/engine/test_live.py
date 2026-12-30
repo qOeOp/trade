@@ -1708,6 +1708,7 @@ class LiveTests(unittest.TestCase):
 
     def test_stop_waits_for_already_submitted_natural_exit(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.submitted = {}  # the order is this start's own
         session.begin_stop("test")
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()

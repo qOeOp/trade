@@ -268,8 +268,8 @@ protective orders until flat.
 - A clean stop requires the completed native state and a fresh exchange observation to agree. Unknown outcomes retain the
   account slot and private originals.
 
-**An order whose submission stays unanswered** (SUBMITTED) is asked for every 10 seconds from 10 seconds on, with entries
-closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
+**An order whose submission stays unanswered**, its cancel asked for since or not, is asked for every 10 seconds from 10 seconds on
+(at once, when a start inherits it), with entries closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
 (`submission_unresolved`), which closes the positions it knows ("The STOP path"). A held start asks for those it inherited,
 without the 120-second bound.
 
@@ -315,7 +315,7 @@ during a hold ends it as `reconcile` does.
 A start again also holds on a flat account while the journal leaves an order submitted and nothing heard of it (an interruption or a
 kill came before Binance's answer). It cancels that order and asks for it by its client order ID, never sending it again. The start
 ends (`held_flat`) once the order has its end and the account is flat, or once ten reads (about five minutes) found nothing at Binance,
-and the next one trades. If Binance never knew the order, that one still ends the run after 120 seconds (`submission_unresolved`), as
+and the next one trades. If Binance never knew the order, that one opens nothing and still ends the run after 120 seconds (`submission_unresolved`), as
 does one Binance rejected; a STOP before the outcome is known ends it `unresolved`.
 
 A held start checks what protects the positions it inherited (`engine/live_held.py`): on each side of each contract the stops

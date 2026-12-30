@@ -499,6 +499,7 @@ class Followed(Script):
         self.act, self.count, self.denied, self.followed = act, 0, [], []
         self.output = tempfile.TemporaryDirectory()
         self.session = Session(self.MANIFEST, Path(self.output.name), "run")
+        self.session.submitted = {}  # it has looked before: these orders are its own
 
     def on_order_submitted(self, event):
         self.session.follow_submissions(NoHistory(self.cache), 0.0)

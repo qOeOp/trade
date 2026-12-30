@@ -23,7 +23,7 @@ class SubmissionTests(unittest.TestCase):
         self.output = Path(temp.name)
         self.session = live.Session(manifest("binding"), self.output, "run", account_verified=True)
         self.source = mock.Mock()
-        self.session.sources = {SYMBOL: self.source}
+        self.session.sources, self.session.submitted = {SYMBOL: self.source}, {}  # the start has looked before
         self.order = SimpleNamespace(client_order_id="O-1", status=OrderStatus.SUBMITTED, is_closed=False, venue_order_id=None,
                                      strategy_id=strategy_ids(self.session.manifest)[SYMBOL])
         self.cache = SimpleNamespace(orders_inflight=lambda strategy_id=None: [self.order])
@@ -38,6 +38,14 @@ class SubmissionTests(unittest.TestCase):
         path = self.output / "events.jsonl"
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [row for row in rows if row["event"] == name]
+
+    def test_an_inherited_one_closes_entries_and_is_asked_for_at_the_first_look(self):
+        self.session.submitted = None  # a start that has not looked yet
+        self.follow(1000.0)
+        self.assertEqual(self.query.call_count, 1)
+        self.assertIn("unverified", self.session.connection.closed)
+        self.follow(1001.0)
+        self.assertEqual(self.query.call_count, 1)
 
     def test_a_submitted_order_is_queried_natively_every_interval(self):
         self.follow(1000.0)
