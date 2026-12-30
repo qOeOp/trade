@@ -264,8 +264,9 @@ CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held", "entr
 def _closing(read: _Read, row: dict) -> None:
     """Keep why entries are closed: since they last reopened, each event's and reason's latest row. The engine names a
     reason that holds for the rest of the run once, and each reconnect after it closes and names its own. The closings
-    before the latest reopening are kept with it: it is told only after one that was (live.notify._gate_messages). Beside them the contracts that do
-    not trade, which no reopening of the run's opens; each process of the run reads and journals them anew."""
+    before the latest reopening are kept with it: it is told only after one that was (live.notify._gate_messages).
+    Beside them the contracts that do not trade, which no reopening of the run's opens; each process of the run reads
+    and journals them anew."""
     symbol = _text(row.get("symbol"), SYMBOL)
     if row["event"] == "resuming":
         read.halted.clear()

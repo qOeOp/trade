@@ -184,7 +184,6 @@ test("a running run's entries are closed until its latest start warms up, then f
   assert.deepEqual(halts([eth], [gate("3", "entries_closed", ["disconnected"])]), { open: false, text: "Closed · connection lost" });
   assert.deepEqual(halts([btc, eth]), { open: false, text: "Closed · contract not trading: BTCUSDT, ETHUSDT (SETTLING)" });
   assert.deepEqual(halts([eth], [], ["ETHUSDT"]), { open: false, text: "Closed · contract not trading: ETHUSDT (SETTLING)" });
-  assert.deepEqual(halts(undefined), { open: false, text: "Closed · contract not trading" }, "a control of an older release");
   // trading again, it waits for the account check that follows
   assert.deepEqual(halts([], [gate("3", "entries_checking", ["unverified"])]), { open: false, text: "Closed · checking the account with Binance" });
   assert.deepEqual(halts([], [gate("3", "entries_checking", ["unverified"]), gate("4", "entries_opened", ["unverified"])]), { open: true, text: "Open" });

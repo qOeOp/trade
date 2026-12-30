@@ -566,6 +566,9 @@ class Sending(Base):
         self.assertIn("agree again; entries are open except on ETHUSDT (SETTLING).", told([halted, lost, opened])[-1])
         self.assertIn("agree again; entries stay closed, since no contract trades: ETHUSDT (SETTLING).",
                       told([halted, lost, opened], symbols=["ETHUSDT"])[-1])
+        warm = [{"event": "rewarming", "observed_ns": "4", "held": None}, {"event": "warmup", "observed_ns": "5", "held": None}]
+        self.assertIn("warmed up again after the missing bar; entries are open except on ETHUSDT (SETTLING).",
+                      [text for key, text in notify.messages(run(restarts=warm, **facts)) if ":restart:" in key][-1])
 
     def test_a_delisting_time_that_has_come_is_noticed(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None, "status": None}]

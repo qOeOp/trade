@@ -583,7 +583,7 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
         text: str | None
         if event == "warmup":
             # Design §3.2 item 3: entries reopen once a start after a missing bar has warmed up again.
-            text, rewarming = "warmed up again after the missing bar; entries are open." if rewarming else None, False
+            text, rewarming = f"warmed up again after the missing bar; {_open(run)}." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
         elif event == "venue_flat_while_held" and row.get("settled"):

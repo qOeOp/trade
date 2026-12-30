@@ -65,12 +65,12 @@ function entriesOf(run: LiveRunDto): LiveRun["entries"] {
   if (finishing) return { open: false, text: "Closed · finishing its stop" };
   if (held) return { open: false, text: "Closed · inherited position" };
   if (!warmed) return { open: false, text: "Closed · warming up" };
-  if (run.halted) closed.delete("contract_status");  // a control of an older release names no contract
+  closed.delete("contract_status");
   // Binance's own status (SETTLING, DELIVERED, ...) tells a pause from a contract that will not trade again.
   const halted = run.halted ?? [], named = halted.map((row) => row.status ? `${row.symbol} (${row.status})` : row.symbol).join(", ");
   if (halted.length > 0 && run.symbols?.every((symbol) => halted.some((row) => row.symbol === symbol))) closed.add("contract_status");
   if (closed.size === 0) return { open: true, text: halted.length > 0 ? `Open · not on ${named}` : "Open" };
-  const reasonText = (reason: string) => reason === "contract_status" && named ? `${GATE_TEXT[reason]}: ${named}` : GATE_TEXT[reason] ?? reason.replaceAll("_", " ");
+  const reasonText = (reason: string) => reason === "contract_status" ? `${GATE_TEXT[reason]}: ${named}` : GATE_TEXT[reason] ?? reason.replaceAll("_", " ");
   return { open: false, text: `Closed · ${[...closed].map(reasonText).join(", ")}` };
 }
 
