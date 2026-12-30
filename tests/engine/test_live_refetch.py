@@ -137,6 +137,7 @@ class RefetchTests(unittest.TestCase):
             self.assertEqual(self.files(), min(left, live_refetch.HANDED))
             self.assertTrue(live_refetch.answered(self.source, [answer(next(iter(self.session.refetch.asked.values())).bar)]))
         self.assertEqual((self.files(), self.source.on_bar.call_count), (0, len(kinds)))
+        self.assertEqual(list(self.root.rglob("*MINUTE*")), [])  # an empty directory costs as much as a file
         self.tick(17)
         self.assertEqual(sorted(kind for call in self.session.event.call_args_list for kind in call.kwargs["bar_types"]), sorted(kinds))
 
@@ -153,7 +154,7 @@ class RefetchTests(unittest.TestCase):
             for period, calls in (("5-MINUTE", 0), ("1-MINUTE", 1)):
                 kline = bar(CLOSE, KIND.replace("5-MINUTE", period))
                 self.session.refetch.close = self.session.refetch.fetched[str(kline.bar_type)] = CLOSE
-                self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none", [self.source])
+                self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none" / "none", [self.source])
                 self.assertTrue(live_refetch.answered(self.source, [answer(kline)]))
                 self.assertEqual(actor.on_bar.call_count, calls)
 

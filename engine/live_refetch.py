@@ -16,6 +16,7 @@ stream to trade on, and a kline read here does not show that klines arrive again
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import threading
 import time
@@ -88,13 +89,20 @@ def tick(session, now: int) -> None:
         state.failed += sorted(state.asked)
         _tell(session)
         for asked in state.asked.values():
-            asked.file.unlink(missing_ok=True)
+            _remove(asked.file)
         state.asked.clear()
         if now >= close + FETCH_NS:
             state.close = close
             _read(session, close)
     _hand(session)
     _tell(session)
+
+
+def _remove(file: Path) -> None:
+    """With its directory: an empty one costs every later request as much as a file (engine.warmup_venue.Turns)."""
+    file.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # another file of the bar type is still there
+        file.parent.rmdir()
 
 
 def _drop(state: Refetch) -> None:
@@ -210,7 +218,7 @@ def answered(source, bars) -> bool:
     if not asked.sources:
         del state.asked[kind]
         state.handed.append(kind)
-        asked.file.unlink(missing_ok=True)
+        _remove(asked.file)
     bar = asked.bar
     bar = Bar(bar.bar_type, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.ts_event, time.time_ns())
     if _parts(kind)[1] == "1-MINUTE":
