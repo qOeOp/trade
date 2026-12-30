@@ -1,0 +1,1 @@
+- Fixed — Paper and Live: a start whose source the image's loader refuses says so (`SOURCE_REFUSED`, with the loader's own code and the source's lines) and that the source must be corrected. It said `RUNTIME_PROBE_INVALID` and advised another runtime image (#6736).

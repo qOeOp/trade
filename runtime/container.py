@@ -300,10 +300,14 @@ def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], modul
 # Prints, as JSON, the WARMUP the source at argv[1] (class argv[2], sha256 argv[3]) declares, as the image's own loader
 # reads it (engine.load.load_strategy, which a replay runs): each kline period's bars and FUNDING's settlements when it
 # declares any. A preliminary comparison fetches the periods' klines; Paper's recovery check exports the history before
-# its start. What the source prints while it loads goes to stderr.
-DECLARED_WARMUP = ("import contextlib, json, pathlib, sys; from engine.load import load_strategy\n"
-                   "with contextlib.redirect_stdout(sys.stderr):\n"
-                   "    loaded = load_strategy(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3])\n"
+# its start. What the source prints while it loads goes to stderr. A source the loader refuses answers {"REFUSED": the
+# refusal's text, which starts with its code}.
+DECLARED_WARMUP = ("import contextlib, json, pathlib, sys; from engine import config, load\n"
+                   "try:\n"
+                   "    with contextlib.redirect_stdout(sys.stderr):\n"
+                   "        loaded = load.load_strategy(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3])\n"
+                   "except config.Refusal as refusal:\n"
+                   "    sys.exit(print(json.dumps({'REFUSED': str(refusal)})))\n"
                    "print(json.dumps(dict(loaded.warmup) | ({'FUNDING': loaded.funding} if loaded.funding else {})"
                    " | {'METRICS': getattr(loaded, 'metrics', '5-MINUTE')}))")
 SOURCE_MOUNT = "/strategy"
