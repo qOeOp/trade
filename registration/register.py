@@ -615,10 +615,14 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
                                   "trade_end": trials.utc(parsed["window"]["end"])}, False, held,
                      given=frozenset(name for name, _ in sources))
+        declared = set[str]()  # registered_klines, once the export asks for them: a refused control is reproduced with them
+
+        def klines() -> set[str]:
+            declared.update(registered_klines(conn, identity["image_ref"], points, plan["control_trial_id"]))
+            return declared
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     tracks=parsed["tracks"], klines=lambda: registered_klines(
-                                                         conn, identity["image_ref"], points, plan["control_trial_id"]))
+                                                     tracks=parsed["tracks"], klines=klines)
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
@@ -631,7 +635,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                              "input_start": trials.utc(parsed["window"]["start"]),
                              "trade_start": trials.utc(parsed["window"]["trade_start"]),
                              "trade_end": trials.utc(parsed["window"]["end"]),
-                             "symbols": sorted(set(inputs.get("symbols") or ()))}
+                             "symbols": sorted(set(inputs.get("symbols") or ())), "klines": sorted(declared)}
                 stored = {key: execution[key] for key in EXECUTION_COLUMNS}
                 payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
                 # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
@@ -757,11 +761,8 @@ def bind(conn: db.LedgerConnection, registration_id: int, source_sha256: str, ro
     if conflicts:
         raise refuse("EXECUTION_MISMATCH", "the trial's execution differs from the registration in "
                      + ", ".join(conflicts) + (comparability.export_changed(
-                         ("" if registration["control_trial_id"] is None else
-                          f"`replay reproduce --trial-id {registration['control_trial_id']} --image "
-                          f"{registered['image_ref']} --output DIR` (with `--klines 5m` when a grid source declares it "
-                          "and the control does not), then ")
-                         + "a new registration of the grid points not run yet")
+                         "a new registration of the grid points not run yet; where its control needs a reproduction first, the "
+                         "refusal of that registration gives the command")
                          if "input_identity" in conflicts else ""), missing=tuple(conflicts))
     plan = {"body": registration["body"], "control_trial_id": registration["control_trial_id"],
             "comparison": registration["comparison"], "retry_of": registration["retry_of"],

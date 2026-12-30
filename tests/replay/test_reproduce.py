@@ -19,7 +19,7 @@ from shared.errors import Refusal
 from registration import comparability, inputs as registration_inputs, register, runner as registration_runner
 from registration import seams as registration_seams
 from replay import entry, reproduce, room
-from report import runs, status
+from report import runs, status, testing
 from runtime import container
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture, config
@@ -205,11 +205,15 @@ class OnDemandKlineTests(unittest.TestCase):
                                                  market=world.market)["trial_id"], control)
             refusal = refused(run, five, control)
             self.assertEqual((refusal.code, refusal.missing), ("COMPARABILITY_MISMATCH", ("export_sha256",)))
-            self.assertIn("--klines", str(refusal))
+            self.assertIn(f"`replay reproduce --trial-id {control} --image {RUNTIME['image_ref']} --klines 5m --output ",
+                          str(refusal), "the whole command")
             reproduce.reproduce(control, world.output("five"), ledger=world.profile, market=world.market, klines=["5m"])
             child, both = run(five, control)
             self.assertNotEqual(both, before)
             self.assertEqual(run(plain, child)[1], both, "a control's own klines count beside a grid that declares none")
+        with db.connect(world.profile, "reader") as conn:
+            self.assertEqual(testing.trial_counts(conn, world.line["line"])["research_trials"], 3, "whatever their input identity")
+            self.assertEqual(lines.line_trials(conn, world.line["line_id"])["count"], 3, "what REVIEW_DUE counts")
 
 
 @unittest.skipUnless(BINARY, SKIP)

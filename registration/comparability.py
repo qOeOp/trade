@@ -38,15 +38,17 @@ def export_changed(repair: str) -> str:
 
 def check_comparable(run: Mapping, execution: Mapping) -> None:
     """Refuse unless `run` is a passed research run sharing the IDENTITY of `execution`, itself
-    or through one of its `reproductions`."""
+    or through one of its `reproductions`. Over other export content the refusal gives the whole command that repairs it:
+    `execution` holds the image_ref and, at a registration, the `klines` imported on demand that its sources declare."""
     if run.get("status") != "passed" or run.get("purpose") not in COMPARABLE_PURPOSES:
         raise refuse("RUN_NOT_PASSED", f"run {run.get('trial_id')} is {run.get('status') or 'unfinished'} with purpose "
                                        f"{run.get('purpose')}", expected="a passed research run",
                      missing=(str(run.get("trial_id")),))
     conflicts = min((_conflicts(identity, execution) for identity in (run, *run.get("reproductions", ()))), key=len)
     if conflicts:
-        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (
-            export_changed("`replay reproduce --trial-id TRIAL_ID --image IMAGE --output DIR` of the older side, on the "
-                           "newer one's image, gives it the new identity (with `--klines 5m`, that of a candidate "
-                           "that declares klines of an interval imported on demand its control does not)") if "export_sha256" in conflicts else ""),
+        klines = "".join(f" {interval}" for interval in execution.get("klines") or ())
+        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (export_changed(
+            f"`replay reproduce --trial-id {run['trial_id']} --image {execution['image_ref']}{klines and ' --klines' + klines} "
+            f"--output /tmp/reproduce-{run['trial_id']}` (a new directory) gives run {run['trial_id']} the new identity; then "
+            "give this command again") if "export_sha256" in conflicts else ""),
                      missing=tuple(conflicts))
