@@ -35,11 +35,11 @@ from registration import (availability, comparability, duties, exposure, inputs 
                           reproduction, runner, seams, warmup)
 
 
-METHOD = "paired-circular-log-mean-v1"
-DESIGN_KEYS = ("method", "block_days", "resamples", "inner_resamples", "seed", "alpha", "minimum_effect",
-               "design_reason")
-DESIGN_MINIMA = {"block_days": 1, "resamples": 999, "inner_resamples": 99, "seed": 0}  # uncalibrated example values
-ALPHA_UPPER = 0.5  # uncalibrated example value
+# The comparison methods with their constants, which a registration names and does not store: a stored p-value stands for
+# the constants of its method, so another value is another method's name, and no entry is changed or removed (#6455).
+METHODS: dict[str, dict] = {"paired-circular-log-mean-v1": {
+    "block_days": 7, "resamples": 999, "inner_resamples": 99, "seed": 1, "alpha": 0.05}}  # uncalibrated example values
+DESIGN_KEYS = ("method", "minimum_effect", "design_reason")
 TEXT_LIMIT = 8000  # uncalibrated example value
 GRID_LIMIT = 5
 # A registration's execution identity as research_registration stores it (image_digest is image_ref's).
@@ -48,10 +48,10 @@ EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bund
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
-REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks", "conditions")
+REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks")
 # research_registration.body; changed_duties is not written but derived from the grid headers (duties.changed_duties)
-BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")
-OUTCOMES = ("improved", "not_significant", "loss", "zero_activity", "invalid")
+BODY_KEYS = ("prediction", "changed_duties", "rationale", "sources")
+OUTCOMES = ("improved", "not_significant", "loss")
 
 _TEXT = {"type": "string", "pattern": r"\S", "maxLength": TEXT_LIMIT}
 _PROSE = {"type": "string", "maxLength": TEXT_LIMIT}
@@ -78,8 +78,8 @@ def plan_schema() -> dict:
                                "duty); or, for a derived change meant to preserve behavior, which may change no "
                                "duty header line, every item direction unchanged with slice and measure null and "
                                "duty null or named, held only when the candidate's position cycles equal the "
-                               "control's; outcomes gives one next step for each of improved, not_significant, loss, "
-                               "zero_activity and invalid.",
+                               "control's; outcomes gives one next step for each of improved, not_significant and "
+                               "loss.",
                 "type": "object", "required": ["mechanism", "outcomes"], "additionalProperties": False,
                 "properties": {
                     "mechanism": {"type": "array", "items": {
@@ -108,9 +108,9 @@ def plan_schema() -> dict:
                                        "cites; each must already be in the ledger.",
                         "type": "array", "items": _BUNDLE},
             "comparison": {"description": "The declared paired test of the annual return against the control: "
-                                          "method, block_days, resamples, inner_resamples, seed, alpha, "
-                                          "minimum_effect and design_reason (values are uncalibrated examples, "
-                                          "locked with the registration); null exactly when control_trial_id is null.",
+                                          "method (which sets the block, the resamples, the seed and alpha), "
+                                          "minimum_effect and design_reason, locked with the registration; null "
+                                          "exactly when control_trial_id is null.",
                            "type": ["object", "null"]},
             "grid": {"description": "One to five published candidates (strategy_id@revision) with one parent and one "
                                     "published difference: the change this registration tests.",
@@ -118,8 +118,6 @@ def plan_schema() -> dict:
             "prechecks": {"description": "For each grid candidate (strategy_id@revision), the review_id of the source "
                                          "review of its native precheck on the registered runtime.",
                           "type": "object", "additionalProperties": _ID},
-            "conditions": {"description": "Where the conclusion of this trial applies (universe, window, costs).",
-                           **_TEXT},
             "retry_of": {"description": "The earlier registration_id that actually consumed a grid source being "
                                         "tried again, or whose failed trial of the same change (parent and "
                                         "difference; for a root, strategy_id) this grid repairs.", **_ID},
@@ -159,7 +157,7 @@ def _check_shape(body) -> None:
 
 
 def validate_design(value) -> None:
-    """Refuse unless the comparison design has exactly its eight fields of the right type and range."""
+    """Refuse unless the comparison design has exactly its three fields of the right type and range."""
     def invalid(why: str, field: str):
         return _invalid(f"comparison.{field}: {why}", f"comparison.{field}")
     if not isinstance(value, Mapping):
@@ -168,16 +166,8 @@ def validate_design(value) -> None:
         lacking, extra = sorted(set(DESIGN_KEYS) - set(value)), sorted(map(str, set(value) - set(DESIGN_KEYS)))
         raise _invalid("comparison must hold exactly " + ", ".join(DESIGN_KEYS),
                        *[f"comparison.{key}" for key in lacking + extra])
-    if value["method"] != METHOD:
-        raise invalid(f"must be {METHOD}", "method")
-    for field, minimum in DESIGN_MINIMA.items():
-        item = value[field]
-        if not isinstance(item, int) or isinstance(item, bool) or item < minimum:
-            raise invalid(f"must be an integer >= {minimum}", field)
-    alpha = value["alpha"]
-    if (not isinstance(alpha, (int, float)) or isinstance(alpha, bool) or not math.isfinite(alpha)
-            or not 0 < alpha < ALPHA_UPPER):
-        raise invalid(f"must be a finite number in (0, {ALPHA_UPPER})", "alpha")
+    if value["method"] not in METHODS:
+        raise invalid(f"must be {' or '.join(METHODS)}", "method")
     effect = value["minimum_effect"]
     if not isinstance(effect, (int, float)) or isinstance(effect, bool) or not math.isfinite(effect) or effect < 0:
         raise invalid("must be a finite number >= 0", "minimum_effect")
@@ -667,6 +657,11 @@ REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial
 def design_of(row: Mapping) -> dict | None:
     """The DESIGN_KEYS of a research_registration row, None for one that declares no design."""
     return None if row["method"] is None else {key: row[key] for key in DESIGN_KEYS}
+
+
+def with_constants(design: Mapping) -> dict:
+    """A declared design with its method's constants, as the comparison computes with it."""
+    return {**design, **METHODS[design["method"]]}
 
 
 def load_registration(conn: db.LedgerConnection, registration_id) -> dict:

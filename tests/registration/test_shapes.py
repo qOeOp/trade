@@ -32,19 +32,22 @@ class TemplateTests(unittest.TestCase):
 
 
 class DesignTests(unittest.TestCase):
-    def test_a_declared_design_has_exactly_eight_fields_in_range(self):
+    def test_a_declared_design_has_exactly_three_fields_in_range(self):
+        """The constants are the method's (#6455): a design that writes one is refused."""
         register.validate_design(DESIGN)
-        register.validate_design({**DESIGN, "alpha": 0.4999, "minimum_effect": 0, "seed": 0})
-        cases = [None, {**DESIGN, "extra": 1}, {k: v for k, v in DESIGN.items() if k != "seed"},
-                 {**DESIGN, "method": "t-test"}, {**DESIGN, "block_days": 0}, {**DESIGN, "resamples": 998},
-                 {**DESIGN, "inner_resamples": 98}, {**DESIGN, "seed": -1}, {**DESIGN, "seed": 1.0},
-                 {**DESIGN, "block_days": True}, {**DESIGN, "alpha": 0}, {**DESIGN, "alpha": 0.5},
-                 {**DESIGN, "alpha": float("nan")}, {**DESIGN, "alpha": "0.05"},
+        register.validate_design({**DESIGN, "minimum_effect": 0})
+        cases = [None, {**DESIGN, "extra": 1}, {k: v for k, v in DESIGN.items() if k != "minimum_effect"},
+                 {**DESIGN, "method": "t-test"}, {**DESIGN, "alpha": 0.05}, register.with_constants(DESIGN),
                  {**DESIGN, "minimum_effect": -0.01}, {**DESIGN, "minimum_effect": float("inf")},
                  {**DESIGN, "design_reason": "  "}, {**DESIGN, "design_reason": "x" * (register.TEXT_LIMIT + 1)}]
         for case in cases:
             with self.subTest(case=case):
                 self.assertEqual(refused(register.validate_design, case).code, "REGISTRATION_INVALID")
+    def test_a_methods_constants_never_change(self):
+        """A stored registration keeps the method's name alone: another value here changes what its p-value meant. Add a
+        method instead."""
+        self.assertEqual(register.METHODS["paired-circular-log-mean-v1"],
+                         {"block_days": 7, "resamples": 999, "inner_resamples": 99, "seed": 1, "alpha": 0.05})
 
 
 class CatalogueTests(unittest.TestCase):
@@ -73,8 +76,7 @@ class SchemaTests(unittest.TestCase):
         from tests.registration.world import OUTCOMES
         return {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)},
                 "control_trial_id": None, "rationale": {"external": "", "local": "", "conjecture": "a guess"},
-                "sources": [], "comparison": dict(DESIGN), "grid": ["rsi@1"], "prechecks": {"rsi@1": 1},
-                "conditions": "all"}
+                "sources": [], "comparison": dict(DESIGN), "grid": ["rsi@1"], "prechecks": {"rsi@1": 1}}
 
     def refusal(self, body) -> Refusal:
         caught = refused(register._check_shape, body)
@@ -95,7 +97,7 @@ class SchemaTests(unittest.TestCase):
     def test_parent_change_changed_duties_and_window_are_never_written(self):
         """The grid candidates give the parent, the change and its changed duties, the line the window: a body naming
         them is refused."""
-        for field, value in (("parent", "rsi@1"), ("change", None), ("changed_duties", ["G3"]),
+        for field, value in (("parent", "rsi@1"), ("conditions", "the pool"), ("change", None), ("changed_duties", ["G3"]),
                              ("window", {"trade_start": "2026-01-01"})):
             with self.subTest(field=field):
                 self.assertEqual(self.refusal({**self.body(), field: value}).missing, (field,))
@@ -104,7 +106,8 @@ class SchemaTests(unittest.TestCase):
         mutations = [
             lambda b: b["prediction"]["mechanism"].append({"slice": None, "measure": None, "direction": "sideways",
                                                            "duty": "G3", "reason": "r"}),
-            lambda b: b["prediction"]["outcomes"].pop("invalid"),
+            lambda b: b["prediction"]["outcomes"].pop("loss"),
+            lambda b: b["prediction"]["outcomes"].update(invalid="repair"),
             lambda b: b["prediction"]["outcomes"].update(loss=" "),
             lambda b: b.update(grid=[]),
             lambda b: b.update(grid=[f"rsi@{n}" for n in range(1, 7)]),
@@ -112,7 +115,6 @@ class SchemaTests(unittest.TestCase):
             lambda b: b.update(grid=[{"candidate": "rsi@1", "params": {}}]),
             lambda b: b.update(control_trial_id=0),
             lambda b: b.update(rationale={"external": "", "local": "", "conjecture": ""}),
-            lambda b: b.update(conditions=""),
             lambda b: b.update(prechecks={"rsi@1": "bad name"}),
             lambda b: b.update(prechecks={"rsi@1": 0}),
             lambda b: b.update(retry_of=0),
@@ -125,7 +127,7 @@ class SchemaTests(unittest.TestCase):
                 field = refused.missing[0]
                 self.assertIn(register.plan_schema()["properties"][field]["description"], refused.message)
         self.assertEqual(self.refusal(["not", "an", "object"]).code, "REGISTRATION_INVALID")
-        self.assertEqual(self.refusal({**self.body(), "conditions": float("nan")}).code, "REGISTRATION_INVALID")
+        self.assertEqual(self.refusal({**self.body(), "grid": float("nan")}).code, "REGISTRATION_INVALID")
 
 
 DIGEST = "sha256:" + "b" * 64

@@ -42,10 +42,9 @@ RUNNER = ["--start", "2025-12-31T00:00:00Z", "--trade-start", "2026-01-01T00:00:
           "--universe", "pool"]
 PRECHECK = ["--start", "2026-01-05T00:00:00Z", "--trade-start", "2026-01-06T00:00:00Z", "--end",
             "2026-01-08T00:00:00Z", "--universe", "pool"]
-DESIGN = {"method": "paired-circular-log-mean-v1", "block_days": 5, "resamples": 999, "inner_resamples": 99,
-          "seed": 7, "alpha": 0.05, "minimum_effect": 0.01, "design_reason": "five-day blocks for weekly cycles"}
+DESIGN = {"method": "paired-circular-log-mean-v1", "minimum_effect": 0.01, "design_reason": "one point a year pays"}
 OUTCOMES = {"improved": "refine further", "not_significant": "keep priority, change control",
-            "loss": "lower priority", "zero_activity": "check the volume cap", "invalid": "fix and retry"}
+            "loss": "lower priority"}
 STOP = "F3 Dynamic protective / profit boundaries: adopted | stop at 2% | implementer"
 HEADER = "".join(STOP + "\n" if duty == "F3" else duty_line(duty).decode() for duty in sorted(strategies.DUTIES))
 SOURCE = (f'"""A command line fixture strategy.\n\n{HEADER}"""\nfrom nautilus_trader.trading import Strategy\n\n\n'
@@ -156,7 +155,7 @@ class CommandTests(unittest.TestCase):
                 "control_trial_id": None,
                 "rationale": {"external": "", "local": "", "conjecture": "a fixture rule earns its keep"},
                 "sources": [], "comparison": dict(DESIGN),
-                "grid": [ref], "conditions": "one contract, the development window", "prechecks": {ref: review}}
+                "grid": [ref], "prechecks": {ref: review}}
         body.update(overrides)
         if "comparison" not in overrides and body["control_trial_id"] is None:
             body["comparison"] = None  # a design only with a control run

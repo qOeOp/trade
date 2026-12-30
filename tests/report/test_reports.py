@@ -439,7 +439,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((found["trial_id"], found["control_trial_id"], found["research_parent"]),
                          (self.candidate["trial_id"], self.control["trial_id"], self.control_ref))
         evidence = found["evidence"]
-        self.assertEqual((evidence["days"], evidence["design"]["block_days"]), (31, 5))
+        self.assertEqual((evidence["days"], evidence["design"]["block_days"]), (31, 7))
         self.assertIsNotNone(evidence["p_one_sided"])
         self.assertEqual(list(found["attribution"]["slices"]),
                          [item["id"] for item in duties.measure_catalogue()["slices"]])

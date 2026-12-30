@@ -2,7 +2,7 @@
 
 The comparison has one entry: it reads the registration, checks both sides' comparability and
 economic evidence, runs the paired circular block bootstrap on the two sides' daily account returns
-and adds the attribution, all at read time from stored rows with the registration's locked seed, so
+and adds the attribution, all at read time from stored rows with the registered method's seed, so
 any recomputation gives the same numbers; nothing is stored and no field is a verdict.
 """
 
@@ -31,7 +31,7 @@ PAIRED_LIMITATIONS = (
     "The tested object is the daily log difference of the candidate's and the control's account returns on the same "
     "UTC day; the null hypothesis is a mean daily log difference not above zero (one-sided)",
     "Bonferroni covers only this registration's grid, not the search across registrations; the intervals use the "
-    "predeclared alpha divided by grid_points, p_one_sided is not grid-adjusted",
+    "method's alpha divided by grid_points, p_one_sided is not grid-adjusted",
     "p is a tail probability under the null model, not the probability that the strategy works",
     "A development-window comparison after an adaptive search is no independent validation",
     "The block bootstrap assumes the daily differences are roughly stationary and weakly dependent",
@@ -156,9 +156,8 @@ def max_drawdown(returns: np.ndarray) -> np.ndarray:
     return (1 - equity / peak).max(axis=-1)
 
 
-def _paired_inputs(left: Sequence, right: Sequence, design: dict, grid_points: int) -> list[np.ndarray]:
+def _paired_inputs(left: Sequence, right: Sequence, design: Mapping, grid_points: int) -> list[np.ndarray]:
     """The two series `paired` tests, or its refusal: everything it can refuse before the bootstrap."""
-    register.validate_design(design)
     if not isinstance(grid_points, int) or isinstance(grid_points, bool) or grid_points < 1:
         raise refuse("REGISTRATION_INVALID", "grid_points must be a positive integer", missing=("grid_points",))
     sides = [_series(left, "left"), _series(right, "right")]
@@ -169,7 +168,7 @@ def _paired_inputs(left: Sequence, right: Sequence, design: dict, grid_points: i
     return sides
 
 
-def paired(left: Sequence, right: Sequence, design: dict, grid_points: int) -> dict:
+def paired(left: Sequence, right: Sequence, design: Mapping, grid_points: int) -> dict:
     """The paired circular block bootstrap of the daily log difference (right minus left); both sides
     share one matrix of block starts. Effect, intervals, p and the detectable difference; no verdict."""
     sides = _paired_inputs(left, right, design, grid_points)
@@ -261,9 +260,10 @@ def annual_return_interval(conn: db.LedgerConnection, trial_id: int) -> dict | N
     row = conn.one(f"SELECT {', '.join(f'r.{key}' for key in register.DESIGN_KEYS)} FROM trial t JOIN "
                    "research_registration r ON r.registration_id = t.research_registration_id WHERE t.trial_id = %s",
                    (trial_id,))
-    design = register.design_of(row) if row is not None else None
-    if design is None:
+    declared = register.design_of(row) if row is not None else None
+    if declared is None:
         return None
+    design = register.with_constants(declared)
     series = trade_window_series(measures.run_facts(conn, trial_id), "run")
     values = np.log1p(_series([value for _, value, _ in series], "returns"))
     days, block, resamples, alpha = len(values), design["block_days"], design["resamples"], design["alpha"]
@@ -335,10 +335,11 @@ def compare(profile, registration_id: int, trial_id: int, at: str | None = None,
     market = measures.market_for(facts["candidate"])
     attributed = report_attribution.attribute(facts["control"], facts["candidate"], body, market)
     left, right = ([value for _, value, _ in found["series"][side]] for side in ("control", "candidate"))
+    design = register.with_constants(plan["comparison"])
     if not bootstrap:
-        _paired_inputs(left, right, plan["comparison"], len(plan["grid"]))
+        _paired_inputs(left, right, design, len(plan["grid"]))
         return {**identity, "evidence": None, "attribution": attributed}
-    evidence = paired(left, right, plan["comparison"], len(plan["grid"]))
+    evidence = paired(left, right, design, len(plan["grid"]))
     return {**identity, "evidence": evidence, "attribution": attributed,
             "limitations": runs.dedupe(evidence["limitations"], *(runs.sealed_limitations(facts[side])
                                                                   for side in ("control", "candidate")),

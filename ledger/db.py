@@ -46,7 +46,7 @@ from shared import paths, profiles as profile_directory, version as product
 from shared.refusals import refuse
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PAPER_SCHEMA_VERSION = 3
 ROLES = ("writer", "reader")
 SCHEMA = Path(__file__).with_name("schema.sql")

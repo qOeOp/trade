@@ -12,9 +12,7 @@
     "outcomes": {
       "improved": "One sentence: what follows this outcome.",
       "not_significant": "One sentence: what follows this outcome.",
-      "loss": "One sentence: what follows this outcome.",
-      "zero_activity": "One sentence: what follows this outcome.",
-      "invalid": "Repair record, then a new registration naming this one in retry_of."
+      "loss": "One sentence: what follows this outcome."
     }
   },
   "control_trial_id": 1,
@@ -26,15 +24,9 @@
   "sources": ["source-BUNDLE"],
   "comparison": {
     "method": "paired-circular-log-mean-v1",
-    "block_days": 7,
-    "resamples": 999,
-    "inner_resamples": 99,
-    "seed": 1,
-    "alpha": 0.05,
     "minimum_effect": 0.0,
-    "design_reason": "Uncalibrated example values, locked with the registration."
+    "design_reason": "What improvement would matter here, and how false and missed improvements were weighed."
   },
   "grid": ["CHILD-ID@1"],
-  "conditions": "Universe, window and costs the conclusion applies to.",
   "prechecks": {"CHILD-ID@1": 0}
 }
