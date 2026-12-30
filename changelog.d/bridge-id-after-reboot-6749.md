@@ -1,0 +1,1 @@
+- Fixed — Live: after the host reboots, or Docker starts anew, an interrupted run starts again. Docker then gives its own `bridge` network another ID, and the control refused the run's stopped egress container for it (`LIVE_IDENTITY_CHANGED`), which left open positions with only their stops at Binance. The run's own private network is still checked by its ID (#6749).

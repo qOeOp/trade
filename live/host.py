@@ -196,7 +196,8 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
             or actual_env != expected_env or len(actual_env) != len(config.get("Env", []))
             or binds != expected_mounts or len(binds) != sum(item.get("Type") == "bind" for item in mounts)
             or extra_mounts or set(networks) != set(expected_networks)
-            or any(expected is None or networks[key].get("NetworkID") != expected["Id"]
+            # Docker gives its own bridge another ID each time its daemon starts, which a stopped egress names only once started
+            or any(expected is None or key != "bridge" and networks[key].get("NetworkID") != expected["Id"]
                    for key, expected in expected_networks.items())
             or host.get("NetworkMode") != names["network"] or host.get("Privileged") is not False
             or host.get("ReadonlyRootfs") is not True or host.get("CapDrop") != ["ALL"]
