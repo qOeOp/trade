@@ -1200,9 +1200,9 @@ class StreamTests(unittest.TestCase):
         first, *later = by_coin["CCC_E1"].seen
         self.assertEqual((first[1], later), ([february], [[notice, [notice]]]))
         march, april = february + 28 * DAY * 10**6, february + 59 * DAY * 10**6
-        given = load.KnownMembership([[START * 10**6, march], [march + 1, april]], START * 10**6 + 5, march - 9)
-        for at, known in ((0, [february]), (february - 1, [february]), (february, [march]), (march - 10, [march]),
-                          (march - 9, [march - 9]), (april, [march - 9])):
+        given = load.KnownMembership([[START * 10**6, march], [march + 1, april]], START * 10**6 + 5, march - 2_000_009)
+        for at, known in ((0, [february]), (february - 1_000_001, [february]), (february - 1_000_000, [march]), (march - 2_000_010, [march]),
+                          (march - 2_000_009, [march - 2_000_009]), (april, [march - 2_000_009])):
             given.now = lambda at=at: at
             self.assertEqual([high for _, high in given], known, at)
         halted = {"start_ns": START * 10**6 + 1, "sources": [], "events": []}

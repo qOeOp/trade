@@ -216,8 +216,9 @@ def source_membership(intervals, episode, start_ns: int, end_ns: int) -> tuple[l
 class KnownMembership(Sequence):
     """A contract's `universe_membership` in a replay, as Paper and Live give it (engine.membership): `intervals` to the
     end of the current UTC month, and cut at `stop_ns`, the delisting's PRE_CLOSE or else the end of its trading, only
-    from then on (#6590). Before `start_ns`, while the source is built and warmed, it is what holds there. `now`: the
-    source's clock, None while the source is built."""
+    from then on (#6590). A month's last kline, stamped a millisecond before the next month, reaches a run in that
+    month, so the month grows then. Before `start_ns`, while the source is built and warmed, it is what holds there.
+    `now`: the source's clock, None while the source is built."""
 
     def __init__(self, intervals, start_ns: int, stop_ns: int | None):
         self._intervals, self._start_ns, self._stop_ns = intervals, start_ns, stop_ns
@@ -228,10 +229,10 @@ class KnownMembership(Sequence):
     def _held(self) -> tuple[tuple[int, int], ...]:
         at = self._start_ns if self.now is None else max(self.now(), self._start_ns)
         if at >= self._until:
-            month = month_end_ns(at)
-            stop = month if self._stop_ns is None else min(month, self._stop_ns)
-            self._view = _cut(self._intervals, 0, stop if at >= stop else month)
-            self._until = month if at >= stop else stop
+            month, stop = month_end_ns(at + 1_000_000), self._stop_ns
+            known = stop is None or at >= stop
+            self._view = _cut(self._intervals, 0, month if stop is None or not known else min(month, stop))
+            self._until = month - 1_000_000 if stop is None or known else min(month - 1_000_000, stop)
         return self._view
 
     def __getitem__(self, index):

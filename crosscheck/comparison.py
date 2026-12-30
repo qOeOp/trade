@@ -8,7 +8,7 @@ with its own refusal) and passes them with that record to crosscheck.rerun.repla
 with its own keys. The replay runs the run's source on its image over the same window, with the same instruments, leverage and starting balance and the same warm-up (the source's WARMUP, requested at the
 window's start), and the membership the run had: to the end of the window's last month, as Paper and Live read it
 month by month (engine.membership), not cut at the window's end, and from the moment the run's source heard of a contract's
-delisting only to there (engine.load.Noticed), so a source that checks an entry's expiry against
+delisting only to there (engine.load.KnownMembership), so a source that checks an entry's expiry against
 it sends the entries of the window's last order lifetime as the run did; it is no trial and writes nothing to a
 ledger.
 

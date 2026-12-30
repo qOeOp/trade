@@ -75,8 +75,7 @@ from engine.load import (
     KnownMembership, catalog_files, declared_text, file_bounds,
     months_missing, rows_absent, source_membership,
     fee_model, listed, load_strategy, read_market, require_flow,
-    strategy_metadata, termination,
-    terms_approximations,
+    strategy_metadata, termination, terms_approximations,
     trading_end, volume_short,
     with_margins,
 )
@@ -110,6 +109,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
     _source_constructor_args: tuple[tuple, dict]
     _runner_warmup: tuple[tuple[str, int], ...]
     _runner_funding: int
+    _runner_built_ns = 0  # when a recovered process builds it (engine.recovery); else at its own start
 
     def __new__(cls, config: StrategyInputs):
         instrument_id = InstrumentId.from_str(config.instrument_id)
@@ -119,7 +119,8 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
             trade_start_ns=config.trade_start_ns,
             execution_bar_minutes=EXECUTION_BAR_MINUTES,
             strategy_id=strategy_id,
-            universe_membership=KnownMembership(config.universe_membership, config.trade_start_ns, config.stop_ns),
+            universe_membership=KnownMembership(
+                config.universe_membership, max(config.trade_start_ns, cls._runner_built_ns), config.stop_ns),
         )
         return strategy_runtime.allocate_strategy(cls, strategy_id, args, kwargs)
 
