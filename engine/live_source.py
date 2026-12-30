@@ -213,7 +213,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 RATE_LIMITED = "RATE_LIMIT_EXCEEDED"  # Nautilus's reason for an order its risk engine denies over the submit rate
 
 
-CLOSE_RESENDS = 3  # a close rejected this often is left: the same answer would come again
+CLOSE_RESENDS = 3  # a close rejected or expired this often is left: the same answer would come again
 
 
 def resend_close(session, cache, event) -> None:
@@ -236,8 +236,7 @@ def resend_close(session, cache, event) -> None:
         session.resent[position] += 1
         session.event("close_resent", strict=False, position_id=position, reason=reason)
     del session.exits[position]
-    if expired:  # part of what Binance held at the stop's read may be closed by now
-        session.stop_held.pop(position, None)
+    session.stop_held.pop(position, None)  # part of what Binance held at the stop's read may be closed by now
 
 
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:

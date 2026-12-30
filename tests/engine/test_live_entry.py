@@ -717,6 +717,36 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual([str(found.quantity) for found in self.engine.cache.positions_open()], ["0.200"])
         self.assertTrue(self.session.stop_venue_flat)
 
+    def test_a_close_is_for_what_a_stop_filled_meanwhile_left(self):
+        """#6786: more than is left is denied, and the position stayed open. A close waits for its turn behind five others, or
+        is sent again after a rejection."""
+        sent = Mock()
+        self.session.owner = Mock(return_value=sent)
+        filled = {"P": Decimal("0.500")}
+        cache = SimpleNamespace(position_id=lambda _: "P")
+        for binance, sent_before, left, expected in (("0.500", False, "0.300", None), ("0.500", True, "0.300", None),
+                                                     ("0.300", True, "0.400", "0.200"), ("0.300", True, "0.100", "")):
+            with self.subTest(binance=binance, sent_before=sent_before, left=left):
+                sent.reset_mock()
+                position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                           side=PositionSide.LONG, quantity=Quantity.from_str("0.500"))
+                self.session.exits, self.session.phantoms, self.session.stop_asked = {}, {}, dict(filled)
+                self.session.stop_held = held = {"P": Decimal(binance)}
+                if sent_before:
+                    live_lifecycle.close_held(self.session, position, held, filled)
+                    live_source_runtime.resend_close(self.session, cache, type("OrderRejected", (SimpleNamespace,), {})(
+                        client_order_id="1", reason=live_source_runtime.NOT_TAKEN + "x"))
+                    sent.reset_mock()
+                position.quantity = Quantity.from_str(left)
+                live_lifecycle.close_held(self.session, position, held, filled)
+                if expected is None:
+                    sent.close_position.assert_called_once_with(position, reduce_only=True)
+                    sent.submit_order.assert_not_called()
+                else:
+                    sent.close_position.assert_not_called()
+                    self.assertEqual([str(call.args[2]) for call in sent.order_factory.market.call_args_list],
+                                     [expected] if expected else [])
+
     def test_only_an_expired_close_of_the_stops_own_is_sent_again_and_a_few_times(self):
         def order(kind=OrderType.MARKET, reduce_only=True):
             return SimpleNamespace(order_type=kind, is_reduce_only=reduce_only)
