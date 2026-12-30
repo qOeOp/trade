@@ -154,7 +154,10 @@ class MarketExitTests(Clocked):
         self.assertEqual([self.engine.cache.order(order.client_order_id).status.name for order in orders],
                          ["CANCELED", "CANCELED", "FILLED"])
         self.assertEqual(self.source.cancels, [(str(order.client_order_id), "CANCELED") for order in orders[:2]])
-        # No OrderSubmitted: by it paper.compare tells an entry never sent from one submitted again.
+        # By this order paper.compare tells an entry given up from an order submitted again.
+        first = [line.get("code") or line.get("type") for kind, line in self.lines
+                 if kind in ("order", "entry_not_sent") and line["client_order_id"] == str(orders[0].client_order_id)]
+        self.assertEqual(first, ["PAPER_TERMS_UNREAD", "OrderInitialized", "OrderCanceled"])
         submitted = [line["client_order_id"] for kind, line in self.lines if kind == "order" and line["type"] == "OrderSubmitted"]
         self.assertEqual(submitted, [str(orders[2].client_order_id)])
         self.assertEqual((self.source.denials, strategy_runtime.BREACHES, strategy_runtime.FAILURES), ([], [], []))
