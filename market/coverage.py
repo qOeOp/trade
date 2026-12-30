@@ -156,8 +156,9 @@ def _edges(market: files.Market, market_day: str, table: str, symbol: str, start
     found = files.entries(market, table, [symbol], start_ms, stop)
 
     def bounds(entry: files.DataFile) -> tuple[int, int] | None:
-        data = files.file_bytes(market, entry)
-        files.opened(data, definition)
+        data = files.file_source(market, entry)
+        if entry.held is None:
+            files.opened(data, definition)
         if entry.symbol == symbol and start_ms <= entry.start_ms and entry.end_ms <= stop:
             first, last = files.last_time(market, entry, first=True), files.last_time(market, entry)
             return None if first is None or last is None else (first, last)
@@ -308,26 +309,23 @@ def funding_uncovered(times: list[int], traded: list[int] | None) -> list[list[i
 
 def _held(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int, end_ms: int,
           nulls: tuple[str, ...] = ()) -> dict:
-    """`symbol`'s files of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
+    """`symbol`'s months of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
     infers quotes from, its metrics or an index kline table) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
-    (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts with no
-    file. A file ending by the market day counts from its footer; one it cuts through is read."""
+    (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts not
+    held. A month ending by the market day counts from its file's footer; one it cuts through is read."""
     visible = files.day_end(table, market_day)
     found = files.entries(market, table, [symbol], start_ms, min(end_ms, visible))
     months, uncovered, at = [], [], start_ms
     for entry in found:
         counts = dict.fromkeys(nulls, 0)
         if entry.end_ms <= visible:
-            footer = pq.ParquetFile(pa.BufferReader(files.file_bytes(market, entry))).metadata
-            rows = footer.num_rows
-            for group in range(footer.num_row_groups):
-                for index in range(footer.num_columns):
-                    column = footer.row_group(group).column(index)
-                    if column.path_in_schema in counts:
-                        counts[column.path_in_schema] += column.statistics.null_count
+            if entry.held is not None:
+                rows, counts = entry.held.rows, {name: entry.held.nulls[name] for name in nulls}
+            else:
+                rows = pq.read_metadata(market.root / entry.relative).num_rows
         else:
             rows = 0
-            for batch in files.file_batches(files.file_bytes(market, entry), schema.TABLES[table], [symbol], None, visible):
+            for batch in files.file_batches(files.file_source(market, entry), schema.TABLES[table], [symbol], None, visible):
                 rows += batch.num_rows
                 for name in nulls:
                     counts[name] += batch.column(name).null_count

@@ -855,6 +855,30 @@ class ArchiveTests(unittest.TestCase):
             run_archive(data, name)  # a resumed archive finds nothing more to move
             self.assertTrue((data / "market/agg_trade").is_dir())
 
+    def test_tables_stored_otherwise_before_are_archived_whole_and_market_import_builds_them_anew(self):
+        # #6630: a month was a directory of a file a contract; two tables' months have the same names.
+        with tempfile.TemporaryDirectory() as directory:
+            data, name = Path(directory), "20261123T000000Z-" + B[:12]
+            fill(data)
+            old = [f"{table}/{month}/BTCUSDT.parquet" for table in ("kline", "metrics") for month in ("2026-10", "2026-11")]
+            for path in (*old, "premium_index/2026-10.parquet", "agg_trade/2026-10/BTCUSDT.parquet"):
+                (data / "market" / path).parent.mkdir(parents=True, exist_ok=True)
+                (data / "market" / path).write_text("x")
+            rename, moved = os.rename, []
+
+            def killed(source, target):
+                moved.append(source)
+                if Path(source).name == "metrics":
+                    raise KeyboardInterrupt
+                rename(source, target)
+            with patch.object(generation.os, "rename", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+                run_archive(data, name)
+            for _ in range(2):  # resumed, and once more when its answer was lost
+                self.assertEqual(run_archive(data, name), "market\n")
+            retired = data / "archive" / name / generation.RETIRED
+            self.assertEqual(sorted(path.relative_to(retired).as_posix() for path in retired.rglob("*.parquet")), old)
+            self.assertEqual(sorted(path.name for path in (data / "market").iterdir() if path.is_dir()), ["agg_trade", "bar", "premium_index"])
+
 
 if __name__ == "__main__":
     unittest.main()

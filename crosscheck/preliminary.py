@@ -15,7 +15,7 @@ refusal by Binance's limits (HTTP 403, 418, 429 or 451) ends the comparison inst
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date
 import json
@@ -52,8 +52,9 @@ def working(output: Path) -> Iterator[Path]:
 
 
 def _link(real: files.Market, root: Path, table: str, symbols: list[str] | None) -> None:
-    """Link each file of `table` into `root`, in directories of its own: a write there replaces the link."""
-    for entry in files.entries(real, table, symbols):
+    """Link each file of `table` (that may hold `symbols`) into `root`, in directories of its own: a write there replaces
+    the link."""
+    for entry in files.month_files(real, table, symbols):
         target = root / entry.relative
         target.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(real.root / entry.relative, target)
@@ -85,12 +86,18 @@ def _sorted(table: str, batches: list[pa.RecordBatch]) -> list[pa.RecordBatch]:
     return rows.sort_by([(name, "ascending") for name in definition.key]).combine_chunks().to_batches()
 
 
-def _whole(market: files.Market, table: str, month: date, symbol: str | None, new: list[pa.RecordBatch]) -> files.Written:
+def _whole(market: files.Market, table: str, month: date, new: list[pa.RecordBatch]) -> files.Written:
     """The month's file of `table` again: its stored rows and the new ones."""
-    entry = files.data_file(table, month, symbol)
-    stored = list(files.read_table(market, None, table, None if symbol is None else [symbol], entry.start_ms,
-                                   entry.end_ms))
-    return files.write_file(market, table, month, symbol, _sorted(table, [*stored, *new]))
+    entry = files.data_file(table, month)
+    stored = list(files.read_table(market, None, table, None, entry.start_ms, entry.end_ms))
+    return files.write_file(market, table, month, None, _sorted(table, [*stored, *new]))
+
+
+def _pool(market: files.Market, symbols: list[str], new: Mapping[tuple[str, date], dict[str, list[pa.RecordBatch]]]) -> list[files.Written]:
+    """Each pool table's month again, once: the stored rows and the `new` ones of the run's contracts, no other's."""
+    return [files.write_contracts(market, table, month, {
+        symbol: files.contract_rows(table, month, symbol, _sorted(table, [*stored.to_batches(), *own[symbol]]))
+        for symbol, stored in files.month_rows(market, table, month, own).items()}, only=symbols) for (table, month), own in sorted(new.items())]
 
 
 def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
@@ -105,15 +112,14 @@ def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fe
             for month, part in _by_month(rows, lambda row: row[0]).items():
                 bars, _ = store.bar_rows(series.rows_table(part), symbol, price_type)
                 new.setdefault(month, []).append(store.bar_batch(symbol, price_type, bars))
-    return [_whole(market, "bar", month, None, batches) for month, batches in sorted(new.items())]
+    return [_whole(market, "bar", month, batches) for month, batches in sorted(new.items())]
 
 
 def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], start: int, end: int,
-            fetched: dict) -> list[files.Written]:
+            fetched: dict, new: dict) -> None:
     """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
     an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD).
-    With them their trades and taker buys after the last stored, where it holds any near the window."""
-    new: dict[tuple[str, date, str], list[pa.RecordBatch]] = {}
+    With them their trades and taker buys after the last stored, where it holds any near the window. Into `new` (_pool)."""
 
     def last(table: str, symbol: str) -> dict[str, int]:
         found: dict[str, int] = {}
@@ -133,11 +139,10 @@ def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], 
             for month, part in _by_month(rows, lambda row: row[0]).items():
                 if fresh := [row for row in part if row[0] > after]:
                     bars, _ = store.bar_rows(series.rows_table(fresh), symbol, "LAST")
-                    new.setdefault(("kline", month, symbol), []).extend(klines._rows(symbol, interval, bars).to_batches())
+                    new.setdefault(("kline", month), {}).setdefault(symbol, []).extend(klines._rows(symbol, interval, bars).to_batches())
                 if own := [row for row in part if row[0] > flowed.get(interval, high)]:
-                    new.setdefault(("kline_flow", month, symbol), []).extend(kline_flow.rows_of(
+                    new.setdefault(("kline_flow", month), {}).setdefault(symbol, []).extend(kline_flow.rows_of(
                         series.rows_table(own, kline_flow.SOURCE_SCHEMA), symbol, interval).to_batches())
-    return [_whole(market, table, month, symbol, batches) for (table, month, symbol), batches in sorted(new.items())]
 
 
 def _funding(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
@@ -160,7 +165,7 @@ def _funding(market: files.Market, symbols: list[str], start: int, end: int, fet
         fetched.setdefault(symbol, {})["funding"] = len(rows)
         for month, part in _by_month([(symbol, at, rate) for at, rate in rows], lambda row: row[1]).items():
             new.setdefault(month, []).extend(part)
-    return [_whole(market, "funding", month, None, [store.funding_batch(sorted(rows))])
+    return [_whole(market, "funding", month, [store.funding_batch(sorted(rows))])
             for month, rows in sorted(new.items())]
 
 
@@ -174,9 +179,8 @@ def _hourly_reads_left() -> float:
     return (rhythm.offset_ns + rhythm.visible_ns - now) / 1e9 if now >= rhythm.offset_ns - 2 * MINUTE_NS else 0
 
 
-def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, wait: bool) -> list[files.Written]:
-    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`)."""
-    written = []
+def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, new: dict, wait: bool) -> None:
+    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`). Into `new` (_pool)."""
     for symbol in symbols:
         if "metrics" in fetched.get(symbol, {}):
             continue
@@ -188,16 +192,15 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
             time.sleep(left)
         rows = stored_metrics.rest_metrics(symbol, low, end, patient=False) if low < end else []
         fetched.setdefault(symbol, {})["metrics"] = len(rows)
-        # A month REST gives no row of gets its file too: a replay runs through a contract without metrics.
+        # A month REST gives no row of is named absent (files.NONE): a replay runs through a contract without metrics.
         months: dict[date, list[tuple]] = {clock.ms_day(at).replace(day=1): [] for at in (*range(low, end, DAY), end - 1) if low < end}
         for month, part in sorted({**months, **_by_month(rows, lambda row: row[1])}.items()):
-            written.append(_whole(market, "metrics", month, symbol, [stored_metrics.batch(part)]))
-    return written
+            new.setdefault(("metrics", month), {}).setdefault(symbol, []).append(stored_metrics.batch(part))
 
 
-def _index_klines(market: files.Market, table: str, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
-    """Each contract's closes of `table` after its last stored one that reach a source before `end`: by then each has settled."""
-    written, step = [], STEP_NS // MS
+def _index_klines(market: files.Market, table: str, symbols: Iterable[str], start: int, end: int, fetched: dict, new: dict) -> None:
+    """Each contract's closes of `table` after its last stored one that reach a source before `end`: by then each has settled. Into `new` (_pool)."""
+    step = STEP_NS // MS
     end -= (STEP_NS + VISIBLE_NS) // MS
     for symbol in symbols:
         last = _last(market, table, symbol, "ts_open", start - SEARCH_MS, end)
@@ -207,9 +210,8 @@ def _index_klines(market: files.Market, table: str, symbols: Iterable[str], star
         months = {clock.ms_day(at).replace(day=1) for at in (*range(low, end, DAY), end - 1) if low < end}
         for month in sorted(months):  # also one REST gives no row of: a replay runs through missing days, not a missing month
             inside = (opens >= clock.day_ms(month)) & (opens < clock.day_ms(clock.next_month(month)))
-            written.append(_whole(market, table, month, symbol,
-                                  index_klines.rows_of(table, symbol, (opens[inside], closes[inside])).to_batches()))
-    return written
+            new.setdefault((table, month), {}).setdefault(symbol, []).extend(
+                index_klines.rows_of(table, symbol, (opens[inside], closes[inside])).to_batches())
 
 
 def _members(market: files.Market, symbols: list[str], start: int, end: int) -> list[files.Written]:
@@ -244,21 +246,22 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
     fetched: dict[str, dict] = {}
     with files.lock(copy):
         written = _members(copy, symbols, low, high) + _funding(copy, symbols, low, high, fetched)
+        new: dict[tuple[str, date], dict[str, list[pa.RecordBatch]]] = {}
 
         def in_turn() -> Iterable[str]:
             """The contracts, before each the metrics that may be read by then: an hourly run's minutes go to the other reads."""
             for symbol in symbols:
                 if "metrics" in received:
-                    written.extend(_metrics(copy, symbols, low, high, fetched, wait=False))
+                    _metrics(copy, symbols, low, high, fetched, new, wait=False)
                 yield symbol
-        written += _klines(copy, in_turn(), list(intervals), low, high, fetched)
+        _klines(copy, in_turn(), list(intervals), low, high, fetched, new)
         for table in received:
             if table != "metrics":
-                written += _index_klines(copy, table, in_turn(), low, high, fetched)
+                _index_klines(copy, table, in_turn(), low, high, fetched, new)
         bars = _bars(copy, in_turn(), low, high, fetched)
         if "metrics" in received:
-            written += _metrics(copy, symbols, low, high, fetched, wait=True)
-        written += bars  # placed last: the newest day comes from them
+            _metrics(copy, symbols, low, high, fetched, new, wait=True)
+        written += _pool(copy, symbols, new) + bars  # placed last: the newest day comes from them
         for item in written:
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):
                 raise AssertionError(f"{item.temporary} lies outside the preliminary market")

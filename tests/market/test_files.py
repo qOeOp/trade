@@ -158,6 +158,78 @@ class WriteAndRead(Directory):
         self.assertEqual(sorted(path.name for path in (self.root / "funding").iterdir()), ["2025-01.parquet"])
 
 
+class PoolFiles(Directory):
+    """A table whose month file holds every contract, each in its own row group (#6630)."""
+
+    def held(self, table: str, **filters) -> dict[str, files.Held]:
+        market = files.open_market(self.profile, "reader")
+        return {str(entry.symbol): entry.held for entry in files.entries(market, table, **filters)}
+
+    def add(self, table: str, rows: dict[str, list[pa.RecordBatch]], only=None) -> None:
+        market = self.importer()
+        with files.lock(market):
+            files.place(market, [files.write_contracts(market, table, JAN_1, {
+                symbol: files.contract_rows(table, JAN_1, symbol, batches) for symbol, batches in rows.items()}, only)])
+
+    def test_a_month_is_one_file_and_a_write_leaves_the_contracts_it_does_not_name_as_they_were(self):
+        self.add("metrics", {"ETHUSDT": [metrics("ETHUSDT", [JAN, JAN + DAY])], "BTCUSDT": [metrics("BTCUSDT", [JAN])], "OLDUSDT": []})
+        nulls = lambda count: {name: count for name in schema.METRICS_VALUES[1:]}  # noqa: E731
+        self.assertEqual(self.held("metrics"), {"BTCUSDT": files.Held(1, JAN, JAN, nulls(1)), "ETHUSDT": files.Held(2, JAN, JAN + DAY, nulls(2)),
+                                                "OLDUSDT": files.Held(nulls=nulls(0))})
+        eth = self.rows(None, "metrics", symbols=["ETHUSDT"])
+        self.add("metrics", {"OLDUSDT": [metrics("OLDUSDT", [JAN])], "BTCUSDT": [metrics("BTCUSDT", [JAN, JAN + 300_000])], "NEWUSDT": []})
+        self.assertEqual({symbol: held.rows for symbol, held in self.held("metrics").items()},
+                         {"BTCUSDT": 2, "ETHUSDT": 2, "NEWUSDT": 0, "OLDUSDT": 1})
+        self.assertEqual(self.rows(None, "metrics", symbols=["ETHUSDT"]), eth)
+        self.assertEqual(self.rows(None, "metrics")["symbol"].to_pylist(), ["BTCUSDT"] * 2 + ["ETHUSDT"] * 2 + ["OLDUSDT"])
+        self.assertEqual([path.relative_to(self.root).as_posix() for path in self.root.rglob("*.parquet")], ["metrics/2025-01.parquet"])
+        self.add("metrics", {}, only={"ETHUSDT", "NEWUSDT"})
+        self.assertEqual(self.held("metrics").keys(), {"ETHUSDT", "NEWUSDT"})
+
+    def test_a_contract_without_rows_is_named_only_where_none_differs_from_not_imported(self):
+        self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])], "ETHUSDT": []})
+        self.assertEqual(self.held("kline").keys(), {"BTCUSDT"})
+        self.add("index_price", {"BTCUSDT": []})  # a month file of absent contracts alone (crosscheck.preliminary)
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual((files.track_months(market, "2025-01-31", "index_price"), files.pool_latest(market, "index_price"),
+                          self.rows(None, "index_price").num_rows), ([("2025-01", "BTCUSDT")], {}, 0))
+
+    def test_rows_that_break_a_rule_are_refused_before_the_month_file_is_begun(self):
+        for symbol, batch in (("ETHUSDT", metrics("BTCUSDT", [JAN])), ("BTCUSDT", metrics("BTCUSDT", [FEB])),
+                              ("BTCUSDT", metrics("BTCUSDT", [JAN + DAY, JAN])), ("BTCUSDT", klines("BTCUSDT", [JAN]))):
+            with self.refusal("CHECK_FAILED"):
+                files.contract_rows("metrics", JAN_1, symbol, [batch])
+
+    def test_a_killed_write_leaves_the_month_as_it_was_and_an_earlier_versions_directory_is_not_a_month(self):
+        self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])]})
+        before = (self.root / "kline/2025-01.parquet").read_bytes()
+        market = self.importer()
+        with self.assertRaises(KeyboardInterrupt), files.lock(market):
+            files.write_contracts(market, "kline", JAN_1, {"ETHUSDT": files.contract_rows("kline", JAN_1, "ETHUSDT", [klines("ETHUSDT", [JAN])])})
+            self.assertEqual({entry.symbol for entry in files.entries(market, "kline")}, {"BTCUSDT", "ETHUSDT"})  # the import's own view
+            raise KeyboardInterrupt
+        (self.root / "kline/2024-12").mkdir()
+        pq.write_table(pa.Table.from_batches([klines("BTCUSDT", [JAN - DAY])]), self.root / "kline/2024-12/BTCUSDT.parquet")
+        self.assertEqual((self.root / "kline/2025-01.parquet").read_bytes(), before)
+        self.assertEqual(self.rows(None, "kline")["ts_open"].to_pylist(), [JAN])
+        self.assertEqual(files.retired(self.root), [self.root / "kline"])
+
+    def test_what_a_gather_read_stands_unless_its_own_contracts_rows_changed(self):
+        self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])]})
+        market = files.open_market(self.profile, "reader")
+
+        def basis() -> files.Basis:
+            found = files.Basis(market)
+            found.read("kline", JAN_1, lambda: files.month_rows(market, "kline", JAN_1, ["BTCUSDT"])["BTCUSDT"])
+            return found
+        first = basis()
+        self.add("kline", {"ETHUSDT": [klines("ETHUSDT", [JAN])]})
+        self.assertTrue(first.stands())
+        self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN, JAN + 3_600_000])]})
+        self.assertFalse(first.stands())
+        self.assertTrue(basis().stands())
+
+
 class Commits(Directory):
 
     def test_resolve_day(self):
@@ -245,9 +317,9 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(market), date(2025, 2, 17))
         with patch.object(files, "pool_latest", wraps=files.pool_latest) as read:  # an earlier day opens none of its files
             self.assertEqual(files.resolve_day(market, "2025-02-16"), "2025-02-16")
-            read.assert_not_called()
+            self.assertEqual({call.args[1] for call in read.call_args_list}, {"metrics"})
             self.assertEqual(files.resolve_day(market, "2025-02-17"), "2025-02-17")
-            read.assert_called()
+            self.assertEqual({call.args[1] for call in read.call_args_list}, {"metrics", "premium_index", "index_price"})
             with self.refusal("MARKET_DAY_UNRESOLVED"):
                 files.resolve_day(market, "2025-02-18")
 

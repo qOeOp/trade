@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -82,7 +83,7 @@ def metrics_rows(market: files.Market, market_day: str, symbol: str, low_ms: int
     """The stored metrics rows of [low_ms, min(high_ms, end_ms)) at `market_day`: create_time at or after low_ms
     and its visibility (create_time + 10 min) before the end, so a strategy is never handed a row stamped before its input
     starts. A row with an open interest of 0 is left out: REST gives none there, so Paper and Live see none (the archives hold such
-    rows beside sound ones, 299 of BTCUSDT in 2024-07). Each as (create_time, sum_open_interest, three ratios or None), in time order. A month without a metrics file exports none; the runner refuses
+    rows beside sound ones, 299 of BTCUSDT in 2024-07). Each as (create_time, sum_open_interest, three ratios or None), in time order. A month not imported exports none; the runner refuses
     it (METRICS_MISSING), but none of metrics_months."""
     stop = end_ms if high_ms is None else min(end_ms, high_ms)
     return [row for batch in files.read_table(market, market_day, "metrics", [symbol], low_ms,
@@ -92,13 +93,13 @@ def metrics_rows(market: files.Market, market_day: str, symbol: str, low_ms: int
 
 
 def metrics_months(market: files.Market, symbol: str, low_ms: int, high_ms: int) -> list[date]:
-    """The months meeting [low_ms, high_ms) imported: those with a metrics file, rows or none (market.metrics)."""
+    """The months meeting [low_ms, high_ms) imported: those whose metrics file has the contract, with rows or none (market.metrics)."""
     return [clock.ms_day(entry.start_ms) for entry in files.entries(market, "metrics", [symbol], low_ms, high_ms)]
 
 
 def index_rows(market: files.Market, market_day: str, table: str, symbol: str, low_ms: int, end_ms: int) -> tuple[np.ndarray, np.ndarray]:
     """(opens, closes) of the stored 5-minute klines of `table` (engine.index_klines.SERIES) that open at or after low_ms and
-    whose close is delivered before end_ms, in time order. A month without a file exports none; the runner refuses it."""
+    whose close is delivered before end_ms, in time order. A month not imported exports none; the runner refuses it."""
     read = [(batch.column("ts_open").to_numpy(), batch.column("close").to_numpy()) for batch in files.read_table(
         market, market_day, table, [symbol], low_ms, end_ms - (index_klines.STEP_NS + index_klines.VISIBLE_NS) // 1_000_000)]
     opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in read)]) for at in (0, 1))
@@ -166,9 +167,10 @@ def _export_episode(job: dict, path: Path) -> dict:
     facts = coverage.coverage_facts(market_day, symbol, start, end, raw["last"], raw["mark"], raw["funding"],
                                     stored["edges"], months)
     split = lifecycle.split_episodes(symbol, job.get("episodes"), raw, start_ns, end_ns)
-    venue = klines.stored(market, market_day, symbol, end)  # each piece's own: piece_cuts
+    first = job.get("klines_from")  # no month file before it holds the contract: not opened
+    venue = klines.stored(market, market_day, symbol, end, first)  # each piece's own: piece_cuts
     tracks = job["tracks"]
-    flows = kline_flow.stored(market, market_day, symbol, end) if "kline_flow" in tracks else None
+    flows = kline_flow.stored(market, market_day, symbol, end, first) if "kline_flow" in tracks else None
     places, grid = writers.price_grid(stored, terms["price_increment"])
     precision = writers.price_precision(terms["price_increment"], places, grid)
     size_increment = instrument.decimals(terms["size_increment"])
@@ -290,7 +292,7 @@ def exporter_sha256() -> str:
 def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]
                ) -> dict[str, str]:
     """By contract of `symbols`, the hash of the path, size and modification time of the files its export at
-    `market_day` before `end_ms` reads, its own and those every contract shares, and the universe months it lists in
+    `market_day` before `end_ms` reads, those with rows of it and those every contract shares, and the universe months it lists in
     export.json (every one at the market day): a month filled in later
     changes what a market day holds, and the stat is all this costs. Of bar an
     export reads every file through the market day (contract_history), so those after `end_ms` count too,
@@ -301,9 +303,10 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
     stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
     stats: dict[str | None, list] = {}
+    stat = functools.cache(lambda relative: (market.root / relative).stat())
     for table, stop in stops.items():
         for entry in files.entries(market, table, symbols, None, stop):
-            found = (market.root / entry.relative).stat()
+            found = stat(entry.relative)
             stats.setdefault(entry.symbol, []).append((entry.relative, found.st_size, found.st_mtime_ns))
     return {symbol: hashlib.sha256(json.dumps([stats.get(None), stats.get(symbol)]).encode()).hexdigest()
             for symbol in symbols}
@@ -418,8 +421,11 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
             for month, member in universe.months_of(market, market_day):
                 if member in months:
                     months[member].append(month)
+            since: dict[str, int] = {}
+            for entry in files.entries(market, "kline", missed, None, end_ns // 1_000_000):  # in start order
+                since.setdefault(str(entry.symbol), entry.start_ms)
             for job in jobs:
-                job["months"], job["work"] = months[job["symbol"]], str(work)
+                job["months"], job["work"], job["klines_from"] = months[job["symbol"]], str(work), since.get(job["symbol"])
             each = worker_memory(len(jobs), start_ns, end_ns, not TICKS.isdisjoint(tracks))
             with pools.room(each, workers or usable_workers(), "the export") as count, \
                     pools.worker_pool(count, computes=True) as pool:

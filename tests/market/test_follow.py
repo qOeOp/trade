@@ -22,7 +22,7 @@ from market import (archives, export, files, follow, health, kline_flow, klines,
                     tradeimport, universe)
 from shared import clock
 from shared.errors import Refusal
-from tests.market.directory import directory, read, seed, seed_klines
+from tests.market.directory import directory, dropped, read, seed, seed_klines
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
 from tests.market.test_gapfill import raw_archive
@@ -107,15 +107,15 @@ class KlineDueTests(unittest.TestCase):
         """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log, flow):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append(list(intervals))
             if "4h" in intervals:
                 raise refusal("SOURCE_CONFLICT")
-            return {"per_symbol": {"BTCUSDT": {"intervals": {interval: {"rows": 1} for interval in intervals}}}}
+            return SimpleNamespace(report={"intervals": {interval: {"rows": 1} for interval in intervals}})
         memory, kinds = follow.Memory(), {}
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
                 patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
-                patch.object(follow.klines, "import_month", side_effect=import_month):
+                patch.object(follow.klines, "gather", side_effect=gather), patch.object(follow.klines, "write", return_value=[]):
             follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
             self.assertEqual((len(calls), calls[1:]), (10, [[interval] for interval in klines.PREPARED]))
             self.assertEqual(memory.skipped, {("klines", "BTCUSDT 4h"): [JAN]})
@@ -127,13 +127,13 @@ class KlineDueTests(unittest.TestCase):
         """BARS_NOT_HELD refuses before any interval: it is not met again interval by interval, nor in a later round."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log, flow):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append(list(intervals))
             raise refusal("BARS_NOT_HELD")
         memory = follow.Memory()
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
                 patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
-                patch.object(follow.klines, "import_month", side_effect=import_month):
+                patch.object(follow.klines, "gather", side_effect=gather), patch.object(follow.klines, "write", return_value=[]):
             for _ in range(2):
                 follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, {})
         self.assertEqual(calls, [list(klines.PREPARED)])
@@ -559,12 +559,12 @@ class KlineFlowTests(unittest.TestCase):
     def filled(self, memory, answer, clock_=lambda: 0.0) -> tuple[list, dict]:
         calls, entry = [], {"rows": 0}
 
-        def import_contract(profile, month, cache, symbol, intervals, log):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append((month, symbol, list(intervals)))
-            return answer(symbol)
+            return SimpleNamespace(report=answer(symbol))
         with patch.object(kline_flow.files, "open_market"), patch.object(kline_flow.time, "monotonic", clock_), \
                 patch.object(kline_flow, "due", return_value={"BTCUSDT": ["1h", "1d"], "ETHUSDT": ["1h"]}), \
-                patch.object(kline_flow, "import_contract", side_effect=import_contract):
+                patch.object(kline_flow, "gather", side_effect=gather), patch.object(kline_flow, "write", return_value=[]):
             follow._round_kline_flow({}, {"bars": {JAN: FEB, FEB: MAR}}, None, Path("."), memory, None, lambda line: None,
                                      {"kline_flow": {"*": entry}}, lambda: None)
         return calls, entry
@@ -1023,7 +1023,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({row["symbol"]: clock.ms_day(given.trade_start_ns // 10**6) for row, given in inputs},
                          {"BTCUSDT": date(2025, 1, 10), "NEWUSDT": date(2025, 1, 22), "HOLEUSDT": date(2025, 1, 27)})
         self.assertIn("HOLEUSDT 34 (2025-01-27 to 2025-03-01)", " ".join(limitations))
-        (Path(profile["root"]) / files.relative_path("metrics", JAN, "NEWUSDT")).unlink()
+        dropped(profile, "metrics", JAN, "NEWUSDT")
         caught = refused(planned, error=RunnerRefusal)
         self.assertEqual((caught.code, "NEWUSDT 2025-01" in str(caught), "HOLEUSDT" in str(caught)), ("METRICS_MISSING", True, False))
 
@@ -1070,9 +1070,9 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"waiting"})
         self.assertEqual(stopped.stopped, {})
         self.cache = Path(tempfile.mkdtemp(dir=self.cache))  # the first round cached the sound archives
-        original = metrics.import_month
-        with serving(self.exchange(days)), patch.object(follow.metrics, "import_month", side_effect=lambda *a, **k: (
-                original(*a, **k) if a[3] == ["BTCUSDT"] else self.raising("DATA_SHAPE"))):
+        original = metrics.gather
+        with serving(self.exchange(days)), patch.object(follow.metrics, "gather", side_effect=lambda *a: (
+                original(*a) if a[5] == "BTCUSDT" else self.raising("DATA_SHAPE"))):
             status = self.round(profile, stopped, at(FEB, 2))
         self.assertEqual(status["contracts"]["BTCUSDT"]["state"], "caught_up")
         eth = status["contracts"]["ETHUSDT"]

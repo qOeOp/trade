@@ -40,6 +40,11 @@ Every file is written beside its place, every row checked, and renamed into it; 
 import read it, the import is `CONCURRENT_IMPORT`. An import changing several files places them in the order funding, terms,
 universe, bars, so a crash can only hold the market day back.
 
+A month is one file of every contract; only aggTrades keep one a contract. In `kline`, `kline_flow`, `premium_index`,
+`index_price` and `metrics` each contract is a row group of its own, so one contract is read without the others'
+([plan](../docs/plans/market-month-files-20261229.zh.md)). Their imports gather a month of all contracts first and write its
+file once, under the lock: what is gathered of a contract another import changed meanwhile is gathered again.
+
 A **market day** (YYYY-MM-DD) names the market data through that day. At market day D a table reads its rows before the end
 of D, the universe its months through that of D + 1 (a month's members depend only on the days before it), and the terms
 observed before the end of D + 1 (a day's data is imported the next day).
@@ -47,7 +52,7 @@ observed before the end of D + 1 (a day's data is imported the next day).
 - With no market day named, the latest is the earliest of the last complete days of the bars, the followed metrics, the
   premium index and the index price. A month's last day waits for the next month's members, so a market day's membership
   never changes. A later one is `MARKET_DAY_UNRESOLVED`.
-- A contract's metrics are followed when it holds a metrics file in the table's newest month or the one before, whatever
+- A contract's metrics are followed when it holds metrics rows in the table's newest month or the one before, whatever
   imported it, and still trades. `market follow` keeps every followed contract current, so a manual `market import-metrics`
   of another contract holds the latest day back only until its next round. A contract holds back no day before the eve of its
   first month in the universe, the first market day whose members it is among: until then, named or imported by hand too, it
@@ -260,8 +265,9 @@ Each round, in this order:
 | older history | what stored klines lack in `kline_flow`, then the metrics pool's earlier months, then the index series', each newest month first and for at most an hour a round (`left`). The index series' wait for a later round while either of the others uses up its hour |
 
 After each import and round the archive cache drops what the market holds and no later import reads (`market/archives.py`). A
-due contract's metrics month without a usable archive, while another contract holds rows of it, is a file without rows: a replay
-runs through it and counts those days in its limitations, while a month with no file refuses it (`METRICS_MISSING`). A day no
+due contract's metrics month without a usable archive, while another contract holds rows of it, is stored as asked for and
+absent (`none` in the month file's footer, as for the index series): a replay runs through it and counts those days in its
+limitations, while a month not imported refuses it (`METRICS_MISSING`). A day no
 contract has a usable archive of, or of any later day, stays missing (`lagging`) and the newest market day stays before it:
 the cause is then Binance's format or this import.
 

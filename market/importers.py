@@ -5,7 +5,7 @@ process pool and placed in order (`contract_files`)."""
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime
 import hashlib
 from pathlib import Path
@@ -54,17 +54,17 @@ def closed_month(month: date) -> tuple[int, int]:
     return start, end
 
 
-def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: str | None = None) -> dict:
+def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: str | None = None, locked: bool = True) -> dict:
     """The skeleton of the imports (bars, aggTrades, metrics, klines): the contracts named (`symbols`, None for
     the default; EMPTY_SYMBOLS), the month's [start, end) (`bounds(month)`, refusing MONTH_INVALID), the market under
-    its import lock (MARKET_EMPTY with the message `empty` when it holds no bars), `run(market, scope, start, end)`
+    its import lock unless `run` takes it itself, once it has gathered what to write (`locked`) (MARKET_EMPTY with the message `empty` when it holds no bars), `run(market, scope, start, end)`
     -> {per_symbol: {symbol: {rows, ...}}, ...} and one result: {month, per_symbol, the kind's own fields, rows (all
     contracts), market_day, seconds}."""
     started = time.monotonic()
     scope = scope_of(symbols)
     start, end = bounds(month)
     market = files.open_market(profile, "import")
-    with files.lock(market):
+    with files.lock(market) if locked else nullcontext():
         if empty is not None and market.empty:
             raise refuse("MARKET_EMPTY", empty)
         found = run(market, scope, start, end)

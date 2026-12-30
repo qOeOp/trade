@@ -523,13 +523,12 @@ class ImportTests(unittest.TestCase):
         exchange = self.exchange(days)
         for day in days:
             put(exchange, day, day_text(day, "ETHUSDT"), "ETHUSDT")
-        write = files.write_file
-        with serving(exchange), patch.object(files, "write_file", side_effect=lambda market, table, month, symbol, rows: (
-                write(market, table, month, symbol, rows) if symbol == "BTCUSDT" else self.raising("SCALE_LOSS"))):
+        checked = files.contract_rows
+        with serving(exchange), patch.object(files, "contract_rows", side_effect=lambda table, month, symbol, rows: (
+                checked(table, month, symbol, rows) if symbol == "BTCUSDT" else self.raising("SCALE_LOSS"))):
             caught = refused(metrics.import_month, profile, JAN, self.cache, ["ETHUSDT", "BTCUSDT"], log=lambda _: None)
         self.assertEqual(caught.code, "SCALE_LOSS")
         self.assertIn("written meanwhile: BTCUSDT", caught.message)
         stored = read(profile, "metrics")["symbol"].to_pylist()
         self.assertEqual((set(stored), len(stored)), ({"BTCUSDT"}, 31 * 288))
-        self.assertEqual(sorted(path.name for path in (Path(profile["root"]) / "metrics" / "2025-01").iterdir()),
-                         ["BTCUSDT.parquet"])
+        self.assertEqual([path.name for path in (Path(profile["root"]) / "metrics").iterdir()], ["2025-01.parquet"])

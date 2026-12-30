@@ -1740,7 +1740,7 @@ class LaterImportTests(unittest.TestCase):
 
 
 class KlineTests(unittest.TestCase):
-    """Binance's own klines of BTCUSDT's January, imported over its stored minutes: one file holding every interval,
+    """Binance's own klines of BTCUSDT's January, imported over its stored minutes: every interval in one file,
     each kline over whole minutes checked in price against them."""
 
     HOUR = 3_600_000
@@ -1868,12 +1868,12 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
         # A market that holds the klines only (imported before the table was) is due and fills it, its klines untouched.
         root = Path(self.profile["root"])
-        kline = root / "kline" / "2025-01" / "BTCUSDT.parquet"
+        kline = root / "kline" / "2025-01.parquet"
         before = kline.read_bytes()
-        (root / "kline_flow" / "2025-01" / "BTCUSDT.parquet").unlink()
+        (root / "kline_flow" / "2025-01.parquet").unlink()
         market = files.open_market(self.profile, "reader")
         self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d", "1h"]})
-        self.assertEqual(kline_flow.import_contract(self.profile, JAN, self.cache, "BTCUSDT", ["1h"], lambda line: None)["rows"], 744)
+        self.assertEqual(kline_flow.import_month(files.open_market(self.profile, "import"), JAN, self.cache, {"BTCUSDT": ["1h"]}, lambda line: None)["BTCUSDT"]["rows"], 744)
         self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d"]})
         self.assertEqual(self.imported(["1h", "1d"])["rows"], 0)
         self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
@@ -1899,7 +1899,7 @@ class KlineTests(unittest.TestCase):
                             "no quote volume": lambda row: ("", *true(row)[1:])}.items():
             with self.subTest(case):
                 for table in ("kline", "kline_flow"):
-                    (Path(self.profile["root"]) / table / "2025-01" / "BTCUSDT.parquet").unlink(missing_ok=True)
+                    (Path(self.profile["root"]) / table / "2025-01.parquet").unlink(missing_ok=True)
                 shutil.rmtree(self.cache, ignore_errors=True)
                 with patch("tests.market.exchange.flow", lambda row, given=given: given(row) if row[0] == whole[3][0] else true(row)):
                     self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", broken, "1d")
@@ -1928,7 +1928,7 @@ class KlineTests(unittest.TestCase):
 
     def test_the_backfill_reads_its_sources_without_the_import_lock_and_again_when_the_klines_changed(self):
         self.imported(["1d"])
-        file = Path(self.profile["root"]) / "kline_flow" / "2025-01" / "BTCUSDT.parquet"
+        file = Path(self.profile["root"]) / "kline_flow" / "2025-01.parquet"
         file.unlink()
         given, reads = kline_flow._given, []
 
@@ -1938,7 +1938,7 @@ class KlineTests(unittest.TestCase):
                 self.imported(["1h"])  # another import takes the lock meanwhile
             return given(*args)
         with patch.object(kline_flow, "_given", slow):
-            found = kline_flow.import_contract(self.profile, JAN, self.cache, "BTCUSDT", ["1d"], lambda line: None)
+            found = kline_flow.import_month(files.open_market(self.profile, "import"), JAN, self.cache, {"BTCUSDT": ["1d"]}, lambda line: None)["BTCUSDT"]
         self.assertEqual((found["rows"], reads.count("1d")), (31, 2))
         self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
 
@@ -1946,7 +1946,7 @@ class KlineTests(unittest.TestCase):
         self.imported(["1h", "1d"])
         market, day = files.open_market(self.profile, "import"), day_ms(JAN) + 3 * DAY
         with files.lock(market):
-            files.place(market, kline_flow.without(market, JAN, "BTCUSDT", {"1d": [day]}))
+            files.place(market, kline_flow.without(market, JAN, {"BTCUSDT": {"1d": [day]}}))
         self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d"]})
         self.assertEqual(self.flows(), [row for row in self.given(DAY, "1d") if row[1] != day] + self.given(self.HOUR, "1h"))
         self.imported(["1d"])

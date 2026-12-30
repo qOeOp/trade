@@ -202,10 +202,10 @@ COMMANDS = [
                 "fallback: a value inexact or outside signed int64 refuses the whole month; a sequence gap within or "
                 "between batches, days or the eve refuses unless the day's raw trades archive fills it."),
     command(_month_import("klines", "intervals"), "market", "import-klines", "import one month of Binance's own klines of longer "
-         "intervals through the stored minutes, one file per contract", (
-        "each contract's month file in kline with the klines of the intervals whose close the stored minutes reach, "
-        "added after the stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
-        "kline; a refused contract leaves the earlier ones' files; no change to bars. The first "
+         "intervals through the stored minutes", (
+        "the month's kline file with each contract's klines of the intervals whose close the stored minutes reach "
+        "added after its stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
+        "kline; a refused contract leaves the earlier ones written; no change to bars. The first "
         "klines of an interval change the content hash of every replay export that holds them, also for a source that does not "
         "read them: a registered grid point not run yet and a control replayed before are then refused (EXECUTION_MISMATCH, "
         "COMPARABILITY_MISMATCH) until a new registration, after `replay reproduce --image` of its control, if any, "
@@ -230,10 +230,10 @@ COMMANDS = [
                 "public REST settles when its minutes were restated. A refusal is the first refused contract's, naming "
                 "the contracts written."),
     command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
-         "held, one file per contract", (
-        "sum_open_interest and the three long/short ratios at each create_time in metrics: each contract's month file "
-        "with the published days it lacks added, through the last closed UTC day; a refused contract leaves the earlier "
-        "ones' files; no change to bars, quotes, trades or replay exports",
+         "held", (
+        "sum_open_interest and the three long/short ratios at each create_time in metrics: the month's file with the "
+        "published days each contract lacks added, through the last closed UTC day; a refused contract leaves the earlier "
+        "ones written; no change to bars, quotes, trades or replay exports",
         "month, per_symbol (each contract: from, through (exclusive end day), readings (daily rows, "
         "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
@@ -243,7 +243,7 @@ COMMANDS = [
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
                 "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
                 "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
-                "month, while others hold rows of it, gets a file without rows. A refusal is the first refused contract's, "
+                "month, while others hold rows of it, is stored as an imported month without rows. A refusal is the first refused contract's, "
                 "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
@@ -359,7 +359,7 @@ coverage[].metrics: open interest and long/short ratios (market import-metrics):
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
 coverage[].premium_index, index_price: the closes of Binance's 5-minute premium index and index price klines: months [{month, rows}], first_ms, last_ms (opens),
-uncovered_intervals_ms (the parts no file holds; a file without rows is an imported month without them).
+uncovered_intervals_ms (the parts not imported; an imported month may have no rows).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or
 inferred: computed from the first stored month of a coin exchangeInfo no longer lists, observed at its first minute),
