@@ -211,8 +211,9 @@ COMMANDS = [
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
         "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
         "(whole buckets of minutes without a kline), unlike_minutes (public REST's klines stored where the archive's "
-        "differs from the minutes and REST's does too), volume_short (klines holding over 1% less volume than their "
-        "minutes, stored as given), source_rows), flow (kline_flow: rows, quote_outside (quote volumes "
+        "differs from the minutes and REST's does too), volume_replaced (public REST's klines stored where the archive's "
+        "holds over 1% less volume than the minutes and REST's holds theirs), volume_short (klines holding over 1% less "
+        "volume than their minutes, REST's too, stored as given), source_rows), flow (kline_flow: rows, quote_outside (quote volumes "
         "outside the kline's volume at its low and high, stored as given), refused {interval: why no source gives some of "
         "its klines with sound taker buys; the klines stand})), rows (all contracts), market_day, seconds; a line per "
         "contract on stderr"), MARKET, month("a month that has begun"),

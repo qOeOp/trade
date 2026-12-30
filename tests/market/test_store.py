@@ -1767,8 +1767,8 @@ class KlineTests(unittest.TestCase):
     def test_a_month_holds_each_interval_once_and_a_second_import_adds_nothing(self):
         first = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual(first["intervals"]["1d"] | {"source_rows": None},
-                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0, "unlike_minutes": 0, "volume_short": 0,
-                          "source_rows": None})
+                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0, "unlike_minutes": 0,
+                          "volume_replaced": 0, "volume_short": 0, "source_rows": None})
         second = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual((second["rows"], second["intervals"]["1d"]["rows"]), (31 * 24, 0))
         stored = rows(self.profile, "kline", ["BTCUSDT"])
@@ -1909,6 +1909,38 @@ class KlineTests(unittest.TestCase):
         self.assertEqual((found["unlike_minutes"], found["volume_short"]),
                          ([], [{"day": "2025-01-04", "intervals": {"1h": 1, "1d": 1}, "least": 0.25}]))
 
+    def shortened(self, at: int, share: str = "0.4") -> None:
+        """The archive's 1d kline `at` holds `share` of its volume."""
+        given = native(self.minutes, DAY)
+        given[at] = (*given[at][:5], str(Decimal(given[at][5]) * Decimal(share)), *given[at][6:])
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", given, "1d")
+
+    def test_a_kline_short_of_volume_is_rests_when_rest_holds_the_minutes_volume_at_the_same_prices(self):
+        """#6231; the owner, 2026-12-24. A held month is repaired by importing it again, taker buys included."""
+        self.shortened(3)
+        held = lambda: rows(self.profile, "kline", ["BTCUSDT"])["volume"].to_pylist()[3]
+        whole, short = 1440 * 15000, 1440 * 15000 * 4 // 10
+        day = day_ms(JAN) + 3 * DAY
+        for case, change in {"no kline": None, "as short": lambda row: (*row[:5], "0.6", *row[6:]),
+                             "another high": lambda row: (*row[:2], "300.00", *row[3:]),
+                             "2% more": lambda row: (*row[:5], "1.53", *row[6:])}.items():
+            with self.subTest(case):
+                self.found.rest[("LAST", "BTCUSDT")] = [] if change is None else [
+                    change(row) if day <= row[0] < day + DAY else row for row in self.minutes]
+                reading = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
+                self.assertEqual((held(), reading["volume_replaced"], reading["volume_short"]), (short, 0, 1))
+        self.assertNotIn(day, [row[1] for row in self.flows() if row[3] == whole])
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        reading = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
+        self.assertEqual((held(), reading["volume_replaced"], reading["volume_short"], reading["rows"], reading["source_rows"]),
+                         (whole, 1, 0, 0, {"monthly": 30, "daily": 0, "rest": 1}))
+        self.assertEqual(self.flows(), self.given(DAY, "1d"))
+        # REST drops a delisted contract: what it gave stays, and the month can still be imported again.
+        self.found.rest[("LAST", "BTCUSDT")] = []
+        reading = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
+        self.assertEqual((held(), reading["volume_short"]), (whole, 0))
+        self.assertEqual([row for row in self.flows() if row[0] == "1d"], self.given(DAY, "1d"))
+
     def flows(self) -> list[tuple]:
         """(interval, open, trades, quote volume, taker buys, their quote volume) as stored."""
         table = rows(self.profile, "kline_flow", ["BTCUSDT"])
@@ -1949,7 +1981,8 @@ class KlineTests(unittest.TestCase):
         """UNFIUSDT 1h 2023-11-30T12:00Z: the archive gives more taker buys than volume; REST's row is another kline."""
         whole, true = native(self.minutes, DAY), flow
         broken = [*whole[:3], (*whole[3][:5], "10.0", *whole[3][6:]), *whole[4:]]
-        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        self.found.rest[("LAST", "BTCUSDT")] = [(*row[:5], "0.6", *row[6:]) if whole[3][0] <= row[0] < whole[4][0] else row
+                                                for row in self.minutes]  # short of the minutes too
         for case, given in {"more taker buys than volume": lambda row: true(whole[3]),
                             "taker quote above quote volume": lambda row: (*true(row)[:3], "999999999"),
                             "nine decimals": lambda row: ("1.123456789", *true(row)[1:]),
@@ -2024,7 +2057,7 @@ class KlineTests(unittest.TestCase):
     def test_stored_klines_the_sources_now_contradict_refuse_the_import(self):
         self.imported(["1d"])
         wrong = native(self.minutes, DAY)
-        wrong[0] = (*wrong[0][:5], "9.0", *wrong[0][6:])
+        wrong[0] = (*wrong[0][:5], str(Decimal(wrong[0][5]) + 9), *wrong[0][6:])
         self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
         shutil.rmtree(self.cache / "data", ignore_errors=True)
         for path in self.cache.rglob("*"):
@@ -2062,7 +2095,7 @@ class KlineTests(unittest.TestCase):
             report = klines.import_month(self.profile, FEB, self.cache, ["1d", "1h"], ["BTCUSDT"],
                                          log=lambda line: None)["per_symbol"]["BTCUSDT"]["intervals"]
         self.assertEqual(report["1d"], {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
-                                        "missing": 0, "unlike_minutes": 0, "volume_short": 0,
+                                        "missing": 0, "unlike_minutes": 0, "volume_replaced": 0, "volume_short": 0,
                                         "source_rows": {"monthly": 0, "daily": 0, "rest": 0}})
         self.assertEqual((report["1h"]["rows"], report["1h"]["source_rows"]),
                          (2, {"monthly": 0, "daily": 2, "rest": 0}))

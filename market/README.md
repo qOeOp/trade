@@ -87,9 +87,12 @@ writer, and read-only into paper and ide. It has no copy: its code fetches and r
   month's through each contract's stored minutes. A kline whose bucket holds every minute must have the prices those minutes
   give; an archive kline that does not is replaced by public REST's, which warm-up reads in Paper and Live
   (`SOURCE_CONFLICT` when REST holds none). On incident days REST's own kline may differ from its minutes
-  (`unlike_minutes`) or hold less volume than they do (`volume_short`, #6231): it is stored as given, coverage lists its day,
-  and a replay names those it reads in its limitations. Those of 3m and 5m, imported on demand, are in an export's input
-  identity only when a replayed source declares them (`registration.inputs.market_inputs`).
+  (`unlike_minutes`): it is stored as given. An archive kline with the minutes' prices but over 1% less volume than they hold
+  is REST's too when REST's has those prices and that volume (`volume_replaced`, #6231). Where REST is as short, it is stored
+  as given, as Paper and Live read it (`volume_short`): coverage lists its day, and a replay names those it reads in its
+  limitations. Importing a held month again replaces such klines and their trades and taker buys, and nothing else. Those of 3m and 5m,
+  imported on demand, are in an export's input identity only when a replayed source declares them
+  (`registration.inputs.market_inputs`).
 - **Trades and taker buys of each kline** (`kline_flow.py`, [plan](../docs/plans/kline-taker-flow-20261224.zh.md)): the trade
   count, quote volume, and base and quote volume of the taker buys, taken only from a source row that is the stored kline. A
   kline no source gives so stays without (`flow.refused`). A minute's are not stored. They move no market day.

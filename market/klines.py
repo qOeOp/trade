@@ -8,10 +8,11 @@ minutes are (monthly archive, daily archive, public REST; market.stitch_series).
 Each kline whose bucket holds every minute is checked against those minutes (market.derive_bars). One with a different
 open, high, low or close is public REST's, which Paper's and Live's warm-up reads (#5095: on Binance incident days the
 archives hold placeholders, and REST's kline is sometimes built from part of the trades its own minutes hold; the import
-counts those); with no REST kline it is a source error that refuses the contract's month (SOURCE_CONFLICT). Volume
-never refuses or replaces a kline: on incident days the archives, and often REST too, give less of it than the minutes
-hold (#6231). The import counts those klines (`volume_short`), market coverage lists their days and a replay names the
-ones it reads. A kline over missing minutes is stored unchecked and counted.
+counts those); with no REST kline it is a source error that refuses the contract's month (SOURCE_CONFLICT). One with
+those prices but over KLINE_VOLUME_SHORT less volume than the minutes is REST's when REST's has the same prices and the
+minutes' volume (#6231; the owner, 2026-12-24). On incident days REST is often as short as the archive: such a kline is
+stored as given, which is what Paper and Live read; the import counts it (`volume_short`), market coverage lists its day
+and a replay names those it reads. A kline over missing minutes is stored unchecked and counted.
 
 An import gathers what it adds before it takes the import lock, and writes the month's file once for all its contracts.
 An import of a month the file already holds an interval of adds the klines after the stored ones, and the stored ones
@@ -257,7 +258,7 @@ def _gather(market: files.Market, month: date, cache: Path, symbol: str, interva
             answered = series._rest("LAST", symbol, a, b, False, interval)
             return store.bar_rows(answered, symbol, "LAST")[0] if answered.num_rows else store._empty_bars()
         archived = {name: values.copy() for name, values in bars.items()}
-        reading = check(label, interval, bars, minutes, step, rest)
+        reading = check(label, interval, bars, minutes, step, rest, own)
         used = dict(used)
         settled = reading.pop("settled")
         for opened in settled:  # REST's now, no longer the archive's (#5126)
@@ -272,9 +273,11 @@ def _gather(market: files.Market, month: date, cache: Path, symbol: str, interva
     rows = files.contract_rows("kline", month, symbol, pa.concat_tables(kept).sort_by(
         [(name, "ascending") for name in schema.KLINE.key]).combine_chunks().to_batches())
     unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
+    whole = sum(reading["volume_replaced"] for reading in report["intervals"].values())
     short = sum(reading["volume_short"] for reading in report["intervals"].values())
     log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
         + (f", {unlike} of them public REST's unlike the minutes" if unlike else "")
+        + (f", {whole} of them public REST's for its volume" if whole else "")
         + (f", {short} short of their minutes' volume" if short else "")
         + (f", {restated} stored ones restated" if restated else ""))
     return Gathered(rows, changed, report, basis)
@@ -284,7 +287,7 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
                     archived: dict[str, np.ndarray], settled: set[int]) -> int:
     """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise), but for one stored as
     the archive gives it that public REST settles now (`settled`): the minutes under it were restated (#5122), and REST's
-    replaces it. Nothing is added before the last stored one (#5520), as for the minutes (store._compare_bars). The
+    replaces it, or one short of volume that REST gives whole (#6231). Nothing is added before the last stored one (#5520), as for the minutes (store._compare_bars). The
     count of those restated."""
     index = {int(ts): i for i, ts in enumerate(bars["ts_open"])}
     held = set(own.column("ts_open").to_pylist())
@@ -306,7 +309,7 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
 
 
 def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray],
-          step: int, rest=None) -> dict:
+          step: int, rest=None, stored: pa.Table | None = None) -> dict:
     """Readings of the klines against the stored minutes; SOURCE_CONFLICT when a kline whose bucket holds every minute
     has another open, high, low or close than those minutes give (market.derive_bars). `volume_short`
     counts those that end holding less volume than their minutes (compare), stored as Binance gives them.
@@ -316,27 +319,41 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     longer intervals hold the placeholders the minute archives held; REST gives what Paper's and Live's warm-up
     reads). `settled` lists their opens, `unlike_minutes` counts those of them whose REST kline still differs from the
     minutes: on some of those days Binance's REST kline is built from part of the trades its own minutes hold.
-    `checked` counts the klines over every minute that end equal in price to them (#5126)."""
+    `checked` counts the klines over every minute that end equal in price to them (#5126).
+
+    One short of volume alone is replaced likewise by REST's when that has the same prices and a volume within
+    KLINE_VOLUME_SHORT of the minutes' (`volume_replaced`), or, where REST holds none any more, by such a one already
+    `stored`, REST's of an earlier import."""
     derived, index, (checked, unchecked, without, differs, short) = compare(klines, minutes, step)
-    settled, unlike = [], 0
-    if differs and rest is not None:
+    settled, unlike, replaced = [], 0, 0
+    if (differs or short) and rest is not None:
         runs: list[list[int]] = []
-        for opened in differs:
+        for opened in sorted({*differs, *short}):
             if runs and runs[-1][1] == opened:
                 runs[-1][1] = opened + step
             else:
                 runs.append([opened, opened + step])
-        wanted, answered = set(differs), {}
+        wanted, answered = {*differs, *short}, {}
         for a, b in runs:
             found = rest(a, b)
             answered.update({int(ts): {name: int(found[name][k]) for name in series.COLUMNS}
                              for k, ts in enumerate(found["ts_open"].tolist()) if int(ts) in wanted})
         rows = {int(ts): k for k, ts in enumerate(klines["ts_open"].tolist())}
-        for ts, row in answered.items():
+        kept = {row["ts_open"]: row for row in stored.filter(pc.is_in(stored.column("ts_open"), pa.array(
+            sorted(short), pa.int64()))).to_pylist()} if stored is not None else {}
+        prices = set(differs)
+        for ts in sorted(wanted):
+            row = answered.get(ts) or (kept.get(ts) if ts not in prices else None)
+            whole = {name: int(derived[name][index[ts]]) for name in (*PRICES, "volume")}
+            if row is None or ts not in prices and (any(row[name] != whole[name] for name in PRICES) or abs(
+                    row["volume"] - whole["volume"]) > whole["volume"] * KLINE_VOLUME_SHORT):
+                continue
             for name in series.COLUMNS:
                 klines[name][rows[ts]] = row[name]
-            settled.append(ts)
-            unlike += any(row[name] != int(derived[name][index[ts]]) for name in PRICES)
+            if ts in answered:
+                settled.append(ts)
+            unlike += any(row[name] != whole[name] for name in PRICES)
+            replaced += ts not in prices
         differs = [ts for ts in differs if ts not in answered]
         short = compare(klines, minutes, step)[2][4]
     if differs:
@@ -346,7 +363,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     missing = sum(1 for ts in derived["ts_open"].tolist() if ts not in held_klines
                   and ts + step <= int(minutes["ts_open"][-1]) + MINUTE)
     return {"checked": checked - unlike, "unchecked": unchecked, "without_minutes": without, "missing": missing,
-            "settled": settled, "unlike_minutes": unlike, "volume_short": len(short)}
+            "settled": settled, "unlike_minutes": unlike, "volume_replaced": replaced, "volume_short": len(short)}
 
 
 def compare(klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray], step: int
