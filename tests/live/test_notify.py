@@ -843,6 +843,15 @@ class Collecting(LiveViewFixture):
                      observed_ns=7)
         (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
         self.assertEqual(fact["launched_ns"], 7)
+
+        def launched_meanwhile(*args, observed=notify.views.observed):
+            found = observed(*args)
+            state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="reconcile", container="r",
+                         observed_ns=8)
+            return found
+        with patch.object(notify.views, "observed", side_effect=launched_meanwhile):
+            (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
+        self.assertEqual(fact["launched_ns"], 7, "an ending is not told under a launch that came after it was read")
         with (self.directory / "lifecycle.jsonl").open("a") as stream:
             stream.write("{}\n")  # a damaged row hides no run
         self.assertEqual(len(notify.collect(SimpleNamespace(root=self.root,
