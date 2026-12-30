@@ -1507,6 +1507,15 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual([call.kwargs["fees"] for call in read.call_args_list], fees)
                 self.assertEqual(build.call_args.args[0].mode, mode)
 
+    def test_a_start_again_beside_a_wrong_clock_is_given_back_before_any_commission(self):
+        args = self.armed_run()
+        broken = {**self.flat_snapshot(), "positions": [{}]}  # a clock outside its limits is said first
+        for found in (self.flat_snapshot(), broken):
+            with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=found) as read, \
+                    mock.patch.object(live, "require_clock", side_effect=LiveRefusal("LIVE_CLOCK", "2000 ms ahead")):
+                self.assertEqual(live.execute(args), 3)
+                self.assertEqual([call.kwargs["fees"] for call in read.call_args_list], [False])
+
     def test_a_first_start_reads_the_commissions_and_a_reconciliation_none(self):
         for mode, fees in (("preflight", True), ("reconcile", False)):
             (self.output / "armed.json").write_text("{}")

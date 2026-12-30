@@ -282,9 +282,9 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | killed after it journalled a stop that ends the run | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
-A start again reads the account first, then checks the clock and account modes (`resuming`). On a flat account it reads every
-contract's commission, which takes minutes with more than about 75 contracts, and the account once more; then it builds the
-source, warms up and trades. One that holds or finishes a stop reads no commission.
+A start again reads the account first and checks the clock. On a flat account it then reads every contract's commission, which
+takes minutes with 75 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
+warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
 during a hold ends it as `reconcile` does.

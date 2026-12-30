@@ -173,11 +173,7 @@ def venue_flat(session: Session, snapshot: dict, observation: str) -> bool:
     the slot of an empty account."""
     if any(not isinstance(snapshot.get(name), list) for name in ("positions", "orders", "algo_orders")):
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "release needs complete position and order lists from the venue")
-    try:
-        require_flat(snapshot)
-    except Refusal as exc:
-        if exc.code != "LIVE_ACCOUNT_NOT_FLAT":
-            raise
+    if not flat(snapshot):
         return False
     session.event("venue_flat", observation=observation)
     return True
@@ -228,13 +224,13 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         # Many contracts' commissions take minutes (rest_pace): a start again looks at its positions first, and only one that
         # will trade reads them, then the account anew (#6735).
         snapshot = observer.snapshot(manifest["symbols"], fees=args.mode != "reconcile" and not resuming)
-        if resuming and session.begun_stop is None and flat(snapshot):
-            snapshot = observer.snapshot(manifest["symbols"], fees=True)
-        answered = moment()
         if clock is not None:
             snapshot["clock"] = clock
         if resuming:
             require_clock(snapshot)
+            if session.begun_stop is None and flat(snapshot):
+                snapshot = {**observer.snapshot(manifest["symbols"], fees=True), "clock": clock}
+        answered = moment()
     except Refusal as exc:
         if not resuming or exc.code not in GIVEN_BACK:
             raise
