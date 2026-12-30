@@ -593,7 +593,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
             state.append(directory / "lifecycle.jsonl", "launch_unresolved", run_id, mode=mode)
             raise
         state.append(directory / "lifecycle.jsonl", "launch_never_ran", run_id, container=runner)
-        with suppress(LiveRefusal):  # else the control's next pass gives back the account and what was made for it
+        with suppress(LiveRefusal, OSError):  # else the control's next pass gives back the account and what was made for it
             maintain_locked(root, run_id)
         raise state.fail("LIVE_DOCKER_UNAVAILABLE", "Docker could not start the runner, which never ran: the run is as "
                                                     "it was before, and may be asked for again") from exc

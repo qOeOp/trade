@@ -79,7 +79,7 @@ container, or one created and never started, which is removed (`launch_never_ran
 start gives the account and its network back and can be asked again, by the same request too, with its Paper check and
 passphrase; an interrupted run is started again,
 within the control's restarts an hour. After a timeout, or while Docker does not answer, the runner may be alive and the
-account stays held.
+account stays held; so it does where the disk is too full to write that row.
 
 **Native settings.** The execution client and the source run native `HEDGING` with `use_position_ids=False` (virtual
 positions, one per entry order, on the account's LONG and SHORT sides) and UUID client order IDs; allocation, initialization

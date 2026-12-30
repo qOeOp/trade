@@ -90,6 +90,16 @@ class NeverRanTests(LiveFixture):
         self.assertEqual(len(self.asked), 3)
         self.assertFalse(runs.restarts_due(self.directory, time.time_ns()), "a failed one counts")
 
+    def test_a_failed_first_start_is_no_restart_of_the_hour(self):
+        with self.failing():
+            refused(self.launched, error=LiveRefusal)
+        self.launch_record()
+        state.write_new(self.directory / "out" / "armed.json", b"{}")
+        for left in (True, True, False):
+            with self.failing():
+                refused(self.launched, error=LiveRefusal)
+            self.assertIs(runs.restarts_due(self.directory, time.time_ns()), left)
+
     def test_a_check_before_it_keeps_its_result(self):
         state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="preflight",
                      container="runner", credentials_path=str(self.credentials))
@@ -179,6 +189,32 @@ class NeverRanResourcesTests(LiveFixture):
             else:
                 self.assertEqual(maintain(self.root, self.run_id)["state"], "prepared")
                 self.assertEqual((self.host.containers, set(self.host.networks)), ({}, {"bridge"}))
+
+    def test_a_disk_too_full_to_give_the_account_back_still_answers_dockers_refusal(self):
+        append = state.append
+
+        def full(path, event, *args, **details):
+            if event == "released":
+                raise OSError(28, "No space left on device")
+            append(path, event, *args, **details)
+        with patch.object(state, "append", side_effect=full):
+            self.assertEqual(self.launch_refused("run"), "LIVE_DOCKER_UNAVAILABLE")
+        self.assertEqual(runs.active_run(self.root), self.run_id)
+        maintain(self.root, self.run_id)
+        self.assertEqual((runs.active_run(self.root), self.host.containers), (None, {}))
+
+    def test_what_a_start_made_before_any_launch_or_did_not_record_is_removed_too(self):
+        egress = patch.object(host_runtime, "egress_command", side_effect=LiveRefusal("LIVE_DOCKER_UNAVAILABLE", "no"))
+        with egress:  # after its network, before its launch
+            self.launch_refused("run")
+        self.assertEqual([row["event"] for row in runs.host_events(self.directory)], ["prepared", "network_created"])
+        maintain(self.root, self.run_id)
+        self.assertEqual((set(self.host.networks), runs.active_run(self.root)), ({"bridge"}, None))
+        (self.directory / "lifecycle.jsonl").unlink()
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id, credential_ref="a" * 32)
+        self.host.networks[self.names["network"]] = self.host.stock[self.names["network"]]  # cut before its row
+        self.launch_refused("run")
+        self.assertEqual(set(self.host.networks), {"bridge"})
 
     def idle(self):
         with state.serialized(self.root) as root:
