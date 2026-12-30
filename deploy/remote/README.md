@@ -66,9 +66,10 @@ it again.
 - A host already running it keeps running it, and Paper and Live go on. While the record is empty a tick no longer recreates
   compose services. The next admitted version replaces it; to leave it sooner, [return to the previous version by
   hand](#returning-to-the-previous-version-by-hand).
-- Withdrawing a version older than the newest one changes nothing here: `release-ready` records nothing for it. A host kept on
-  its line (below) may still have such a version waiting for Live; keep it off by hand with
-  `sudo install -D /dev/null /var/lib/trade-release/failed/<commit>`.
+- Withdrawing a version older than the newest one changes nothing here: `release-ready` records nothing for it. One case
+  needs a step by hand: a version of a later line is out, and this host, which stays on its line (below), still has the
+  withdrawn patch waiting for Live. Before Live next becomes idle, run
+  `sudo install -D /dev/null /var/lib/trade-release/failed/<the withdrawn version's commit>`; the host then never installs it.
 
 When the release list cannot be read, `release-ready` fails and `deploy-ready` stays as it is; its next run decides.
 
