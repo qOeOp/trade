@@ -26,6 +26,11 @@ def bar(close, kind=KIND):
     return Bar(BarType.from_str(kind), price, price, price, price, Quantity.from_str("1"), close - 1_000_000, close)
 
 
+def answer(found):
+    """As Nautilus answers a request: ts_init is when it came."""
+    return Bar(found.bar_type, found.open, found.high, found.low, found.close, found.volume, found.ts_event, found.ts_init + 17 * 10**9)
+
+
 class RefetchTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -77,7 +82,7 @@ class RefetchTests(unittest.TestCase):
         self.tick(16)
         self.tick(17)
         self.assertEqual((self.asked, self.requested.call_count), ([(KIND, CLOSE)], 1))
-        self.assertTrue(live_refetch.answered(self.source, [bar(CLOSE)]))
+        self.assertTrue(live_refetch.answered(self.source, [answer(bar(CLOSE))]))
         self.tick(18)
         self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[KIND], unread=[])
         self.came[KIND] = CLOSE
@@ -94,12 +99,12 @@ class RefetchTests(unittest.TestCase):
         self.source._runner_klines = {"bars": {KIND}, "flows": {KIND}}
         self.rows = [kline := self.kline()]
         self.tick(16)
-        self.assertFalse(live_refetch.answered(self.source, [bar(CLOSE - STEP)]))  # another request's
+        self.assertFalse(live_refetch.answered(self.source, [answer(bar(CLOSE - STEP))]))  # another request's
         with mock.patch.object(live_refetch.flow, "of_kline", return_value="flow"):
-            self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
-        self.assertTrue(live_refetch.answered(self.source, [kline[0]]))  # and nothing more
+            self.assertTrue(live_refetch.answered(self.source, [answer(kline[0])]))
+        self.assertTrue(live_refetch.answered(self.source, [answer(kline[0])]))  # and nothing more
         self.assertEqual(self.files(), 1)
-        self.assertTrue(live_refetch.answered(other, [kline[0]]))
+        self.assertTrue(live_refetch.answered(other, [answer(kline[0])]))
         self.assertEqual(self.files(), 0)
         self.assertEqual([one.on_bar.call_args.args[0].ts_event for one in (self.source, other)], [kline[0].ts_event] * 2)
         self.source.on_data.assert_called_once_with("flow")
@@ -130,7 +135,7 @@ class RefetchTests(unittest.TestCase):
             self.tick(16)
         for left in range(len(kinds), 0, -1):
             self.assertEqual(self.files(), min(left, live_refetch.HANDED))
-            self.assertTrue(live_refetch.answered(self.source, [next(iter(self.session.refetch.asked.values())).bar]))
+            self.assertTrue(live_refetch.answered(self.source, [answer(next(iter(self.session.refetch.asked.values())).bar)]))
         self.assertEqual((self.files(), self.source.on_bar.call_count), (0, len(kinds)))
         self.tick(17)
         self.assertEqual(sorted(kind for call in self.session.event.call_args_list for kind in call.kwargs["bar_types"]), sorted(kinds))
@@ -149,7 +154,7 @@ class RefetchTests(unittest.TestCase):
                 kline = bar(CLOSE, KIND.replace("5-MINUTE", period))
                 self.session.refetch.close = self.session.refetch.fetched[str(kline.bar_type)] = CLOSE
                 self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none", [self.source])
-                self.assertTrue(live_refetch.answered(self.source, [kline]))
+                self.assertTrue(live_refetch.answered(self.source, [answer(kline)]))
                 self.assertEqual(actor.on_bar.call_count, calls)
 
     def test_nothing_is_read_for_a_source_with_a_native_indicator(self):
@@ -170,7 +175,7 @@ class RefetchTests(unittest.TestCase):
                 if ticked:
                     self.tick(61)
                 self.now = CLOSE + MINUTE_NS
-                self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
+                self.assertTrue(live_refetch.answered(self.source, [answer(kline[0])]))
                 self.tick(62)
                 self.assertEqual(self.files(), 0)
                 self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=[KIND])

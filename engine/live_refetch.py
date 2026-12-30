@@ -31,6 +31,7 @@ from engine import binance_ban, boundary, flow, history, klines, rest_pace, stra
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_venue import VENUES
 from engine.order_rules import native_cache
+from engine.warmup import MILLISECOND_NS
 from engine.warmup_venue import POOL
 
 FETCH_NS = 15 * 1_000_000_000
@@ -200,8 +201,8 @@ def _ask(session, kind: str, sources: list, bar: Bar, row: list) -> None:
 def answered(source, bars) -> bool:
     """Whether `bars`, which the source requested, are a kline read here; it gets the bar as a pushed one, unless its minute is over."""
     state = source._live.refetch
-    if not bars or bars[0].ts_init != state.fetched.get(kind := str(bars[0].bar_type)):
-        return False
+    if not bars or bars[0].ts_event + MILLISECOND_NS != state.fetched.get(kind := str(bars[0].bar_type)):
+        return False  # by ts_event: an answer's ts_init is when it came
     asked = state.asked.get(kind)
     if asked is None or source not in asked.sources or time.time_ns() >= state.close + MINUTE_NS:
         return True
