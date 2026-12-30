@@ -687,8 +687,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                          and row.get("event") in {"reserved", "released"}), None)
             released = last["event"] == "released" if last else False
             reason = _enum(last.get("reason"), {"never_armed", "native_and_venue_flat", "venue_flat"}) if released and last is not None else None
-        latest_launch = next((row for row in reversed(lifecycle or [])
-                              if row.get("event") == "launch_requested"), None)
+        ran = runs.launches(lifecycle or [])
+        latest_launch = ran[-1] if ran else None
         latest_launch_ns = (latest_launch.get("observed_ns") if latest_launch else 0) if lifecycle is not None else None
         if type(latest_launch_ns) is not int:
             latest_launch_ns = None
@@ -697,7 +697,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
         archived = None
         if lifecycle is not None:
             last_resource = next((row["event"] for row in reversed(lifecycle)
-                                  if row.get("event") in {"recycled", "launch_requested"}), None)
+                                  if row.get("event") == "recycled" or row in ran), None)
             archived = last_resource == "recycled"
         terminal = None
         if native is not None and latest_launch_ns is not None:

@@ -1,0 +1,1 @@
+- Fixed — Live: when `docker run` fails and Docker confirms that the runner never ran (a full disk, for one), a first start gives the account back and can be asked again with all its checks, and an interrupted run is started again. Such a run stayed `unresolved` for good. A timeout, or a Docker that does not answer, still keeps the account (#6751).
