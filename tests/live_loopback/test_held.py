@@ -20,7 +20,10 @@ class HeldTests(unittest.TestCase):
             run.start()  # an open leg: the start holds, with no source
             run.wait_event("held_covered", holding=1)
             run.venue.trade_at(SYMBOL, "74000")  # the stop fills at the venue
+            run.ban_the_way_out("held_flat")
             self.assertEqual(run.wait_exit(180), 3, run.log()[-3000:])
+            self.assertIn("Binance's ban refused", run.log())
+            run.venue.clear_faults()
             self.assertEqual(run.events()[-1]["event"], "held_flat")
             self.assertEqual(run.venue.position(SYMBOL, "LONG"), Decimal(0))
             run.start()  # flat: this start builds the source again and trades

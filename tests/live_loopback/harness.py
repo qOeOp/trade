@@ -161,6 +161,16 @@ class Loopback:
         """What `live stop` asks: the STOP file, which the runner observes."""
         (self.output / "STOP").touch()
 
+    def ban_the_way_out(self, reason: str) -> None:
+        """Binance bans the IP as the run stops for `reason`: it refuses the deletion of Nautilus's listen key, and
+        every signed read of the product, which takes the venue's time first (until venue.clear_faults)."""
+        def refuse(method: str, path: str) -> None:
+            self.venue.fail(method, path, 418, {"code": -1003, "msg": "Way too many requests."}, times=10_000,
+                            headers={"Retry-After": "3600"})
+        refuse("DELETE", "/fapi/v1/listenKey")  # asked for on the way out alone
+        self.wait_event("stopping", 300, reason=reason)
+        refuse("GET", "/fapi/v1/time")
+
     def interrupt(self) -> None:
         self.process.terminate()
 

@@ -19,6 +19,7 @@ if __name__ == "__main__":
     block()
 
 import argparse
+from contextlib import suppress
 import functools
 from decimal import Decimal
 import fcntl
@@ -183,13 +184,20 @@ def venue_flat(session: Session, snapshot: dict, observation: str) -> bool:
 
 
 
-def ban_refused_disconnect(session: Session, cache, said: str, origin: str) -> bool:
-    """Whether what rc7's run() raised is taken for a ban refusing the deletion of its listen key, at the end of a start
-    that ends as an interruption and holds nothing (#6769). rc7 does not say why a disconnect failed: with a ban of the
-    host still on, that deletion is refused as every request is. The key left behind lapses within 60 minutes, or is
-    given to the next start, which asks for one as every start does."""
-    return (said == UNDISCONNECTED and binance_ban.left(origin) > 0 and session.mode == "run" and session.interrupting
-            and not (session.failed or pending_orders(cache) or cache.positions_open()))
+def ban_refused_disconnect(session: Session, cache, said: str, observer: BinanceReadOnly) -> bool:
+    """Whether what rc7's run() raised is taken for a ban refusing the deletion of its listen key (#6769, #6798), at the end of
+    a start the control may start again and that holds nothing: an interruption or a rewarming with the native cache
+    flat, or a hold that Binance's own account showed over (held_flat). rc7 does not say why a disconnect failed: with a
+    ban of the host still on, that deletion is refused as every request is, and a ban no product read has met yet shows
+    in one read of the venue's time. The key left behind lapses within 60 minutes, or is given to the next start, which
+    asks for one as every start does."""
+    if said != UNDISCONNECTED or session.failed or not (session.held_flat or session.mode == "run" and (
+            session.interrupting or session.rewarming) and not (pending_orders(cache) or cache.positions_open())):
+        return False
+    if not binance_ban.left(observer.origin):
+        with suppress(Refusal):
+            observer.server_time()
+    return binance_ban.left(observer.origin) > 0
 
 
 def execute(args) -> int:
@@ -333,7 +341,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             except RuntimeError as exc:
                 said = str(exc).removeprefix(RECONCILING)
                 found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
-                if ban_refused_disconnect(session, node.cache, str(exc), observer.origin):
+                if ban_refused_disconnect(session, node.cache, str(exc), observer):
                     print("Binance's ban refused the deletion of the listen key", file=sys.stderr)
                 elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
                     raise

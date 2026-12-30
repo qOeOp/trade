@@ -1,0 +1,1 @@
+- Fixed — Live: a flat run that ends a start to warm up again, or whose held position has closed, starts again also when a Binance ban refuses the deletion of Nautilus's listen key. It ended `unresolved` for that and kept its account (#6798).

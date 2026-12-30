@@ -1383,14 +1383,15 @@ class LiveTests(unittest.TestCase):
                 start_again(self.held_snapshot(), says=says)
             self.assertFalse(live.resumable(self.output))
 
-    def test_only_a_ban_that_refuses_the_disconnect_of_an_interrupted_flat_start_hands_it_back(self):
+    def test_only_a_ban_that_refuses_the_disconnect_of_a_flat_start_hands_it_back(self):
         """#6769: rc7's run raises when Binance refuses the deletion of its listen key, as a ban does."""
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
         order, position = mock.Mock(), mock.Mock()
 
         def ends(*, says=live.UNDISCONNECTED, ban=60.0, orders=(), positions=(), before=lambda session: None,
-                 interrupted=True, snapshot=None, storage=True):
+                 ending="interrupting", snapshot=None, storage=True, answers=None):
+            """`ending`: how the start ends, None for a stop. `answers`: the ban the read of the venue's time meets."""
             (self.output / "events.jsonl").write_text(journal)
 
             def builds(session, *_, **__):
@@ -1400,8 +1401,9 @@ class LiveTests(unittest.TestCase):
 
                 def run():
                     session.started = 1.0
-                    session.interrupting = interrupted
-                    session.begin_stop("interrupted" if interrupted else "requested")
+                    if ending:
+                        setattr(session, ending, True)
+                    session.begin_stop(ending or "requested")
                     before(session)
                     raise RuntimeError(says)
                 node.run.side_effect = run
@@ -1410,7 +1412,9 @@ class LiveTests(unittest.TestCase):
             with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=snapshot or self.flat_snapshot()), \
                     mock.patch.object(live, "LiveCache") as cache, mock.patch.object(live, "KlineEvents"), \
                     mock.patch.object(live, "pending_orders", return_value=list(orders)), \
-                    mock.patch.object(live.binance_ban, "left", return_value=ban), \
+                    mock.patch.object(live.binance_ban, "left", side_effect=lambda _: ban if not read.called else answers or 0.0), \
+                    mock.patch.object(live.BinanceReadOnly, "server_time",
+                                      side_effect=live.Refusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 418") if answers else None) as read, \
                     mock.patch.object(live, "build_node", side_effect=builds):
                 cache.return_value.health.return_value = True
                 if not storage:
@@ -1420,6 +1424,13 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(ends(), live.INTERRUPTED)
         self.assertEqual(self.events()[-1]["event"], "interrupted")
         self.assertTrue(live.resumable(self.output))
+        self.assertEqual(ends(ban=0.0, answers=60.0), live.INTERRUPTED)  # no product read had met the ban
+        self.assertEqual(ends(ending="rewarming"), live.INTERRUPTED)
+        self.assertEqual(self.events()[-1]["event"], "rewarming")
+        # A hold is over once Binance's account is flat, also where the native cache missed the close (#6679).
+        self.assertEqual(ends(ending="held_flat", snapshot=self.held_snapshot(), positions=[position]), live.INTERRUPTED)
+        self.assertEqual(self.events()[-1]["event"], "held_flat")
+        self.assertTrue(live.resumable(self.output))
         # As the installed Nautilus says it.
         self.assertIn(live.UNDISCONNECTED.removesuffix("BINANCE").encode(),
                       Path(nautilus_trader._libnautilus.__file__).read_bytes())
@@ -1427,9 +1438,10 @@ class LiveTests(unittest.TestCase):
                 "no ban is known": {"ban": 0.0},
                 "an order is open or unanswered": {"orders": [order]},
                 "a position is open": {"positions": [position]},
-                "it was not stopping as an interruption": {"interrupted": False},
+                "it was not starting again": {"ending": None},
+                "a rewarming that holds": {"ending": "rewarming", "positions": [position]},
                 "the run had failed": {"before": lambda session: setattr(session, "failed", True)},
-                "a held start": {"snapshot": self.held_snapshot()},
+                "a held start that is not over": {"snapshot": self.held_snapshot()},
                 "another error too": {"says": f"{live.UNDISCONNECTED}; {live.STORAGE}: a write failed"},
                 "an unresolved submission": {"says": "Submission recovery incomplete at shutdown: unresolved client "
                                                      f"order IDs [x]; {live.UNDISCONNECTED}"},
