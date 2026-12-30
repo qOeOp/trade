@@ -67,7 +67,6 @@ class WaitingEntryTests(unittest.TestCase):
             self.assertEqual({row["detail"] for row in run.named("entry_denied")}, {"entry_hold_expired"})
             self.assertEqual((run.named("stopping"), run.named("entry_refused")), ([], []))
             self.assertEqual((str(run.venue.position(symbols[0], "LONG")), len(run.venue.open_algos())), ("0.002", 1))
-            print("sent", len(run.venue.open_orders()), "denied", len(run.named("entry_denied")))
             entering.clear()
             run.stop()
             self.assertEqual(run.wait_exit(120), 0)
