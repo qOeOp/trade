@@ -592,9 +592,9 @@ def version_line(source, sha: str) -> str:
 
 
 def new_line(source, routed: str) -> bool:
-    """Whether the admitted version is of another line than the routed revision: until it is routed its new data
+    """Whether the channel's newest version is of another line than the routed revision: until it is routed its new data
     generation is pending, and DoltHub's `main` may already hold that line's ledger."""
-    return version_line(source, source.approved()["revision"]) != version_line(source, routed)
+    return version_line(source, source.newest()["revision"]) != version_line(source, routed)
 
 
 def main(argv: list[str], stale: Callable[[Path], bool] | None = None,

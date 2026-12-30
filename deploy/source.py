@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 import re
 import subprocess
@@ -26,12 +27,16 @@ class SourceUnreachable(RuntimeError):
 
 
 class GitSource:
-    """Consume the append-only CI eligibility channel, not mutable image tags or host API credentials."""
+    """Consume the append-only CI eligibility channel, not mutable image tags or host API credentials. `follows` says
+    whether a revision is of the version line this host stays on; None follows the channel's newest version."""
 
-    def __init__(self, state: Path):
+    def __init__(self, state: Path, follows: Callable[["GitSource", str], bool] | None = None):
         self.state = state
         self.repo = state / "source.git"
-        self.admitted: dict | None = None  # `approved`'s record, read once: a GitSource lives for one tick
+        self.follows = follows
+        self.channel: dict | None = None  # `newest`'s record and `approved`'s, each read once: a GitSource lives for one tick
+        self.admitted: dict | None = None
+        self.ahead: str | None = None  # `later`
 
     def git(self, *args: str, raw: bool = False) -> str:
         env = {
@@ -96,16 +101,42 @@ class GitSource:
             raise RuntimeError("the version pins no single docker-api digest")
         return pins.pop()
 
+    def newest(self) -> dict:
+        """The channel's newest record, of whatever line, fetched on the first call only."""
+        if self.channel is None:
+            self.refresh()
+            self.channel = self.record("refs/heads/deploy-ready")
+        return self.channel
+
     def approved(self) -> dict:
-        """The admitted record, fetched on the first call only: every reader of a tick (handoff, choose, the
-        compose services, the settled and drift checks) decides on the same record. `ensure` fetches again."""
+        """The admitted record: the newest of the line this host follows. Read on the first call only: every reader of a
+        tick (handoff, choose, the compose services, the settled and drift checks) decides on the same record.
+        `ensure` fetches again."""
         if self.admitted is None:
-            self.admitted = self.fetch()
+            self.admitted = self.own()
         return self.admitted
 
-    def fetch(self) -> dict:
-        self.refresh()
-        value = json.loads(self.git("show", "refs/heads/deploy-ready:release.json"))
+    def own(self) -> dict:
+        newest = self.newest()
+        if self.follows is None or self.follows(self, newest["revision"]):
+            return newest
+        decided: dict[str, dict] = {}  # each later version's newest record
+        for commit in self.git("log", "--format=%H", "refs/heads/deploy-ready", "--", "release.json").split():
+            record = self.record(commit)
+            if self.follows(self, record["revision"]):
+                self.ahead = next((sha for sha, last in decided.items() if last["image"] is not None), None)
+                return record
+            decided.setdefault(record["revision"], record)
+        raise ReleaseRefusal("the channel never admitted a version of this control's line",
+                             "no admitted version of this host's line")
+
+    def later(self) -> str | None:
+        """The newest admitted version of a later line than this host follows, one withheld or withdrawn passed over."""
+        self.approved()
+        return self.ahead
+
+    def record(self, commit: str) -> dict:
+        value = json.loads(self.git("show", f"{commit}:release.json"))
         if set(value) != {"revision", "image", "service", "runtime"} or not isinstance(value["revision"], str):
             raise RuntimeError("unrecognized CI eligibility record")
         sha = value["revision"]
@@ -131,7 +162,7 @@ class GitSource:
         return target if self.ancestor(active, sha) else None
 
     def ensure(self, target: dict) -> None:
-        self.admitted = None  # a preparation takes minutes: read the channel again
+        self.channel = self.admitted = self.ahead = None  # a preparation takes minutes: read the channel again
         if self.approved() != target:
             raise ReleaseRefusal("CI eligibility was withdrawn or superseded during preparation",
                                  "CI eligibility changed")

@@ -66,7 +66,10 @@ it again.
 - A host already running it keeps running it, and Paper and Live go on. While the record is empty a tick no longer recreates
   compose services. The next admitted version replaces it; to leave it sooner, [return to the previous version by
   hand](#returning-to-the-previous-version-by-hand).
-- Withdrawing a version older than the newest one changes nothing here.
+- Withdrawing a version older than the newest one changes nothing here: `release-ready` records nothing for it. One case
+  needs a step by hand: a version of a later line is out, and this host, which stays on its line (below), still has the
+  withdrawn patch waiting for Live. Before Live next becomes idle, run
+  `sudo install -D /dev/null /var/lib/trade-release/failed/<the withdrawn version's commit>`; the host then never installs it.
 
 When the release list cannot be read, `release-ready` fails and `deploy-ready` stays as it is; its next run decides.
 
@@ -102,6 +105,12 @@ schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`)
 of the same line keeps open Paper runs going (`.github/scripts/release-generation.py`).
 
 ### A version that starts a new data generation
+
+**From 0.9.11 a host stays on its line.** Its control neither hands over to a version of a later line nor releases it, and
+says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line
+admitted before that version is installed once Live is idle. No patch of its line is admitted after it, so where the
+line's last version was withdrawn the compose services stay as they are. 0.10 is reached by
+installing the host again. The rest of this section therefore applies only to a control already of the new line.
 
 `TRADE_RESEARCH_ORIGIN` names one DoltHub repository whose `main` is always the ledger in use; an earlier line's ledger is
 kept as the branch of that line's name, and a ledger's line is the tag `line/<line>` on its first commit
@@ -224,7 +233,7 @@ The release tick sends to the same chat, from the host, what fails outside Live 
 | About | Sent when |
 |---|---|
 | the tick | it failed; one that timed out (75 minutes), was killed or failed outside its own notices is told by `trade-release-failed.service`, once until a tick succeeds |
-| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. A release that finds Live already busy waits without a notice: see the journal |
+| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. Also, once, that a version of a later line is out, which this host does not install. A release that finds Live already busy waits without a notice: see the journal |
 | the routed Web | it does not answer, or its Live control's or Paper controller's health fails through the router |
 | `ledger`, `market-import`, `exec` | the container is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has them stopped |
 | a Paper run | it stopped and could not resume; it ended by itself; it runs without a bar for 30 minutes; it is held with a position no working stop protects; its comparison with the replay diverged, failed twice in a row or waited past a boundary |

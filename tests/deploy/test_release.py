@@ -843,6 +843,105 @@ class PruneTests(unittest.TestCase):
             host.prune.assert_not_called()
 
 
+class OwnLineTests(unittest.TestCase):
+    """A control and the channel's history in a real Git repository (qOeOp/trade#6739)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.host = WebHost(Path(directory.name).resolve())
+        self.source = GitSource(self.host.state)
+        subprocess.run(["git", "init", "-q", "--bare", str(self.source.repo)], check=True)
+        self.revisions: dict[str, str] = {}
+        refresh = patch.object(GitSource, "refresh")
+        refresh.start()
+        self.addCleanup(refresh.stop)
+
+    def commit(self, branch: str, name: str, text: str) -> str:
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "--git-dir", str(self.source.repo)]
+
+        def run(*args, **kwargs):
+            return subprocess.run([*git, *args], check=True, capture_output=True, text=True, **kwargs).stdout.strip()
+
+        blob = run("hash-object", "-w", "--stdin", input=text)
+        tree = run("mktree", input=f"100644 blob {blob}\t{name}\n")
+        parent = subprocess.run([*git, "rev-parse", "-q", "--verify", branch], capture_output=True, text=True).stdout.split()
+        made = run("commit-tree", tree, "-m", text[:20], *(["-p", *parent] if parent else []))
+        run("update-ref", f"refs/heads/{branch}", made)
+        return made
+
+    def admit(self, version: str, withdrawn: bool = False) -> str:
+        if version not in self.revisions:
+            self.revisions[version] = self.commit("main", "pyproject.toml", f'[project]\nversion = "{version}"\n')
+        sha = self.revisions[version]
+        images = dict.fromkeys(("image", "service", "runtime")) if withdrawn else \
+            {name: TARGET[name] for name in ("image", "service", "runtime")}
+        self.commit("deploy-ready", "release.json", json.dumps({"revision": sha, **images}))
+        return sha
+
+    def read(self, version: str | None) -> GitSource:
+        with patch.object(release, "running", return_value=version and self.revisions[version]):
+            return release.channel(self.host.state)
+
+    def chosen(self, control: str, routed: str) -> str | None:
+        target = self.read(control).choose(self.revisions[routed], self.host.state / "failed")
+        return target and target["revision"]
+
+    def handed(self, control: str | None) -> list[str]:
+        with patch.object(release, "hand_off") as handed:
+            Release(self.host, self.read(control), live=Mock(), paper=Mock()).handoff(control and self.revisions[control])
+        return [call.args[1]["revision"] for call in handed.call_args_list]
+
+    def test_within_its_line_a_control_hands_over_and_releases_as_before(self):
+        self.admit("0.9.10")
+        patch_ = self.admit("0.9.11")
+        self.assertEqual((self.handed("0.9.10"), self.chosen("0.9.11", "0.9.10")), ([patch_], patch_))
+        self.assertIsNone(self.read("0.9.11").later())
+
+    def test_a_later_line_takes_neither_the_control_nor_the_host(self):
+        self.admit("0.9.11")
+        for version in ("0.10.0", "0.10.1", "1.0.0"):
+            newest = self.admit(version)
+            source = self.read("0.9.11")
+            self.assertEqual((self.handed("0.9.11"), self.chosen("0.9.11", "0.9.11")), ([], None))
+            self.assertEqual((source.approved()["revision"], source.later()), (self.revisions["0.9.11"], newest))
+            self.assertEqual(self.handed(None), [newest], "a new host takes the newest version")
+
+    def test_a_patch_that_waited_for_live_is_still_installed_once_a_later_line_is_out(self):
+        self.admit("0.9.11")
+        patch_ = self.admit("0.9.12")
+        self.admit("0.10.0")
+        self.assertEqual((self.handed("0.9.11"), self.chosen("0.9.12", "0.9.11")), ([patch_], patch_))
+        source = self.read("0.9.12")
+        target = source.approved()
+        self.admit("0.10.1")  # published while it prepares: no reason to stop
+        source.ensure(target)
+
+    def test_a_withdrawn_version_is_not_installed_whichever_line_it_is_of(self):
+        self.admit("0.9.11")
+        self.admit("0.9.12")
+        self.admit("0.9.12", withdrawn=True)
+        self.admit("0.10.0")
+        self.assertEqual((self.handed("0.9.11"), self.chosen("0.9.11", "0.9.11")), ([], None))
+        self.admit("0.10.0", withdrawn=True)
+        self.assertIsNone(self.read("0.9.11").later(), "a withdrawn version is not announced")
+        self.assertEqual((self.handed("0.9.11"), self.handed(None)), ([], []))
+
+    def test_the_tick_tells_once_that_a_later_line_is_out_and_goes_on(self):
+        self.admit("0.9.11")
+        self.admit("0.10.0")
+        told: list[dict] = []
+        host = Mock(state=self.host.state)
+        for version, withheld in (("0.10.1", True), ("0.10.1", False), ("0.10.1", False)):  # checked again, then admitted
+            notices = Mock()
+            notices.observe.side_effect = lambda kind, facts: told.append(facts) if kind == "wait" else None
+            with patch.object(release, "running", return_value=self.revisions["0.9.11"]), \
+                    patch.object(Release, "tick", return_value=False), patch.object(release, "drift"):
+                self.assertFalse(release.tick(host, notices))
+            self.admit(version, withdrawn=withheld)
+        self.assertEqual([list(facts) for facts in told], [["wait:line"]] * 3, "one key: sent once (deploy/notices.py)")
+
+
 class SelectionTests(unittest.TestCase):
     def source(self, root, record):
         source = GitSource(Path(root))
@@ -895,7 +994,7 @@ class SelectionTests(unittest.TestCase):
     def test_one_tick_reads_through_one_source(self):
         made = []
 
-        def source(state):
+        def source(state, follows):
             made.append(Mock(spec=GitSource))
             return made[-1]
 
