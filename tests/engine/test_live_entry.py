@@ -1248,9 +1248,11 @@ class NativeEntryTests(unittest.TestCase):
                 self.setUp()
                 self.reader.wait = 40.0
                 self.source.submit_order(self.limit(price="95.00"))
+                self.session.connection.unsent_since = 1.0
                 commands.dispatch_entry(self.session)
                 self.assertEqual((self.session.account_observation is None, len(self.session.pending_entries)), (fits, 1))
                 self.assertEqual(asked.call_args.args[1:], (45, 1))
+                self.assertEqual(self.session.connection.unsent_since is None, fits)  # no late answer of the native cache
                 self.reader.wait = 0.0  # Binance's next minute
                 commands.dispatch_entry(self.session)
                 self.finish_read(self.session.account_observation)

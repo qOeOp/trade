@@ -39,10 +39,6 @@ WEIGHT_CAP = 2400  # past it Binance refuses every request of the IP, closes and
 # engine.rest_pace) from the last report to the minute's end, and what else may have come since: another run's entry read
 # and a comparison of each run (120).
 CHECKS_PER_MINUTE, UNREPORTED = 2 * 340, 370
-# A run alone on its IP leaves nothing more (BinanceReadOnly.heard). What Binance counts beside this process's own reads is
-# then Nautilus's: 80 every OPEN_CHECK_SECONDS (engine.live_node) and up to 25. Another Live run, idle too, adds as much
-# again: from second 42 on the two send at least 320, one alone at most 265 until second 54.
-ALONE_SECOND, ALONE_WEIGHT = 42, 300
 ENTRY_WEIGHT = 125  # an entry's snapshot (117), clock (3) and native refresh (5)
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
@@ -109,7 +105,6 @@ class BinanceReadOnly:
         self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
         self.used, self.reported, self.resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
-        self.alone = False  # whether no other run was seen on the IP; until it is known, one may be there
 
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
@@ -145,7 +140,8 @@ class BinanceReadOnly:
                                          headers=headers, method="GET")
         try:
             with self.opener.open(request, timeout=15) as response:
-                self.heard(int(response.headers.get(USED_HEADER, 0)))
+                if USED_HEADER in response.headers:
+                    self.used, self.reported = int(response.headers[USED_HEADER]), time.monotonic()
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             status, retry_after = exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None
@@ -210,25 +206,12 @@ class BinanceReadOnly:
         rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
                        + 3 * clock)
 
-    def heard(self, used: int) -> None:
-        """Keep the weight Binance reports, and judge by it whether this run is alone on its IP (#6758)."""
-        self.used, self.reported = used, time.monotonic()
-        second = self.reported - (self.resets - 60)
-        if not 0 <= second < 60:
-            return  # the minute's end is not known yet
-        others = used - rest_pace.spent(self.origin, self.resets - 60)
-        if others > 80 * (second // 18 + 1) + 25:
-            self.alone = False
-        elif second >= ALONE_SECOND and others <= ALONE_WEIGHT:
-            self.alone = True
-
     def crowded(self, units: int = ENTRY_WEIGHT) -> float:
         """Seconds until Binance's next minute if the weight it last reported for the IP, another run's and Nautilus's included,
-        leaves no room for `units` in this one; else 0, as for a run alone on its IP, whose own pace is enough (#6758). It
-        asks nothing: every signed read reports both."""
+        leaves no room for `units` in this one; else 0 (#6758). It asks nothing: every signed read reports both."""
         left = self.resets - time.monotonic()
         checks = CHECKS_PER_MINUTE * (self.resets - self.reported) / 60
-        return left if left > 0 and not self.alone and self.used + units + UNREPORTED + checks > WEIGHT_CAP else 0.0
+        return left if left > 0 and self.used + units + UNREPORTED + checks > WEIGHT_CAP else 0.0
 
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
         """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and

@@ -85,12 +85,6 @@ def sent(url: str) -> None:
             _spent.setdefault(found[0], collections.deque()).append((time.monotonic(), found[1]))
 
 
-def spent(origin: str, since: float) -> int:
-    """The weight counted for `origin` from `since` (monotonic), at most the last minute's."""
-    with _lock:
-        return sum(units for at, units in _spent.get(f"{urllib.parse.urlsplit(origin).netloc} weight", ()) if at >= since)
-
-
 def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,
          stopped=lambda: False) -> None:
     """Wait until `origin`'s weight budget has `units` free (all of it, for more), without counting them. For account
