@@ -310,7 +310,7 @@ the breach's code; Live refuses at once and takes the STOP path.
   most its quantity; no modifications, order lists, emulation,
   execution algorithms, contingent or linked orders, quote quantities or order parameters; every order is one
   Nautilus's Binance client sends (no TRAILING_STOP_LIMIT or MARKET_TO_LIMIT; time in force GTC, IOC, FOK or GTD;
-  trailing offsets in basis points) and triggers on the default price (replay and Paper match any other trigger
+  trailing offsets of 10 to 1000 basis points) and triggers on the default price (replay and Paper match any other trigger
   on the bar's price, Binance on its own); a GTD order is a LIMIT, STOP_LIMIT or LIMIT_IF_TOUCHED order (the types
   the client sends GTD), not post-only, expires on a whole second (the client denies a fraction of one) and at
   least 605 seconds after the strategy submits it, by the strategy's clock (Binance's 600 seconds plus the margin

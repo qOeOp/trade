@@ -17,8 +17,8 @@ contract at once (user, 2026-11-11).
    when they cover the side (engine.audit).
 4. No modifications, order lists, emulated triggers, execution algorithms, contingent or linked orders, quote
    quantities or order parameters, and only the venue's own client.
-5. An order is one Nautilus's Binance USD-M client sends (LIVE_TYPES, LIVE_TIME_IN_FORCE, a trailing offset in basis
-   points; a post-only order is not GTD), with the default trigger (a MARK_PRICE, LAST_PRICE or other trigger is
+5. An order is one Nautilus's Binance USD-M client sends (LIVE_TYPES, LIVE_TIME_IN_FORCE, a trailing offset of 10
+   to 1000 basis points; a post-only order is not GTD), with the default trigger (a MARK_PRICE, LAST_PRICE or other trigger is
    matched on the bar's price in replay and Paper and on another price at Binance). A GTD order is a LIMIT,
    STOP_LIMIT or LIMIT_IF_TOUCHED order (GTD_TYPES), expires on a whole second (Binance keeps an expiry to the
    second and the client denies a fraction of one) and expires at least GTD_LEAD_NS after the strategy submits it,
@@ -71,6 +71,7 @@ LIVE_TIME_IN_FORCE = frozenset({TimeInForce.GTC, TimeInForce.IOC, TimeInForce.FO
 GTD_TYPES = frozenset({OrderType.LIMIT, OrderType.STOP_LIMIT, OrderType.LIMIT_IF_TOUCHED})
 TRIGGERS = frozenset({None, TriggerType.NO_TRIGGER, TriggerType.DEFAULT})
 TRAILING_OFFSETS = frozenset({None, TrailingOffsetType.NO_TRAILING_OFFSET, TrailingOffsetType.BASIS_POINTS})
+TRAILING_BASIS_POINTS = 10, 1000  # Binance's callbackRate, 0.1% to 10%: the client denies another (futures/conversions.rs)
 VENUE = "BINANCE"
 WARMING: set[str] = set()  # the strategy IDs whose warm-up has not ended (engine.run)
 CONTRACTS: dict[str, Any] = {}  # strategy ID -> its instance's own InstrumentId (engine.history.Warming._warming_setup)
@@ -136,6 +137,9 @@ def violation(source, order, position_id=None, client_id=None, params=None, subm
         return f"Live cannot send a {order.time_in_force.name} order"
     if getattr(order, "trailing_offset_type", None) not in TRAILING_OFFSETS:
         return "a trailing offset is in basis points: Live cannot send another"
+    offset = getattr(order, "trailing_offset", None)
+    if offset is not None and not TRAILING_BASIS_POINTS[0] <= offset <= TRAILING_BASIS_POINTS[1]:
+        return "a trailing offset is 10 to 1000 basis points (Binance's 0.1% to 10%): Live cannot send another"
     if getattr(order, "trigger_type", None) not in TRIGGERS:
         return "an order triggers on the default price: replay and Paper match any other on the bar's price"
     if order.time_in_force == TimeInForce.GTD:

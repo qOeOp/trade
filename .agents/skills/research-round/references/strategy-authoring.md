@@ -103,7 +103,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   position's working stops hold at most its quantity. Every order is on the instance's own
   contract. Nothing is modified, listed, bracketed, emulated or given params. Every order is one
   Binance's client sends: no TRAILING_STOP_LIMIT or MARKET_TO_LIMIT, time in force GTC, IOC, FOK
-  or GTD, the default trigger, trailing offsets in basis points. Only a LIMIT, STOP_LIMIT or
+  or GTD, the default trigger, trailing offsets of 10 to 1000 basis points. Only a LIMIT, STOP_LIMIT or
   LIMIT_IF_TOUCHED order is GTD, not post-only, expiring on a whole second at least 605 s after
   it is submitted (rule 5 of `engine/order_rules.py`: Binance's 600 s plus Live's send margin). An
   order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
