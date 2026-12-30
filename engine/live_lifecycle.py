@@ -226,6 +226,8 @@ class Observer(Strategy):
                     live_connection.venue_flat_exit(session, self.cache, snapshot)
                 session.finish_stop()
             except Exception as exc:
+                if isinstance(exc, Refusal):
+                    print(str(exc), file=sys.stderr)  # `live logs` shows the line; the event has its code alone
                 session.lose_connection("connected_account_unverified", exc)
                 return
         if (healthy or session.persistence_late) and now - self.last_query >= ACCOUNT_QUERY_SECONDS:

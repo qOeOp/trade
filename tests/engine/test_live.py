@@ -2,10 +2,13 @@
 
 from argparse import Namespace
 from decimal import Decimal
+import contextlib
+import copy
 import fcntl
 import hashlib
 import itertools
 import gc
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -871,6 +874,28 @@ class LiveTests(unittest.TestCase):
         self.assertEqual([row["event"] for row in rows][-4:], ["started", "venue_closed", "venue_flat", "stopping"])
         self.assertFalse(session.failed)
         self.assertFalse(live.resumable(self.output))  # venue_flat ends the run
+
+    def test_a_start_again_below_the_cash_floor_says_the_loss_and_the_floor(self):
+        """#6736: the stop filled far below its trigger while the runner was down; nothing told the user why the run ended."""
+        from tests.engine.test_live_venue import fixture
+        first, _ = fixture()
+        first["account"]["assets"][0].update(walletBalance="100", availableBalance="100")
+        snapshot = copy.deepcopy(first)
+        snapshot["account"]["assets"][0].update(walletBalance="78.5", availableBalance="78.5")
+        snapshot["credential_binding"] = self.credentials.binding
+        session = live.Session(self.manifest, self.output, "run")
+        live_lifecycle.live_brake.arm(session, first)
+        session.account_reader = mock.Mock()
+        session.account_reader.snapshot.return_value = snapshot
+        session.node = mock.Mock()
+        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
+        live_observation.start_observation(session, "connected")
+        session.account_observation.result.result(timeout=1)
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            live_lifecycle.Observer.observe(observer)
+        self.assertEqual(said.getvalue(), "LIVE_FUNDS: the run's cash floor, 85.00 USDT, exceeds the USDT wallet, 78.5, or its "
+                         "available balance, 78.5; the wallet is down 21.5 USDT since the run's first arming with 100\n")
+        self.assertEqual([(row["event"], row.get("code")) for row in self.events()], [("unresolved", "LIVE_FUNDS"), ("stopping", None)])
 
     def finishing(self, args, reads, *, orders=(), venue_flat=False, **stopping):
         """A start again after a start that traded was killed with `stopping` journalled: (status, session, built)."""

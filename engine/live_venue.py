@@ -330,7 +330,7 @@ def require_account_mode(snapshot: dict, manifest: dict, *, answered: dict | Non
 
 
 def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *, flat: bool = True,
-                      symbols: list[str] | None = None) -> Decimal:
+                      symbols: list[str] | None = None, first: Decimal | None = None) -> Decimal:
     """Admit a fresh USDT-funded trial without converting other collateral to cash; return the snapshot's USDT equity
     (wallet plus its unrealized result, as replay's equity), the base of the entry limit. `budget` is the run's cash
     floor (engine.live_brake: a share of the USDT wallet at its first arming): the USDT wallet must cover it, and so
@@ -338,7 +338,8 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
     entry may join the run's own positions and orders (user, 2026-11-11), whose margin the available balance
     subtracts, so a later entry's floor reads the wallet alone. `symbols` are the contracts
     whose status, terms and minimum size are checked: every contract of the run by default, an entry's own for an
-    entry (the user, 2026-11-13)."""
+    entry (the user, 2026-11-13). `first` is the USDT wallet of the run's first arming: a refusal on the floor names
+    what is gone since."""
     from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus: only the runner admits, the control never
     require_account_mode(snapshot, manifest)
     try:
@@ -371,8 +372,10 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             raise Refusal("LIVE_ACCOUNT_MODE", "the venue does not report USDT as usable margin (marginAvailable)")
         cash = min(wallet, available) if flat else wallet
         if cash < budget:
-            raise Refusal("LIVE_FUNDS", "the run's cash floor exceeds USDT wallet cash or available balance" if flat
-                          else "the run's cash floor exceeds USDT wallet cash")
+            gone = f"; the wallet is down {first - wallet} USDT since the run's first arming with {first}" \
+                if first is not None and wallet < first else ""
+            raise Refusal("LIVE_FUNDS", f"the run's cash floor, {budget} USDT, exceeds the USDT wallet, {wallet}"
+                          + (f", or its available balance, {available}" if flat else "") + gone)
         equity = wallet + Decimal(usdt["unrealizedProfit"])
         if not equity.is_finite():
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT unrealized result")
