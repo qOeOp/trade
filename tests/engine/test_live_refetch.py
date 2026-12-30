@@ -1,5 +1,6 @@
 """The klines Binance did not push, read once from its REST (engine.live_refetch); on a node: tests.live_loopback.test_fetched_kline."""
 
+import concurrent.futures
 from pathlib import Path
 import tempfile
 import time
@@ -7,7 +8,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from nautilus_trader.model import Bar, BarType, Price, Quantity
+from nautilus_trader.indicators import SimpleMovingAverage
+from nautilus_trader.model import Bar, BarType, Price, Quantity, StrategyId
+from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import binance_ban, boundary, live_bars, live_connection, live_refetch, rest_pace
 from engine.config import MINUTE_NS
@@ -19,9 +22,9 @@ CLOSE = 1000 * STEP
 BASE = "https://fapi.binance.com"
 
 
-def bar(close):
+def bar(close, kind=KIND):
     price = Price.from_str("1.0")
-    return Bar(BarType.from_str(KIND), price, price, price, price, Quantity.from_str("1"), close - 1_000_000, close)
+    return Bar(BarType.from_str(kind), price, price, price, price, Quantity.from_str("1"), close - 1_000_000, close)
 
 
 class RefetchTests(unittest.TestCase):
@@ -37,6 +40,7 @@ class RefetchTests(unittest.TestCase):
                                        manifest={"config": {"environment": "live"}}, any_source=lambda: source,
                                        catalog=lambda: self.root)
         source._live, source.on_bar, source.on_data = self.session, mock.Mock(), mock.Mock()
+        source.registered_indicators = []
         self.source = source
         self.rows: list = []  # what each read answers
         self.asked: list = []
@@ -52,7 +56,7 @@ class RefetchTests(unittest.TestCase):
 
     def read(self, found, kind=KIND):
         return SimpleNamespace(done=lambda: found != "running", exception=lambda: found if isinstance(found, OSError) else None,
-                               result=lambda: found, cancel=lambda: self.cancelled.append(kind))
+                               result=lambda: found, cancel=lambda: self.cancelled.append(kind) or True)
 
     def kline(self, close=CLOSE):
         file = self.root / f"{close}.parquet"
@@ -109,6 +113,33 @@ class RefetchTests(unittest.TestCase):
         self.assertEqual([call.kwargs["unread"] for call in self.session.event.call_args_list], [[KIND]] * 2)
         self.assertEqual(self.cancelled, [KIND])
         self.requested.assert_not_called()
+
+    def test_a_read_that_ends_after_its_minute_leaves_no_file(self):
+        self.rows = ["running"]
+        self.tick(16)
+        self.session.refetch.reading[KIND] = read = concurrent.futures.Future()
+        read.set_running_or_notify_cancel()
+        self.tick(61)
+        read.set_result(kline := self.kline())
+        self.assertFalse(kline[2].exists())
+
+    def test_only_a_minute_reaches_the_check_of_the_first_live_minute(self):
+        actor = mock.Mock()
+        with mock.patch.object(live_refetch.history, "ACTORS", [actor]):
+            for period, calls in (("5-MINUTE", 0), ("1-MINUTE", 1)):
+                kline = bar(CLOSE, KIND.replace("5-MINUTE", period))
+                self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none", [self.source])
+                self.assertTrue(live_refetch.answered(self.source, [kline]))
+                self.assertEqual(actor.on_bar.call_count, calls)
+
+    def test_nothing_is_read_for_a_source_with_a_native_indicator(self):
+        """A push after the read would count in it twice."""
+        source = Strategy(StrategyConfig(strategy_id=StrategyId("INDICATOR-1")))
+        source.register_indicator_for_bars(BarType.from_str(KIND), SimpleMovingAverage(2))
+        self.source.registered_indicators = source.registered_indicators
+        self.assertTrue(source.registered_indicators)
+        self.tick(16)
+        self.assertEqual(self.asked, [])
 
     def test_an_answer_that_never_comes_is_given_up_with_its_file_at_the_next_minute(self):
         self.rows = [kline := self.kline()]

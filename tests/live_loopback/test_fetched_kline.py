@@ -11,15 +11,10 @@ STEP = 180
 KLINE = f"{SYMBOL}-PERP.BINANCE-3-MINUTE-LAST-EXTERNAL"
 MINUTES = [f"{symbol}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL" for symbol in (SYMBOL, OTHER)]
 
-# test_lost_kline's source on a three-minute kline, which also reads that kline's trades and taker buys and has a native
-# indicator on it. It prints of each such kline its close, its instance's contract, how often the native cache holds it,
-# whether it is the newest there, and whether the indicator has it.
-SOURCE = FOLLOWING.replace("5-MINUTE", "3-MINUTE").replace("        self.subscribe_bars(self.bar_type)\n", """        self.subscribe_bars(self.bar_type)
-        from nautilus_trader.indicators import SimpleMovingAverage
-        self.average = SimpleMovingAverage(1)
-""", 1).replace(f"""        self.subscribe_bars(BarType.from_str("{KLINE}"))
+# test_lost_kline's source on a three-minute kline, which also reads that kline's trades and taker buys. It prints of each
+# such kline its close, its instance's contract, how often the native cache holds it, and whether it is the newest there.
+SOURCE = FOLLOWING.replace("5-MINUTE", "3-MINUTE").replace(f"""        self.subscribe_bars(BarType.from_str("{KLINE}"))
 """, f"""        kline = BarType.from_str("{KLINE}")
-        self.register_indicator_for_bars(kline, self.average)
         self.subscribe_bars(kline)
         from nautilus_trader.model import DataType
         self.subscribe_data(DataType("BinanceBar", metadata={{"bar_type": str(kline)}}))
@@ -27,8 +22,7 @@ SOURCE = FOLLOWING.replace("5-MINUTE", "3-MINUTE").replace("        self.subscri
             return
 """, """        if bar.bar_type != self.bar_type:
             held = [one.ts_event for one in self.cache.bars(bar.bar_type)]
-            print(f"probe long {bar.ts_event} {self.iid} {held.count(bar.ts_event)} {held[0] == max(held) == bar.ts_event} "
-                  f"{self.average.value == bar.close.as_double()}", flush=True)
+            print(f"probe long {bar.ts_event} {self.iid} {held.count(bar.ts_event)} {held[0] == max(held) == bar.ts_event}", flush=True)
             return
 """, 1).replace("    def on_bar(self, bar):\n", """    def on_data(self, data):
         print(f"probe flow {data.data.ts_event} {self.iid} {data.data.count}", flush=True)
@@ -66,10 +60,10 @@ class FetchedKlineTests(unittest.TestCase):
         time.sleep(close + 130 - time.time())  # the pushes go on, and nothing is missing
         self.assertEqual((run.named("entries_closed"), run.named("kline_missing"), run.named("bar_repeated")), ([], [], []))
         instances = [f"{symbol}-PERP.BINANCE" for symbol in (SYMBOL, OTHER)]
-        self.assertEqual(probed(run, "long", close), [[one, "1", "True", "True"] for one in instances])
+        self.assertEqual(probed(run, "long", close), [[one, "1", "True"] for one in instances])
         self.assertEqual([row[0] for row in probed(run, "flow", close)], instances)
         run.wait(lambda: probed(run, "flow", close + STEP), STEP, "the next kline, pushed")
-        self.assertEqual(probed(run, "long", close + STEP), [[one, "1", "True", "True"] for one in instances])
+        self.assertEqual(probed(run, "long", close + STEP), [[one, "1", "True"] for one in instances])
         ends_clean(self, run)
 
     def test_a_drop_over_a_close_costs_only_the_entry_that_waits_and_entries_open_again(self):

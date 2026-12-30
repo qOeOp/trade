@@ -4,10 +4,10 @@ drop of the market stream at a close does not cost the source that close (#6704)
 FETCH_NS after a close, by when Binance's REST gives a closed kline's final values, each kline due at it that has not come is
 read: one request of weight 1 each, all of them or, when they do not fit what is left of the minute for public reads
 (engine.rest_pace), none; none during a ban. The bar goes the way of a warm-up's (engine.warmup_venue): into the run's
-Catalog, from which each instance that waits for it requests it natively, so Nautilus puts it into its cache and the
-instance's indicators; the instance then gets it as a pushed one, with the trades and taker buys if it follows them, in the
+Catalog, from which each instance that waits for it requests it natively, so Nautilus puts it into its cache; the instance then gets it as a pushed one, with the trades and taker buys if it follows them, in the
 replay's order (engine.boundary). A Python data client could hand it over at once, but rc7 refuses one beside the Redis cache. A
-push that still comes is a repeat (engine.live_bars.bar). What is not read within the minute is missing, as before.
+push that still comes is a repeat (engine.live_bars.bar), which Nautilus would count again in an indicator registered with it:
+a run whose source has one reads nothing here. What is not read within the minute is missing, as before.
 
 Only a kline whose last one was pushed is read, so never two closes of a kline in a row: a stream that stays silent is no
 stream to trade on, and a kline read here does not show that klines arrive again after a reconnect.
@@ -57,7 +57,8 @@ def tick(session, now: int) -> None:
     if state.close != close:
         if state.reading:  # read too late: missing
             for read in state.reading.values():
-                read.cancel()  # one still queued would hold back the other reads of POOL
+                if not read.cancel():  # one still queued would hold back the other reads of POOL
+                    read.add_done_callback(_drop)
             session.event("klines_fetched", strict=False, close_ns=state.close, bar_types=[], unread=sorted(state.reading))
             state.reading.clear()
         for asked in state.asked.values():
@@ -77,7 +78,7 @@ def tick(session, now: int) -> None:
             _ask(session, kind, close, *read.result())
             handed.append(kind)
         else:  # pushed meanwhile
-            read.result()[2].unlink(missing_ok=True)
+            _drop(read)
     if handed or failed:
         session.event("klines_fetched", strict=False, close_ns=close, bar_types=handed, unread=failed)
 
@@ -95,6 +96,8 @@ def _read(session, close: int) -> None:
     state, base = session.refetch, VENUES[session.manifest["config"]["environment"]]["rest"]
     if "bars_missing" in session.connection.closed:
         return  # the next start warms up on complete klines
+    if any(source.registered_indicators for source in session.sources.values()):
+        return
     wanted = sorted(kind for kind in _missing(session, close) if kind not in state.fetched
                     or state.fetched[kind] != close - warmup.period_ns(_parts(kind)[1]))
     if not wanted:
@@ -108,6 +111,12 @@ def _read(session, close: int) -> None:
     for kind, instrument in terms.items():
         state.reading[kind] = POOL.submit(_kline, kind, close, (instrument.price_precision, instrument.size_precision),
                                           session.catalog(), session.manifest["config"].get("proxy_url"), get, base)
+
+
+def _drop(read) -> None:
+    """The file of a kline no instance waits for any more."""
+    if read.exception() is None:
+        read.result()[2].unlink(missing_ok=True)
 
 
 def _parts(kind: str) -> tuple[str, str]:
@@ -148,8 +157,9 @@ def answered(source, bars) -> bool:
         asked.file.unlink(missing_ok=True)
     bar = asked.bar
     bar = Bar(bar.bar_type, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.ts_event, time.time_ns())
-    for actor in history.ACTORS:  # it checks the first live minute
-        actor.on_bar(bar)
+    if _parts(str(bar.bar_type))[1] == "1-MINUTE":
+        for actor in history.ACTORS:  # it checks the first live minute
+            actor.on_bar(bar)
     source.on_bar(bar)
     if str(bar.bar_type) in strategy_runtime.klines_of(source)["flows"]:
         source.on_data(flow.of_kline(bar, asked.row))
