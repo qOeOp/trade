@@ -31,7 +31,7 @@ from engine.order_rules import native_cache
 from engine.warmup_venue import POOL
 
 FETCH_NS = 15 * 1_000_000_000
-HANDED = 50  # klines requested at a time: rc7 lists the whole Catalog for every request (engine.warmup_venue.Turns)
+HANDED = 4  # klines in the Catalog and requested at a time: rc7 lists all of it for every request (engine.warmup_venue.Turns)
 
 
 @dataclass
@@ -46,9 +46,11 @@ class Asked:
 @dataclass
 class Refetch:
     close: int = -1  # the latest close looked at
-    reading: dict[str, Any] = field(default_factory=dict)  # bar type -> the running read of its kline
+    reading: dict[str, tuple[Any, list]] = field(default_factory=dict)  # bar type -> its kline's running read, and who waited
     asked: dict[str, Asked] = field(default_factory=dict)  # bar type -> its kline, on its way
     fetched: dict[str, int] = field(default_factory=dict)  # bar type -> the latest close read here
+    handed: list[str] = field(default_factory=list)  # since the last klines_fetched event
+    failed: list[str] = field(default_factory=list)
 
 
 def tick(session, now: int) -> None:
@@ -56,40 +58,60 @@ def tick(session, now: int) -> None:
     state, close = session.refetch, now // MINUTE_NS * MINUTE_NS
     if state.close != close:
         if state.reading:  # read too late: missing
-            for read in state.reading.values():
-                if not read.cancel():  # one still queued would hold back the other reads of POOL
-                    read.add_done_callback(_drop)
-            session.event("klines_fetched", strict=False, close_ns=state.close, bar_types=[], unread=sorted(state.reading))
+            for read, _ in state.reading.values():
+                read.cancel()  # one still queued would hold back the other reads of POOL
+            state.failed += sorted(state.reading)
             state.reading.clear()
+        _tell(session)
         for asked in state.asked.values():
             asked.file.unlink(missing_ok=True)
         state.asked.clear()
         if now >= close + FETCH_NS:
             state.close = close
             _read(session, close)
-    done = [kind for kind, read in state.reading.items() if read.done()][:HANDED - len(state.asked)]
-    handed, failed = [], []
-    missing = _missing(session, close) if done else set()
-    for kind in done:
-        read = state.reading.pop(kind)
+    _hand(session)
+    _tell(session)
+
+
+def _tell(session) -> None:
+    """At most once a tick: an event is a write to disk."""
+    state = session.refetch
+    if state.handed or state.failed:
+        session.event("klines_fetched", strict=False, close_ns=state.close, bar_types=state.handed, unread=state.failed)
+        state.handed, state.failed = [], []
+
+
+def _hand(session) -> None:
+    """Request the next klines read, HANDED at a time; each answer calls for more (answered)."""
+    state = session.refetch
+    # One no source waits for any more was pushed meanwhile.
+    for kind in [kind for kind, (read, _) in state.reading.items() if read.done()][:HANDED - len(state.asked)]:
+        read, sources = state.reading.pop(kind)
         if read.exception() is not None:
-            failed.append(kind)
-        elif kind in missing:
-            _ask(session, kind, close, *read.result())
-            handed.append(kind)
-        else:  # pushed meanwhile
-            _drop(read)
-    if handed or failed:
-        session.event("klines_fetched", strict=False, close_ns=close, bar_types=handed, unread=failed)
+            state.failed.append(kind)
+        elif _trades(session, kind) and (
+                waiting := [source for source in sources if kind in boundary.expected(source, state.close)]):
+            try:
+                _ask(session, kind, waiting, *read.result())
+                state.handed.append(kind)
+            except OSError:  # the Catalog could not be written
+                state.failed.append(kind)
 
 
-def _missing(session, close: int) -> set[str]:
-    """The klines due at `close` that a source waits for (engine.boundary.expected), on contracts that trade."""
-    connection = session.connection
-    return {kind for source in session.sources.values() for kind in boundary.expected(source, close)
-            if (symbol := symbol_of(kind)) not in connection.halted
-            and symbol not in session.settlement.ended
-            and (connection.trading is None or symbol in connection.trading)}
+def _trades(session, kind: str) -> bool:
+    connection, symbol = session.connection, symbol_of(kind)
+    return symbol not in connection.halted and symbol not in session.settlement.ended and (
+        connection.trading is None or symbol in connection.trading)
+
+
+def _missing(session, close: int) -> dict[str, list]:
+    """The klines due at `close` and the sources that wait for each (engine.boundary.expected), on contracts that trade."""
+    found: dict[str, list] = {}
+    for source in session.sources.values():
+        for kind in boundary.expected(source, close):
+            if _trades(session, kind):
+                found.setdefault(kind, []).append(source)
+    return found
 
 
 def _read(session, close: int) -> None:
@@ -98,7 +120,8 @@ def _read(session, close: int) -> None:
         return  # the next start warms up on complete klines
     if any(source.registered_indicators for source in session.sources.values()):
         return
-    wanted = sorted(kind for kind in _missing(session, close) if kind not in state.fetched
+    missing = _missing(session, close)
+    wanted = sorted(kind for kind in missing if kind not in state.fetched
                     or state.fetched[kind] != close - warmup.period_ns(_parts(kind)[1]))
     if not wanted:
         return
@@ -110,13 +133,7 @@ def _read(session, close: int) -> None:
     get = functools.partial(klines.get_json, paced=False)
     for kind, instrument in terms.items():
         state.reading[kind] = POOL.submit(_kline, kind, close, (instrument.price_precision, instrument.size_precision),
-                                          session.catalog(), session.manifest["config"].get("proxy_url"), get, base)
-
-
-def _drop(read) -> None:
-    """The file of a kline no instance waits for any more."""
-    if read.exception() is None:
-        read.result()[2].unlink(missing_ok=True)
+                                          session.manifest["config"].get("proxy_url"), get, base), missing[kind]
 
 
 def _parts(kind: str) -> tuple[str, str]:
@@ -125,20 +142,19 @@ def _parts(kind: str) -> tuple[str, str]:
     return found["iid"], found["period"]
 
 
-def _kline(kind: str, close: int, precisions: tuple[int, int], catalog: Path, proxy_url: str | None, get,
-           base: str) -> tuple[Bar, list, Path]:
-    """On POOL: Binance's kline of `kind` that closed at `close`, as its bar and its row, and the bar's file in the Catalog."""
+def _kline(kind: str, close: int, precisions: tuple[int, int], proxy_url: str | None, get, base: str) -> tuple[Bar, list]:
+    """On POOL: Binance's kline of `kind` that closed at `close`, as its bar and its row."""
     iid, period = _parts(kind)
     opened = close - warmup.period_ns(period)
     [row] = klines.rows(iid, period, opened, opened, proxy_url, get, base)
     [bar] = klines.to_bars(iid, period, [row], close, precisions)
-    return bar, row, catalog / ParquetDataCatalog(str(catalog)).write_bars([bar], start=bar.ts_init, end=bar.ts_init)
+    return bar, row
 
 
-def _ask(session, kind: str, close: int, bar: Bar, row: list, file: Path) -> None:
-    state = session.refetch
-    state.fetched[kind] = close
-    sources = [source for source in session.sources.values() if kind in boundary.expected(source, close)]
+def _ask(session, kind: str, sources: list, bar: Bar, row: list) -> None:
+    state, catalog = session.refetch, session.catalog()
+    file = catalog / ParquetDataCatalog(str(catalog)).write_bars([bar], start=bar.ts_init, end=bar.ts_init)
+    state.fetched[kind] = state.close
     state.asked[kind] = Asked(bar, row, file, list(sources))
     at = history.utc(bar.ts_init)
     for source in sources:
@@ -163,4 +179,6 @@ def answered(source, bars) -> bool:
     source.on_bar(bar)
     if str(bar.bar_type) in strategy_runtime.klines_of(source)["flows"]:
         source.on_data(flow.of_kline(bar, asked.row))
+    if not asked.sources:
+        _hand(source._live)
     return True

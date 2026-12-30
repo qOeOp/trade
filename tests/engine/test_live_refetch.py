@@ -1,6 +1,5 @@
 """The klines Binance did not push, read once from its REST (engine.live_refetch); on a node: tests.live_loopback.test_fetched_kline."""
 
-import concurrent.futures
 from pathlib import Path
 import tempfile
 import time
@@ -59,9 +58,10 @@ class RefetchTests(unittest.TestCase):
                                result=lambda: found, cancel=lambda: self.cancelled.append(kind) or True)
 
     def kline(self, close=CLOSE):
-        file = self.root / f"{close}.parquet"
-        file.touch()
-        return bar(close), [], file
+        return bar(close), []
+
+    def files(self):
+        return len(list(self.root.rglob("*.parquet")))
 
     def tick(self, seconds, close=CLOSE):
         live_refetch.tick(self.session, close + seconds * 10**9)
@@ -92,9 +92,9 @@ class RefetchTests(unittest.TestCase):
         with mock.patch.object(live_refetch.flow, "of_kline", return_value="flow"):
             self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
         self.assertFalse(live_refetch.answered(self.source, [kline[0]]))
-        self.assertTrue(kline[2].exists())
+        self.assertEqual(self.files(), 1)
         self.assertTrue(live_refetch.answered(other, [kline[0]]))
-        self.assertFalse(kline[2].exists())
+        self.assertEqual(self.files(), 0)
         self.assertEqual([one.on_bar.call_args.args[0].ts_event for one in (self.source, other)], [kline[0].ts_event] * 2)
         self.source.on_data.assert_called_once_with("flow")
 
@@ -107,21 +107,33 @@ class RefetchTests(unittest.TestCase):
         self.session.refetch, self.rows = live_refetch.Refetch(), ["running"]
         self.tick(16)
         self.came[KIND] = CLOSE
-        self.session.refetch.reading[KIND] = self.read(kline := self.kline())
+        self.session.refetch.reading[KIND] = self.read(self.kline()), [self.source]
         self.tick(17)
-        self.assertEqual((self.session.refetch.fetched, kline[2].exists()), ({}, False))
+        self.assertEqual((self.session.refetch.fetched, self.files()), ({}, 0))
         self.assertEqual([call.kwargs["unread"] for call in self.session.event.call_args_list], [[KIND]] * 2)
         self.assertEqual(self.cancelled, [KIND])
         self.requested.assert_not_called()
 
-    def test_a_read_that_ends_after_its_minute_leaves_no_file(self):
-        self.rows = ["running"]
-        self.tick(16)
-        self.session.refetch.reading[KIND] = read = concurrent.futures.Future()
-        read.set_running_or_notify_cancel()
-        self.tick(61)
-        read.set_result(kline := self.kline())
-        self.assertFalse(kline[2].exists())
+    def test_a_few_files_at_a_time_and_each_answer_calls_for_the_next(self):
+        """rc7 lists the whole Catalog for every request: hundreds of files would take the minute."""
+        kinds = {KIND.replace("BTC", f"C{number}") for number in range(live_refetch.HANDED + 2)}
+        self.source._runner_klines["bars"], self.came = kinds, self.source._boundary["came"]
+        self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
+        with mock.patch.object(live_refetch.POOL, "submit", lambda _, kind, *rest: self.read((bar(CLOSE, kind), []))):
+            self.tick(16)
+        for left in range(len(kinds), 0, -1):
+            self.assertEqual(self.files(), min(left, live_refetch.HANDED))
+            self.assertTrue(live_refetch.answered(self.source, [next(iter(self.session.refetch.asked.values())).bar]))
+        self.assertEqual((self.files(), self.source.on_bar.call_count), (0, len(kinds)))
+        self.tick(17)
+        self.assertEqual(sorted(kind for call in self.session.event.call_args_list for kind in call.kwargs["bar_types"]), sorted(kinds))
+
+    def test_a_catalog_that_cannot_be_written_leaves_the_kline_missing(self):
+        self.rows = [self.kline()]
+        with mock.patch.object(live_refetch, "ParquetDataCatalog", side_effect=OSError("disk full")):
+            self.tick(16)
+        self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=[KIND])
+        self.requested.assert_not_called()
 
     def test_only_a_minute_reaches_the_check_of_the_first_live_minute(self):
         actor = mock.Mock()
@@ -145,7 +157,7 @@ class RefetchTests(unittest.TestCase):
         self.rows = [kline := self.kline()]
         self.tick(16)
         self.tick(61)
-        self.assertFalse(kline[2].exists() or live_refetch.answered(self.source, [kline[0]]))
+        self.assertFalse(self.files() or live_refetch.answered(self.source, [kline[0]]))
 
     def test_nothing_is_read_past_the_budget_during_a_ban_after_a_missing_bar_or_on_a_halted_contract(self):
         self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
