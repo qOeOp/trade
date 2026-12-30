@@ -1,0 +1,1 @@
+**A start again of a run over many contracts looks at its positions first** (#6735). It asked every contract's commission before the account: with 515 contracts it took about seven minutes to say that a position had no stop, to finish a stop that a crash had cut short, or to answer STOP. It now takes seconds.
