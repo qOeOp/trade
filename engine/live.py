@@ -63,6 +63,9 @@ NOT_CONNECTED = ("data-connect timeout", "exec-connect timeout", "readiness time
 # What rc7 puts before those when its shutdown then failed too, as Binance's clients' does in an outage; and how it names the
 # part of that shutdown that writes to storage, whose failure ends the run.
 RECONCILING, STORAGE = "startup reconciliation failed: ", "failed while finalizing kernel shutdown"
+# All that rc7's run() says when its shutdown failed in the Binance execution client's disconnect alone: any other error
+# of that shutdown is joined to it.
+UNDISCONNECTED = "Failed to disconnect execution clients: BINANCE"
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -178,6 +181,15 @@ def venue_flat(session: Session, snapshot: dict, observation: str) -> bool:
     session.event("venue_flat", observation=observation)
     return True
 
+
+
+def ban_refused_disconnect(session: Session, cache, said: str, origin: str) -> bool:
+    """Whether what rc7's run() raised is only a ban refusing the deletion of its listen key, at the end of a start that
+    ends as an interruption and holds nothing (#6769). rc7 does not say why a disconnect failed: with a ban of the host
+    still on, that deletion is refused as every request is. The key left behind lapses within 60 minutes, or is given to
+    the next start, which asks for one as every start does."""
+    return (said == UNDISCONNECTED and binance_ban.left(origin) > 0 and session.mode == "run" and session.interrupting
+            and not (session.failed or pending_orders(cache) or cache.positions_open()))
 
 
 def execute(args) -> int:
@@ -321,11 +333,14 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             except RuntimeError as exc:
                 said = str(exc).removeprefix(RECONCILING)
                 found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
-                if found is None or STORAGE in said or session.started is not None or not session.give_back(None):
+                if ban_refused_disconnect(session, node.cache, str(exc), observer.origin):
+                    print("Binance's ban refused the deletion of the listen key", file=sys.stderr)
+                elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
                     raise
-                # The Observer and the sources never ran (#6688).
-                session.sources = {}  # none ran, so none has findings to report (source_outcome)
-                print(f"Nautilus did not start: {found}", file=sys.stderr)  # `live logs` shows the line
+                else:
+                    # The Observer and the sources never ran (#6688).
+                    session.sources = {}  # none ran, so none has findings to report (source_outcome)
+                    print(f"Nautilus did not start: {found}", file=sys.stderr)  # `live logs` shows the line
             source_outcome(session, node.cache)
             session.settle_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.
