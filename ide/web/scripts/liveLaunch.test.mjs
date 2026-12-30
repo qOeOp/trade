@@ -72,8 +72,9 @@ test("where Live is not answering every column is still drawn, each row it holds
   assert.doesNotMatch(model.unavailableReason({ ...closed, reason: "LIVE_SOMETHING_NEW" }), /LIVE_/);
   for (const code of ["LIVE_SOURCE_MISSING", "LIVE_SYMBOLS", "LIVE_UNIVERSE", "LIVE_MARKET_TERMS", "LIVE_DOCKER_UNAVAILABLE", "LIVE_OBSERVATION_STALE"])
     assert.doesNotMatch(model.refusalText(code), /LIVE_|Live refused this step/);
-  assert.equal(model.refusalText("LIVE_SOMETHING_NEW", "Live refused this request."), "Live refused this step and gave only a code: LIVE_SOMETHING_NEW.");
-  assert.equal(model.refusalText("EXEC_REQUEST", "The request is too large."), "The request is too large.");
+  assert.equal(model.refusalText("LIVE_SOMETHING_NEW", "Live refused this request."), "Live refused this request. (LIVE_SOMETHING_NEW)");
+  assert.equal(model.refusalText("EXEC_REQUEST", "The request is too large."), "The request is too large. (EXEC_REQUEST)");
+  assert.equal(model.refusalText("LIVE_SOMETHING_NEW"), "Live refused this step. (LIVE_SOMETHING_NEW)");
 });
 
 test("the candidate is the selected version: none selected, one Live cannot run, or one still being read holds back the check", () => {

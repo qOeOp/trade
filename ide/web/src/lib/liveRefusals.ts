@@ -1,5 +1,5 @@
-// Every refusal of Live that the page can meet, in plain words: what happened and who can change it. The only such list: Live
-// sends its code (live/control.py error), so a machine of another release reads the same here. tests/live/test_refusal_words.py
+// Every refusal of Live that the page can meet, in plain words: what happened and who can change it. The control keeps none: it
+// sends the code (live/control.py error), so a machine of another release reads the same here. tests/live/test_refusal_words.py
 // holds it against engine/live_errors.py. The last ones are the page's own server's (ide/research_graph/exec_remote.py).
 export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. The Agent runs a replay of it at your wallet's balance on Live's contracts.",
@@ -21,10 +21,10 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   TERMS_CHANGED: "A contract's terms at Binance differ from the market directory's when this run was prepared. Once the market has updated, change a setting or the contracts so the run is prepared again.",
   LIVE_INSTRUMENT_UNKNOWN: "Binance lists no such USDT perpetual here. Choose others.",
   LIVE_ACCOUNT_BINDING: "The saved API key no longer matches the one this run was prepared with. Check the account again.",
-  LIVE_CREDENTIAL_FILE: "The saved API key could not be read on the server. Save it again in Settings.",
+  LIVE_CREDENTIAL_FILE: "The API key is not one Live can use, or its file on the server could not be read. Save it again in Settings.",
   LIVE_RUNTIME_VERSION: "This Live service's runtime is not the reviewed Nautilus version. Update Live on the server.",
-  LIVE_ACCOUNT_UNAVAILABLE: "Binance did not answer the account read. Check again in a moment.",
-  LIVE_ACCOUNT_RESPONSE: "Binance answered the account read incompletely. Check again in a moment.",
+  LIVE_ACCOUNT_UNAVAILABLE: "Binance did not answer. Try again in a moment.",
+  LIVE_ACCOUNT_RESPONSE: "Binance's answer was incomplete. Try again in a moment.",
   LIVE_FUNDS: "The futures wallet does not cover the cash floor (85% of the wallet at the start). Add USDT at Binance.",
   LIVE_KEY_WITHDRAWAL: "This API key allows withdrawals. Turn that off at Binance, or save a key without it.",
   LIVE_KEY_UNVERIFIED: "Binance did not confirm the key's permissions. Try the account check again.",
@@ -40,9 +40,9 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LIVE_PASSPHRASE_LOCKED: "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
   LIVE_PASSPHRASE_UNSET: "The remote host has no start passphrase yet. Its owner sets one there: sudo /opt/trade-exec/exec-passphrase.",
   LIVE_PASSPHRASE_UNAVAILABLE: "The remote host could not check the passphrase now. Try again; nothing was started.",
-  LIVE_KEY_ON_HOST: "The machine's API keys are typed on the machine itself: sudo /opt/trade-exec/live-key save.",
+  LIVE_KEY_ON_HOST: "The machine's API keys are saved and removed on the machine itself: sudo /opt/trade-exec/live-key.",
   LIVE_MARKET_TERMS: "The market directory does not hold usable contract terms for these contracts today. Wait for the market to update, then try again.",
-  LIVE_DOCKER_UNAVAILABLE: "Docker on the machine did not answer or refused the runner. Check Docker there, then try again.",
+  LIVE_DOCKER_UNAVAILABLE: "Docker on the machine did not answer, or no longer holds this run's process. Check Docker there.",
   LIVE_OBSERVATION_STALE: "The account read took too long to be trusted. Check the account again.",
   LIVE_CREDENTIAL_UNMANAGED: "This run was prepared without a saved API key, so it cannot start. Prepare a new run.",
   LIVE_CREDENTIAL_STORE: "The keys saved on the machine could not be read or written completely. Send the same request again; if it stays so, check the Live directory there.",
@@ -55,10 +55,10 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LIVE_RUN_MISSING: "This run has already started or ended, or was never started. Prepare a new run.",
   LIVE_RUNNING: "The run's previous process has not ended yet. Wait until it has, then try again.",
   LIVE_ALREADY_RUNNING: "This run already has a runner. Wait until it has ended, then try again.",
-  LIVE_RESTART_REQUIRES_RECONCILIATION: "This run has traded and cannot start again from here. Review and reconcile it.",
+  LIVE_RESTART_REQUIRES_RECONCILIATION: "This run was started before and cannot start again from here. Review and reconcile it, or prepare a new run.",
   LIVE_MANIFEST_INVALID: "The run's prepared inputs are incomplete or damaged. Prepare a new run.",
   LIVE_RECORD_UNAVAILABLE: "Live could not read or confirm its own records. Check the run or key, then send the same request again.",
-  LIVE_JOURNAL_UNAVAILABLE: "The run's journal is incomplete or cannot be read. Keep it; the run needs reconciling on the server.",
+  LIVE_JOURNAL_UNAVAILABLE: "One of Live's journals on the machine is incomplete or cannot be read. Keep it as it is; the machine's owner checks it there.",
   LIVE_DIRECTORY: "The Live directory on the machine is missing, not private or cannot be written. Its owner checks it there.",
   LIVE_RESEARCH_COMMIT: "The research ledger could not be read for this run.",
   LIVE_REPLAY_BUSY: "Live is replaying another candidate or balance; ask again once it ends.",

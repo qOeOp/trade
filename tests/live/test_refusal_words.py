@@ -24,6 +24,7 @@ class RefusalWordTests(unittest.TestCase):
         text = (ROOT / "ide/web/src/lib/liveRefusals.ts").read_text()
         words = re.findall(r'^  ([A-Z_]+): "[^"]+",$', text, re.M)
         self.assertEqual(len(words), text.count('",\n'), "a line this test cannot read")
+        self.assertLessEqual(UNSEEN, REFUSALS)
         live = {code for code in words if not code.startswith("EXEC_")}
         self.assertEqual(sorted(live), sorted(REFUSALS - UNSEEN))
 

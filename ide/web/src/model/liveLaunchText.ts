@@ -7,7 +7,7 @@ import type { LiveTradingView } from "./liveTrading";
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 /** How a remote machine's keys are saved: typed on the host itself, never here. */
-export const KEYS_ON_HOST = REFUSAL_WORDS.LIVE_KEY_ON_HOST!;
+export const KEYS_ON_HOST = "The machine's API keys are typed on the machine itself: sudo /opt/trade-exec/live-key save.";
 
 /** Why Live cannot take a run at all, said plainly with who can change it; null when it can. */
 export function unavailableReason(view: LiveTradingView): string | null {
@@ -35,8 +35,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
 export function refusalText(code: string | undefined, message?: string): string {
   if (message && (code?.startsWith("EXEC_ACCOUNT_") || code === "LIVE_MEMORY")) return message;  // it names the machine and its run, or how much memory
   if (code && REFUSAL_WORDS[code]) return REFUSAL_WORDS[code];
-  if (message && code?.startsWith("EXEC_")) return message;  // the page's own server says it in words
-  return code ? `Live refused this step and gave only a code: ${code}.` : "Live refused this step without a reason.";
+  return code ? `${message || "Live refused this step."} (${code})` : "Live refused this step without a reason.";
 }
 
 /** A contract as the market holds it, Paper and Live take it: letters and digits of any script, a non-ASCII coin
