@@ -90,12 +90,13 @@ class BinanceReadOnly:
                          "/fapi/v1/commissionRate", "/fapi/v1/allOrders",
                          "/fapi/v1/userTrades"})
 
+    failures = 0  # attempts that failed for a passing reason; of the class: live.prices' reader has its own constructor
+
     def __init__(self, credentials: Credentials, *, origin: str | None = None, proxy_url: str | None = None):
         self.credentials = credentials
         self.origin = origin or self.ORIGIN
         proxy = {"https": proxy_url} if proxy_url else {}
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
-        self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
     def get(self, path: str, **params):
