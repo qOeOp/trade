@@ -1,0 +1,1 @@
+- Fixed — Paper renews a connection to Binance that is 23 hours old in the middle of a minute, as Live does. Binance's own cut after 24 hours could fall over a minute's last mark price and leave a sound run `diverged` (#6605).

@@ -23,6 +23,9 @@ from engine import history, kline_events, strategy as strategy_runtime
 from engine.config import ACCOUNT_CONTRACT
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
 
+RENEW_AFTER_SECONDS = 23 * 3600  # Binance closes a connection after 24 h (docs/plans/live-continuous-operation-design-20261110.zh.md, §1)
+RENEW_SECONDS = range(20, 41)  # seconds of the minute, away from the bar boundary
+
 # A kline longer than a minute received this long after its close is late (on time it comes within a second or so).
 AGGREGATE_LATE_NS = 60 * history.SECOND_NS
 

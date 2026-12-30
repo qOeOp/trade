@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from nautilus_trader.adapters.binance import BinanceBar
+from nautilus_trader.common import SocketState
 from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 from nautilus_trader.trading import Strategy
@@ -581,6 +582,28 @@ class CacheLivenessTests(unittest.TestCase):
         health.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["STOP_FILE"])
         self.assertEqual([call.args[0] for call in journal.call_args_list], ["stop_requested"])
+
+
+class RenewalTests(unittest.TestCase):
+    def test_an_old_connection_is_renewed_once_and_only_in_the_middle_of_a_minute(self):
+        """#6605: Binance's cut after 24 h fell over a minute's last MARK, and a sound run's comparison diverged."""
+        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        now, second, old = 1000.0, 30, paper_recorder.RENEW_AFTER_SECONDS
+
+        def socket(state, endpoint="market"):
+            recorder.on_socket_state(SimpleNamespace(client_id="BINANCE", endpoint=endpoint, state=state, ts_event=1))
+        with mock.patch.object(paper_journal, "SESSION", mock.MagicMock()), \
+                mock.patch.object(paper_recorder.time, "monotonic", side_effect=lambda: now), \
+                mock.patch.object(paper_recorder.time, "gmtime", side_effect=lambda: SimpleNamespace(tm_sec=second)), \
+                mock.patch.object(paper_recorder.Recorder, "reconnect_socket") as renewed:
+            socket(SocketState.CONNECTED)
+            socket(SocketState.CONNECTED, "public")
+            socket(SocketState.DISCONNECTED, "public")  # down: the client connects it again itself
+            for now, second, count in ((999 + old, 30, 0), (1000 + old, 19, 0), (1000 + old, 41, 0), (1000 + old, 20, 1),
+                                       (1001 + old, 21, 1), (1000 + 2 * old, 40, 2)):
+                recorder._renew()
+                self.assertEqual(renewed.call_count, count, (now, second))
+        self.assertEqual({(str(call.args[0]), call.args[1]) for call in renewed.call_args_list}, {("BINANCE", "market")})
 
 
 class PauseTests(unittest.TestCase):

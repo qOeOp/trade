@@ -46,14 +46,13 @@ from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
+from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
 HELD_SECONDS = 600  # entries held closed this long by a failing check is a notice (design §3.2.4)
-RENEW_AFTER_SECONDS = 23 * 3600  # Binance closes a connection after 24 h (design §1)
-RENEW_SECONDS = range(20, 41)  # seconds of the minute, away from the bar boundary
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 RECOVERABLE = frozenset({"disconnected", "unverified", LATE})

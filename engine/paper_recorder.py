@@ -9,12 +9,13 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from nautilus_trader.common import DataActor
-from nautilus_trader.model import BarType, Currency, InstrumentId, Money, Price, Venue
+from nautilus_trader.common import DataActor, SocketState
+from nautilus_trader.model import BarType, ClientId, Currency, InstrumentId, Money, Price, Venue
 
 from engine import boundary, delisting, paper_terms, settlement, strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import OrderRules, unclosed
+from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 from engine.paper_redis import CacheUnavailable
 from engine.paper_session import in_flight, unrestorable
 from engine.cadence import Cadence
@@ -81,10 +82,12 @@ class Recorder(DataActor):
         self.stopping_since: float | None = None
         self.handle = None
         self.checked_account = False
+        self.connected: dict[tuple[str, str], float] = {}  # a connected socket's (client, endpoint) -> since when
         self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
         self.settlements: settlement.Settlements | None = None  # of the contracts Binance delists (build_node)
 
     def on_start(self):
+        self.subscribe_socket_state()  # at once: rc7 hands on the startup's events, the first connections among them
         self.clock.set_timer("paper-stop", timedelta(seconds=1), callback=self.on_stop_timer)
         self._check_terms()
         session = paper_journal.SESSION
@@ -100,11 +103,26 @@ class Recorder(DataActor):
             self.subscribe_instrument_status(iid)
             for subscribe in (self.subscribe_instrument, self.subscribe_trades):  # none comes but a settlement's
                 subscribe(iid, client_id=settlement.CLIENT)
-        self.subscribe_socket_state()
 
     @paper_journal.mutation
     def on_socket_state(self, event):
         paper_journal.journal("socket", endpoint=event.endpoint, state=str(event.state), ts_event=event.ts_event)
+        key = (str(event.client_id), event.endpoint)
+        if event.state == SocketState.CONNECTED:
+            self.connected[key] = time.monotonic()
+        elif event.state == SocketState.DISCONNECTED:
+            self.connected.pop(key, None)
+
+    def _renew(self) -> None:
+        """Reconnect a socket Binance would soon cut for its age, in the middle of a minute, as Live does
+        (engine.live_connection.renew): a cut over a minute's last MARK leaves an open position valued at an earlier one,
+        and its comparison `diverged` (#6605). Positions do not matter to it: orders here match bars, which come at a
+        minute's end."""
+        now = time.monotonic()
+        old = [key for key, since in self.connected.items() if now - since >= RENEW_AFTER_SECONDS]
+        if old and time.gmtime().tm_sec in RENEW_SECONDS:
+            self.connected[old[0]] = now  # one attempt a day
+            self.reconnect_socket(ClientId(old[0][0]), old[0][1])
 
     @paper_journal.mutation
     def on_instrument_status(self, status):
@@ -298,6 +316,7 @@ class Recorder(DataActor):
             paper_journal.request_stop("HELD_FLAT")
             return  # the next tick runs the stop sequence, which cancels what is left
         if not paper_journal.STOP.is_set():
+            self._renew()
             if not self._settling():
                 session.try_cut(self.cache)
             return
