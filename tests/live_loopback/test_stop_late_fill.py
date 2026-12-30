@@ -45,7 +45,7 @@ class StopLateFillTests(StopCase):
             run.wait(lambda: len(run.venue.open_algos()) == len(HELD), what="both stops at the venue")
             run.venue.bar(OTHER, TERMS["price"], volume=7)  # rests 1% below
             [resting] = run.wait(run.venue.open_orders, what="the working entry")
-            for path in ("/fapi/v1/order", "/fapi/v1/allOpenOrders"):
+            for path in ("/fapi/v1/order", "/fapi/v1/batchOrders", "/fapi/v1/allOpenOrders"):
                 run.venue.fail("DELETE", path, 429, times=10_000)
             run.stop()
             run.wait(lambda: self.flat(run), timeout=live_session.STOP_GRACE_SECONDS, what="every position closed")
@@ -69,7 +69,7 @@ class StopLateFillTests(StopCase):
             with run.venue.lock:
                 run.venue._fill(entry, entry.price, maker=True, part=half)
             run.wait(lambda: len(run.venue.open_algos()) == len(HELD) + 1, what="the half's stop")
-            for path in ("/fapi/v1/order", "/fapi/v1/allOpenOrders"):
+            for path in ("/fapi/v1/order", "/fapi/v1/batchOrders", "/fapi/v1/allOpenOrders"):
                 run.venue.fail("DELETE", path, 429, times=10_000)
             run.stop()
             # Before its old stop's cancel is heard, the reopened position's own stop would be refused (engine.order_rules) and the source fail.

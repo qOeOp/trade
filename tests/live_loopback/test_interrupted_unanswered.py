@@ -4,7 +4,7 @@ and its next start learns what became of the order before it trades, without sen
 import unittest
 
 from engine import live_held, live_session
-from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
+from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
 from tests.live_loopback.test_unknown_submit import UNKNOWN
 
 ORDER, ALGO = ("POST", "/fapi/v1/order"), ("POST", "/fapi/v1/algoOrder")
@@ -14,6 +14,7 @@ EXIT = live_session.STOP_GRACE_SECONDS + 60
 HOLD = live_held.HELD_READ_SECONDS * live_held.PHANTOM_READS + 60
 
 
+@needs_redis
 class InterruptedUnansweredTests(unittest.TestCase):
     def interrupted(self, run, *, placed, fills=False):
         """Send the entry, answered by nothing, and interrupt the run; at the venue it is `placed` or never arrived."""
@@ -79,7 +80,17 @@ class InterruptedUnansweredTests(unittest.TestCase):
             run.wait(lambda: len(run.named("warmup")) == 2, what="the next start's warm-up")
             self.once(run)
 
-    def test_one_that_never_arrived_is_held_while_a_second_interruption_comes_and_then_given_up(self):
+    def test_one_that_never_arrived_is_held_and_then_given_up(self):
+        with Loopback() as run:
+            self.interrupted(run, placed=False)
+            self.again(run)
+            self.assertEqual(run.wait_exit(timeout=HOLD), 3)
+            self.assertEqual(run.events()[-1]["event"], "held_flat")
+            run.start()
+            run.wait(lambda: len(run.named("started")) == 2, what="a start that trades")
+            self.once(run)
+
+    def test_a_second_interruption_during_the_hold_goes_on_and_a_stop_ends_the_run(self):
         with Loopback() as run:
             self.interrupted(run, placed=False)
             self.again(run)
@@ -87,16 +98,6 @@ class InterruptedUnansweredTests(unittest.TestCase):
             self.assertEqual(run.wait_exit(timeout=EXIT), 3)
             run.start()
             run.wait(lambda: len(run.named("held")) == 2, what="the hold of the next start")
-            self.assertEqual(run.wait_exit(timeout=HOLD), 3)
-            self.assertEqual(run.events()[-1]["event"], "held_flat")
-            run.start()
-            run.wait(lambda: len(run.named("started")) == 2, what="a start that trades")
-            self.once(run)
-
-    def test_a_stop_asked_during_the_hold_ends_the_run(self):
-        with Loopback() as run:
-            self.interrupted(run, placed=False)
-            self.again(run)
             run.stop()
             self.assertIn(run.wait_exit(timeout=EXIT), (0, 1))
             self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_orders()), (0, []))
