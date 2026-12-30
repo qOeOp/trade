@@ -735,6 +735,29 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [position])
         self.assertFalse(self.session.failed)
 
+    def test_an_entry_sent_while_the_run_is_being_interrupted_is_denied_alone(self):
+        """#6752: before and after the Observer took the interruption up; what breaks a rule, a second entry from within the
+        denial, failed storage and any other stop still end the run."""
+        self.owned_position()
+        self.session.interrupt_requested.set()
+        for before in (True, False):
+            entry = self.limit(price="95.00")
+            self.source.submit_order(entry)
+            self.advance("99.00", "100.00")
+            self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
+            if before:
+                live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0,
+                                                                query_account=Mock()))
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_while_interrupted"] * 2)
+        self.assertEqual((self.session.interrupting, self.session.failed, self.session.pending_entries), (True, False, []))
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["interrupted"])
+        self.assertEqual(len(self.engine.cache.positions_open()), 1)
+        self.assert_refused_unchanged("ORDER_RULE", lambda: self.source.submit_order(self.limit(price="95.00", time_in_force=TimeInForce.DAY)))
+        for state in ({"denying": True}, {"interrupting": False}, {"persistence_failed": True}):
+            with self.subTest(state), patch.multiple(self.session, **state):
+                self.assert_refused_unchanged("LIVE_ENTRY_STOPPED", lambda: self.source.submit_order(self.limit(price="95.00")))
+
     def test_a_missing_bar_withdraws_a_working_entry_and_a_flat_start_ends_without_closing(self):
         entry = self.admit(self.limit(price="95.00"))
         self.assertEqual(entry.status, OrderStatus.ACCEPTED)

@@ -83,9 +83,16 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         commands.require_connection(self._live)
         if not order.is_reduce_only and not self._live.check_storage() and not self._live.persistence_late:
             raise Refusal("LIVE_ENTRY_STOPPED", "new entries require healthy private persistence")
-        if self._live.observe_stop_intent() and not order.is_reduce_only:
-            raise Refusal("LIVE_ENTRY_STOPPED", "new entries are disabled while Live is stopping")
         symbol = self._live_symbol
+        if self._live.observe_stop_intent() and not order.is_reduce_only:
+            if not self._live.interrupting or self._live.denying:
+                raise Refusal("LIVE_ENTRY_STOPPED", "new entries are disabled while Live is stopping")
+            # Decided on an order or position event of an interruption, whose cancels are the runner's own: only this entry
+            # is denied, natively, and the run starts again (the owner, 2026-12-30). A breach of the rules is still raised.
+            commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
+            self._runner_orders_allowed(order, position_id, client_id, params)
+            live_connection.deny(self._live, order, "entry_while_interrupted", reason="the run is being interrupted")
+            return None
         # Live custody first; engine.order_rules follows (OrderRules comes after this class) and checks the order's
         # shape and contract, as in replay and Paper.
         if order.is_reduce_only:

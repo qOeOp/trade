@@ -293,7 +293,9 @@ told by Telegram; the run goes on.
 
 A run has an optional duration (none: it runs until stopped), counted from its first arming. A host restart, a release or
 `docker stop` interrupts it instead of stopping it (design §3.4): working entries get their cancels, positions and their
-exchange stops stay, and the runner records `interrupted` and exits 3.
+exchange stops stay, and the runner records `interrupted` and exits 3. An entry the source sends meanwhile, in answer to such a
+cancel or to a fill, is denied natively (`entry_denied`, `entry_while_interrupted`) and is no failure of the source; an order that
+breaks a rule, or any other failure of the source, still ends the run.
 
 | How the latest start ended | What follows |
 |---|---|
