@@ -759,7 +759,8 @@ def bind(conn: db.LedgerConnection, registration_id: int, source_sha256: str, ro
                      + ", ".join(conflicts) + (comparability.export_changed(
                          ("" if registration["control_trial_id"] is None else
                           f"`replay reproduce --trial-id {registration['control_trial_id']} --image "
-                          f"{registered['image_ref']} --output DIR`, then ")
+                          f"{registered['image_ref']} --output DIR` (with `--klines 5m` when a grid source declares it "
+                          "and the control does not), then ")
                          + "a new registration of the grid points not run yet")
                          if "input_identity" in conflicts else ""), missing=tuple(conflicts))
     plan = {"body": registration["body"], "control_trial_id": registration["control_trial_id"],

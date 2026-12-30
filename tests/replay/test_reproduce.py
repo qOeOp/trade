@@ -195,7 +195,8 @@ class OnDemandKlineTests(unittest.TestCase):
             self.assertEqual(done["status"], "passed")
             return done["trial_id"], registered["execution"]["export_sha256"]
         root, five = world.publish("k1", parent=None), world.publish("k3")
-        reviews = {item["candidate"]: world.prechecked(item["source"]) for item in (root, five)}
+        plain = world.publish("k4", parent=five["candidate"])
+        reviews = {item["candidate"]: world.prechecked(item["source"]) for item in (root, five, plain)}
         control, before = run(root)
         declared = {five["source_sha256"]: {"1-MINUTE": 1, "5-MINUTE": 20}}
         with (patch.object(world.market, "export_catalogs", with_klines), patch.object(register, "require_line_records"),
@@ -206,7 +207,9 @@ class OnDemandKlineTests(unittest.TestCase):
             self.assertEqual((refusal.code, refusal.missing), ("COMPARABILITY_MISMATCH", ("export_sha256",)))
             self.assertIn("--klines", str(refusal))
             reproduce.reproduce(control, world.output("five"), ledger=world.profile, market=world.market, klines=["5m"])
-            self.assertNotEqual(run(five, control)[1], before)
+            child, both = run(five, control)
+            self.assertNotEqual(both, before)
+            self.assertEqual(run(plain, child)[1], both, "a control's own klines count beside a grid that declares none")
 
 
 @unittest.skipUnless(BINARY, SKIP)
