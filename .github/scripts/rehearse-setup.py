@@ -578,13 +578,15 @@ def upgrade() -> None:
 
 
 def cutover() -> None:
-    """1, for a version of a later line: refused until the user confirms on the page, then the services and the ledger
-    move, the open Paper run is ended and sealed in the archive, and research starts on the new ledger."""
+    """1, for a version of a later line: nothing moves until the user confirms on the page, then the services and the
+    ledger move, the open Paper run is ended and sealed in the archive, and research starts on the new ledger."""
     _, paper, _ = begun()
     agent = Agent("new")
     answer = agent.prepare()
-    check("a later line waits for the user", answer.get("code") == "CONFIRM_IN_IDE", answer.get("message"))
-    paper.went_on("through the refusal")
+    waits = (agent.call("status")[0].get("upgrade_refusal") or {}).get("code")
+    check("a later line waits for the user", (answer.get("message"), waits, installed()) == ("same", "CONFIRM_IN_IDE", OLD),
+          [answer.get("message"), waits])
+    paper.went_on("until the user confirms")
     page("/api/setup/cutover", {"version": NEW})
     started = time.monotonic()
     answer = agent.prepare()
@@ -598,8 +600,10 @@ def cutover() -> None:
     earlier = [name for names in left for name in names if name.startswith("trade-ide")]
     check("nothing of the name before 0.10 is left", not earlier, earlier)
     check("the Paper run has no container", not docker("ps", "-aq", "--filter", "label=trade.paper.role"))
-    archives = [sorted(item.name for item in archive.iterdir()) for archive in (DATA / "archive").iterdir()]
-    check("the earlier ledger is archived once", len(archives) == 1 and "trade-dolt-data.tgz" in archives[0], archives)
+    archived = subprocess.run(["sudo", "find", str(DATA / "archive"), "-mindepth", "1", "-maxdepth", "2", "-printf", "%P\n"],
+                              check=True, capture_output=True, text=True).stdout.split()  # it is root's alone
+    check("the earlier ledger is archived once", [Path(name).name for name in archived].count("trade-dolt-data.tgz") == 1 and
+          sum("/" not in name for name in archived) == 1, archived)
     check("the new ledger is empty", not any(agent.rows().values()), agent.rows())
     with noted(f"research and Paper start on {NEW}"):
         researched(agent, "new")

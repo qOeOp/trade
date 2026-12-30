@@ -82,11 +82,9 @@ class Refused(Exception):
 
 def join_network(socket_path: str | None = None, network: str | None = None, container: str | None = None) -> None:
     """Connect this container to the services' `mcp` network through the Docker API; already connected is fine."""
-    container = container or socket.gethostname()  # Docker names a container's host after its id
-    socket_path = socket_path or docker_api.SOCKET
+    socket_path, container = socket_path or docker_api.SOCKET, container or socket.gethostname()  # the host is its id
     try:
-        network = network or docker_api.services_network(socket_path)
-        if network is None:
+        if (network := network or docker_api.services_network(socket_path)) is None:
             raise Refused(refusal("SERVICES_NOT_READY", "there are no services, or they have no network yet", SET_UP))
         status, body = docker_api._docker(socket_path, "POST", f"/networks/{network}/connect", {"Container": container})
     except (RuntimeError, OSError, http.client.HTTPException) as error:  # RuntimeError: Docker refused a read
