@@ -277,7 +277,7 @@ class KeepTests(unittest.TestCase):
                         "input_identity": {"selection": {"universe": True} if symbols is None else {"symbols": symbols}},
                         "export_receipts": {"one": {"pieces": [{"counts": counts}]}}})
                     self.assertEqual(lines.inputs_covered(given, held, listed=listed), first)
-            shown = coverage._held(market, "2025-06-30", table, "ETHUSDT", day_ms(JAN), day_ms(date(2025, 5, 1)))
+            shown = coverage._held(market, "2025-06-30", table, ["ETHUSDT"], day_ms(JAN), day_ms(date(2025, 5, 1)))["ETHUSDT"]
             self.assertEqual([part["month"] for part in shown["months"]], ["2025-02", "2025-04"])
             self.assertEqual(shown["uncovered_intervals_ms"], [[day_ms(JAN), day_ms(FEB)], [day_ms(date(2025, 3, 1)), day_ms(date(2025, 4, 1))]])
 

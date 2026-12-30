@@ -162,8 +162,8 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(first, ("BTCUSDT", START, Decimal("1000.5"), Decimal("1.25"), Decimal("2.5"), Decimal("0.75")))
         self.assertEqual(read(profile, "metrics", market_day=JAN.isoformat()).num_rows, 287)  # the first day alone
         market = files.open_market(profile, "reader")
-        facts = coverage.metrics_facts(market, date(2025, 1, 31).isoformat(), "BTCUSDT", START,
-                                       day_ms(date(2025, 2, 1)) + sources.DAY)
+        facts = coverage.metrics_facts(market, date(2025, 1, 31).isoformat(), ["BTCUSDT"], START,
+                                       day_ms(date(2025, 2, 1)) + sources.DAY)["BTCUSDT"]
         part, = facts["months"]
         self.assertEqual((part["rows"], part["missing_rows"], part["empty"]["count_long_short_ratio"]),
                          (31 * 288 - 1, 1, 0))
@@ -369,7 +369,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((load.months_missing(after, "Metrics", low, high), load.rows_absent([(after, low)], high, "Metrics", "open interest or long/short ratios")),
                          ([], [LACKING + "BTCUSDT 1 (2025-01-01)"]))
         self.assertEqual(files.latest_day(files.open_market(profile, "reader")), files.last_day(files.open_market(profile, "reader"), "bar"))
-        facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, START + sources.DAY)
+        facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", ["BTCUSDT"], START, START + sources.DAY)["BTCUSDT"]
         self.assertEqual((facts["months"][0]["rows"], len(facts["months"][0]["missing_days"])), (0, 31))
 
     def test_coverage_lists_the_market_as_often_for_many_months_as_for_one(self):
@@ -384,7 +384,7 @@ class ImportTests(unittest.TestCase):
         reader, listed = files.open_market(profile, "reader"), []
         for low, high in ((JAN, date(2025, 2, 1)), (months[0], date(2025, 2, 1)), (months[0], date(9999, 12, 31))):
             with patch.object(files, "entries", side_effect=files.entries) as entries:
-                facts = coverage.metrics_facts(reader, "2025-01-31", "BTCUSDT", day_ms(low), day_ms(high))
+                facts = coverage.metrics_facts(reader, "2025-01-31", ["BTCUSDT"], day_ms(low), day_ms(high))["BTCUSDT"]
             listed.append((len(facts["months"]), entries.call_count))
         self.assertEqual(listed, [(1, listed[0][1]), (3, listed[0][1]), (3, listed[0][1])])
 
@@ -460,8 +460,8 @@ class ImportTests(unittest.TestCase):
                          ("2025-01-04", "2025-02-01", ["2025-01-02"]))
         self.assertEqual(read(profile, "metrics").num_rows, 30 * 288)
         market = files.open_market(profile, "reader")
-        facts = coverage.metrics_facts(market, date(2025, 1, 31).isoformat(), "BTCUSDT", START,
-                                       day_ms(date(2025, 2, 1)))
+        facts = coverage.metrics_facts(market, date(2025, 1, 31).isoformat(), ["BTCUSDT"], START,
+                                       day_ms(date(2025, 2, 1)))["BTCUSDT"]
         self.assertEqual([(part["month"], part["missing_days"]) for part in facts["months"]],
                          [("2025-01", ["2025-01-02"])])
         self.assertEqual(facts["uncovered_intervals_ms"], [[day_ms(date(2025, 1, 2)), day_ms(date(2025, 1, 3))]])
