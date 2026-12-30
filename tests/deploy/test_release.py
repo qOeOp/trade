@@ -932,14 +932,14 @@ class OwnLineTests(unittest.TestCase):
         self.admit("0.10.0")
         told: list[dict] = []
         host = Mock(state=self.host.state)
-        for _ in range(2):
+        for version, withheld in (("0.10.1", True), ("0.10.1", False), ("0.10.1", False)):  # checked again, then admitted
             notices = Mock()
             notices.observe.side_effect = lambda kind, facts: told.append(facts) if kind == "wait" else None
             with patch.object(release, "running", return_value=self.revisions["0.9.11"]), \
                     patch.object(Release, "tick", return_value=False), patch.object(release, "drift"):
                 self.assertFalse(release.tick(host, notices))
-            self.admit("0.10.1")
-        self.assertEqual([list(facts) for facts in told], [["wait:line"]] * 2, "one key: sent once (deploy/notices.py)")
+            self.admit(version, withdrawn=withheld)
+        self.assertEqual([list(facts) for facts in told], [["wait:line"]] * 3, "one key: sent once (deploy/notices.py)")
 
 
 class SelectionTests(unittest.TestCase):

@@ -66,7 +66,9 @@ it again.
 - A host already running it keeps running it, and Paper and Live go on. While the record is empty a tick no longer recreates
   compose services. The next admitted version replaces it; to leave it sooner, [return to the previous version by
   hand](#returning-to-the-previous-version-by-hand).
-- Withdrawing a version older than the newest one changes nothing here.
+- Withdrawing a version older than the newest one changes nothing here: `release-ready` records nothing for it. A host kept on
+  its line (below) may still have such a version waiting for Live; keep it off by hand with
+  `sudo install -D /dev/null /var/lib/trade-release/failed/<commit>`.
 
 When the release list cannot be read, `release-ready` fails and `deploy-ready` stays as it is; its next run decides.
 
@@ -105,7 +107,8 @@ of the same line keeps open Paper runs going (`.github/scripts/release-generatio
 
 **From 0.9.11 a host stays on its line.** Its control neither hands over to a version of a later line nor releases it, and
 says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line
-admitted before that version is installed once Live is idle. No patch of its line is admitted after it. 0.10 is reached by
+admitted before that version is installed once Live is idle. No patch of its line is admitted after it, so where the
+line's last version was withdrawn the compose services stay as they are. 0.10 is reached by
 installing the host again. The rest of this section therefore applies only to a control already of the new line.
 
 `TRADE_RESEARCH_ORIGIN` names one DoltHub repository whose `main` is always the ledger in use; an earlier line's ledger is

@@ -36,6 +36,7 @@ class GitSource:
         self.follows = follows
         self.channel: dict | None = None  # `newest`'s record and `approved`'s, each read once: a GitSource lives for one tick
         self.admitted: dict | None = None
+        self.ahead: str | None = None  # `later`
 
     def git(self, *args: str, raw: bool = False) -> str:
         env = {
@@ -119,17 +120,20 @@ class GitSource:
         newest = self.newest()
         if self.follows is None or self.follows(self, newest["revision"]):
             return newest
+        decided: dict[str, dict] = {}  # each later version's newest record
         for commit in self.git("log", "--format=%H", "refs/heads/deploy-ready", "--", "release.json").split():
             record = self.record(commit)
             if self.follows(self, record["revision"]):
+                self.ahead = next((sha for sha, last in decided.items() if last["image"] is not None), None)
                 return record
+            decided.setdefault(record["revision"], record)
         raise ReleaseRefusal("the channel never admitted a version of this control's line",
                              "no admitted version of this host's line")
 
     def later(self) -> str | None:
-        """The channel's newest version when it is admitted and of another line than this host follows."""
-        newest = self.newest()
-        return newest["revision"] if newest["image"] is not None and newest != self.approved() else None
+        """The newest admitted version of a later line than this host follows, one withheld or withdrawn passed over."""
+        self.approved()
+        return self.ahead
 
     def record(self, commit: str) -> dict:
         value = json.loads(self.git("show", f"{commit}:release.json"))
@@ -158,7 +162,7 @@ class GitSource:
         return target if self.ancestor(active, sha) else None
 
     def ensure(self, target: dict) -> None:
-        self.channel = self.admitted = None  # a preparation takes minutes: read the channel again
+        self.channel = self.admitted = self.ahead = None  # a preparation takes minutes: read the channel again
         if self.approved() != target:
             raise ReleaseRefusal("CI eligibility was withdrawn or superseded during preparation",
                                  "CI eligibility changed")
