@@ -1,0 +1,1 @@
+- Added — Live: a kline that Binance did not push within 15 seconds of its close is read once from its REST and given to the strategy in its place. Before, one lost kline kept entries closed until every position was flat (#6704).

@@ -1,0 +1,117 @@
+"""The klines Binance did not push, read once from its REST (engine.live_refetch); on a node: test_lost_kline."""
+
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from nautilus_trader.model import Bar, BarType, Price, Quantity
+
+from engine import binance_ban, boundary, live_bars, live_connection, live_refetch, rest_pace
+from engine.config import MINUTE_NS
+from engine.live_refetch import FETCH_NS
+
+KIND = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL"
+STEP = 5 * MINUTE_NS
+CLOSE = 1000 * STEP
+BASE = "https://fapi.binance.com"
+
+
+def bar(close):
+    price = Price.from_str("1.0")
+    return Bar(BarType.from_str(KIND), price, price, price, price, Quantity.from_str("1"), close - 1_000_000, close)
+
+
+class RefetchTests(unittest.TestCase):
+    def setUp(self):
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        source = SimpleNamespace(_runner_klines={"bars": {KIND}, "flows": set()}, _live_symbol="BTCUSDT",
+                                 _boundary={"came": {KIND: CLOSE - STEP}, "handed": -1})
+        self.came = source._boundary["came"]
+        self.session = SimpleNamespace(refetch=live_refetch.Refetch(), sources={"BTCUSDT": source}, event=mock.Mock(),
+                                       connection=live_connection.Connection(), settlement=SimpleNamespace(ended=set()),
+                                       manifest={"config": {"environment": "live"}})
+        self.rows: list = []  # what each read answers
+        self.asked: list = []
+        self.cancelled: list = []
+
+        def submit(_, kind, close, *rest):
+            self.asked.append((kind, close))
+            found = self.rows.pop(0)
+            return SimpleNamespace(done=lambda: found != "running", exception=lambda: found if isinstance(found, OSError) else None,
+                                   result=lambda: found, cancel=lambda: self.cancelled.append(kind))
+        self.enterContext(mock.patch.object(live_refetch.POOL, "submit", submit))
+        self.hand = self.enterContext(mock.patch.object(live_refetch, "_hand", side_effect=self.handed))
+
+    def handed(self, session, kind, close, row):
+        if row is None:
+            raise TypeError("no row")
+        self.came[kind] = session.refetch.fetched[kind] = close
+
+    def tick(self, seconds, close=CLOSE):
+        live_refetch.tick(self.session, close + seconds * 10**9)
+
+    def test_a_missing_kline_is_read_once_at_its_time_and_never_two_closes_in_a_row(self):
+        self.rows = [["row"]]
+        self.tick(FETCH_NS // 10**9 - 1)
+        self.assertEqual(self.asked, [])
+        self.tick(16)
+        self.tick(17)
+        self.assertEqual((self.asked, self.hand.call_count), ([(KIND, CLOSE)], 1))
+        self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[KIND], unread=[])
+        self.tick(16, CLOSE + STEP)  # the stream stays silent: this one is missing
+        self.assertEqual(len(self.asked), 1)
+        self.came[KIND] = CLOSE + STEP  # pushed again
+        self.rows = [["row"]]
+        self.tick(16, CLOSE + 2 * STEP)
+        self.assertEqual(self.asked[1:], [(KIND, CLOSE + 2 * STEP)])
+
+    def test_nothing_is_handed_from_a_failed_or_late_read_nor_when_the_push_came_first(self):
+        for rows, late in (([OSError()], False), ([None], False), (["running"], True)):
+            with self.subTest(rows=rows):
+                self.session.refetch, self.rows = live_refetch.Refetch(), rows
+                self.tick(16)
+                self.tick(61 if late else 17)
+        self.session.refetch, self.rows = live_refetch.Refetch(), ["running"]
+        self.tick(16)
+        self.came[KIND] = CLOSE
+        self.session.refetch.reading[KIND] = SimpleNamespace(done=lambda: True, exception=lambda: None, result=lambda: ["row"])
+        self.tick(17)
+        self.assertEqual(self.session.refetch.fetched, {})
+        self.assertEqual([call.kwargs["unread"] for call in self.session.event.call_args_list], [[KIND]] * 3)
+        self.assertEqual(self.cancelled, [KIND])
+
+    def test_nothing_is_read_past_the_budget_during_a_ban_after_a_missing_bar_or_on_a_halted_contract(self):
+        self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
+        self.assertTrue(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE))
+        self.tick(16)
+        self.assertEqual(self.session.event.call_args.kwargs["unread"], [KIND])
+        rest_pace.clear()
+        for name, where in (("ban", None), ("bars_missing", "closed"), ("BTCUSDT", "halted")):
+            with self.subTest(name):
+                self.session.refetch, self.session.connection = live_refetch.Refetch(), live_connection.Connection()
+                if where:
+                    getattr(self.session.connection, where)[name] = 0.0
+                with mock.patch.object(binance_ban, "left", return_value=0.0 if where else 5.0):
+                    self.tick(16)
+        self.assertEqual(self.asked, [])
+
+    def test_a_kline_read_here_does_not_show_that_klines_arrive_again(self):
+        state = self.session.connection
+        state.reconnected, state.bar_since_reconnect = time.monotonic(), False
+        self.session.refetch.fetched[KIND] = CLOSE
+        self.assertFalse(live_bars.bar(self.session, bar(CLOSE), "BTCUSDT"))
+        self.assertFalse(state.bar_since_reconnect)
+        self.assertTrue(live_bars.bar(self.session, bar(CLOSE), "BTCUSDT"))  # its push after all: a repeat
+        self.assertFalse(live_bars.bar(self.session, bar(CLOSE + STEP), "BTCUSDT"))
+        self.assertTrue(state.bar_since_reconnect)
+
+    def test_what_is_expected_at_a_close_is_what_the_source_waits_for(self):
+        source = self.session.sources["BTCUSDT"]
+        self.assertEqual(boundary.expected(source, CLOSE), {KIND})
+        self.assertEqual(boundary.expected(source, CLOSE + MINUTE_NS), set())
+
+
+if __name__ == "__main__":
+    unittest.main()

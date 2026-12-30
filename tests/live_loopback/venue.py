@@ -155,6 +155,7 @@ class Venue:
         self.missed_iocs = 0
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
+        self.unpushed: dict[tuple[str, int], Bar] = {}  # (symbol, open ms) -> the minute a silent market did not push
         self.user_muted = False
         self.unheard: set[str] = set()  # contracts whose order and position events the user streams leave out
         self.user_sockets: list[Socket] = []
@@ -469,6 +470,8 @@ class Venue:
                     for _ in range(1 + self.repeat_kline):
                         self._kline(symbol, close_ms - MINUTE_MS, bar)
                     self.repeat_kline = 0
+                else:
+                    self.unpushed[symbol, close_ms - MINUTE_MS] = bar
             if not self.market_silent:
                 self._longer(close_ms)
 
@@ -515,7 +518,9 @@ class Venue:
         else:
             opens = range(max(end - (limit - 1) * step, 0), end + 1, step)
         price = self.last[symbol]
-        return 200, [self.kline_row(symbol, at, Bar(price, price, price, price, Decimal(1)), step) for at in opens]
+        plain = Bar(price, price, price, price, Decimal(1))
+        return 200, [self.kline_row(symbol, at, self.unpushed.get((symbol, at), plain) if step == MINUTE_MS else plain, step)
+                     for at in opens]
 
     def next_funding(self, at: int) -> int:
         """The next settlement after `at`, as the mark stream and premiumIndex name it."""

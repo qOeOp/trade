@@ -168,7 +168,13 @@ reads in a row close them, or three when the first two are about different contr
 followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
 order on their contract, and entries then stay closed for the run, as after changed account modes.
 
-**A missing external bar** on any contract is not patched. A longer kline that has not come a minute after its close is
+**A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,
+`klines_fetched` with the bar types handed over and those `unread`) and reaches the source in the same order as a pushed one, with its
+trades and taker buys if the source follows them. All that are missing at a close are read or, when they do not fit the
+request budget or during a ban, none; never two closes of a kline in a row, and never as proof that klines arrive again after
+a reconnect. `live compare` counts one as received late. What is not read within the minute is missing:
+
+**A missing external bar** on any contract is not made up. A longer kline that has not come a minute after its close is
 missing before the source decides on that close (`kline_missing`, a row each), and the first kline after a start is checked
 against the warm-up's end; a contract Binance does not list as trading, or whose minutes stopped too, has none to miss. Entries on every contract close and working ones are withdrawn; a
 position keeps its instance and exits, and entries meanwhile are denied natively. While the run holds no position no instance

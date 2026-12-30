@@ -94,6 +94,15 @@ def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = Tru
           sleep or time.sleep, count=False, stopped=stopped)
 
 
+def claim(origin: str, units: int) -> bool:
+    """Count `units` of weight for public reads of `origin` about to go out together, if all fit now; else none."""
+    if units > WEIGHT_PER_MINUTE:
+        return False
+    with _lock:
+        return not _room(f"{urllib.parse.urlsplit(origin).netloc} weight", units, 60.0, WEIGHT_PER_MINUTE, time.monotonic(),
+                         count=True)
+
+
 def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, count: bool,
           stopped=lambda: False) -> None:
     while not stopped():
