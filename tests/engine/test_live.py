@@ -800,6 +800,28 @@ class LiveTests(unittest.TestCase):
     def events(self):
         return [json.loads(line) for line in (self.output / "events.jsonl").read_text().splitlines()]
 
+    def test_a_start_again_on_a_flat_account_holds_while_the_journal_leaves_an_order_unanswered(self):
+        """#6605: no source trades before what became of the order is known."""
+        class Built(BaseException):
+            """Stops a start once it knows its mode."""
+
+        args = self.armed_run()
+        journal = (self.output / "events.jsonl").read_text()
+        for names, held in ((["OrderSubmitted"], True), (["OrderSubmitted", "OrderPendingCancel"], True),
+                            (["OrderSubmitted", "OrderPendingCancel", "OrderCancelRejected"], True),
+                            (["OrderSubmitted", "OrderPendingCancel", "OrderCanceled"], False),
+                            (["OrderSubmitted", "OrderRejected"], False), (["OrderInitialized", "OrderDenied"], False),
+                            (["OrderSubmitted", None], False)):  # None: a hold since then found the account flat
+            with self.subTest(names):
+                rows = [{"event": "order", "native": {"type": name, "client_order_id": "O-1"}} if name else
+                        {"event": "venue_flat_while_held"} for name in names]
+                (self.output / "events.jsonl").write_text(journal + "".join(json.dumps(row) + "\n" for row in rows))
+                with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=self.flat_snapshot()), \
+                        mock.patch.object(live, "LiveCache", side_effect=Built), self.assertRaises(Built):
+                    live.execute(args)
+                [row] = [row for row in self.events() if row["event"] == "resuming"]
+                self.assertEqual(row["held"], held)
+
     def test_an_armed_run_that_ends_by_its_own_refusal_or_failure_is_over(self):
         """20261114-23: every exit after the stop path, or after the start judged a failure, leaves an ending event,
         so neither the control nor the next start takes it for an interruption."""
@@ -1696,7 +1718,7 @@ class LiveTests(unittest.TestCase):
             client_order_id="natural-exit", order_type=OrderType.MARKET)]
         cache.orders_active_local.return_value = []
         cache.orders_inflight.return_value = [SimpleNamespace(is_reduce_only=True, client_order_id="natural-exit",
-                                                            order_type=OrderType.MARKET, status=OrderStatus.SUBMITTED)]
+                                                            order_type=OrderType.MARKET, status=OrderStatus.SUBMITTED, venue_order_id=None)]
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)
         live_lifecycle.Observer.observe(observer)
         source.close_position.assert_not_called()

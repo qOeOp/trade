@@ -740,9 +740,12 @@ class GateTests(unittest.TestCase):
                 live_held.held_tick(self.session, cache, now)
             self.assertEqual([found.args[1] for found in query.call_args_list], [entry])
             self.assertFalse(self.session.held_flat)
-            for now in (30, 31):
+            for now in (30, 31):  # not ended by a second flat read while its outcome is unknown (#6605)
                 live_held.held_tick(self.session, cache, now)
-        self.assertEqual(query.call_count, 1)
+            self.assertFalse(self.session.held_flat)
+            self.session.submitted = {}
+            for now in (60, 61):
+                live_held.held_tick(self.session, cache, now)
         self.assertTrue(self.session.held_flat)
 
     def held(self, positions=(("LONG", "0.002"),), orders=(), algos=()):

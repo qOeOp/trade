@@ -293,7 +293,8 @@ told by Telegram; the run goes on.
 
 A run has an optional duration (none: it runs until stopped), counted from its first arming. A host restart, a release or
 `docker stop` interrupts it instead of stopping it (design §3.4): working entries get their cancels, positions and their
-exchange stops stay, and the runner records `interrupted` and exits 3.
+exchange stops stay, and the runner records `interrupted` and exits 3. An order whose submission Binance has not answered by then
+does not fail that start: the interruption waits 30 seconds for the cancel of an entry, and the start again first learns what became of it.
 
 | How the latest start ended | What follows |
 |---|---|
@@ -310,6 +311,12 @@ warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
 during a hold ends it as `reconcile` does.
+
+A start again also holds on a flat account while the journal leaves an order submitted and nothing heard of it (an interruption or a
+kill came before Binance's answer). It cancels that order and asks for it by its client order ID, never sending it again. The start
+ends (`held_flat`) once the order has its end and the account is flat, or once ten reads (about five minutes) found nothing at Binance,
+and the next one trades. If Binance never knew the order, that one still ends the run after 120 seconds (`submission_unresolved`), as
+does one Binance rejected; a STOP before the outcome is known ends it `unresolved`.
 
 A held start checks what protects the positions it inherited (`engine/live_held.py`): on each side of each contract the stops
 at Binance that close it must hold at least the position's quantity. It journals `held_covered`, or `held_uncovered` with the

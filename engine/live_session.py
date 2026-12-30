@@ -337,7 +337,7 @@ class Session:
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.status == OrderStatus.SUBMITTED or self.stopping and order.venue_order_id is None}  # a stop asked its cancel
+                 if order.venue_order_id is None}  # SUBMITTED, or its cancel was asked for since
         self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times

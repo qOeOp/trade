@@ -24,7 +24,7 @@ class SubmissionTests(unittest.TestCase):
         self.session = live.Session(manifest("binding"), self.output, "run", account_verified=True)
         self.source = mock.Mock()
         self.session.sources = {SYMBOL: self.source}
-        self.order = SimpleNamespace(client_order_id="O-1", status=OrderStatus.SUBMITTED, is_closed=False,
+        self.order = SimpleNamespace(client_order_id="O-1", status=OrderStatus.SUBMITTED, is_closed=False, venue_order_id=None,
                                      strategy_id=strategy_ids(self.session.manifest)[SYMBOL])
         self.cache = SimpleNamespace(orders_inflight=lambda strategy_id=None: [self.order])
         query = mock.patch.object(live_session.Strategy, "query_order")
@@ -63,10 +63,9 @@ class SubmissionTests(unittest.TestCase):
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS + 1)
         self.assertEqual(len(self.events("submission_unresolved")), 1)
 
-    def test_a_stop_goes_on_asking_for_one_whose_cancel_is_unanswered_too(self):
+    def test_one_whose_cancel_is_unanswered_too_is_still_asked_for(self):
         self.follow(1000.0)
         self.order.status, self.order.venue_order_id = OrderStatus.PENDING_CANCEL, None
-        self.session.stopping = True
         self.follow(1000.0 + live_session.SUBMISSION_QUERY_SECONDS)
         self.assertEqual(self.query.call_args_list, [mock.call(self.source, self.order)])
 
@@ -81,7 +80,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_a_settled_order_is_no_longer_followed(self):
         self.follow(1000.0)
-        self.order.status = OrderStatus.ACCEPTED
+        self.order.status, self.order.venue_order_id = OrderStatus.PENDING_CANCEL, "1"  # Binance has it
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS)
         self.query.assert_not_called()
         self.assertEqual((self.session.submitted, self.session.stopping), ({}, False))
