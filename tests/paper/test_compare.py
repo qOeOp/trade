@@ -124,6 +124,19 @@ class Compare(unittest.TestCase):
                 [group] = compared(lines, replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
                 self.assertEqual(group["cause"], cause)
 
+    def test_the_unread_terms_of_an_order_submitted_again_explain_nothing_of_its_first_submission(self):
+        """The order was sent before; the failed read is of its second submission, so its fill is the run's own."""
+        unread = {"kind": "entry_not_sent", "code": "PAPER_TERMS_UNREAD", "client_order_id": "P1",
+                  "instrument_id": "BTCUSDT-PERP.BINANCE"}
+        sent = [initialized("P1", "ENTRY"), {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(2)}]
+        replay = [initialized("R1", "ENTRY"), filled("R1", close_of(2), "100.0", "1")]
+        for then in (filled("P1", close_of(2), "107.0", "1"),
+                     {"type": "OrderCanceled", "client_order_id": "P1", "ts_event": close_of(3)}):
+            with self.subTest(then=then["type"]):
+                [group] = compared([*journal([*sent, then], 5), unread], replay, {"BTCUSDT": archived(5)},
+                                   START + 5 * MINUTE)["groups"]
+                self.assertEqual((group["stage"], group["cause"]), ("fill", "unexplained"))
+
     def test_after_a_held_resume_a_difference_is_the_holds_not_unexplained(self):
         """A source without the recovery protocol is held after an interruption (engine.paper_session): it sends no
         entry, so an entry only the replay made after the first `resumed` is the hold's, not a look-ahead suspect;
