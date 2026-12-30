@@ -15,6 +15,7 @@ import urllib.parse
 UNSTATED_SECONDS = {418: 120, 429: 1}  # without a usable Retry-After: Binance's shortest ban; one second
 
 _ends: dict[str, float] = {}  # host -> time.monotonic() at which it may be read again
+_bans: dict[str, float] = {}  # the same of its 418s alone
 _lock = threading.Lock()
 
 
@@ -30,11 +31,13 @@ def record(url: str, status: int, retry_after: str | None) -> None:
         seconds = UNSTATED_SECONDS[status]
     host, end = urllib.parse.urlsplit(url).netloc, time.monotonic() + seconds
     with _lock:
-        _ends[host] = max(end, _ends.get(host, end))
+        for ends in (_ends, _bans) if status == 418 else (_ends,):
+            ends[host] = max(end, ends.get(host, end))
 
 
-def left(url: str) -> float:
-    """The seconds before `url`'s host may be read again; 0 when it may be now."""
+def left(url: str, *, banned: bool = False) -> float:
+    """The seconds before `url`'s host may be read again; 0 when it may be now. `banned`: those of an IP ban (418) alone,
+    not of a limit reached."""
     with _lock:
-        end = _ends.get(urllib.parse.urlsplit(url).netloc)
+        end = (_bans if banned else _ends).get(urllib.parse.urlsplit(url).netloc)
     return max(0.0, end - time.monotonic()) if end is not None else 0.0

@@ -186,18 +186,26 @@ def venue_flat(session: Session, snapshot: dict, observation: str) -> bool:
 
 def ban_refused_disconnect(session: Session, cache, said: str, observer: BinanceReadOnly) -> bool:
     """Whether what rc7's run() raised is taken for a ban refusing the deletion of its listen key (#6769, #6798), at the end of
-    a start the control may start again and that holds nothing: an interruption or a rewarming with the native cache
-    flat, or a hold that Binance's own account showed over (held_flat). rc7 does not say why a disconnect failed: with a
-    ban of the host still on, that deletion is refused as every request is, and a ban no product read has met yet shows
-    in one read of the venue's time. The key left behind lapses within 60 minutes, or is given to the next start, which
-    asks for one as every start does."""
-    if said != UNDISCONNECTED or session.failed or not (session.held_flat or session.mode == "run" and (
-            session.interrupting or session.rewarming) and not (pending_orders(cache) or cache.positions_open())):
+    a start the control may start again: an interruption or a rewarming with the native cache flat; a hold that Binance's
+    own account showed over (held_flat); or an interrupted hold with no entry order left, whose positions and stops are
+    what its latest account read showed, as when the key is deleted: for an IP ban (418) alone (the owner, 2026-12-31). rc7 does not say why a
+    disconnect failed: with a ban of the host still on, that deletion is refused as every request is, and a ban no
+    product read has met yet shows in one read of the venue's time. The key left behind lapses within 60 minutes, or is
+    given to the next start, which asks for one as every start does."""
+    if said != UNDISCONNECTED or session.failed:
         return False
-    if not binance_ban.left(observer.origin):
+    holds, pending = session.mode == "held" and not session.held_flat, pending_orders(cache)
+    if holds:
+        again = session.interrupting and all(order.is_reduce_only for order in pending)
+    else:
+        again = session.held_flat or session.mode == "run" and (session.interrupting or session.rewarming) and not (
+            pending or cache.positions_open())
+    if not again:
+        return False
+    if not binance_ban.left(observer.origin, banned=holds):
         with suppress(Refusal):
             observer.server_time()
-    return binance_ban.left(observer.origin) > 0
+    return binance_ban.left(observer.origin, banned=holds) > 0
 
 
 def execute(args) -> int:
