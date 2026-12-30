@@ -1041,6 +1041,20 @@ class NativeEntryTests(unittest.TestCase):
         live_lifecycle.source_outcome(self.session, self.engine.cache)
         self.assertEqual((self.session.interrupting, self.session.failed), (True, False), self.read_events("source_findings"))
 
+    def test_a_refused_close_is_given_its_time_again_once_a_late_native_cache_answers(self):
+        self.refused_close()
+        began = time.monotonic_ns()
+
+        def settle(seconds, late):
+            self.session.persistence_late = late
+            with patch.object(live_refused.time, "monotonic_ns", return_value=began + seconds * 10**9):
+                live_refused.settle_refused(self.session, self.engine.cache)
+        for seconds, late in ((1, False), (2, True), (28, True), (29, False), (42, False)):
+            settle(seconds, late)
+            self.assertFalse(self.session.stopping, seconds)
+        settle(44, False)  # no read in the 15 seconds since the answer
+        self.assertTrue(self.session.native_order_failure and self.session.stopping)
+
     def test_a_refused_close_not_found_flat_ends_the_run(self):
         """Negative controls: Binance still holds some, no read in time, an interruption or a stop before the verdict."""
         for case in ("held", "no read", "interrupted", "stopped"):

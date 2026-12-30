@@ -133,6 +133,16 @@ second at least 605 seconds after the strategy submits it, on all three paths; L
 left (`LIVE_ORDER_UNSUPPORTED`), so the other 5 are the account check's. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
+**A late answer of the run's own Redis** (`storage_late`, `storage_answered`) holds entries; it does not end the run. Redis keeps the native
+cache and confirms each write once it is on the disk, so a disk that stalls delays every answer. From the first check
+without an answer within a second, no entry is sent and none is refused for it: those submitted or waiting are held
+(`entry_held`) and go out, each after an account read of its own, once Redis confirms a write again, past the source's next bar
+if need be. Reductions, stops, closes and STOP go on; no comparison is judged, a start admits no source, and the run ends clean
+only after the answer. 30 seconds without one end the run (`persistence_failure`), as do at once a Redis that exited, a
+write it refused or could not save, and a changed `appendfsync`. When answers keep coming late, so that
+entries waited a minute and none was sent or denied, the first is denied natively (`entry_hold_expired`), and so is a GTD entry that
+has too little time left.
+
 Reductions require the position to be the instance's own, on the run's account and the instance's contract. Live does not
 claim hostile-code isolation for the source.
 
@@ -270,7 +280,7 @@ a reduce-only market or limit order that names the position was on its way, and 
 expires too soon for the wait is refused, which ends the run) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
-is, if both are not found flat within 15 seconds, or if the run is stopped, interrupted or killed before that, it fails as for any
+is, if both are not found flat within 15 seconds (counted again once a late Redis answers), or if the run is stopped, interrupted or killed before that, it fails as for any
 other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
 read, and under any other code the run fails.
 

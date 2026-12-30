@@ -1,0 +1,1 @@
+- Changed — Live: an answer of the run's own Redis that comes late no longer ends the run. Until Redis confirms a write again, entries wait (`storage_late`), while reductions, stops and STOP go on; 30 seconds without an answer end the run, as in Paper. A Redis that exited, a refused or failed write and a changed `appendfsync` still end it at once (#6709).

@@ -35,11 +35,12 @@ class PendingEntry:
     # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
     differed: dict = field(default_factory=dict)
     disagreed: int = 0
-    deadline_ns: int | None = None  # set when the entry is held at a closed gate (engine.live_connection.hold)
+    held: bool = False  # it waited at a closed gate (engine.live_connection.hold)
+    deadline_ns: int | None = None  # the latest send time of one held for more than a late answer of the native cache
 
     def held_ns(self) -> int | None:
         """How long a held entry has waited since its decision; None for one never held."""
-        return time.time_ns() - self.order.ts_init if self.deadline_ns is not None else None
+        return time.time_ns() - self.order.ts_init if self.held else None
 
 
 STOP_GRACE_SECONDS = 30  # from the stop, then from the read before its first close, then from each position's first close
@@ -110,6 +111,7 @@ class Session:
     failed: bool = False
     native_order_failure: bool = False
     persistence_failed: bool = False
+    persistence_late: bool = False  # the native cache has not answered yet whether it keeps a write (check_storage)
     journal_failed: bool = False
     account_reader: Any = None
     account_observation: AccountObservation | None = None
@@ -201,18 +203,44 @@ class Session:
         elif source_reason is not None:
             self.event("source_shutdown", source_reason=source_reason, strict=False)
 
+    def _on_persistence(self) -> None:
+        """The native cache's answer became late, or came (check_storage). Entries wait meanwhile and go on with the
+        answer, unless the gate is closed: no socket was lost and no order went unheard, so there is nothing to compare.
+        Working entries stay."""
+        if self.stopping:
+            return  # no entry is sent any more
+        self.event("storage_late" if self.persistence_late else "storage_answered", strict=False)
+        if not self.persistence_late:
+            live_connection.next_entry(self)
+            return
+        if self.pending_entries and self.connection.unsent_since is None:
+            self.connection.unsent_since = time.monotonic()
+        live_connection.hold_queued(self)  # a start's own read is dropped too: it would grow stale meanwhile, and is asked again
+
     def check_storage(self) -> bool:
+        """Whether the journal and the native cache keep what is written now. An answer that is late (persistence_late)
+        holds entries until it comes; a failure ends the run."""
         if self.persistence_failed or self.journal_failed:
+            self.persistence_late = False  # nothing asks for the answer any more
             return False
         try:
-            if self.cache_guard is not None:
-                self.cache_guard.health()
-            return True
+            late = self.cache_guard is not None and not self.cache_guard.health()
+            if late != self.persistence_late:
+                self.persistence_late = late
+                self._on_persistence()
+            return not late
         except (Refusal, OSError):
             self.failed, self.persistence_failed, self.native_flat = True, True, False
+            self.persistence_late = False
             self.begin_stop("persistence_failure")
             self.event("unresolved", reason="persistence_failure", strict=False)
             return False
+
+    def settle_storage(self) -> bool:
+        """check_storage once a late answer has come: for a claim that rests on what the native cache kept."""
+        while not self.check_storage() and self.persistence_late:
+            time.sleep(0.05)
+        return not (self.persistence_failed or self.journal_failed)
 
     def observe_stop_intent(self) -> bool:
         """Apply operator intent at dispatch/submission, without waiting for a timer."""
@@ -387,8 +415,8 @@ class Session:
         nothing of it was admitted, so the control starts the run again, within its hourly limit. Whether this start
         ends as one; a first start, failed storage, or a stop or failure that came first keeps ending the run. Without a
         `reason` its node never started and takes no command: its inherited entries are the next start's to cancel."""
-        if self.armed_ns is None or not self.check_storage():
-            return False
+        if self.armed_ns is None or not self.check_storage() and not self.persistence_late:
+            return False  # a late answer is waited for once the node has stopped (engine.live)
         if not self.observe_stop_intent():
             live_connection.discard_observation(self)
             self.interrupting = True

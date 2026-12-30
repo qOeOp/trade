@@ -55,7 +55,8 @@ HELD_SECONDS = 600  # entries held closed this long by a failing check is a noti
 RENEW_AFTER_SECONDS = 23 * 3600  # Binance closes a connection after 24 h (design §1)
 RENEW_SECONDS = range(20, 41)  # seconds of the minute, away from the bar boundary
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
-RECOVERABLE = frozenset({"disconnected", "unverified"})
+LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
+RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
@@ -91,6 +92,7 @@ class Connection:
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
+    unsent_since: float | None = None  # monotonic: entries wait since a late answer of the native cache, and none was sent or denied yet
     withdrawn_ns: int | None = None  # monotonic, when a held start first asked for inherited entries' cancels (held_withdraw)
     withdraw_failed: set[str] = field(default_factory=set)  # entries whose cancel request raised, journalled once
 
@@ -100,9 +102,11 @@ def socket_key(event) -> str:
 
 
 def reasons(session, symbol: str | None = None) -> set[str]:
-    """Why entries on `symbol` are closed: the run's reasons, and contract_status while that contract is not TRADING
-    (None: the run's reasons alone)."""
+    """Why entries on `symbol` are closed: the run's reasons, LATE among them while the native cache's answer is, and
+    contract_status while that contract is not TRADING (None: the run's reasons alone)."""
     found = set(session.connection.closed)
+    if session.persistence_late:
+        found.add(LATE)
     if symbol is not None and symbol in session.connection.halted:
         found.add("contract_status")
     return found
@@ -203,6 +207,8 @@ def deny_staged(session, reason: str, symbol: str | None = None, native: str | N
     if session.entry_gate is None:
         deny_queued(session, reason)
         return
+    if session.connection.unsent_since is not None:
+        session.connection.unsent_since = time.monotonic()  # the next entry waits its own minute
     if session.pending_entries[0] is chosen[0]:  # the account check under way is for a denied entry
         live_observation.drop_observation(session)
     for pending in chosen:
@@ -237,10 +243,15 @@ def entry_fields(order) -> dict:
 
 
 def hold(session, pending) -> None:
-    """Hold an admitted entry unsent while the gate is closed for recoverable reasons; no account observation runs."""
-    if pending.deadline_ns is None:
+    """Hold an admitted entry unsent while the gate is closed for recoverable reasons; no account observation runs. While
+    only the native cache's answer is late, at most engine.live_cache.STALL_SECONDS, it waits as any queued entry does,
+    without a deadline of its own."""
+    symbol = symbol_of(pending.order.instrument_id)
+    if pending.deadline_ns is None and reasons(session, symbol) != {LATE}:
         pending.deadline_ns = deadline(pending.order)
-        session.event("entry_held", strict=False, reasons=sorted(reasons(session, symbol_of(pending.order.instrument_id))),
+    if not pending.held:
+        pending.held = True
+        session.event("entry_held", strict=False, reasons=sorted(reasons(session, symbol)),
                       deadline_ns=pending.deadline_ns, **entry_fields(pending.order))
     if pending not in session.pending_entries:
         session.pending_entries.append(pending)
@@ -257,11 +268,15 @@ def expired(pending) -> bool:
     return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
 
 
+def in_time(order) -> bool:
+    """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
+    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+
+
 def require_send_time(pending) -> None:
     """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
     Binance's own minimum: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
-    order, now = pending.order, time.time_ns()
-    if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - now <= GTD_MINIMUM_NS:
+    if not in_time(pending.order):
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 600 seconds left")
     if expired(pending):
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
@@ -316,7 +331,7 @@ def rewarm_due(session) -> bool:
     restart's own checks would not clear. A contract that does not trade is waited for, unless Binance has delisted it
     for good: the next start leaves it out (engine.live_settlement.traded) while another is left."""
     closed, ended = session.connection.closed, session.settlement.ended
-    return (session.mode == "run" and not session.stopping and not session.pending_entries
+    return (session.mode == "run" and not session.stopping and not session.persistence_late and not session.pending_entries
             and set(session.connection.halted) <= ended < set(session.manifest["symbols"]) and "bars_missing" in closed
             and set(closed) - {"bars_missing"} <= RECOVERABLE)
 
@@ -499,6 +514,15 @@ def tick(session, observer, now: float) -> None:
     if held and now - min(held) >= HELD_SECONDS and "held" not in state.notified:
         state.notified.add("held")
         session.event("entries_held", strict=False, reasons=sorted(state.closed), seconds=int(now - min(held)))
+    if session.persistence_late:
+        if state.observation is not None:  # nothing is judged on a cache whose writes are not confirmed; a later read is
+            state.observation.result.cancel()
+            state.observation, state.last_compare = None, float("-inf")  # asked again at once after the answer
+        if session.pending_entries and state.unsent_since is not None and (now - state.unsent_since) * 10**9 > HOLD_NS:
+            # Late again and again, so that no entry's account read was finished: the first is not sent any more.
+            deny_staged(session, "entry_hold_expired", symbol_of(session.pending_entries[0].order.instrument_id),
+                        "the native cache kept answering late")
+        return
     if state.observation is not None:
         try:
             snapshot = live_observation.observed_account(session, "compare", state.observation)

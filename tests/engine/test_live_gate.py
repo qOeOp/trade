@@ -272,6 +272,124 @@ class GateTests(unittest.TestCase):
         # A new entry at a gate closed for such a reason is refused at once (engine.live_source).
         self.assertFalse(live_connection.holdable(session) or live_connection.deniable(session))
 
+    def late(self, session, late=True):
+        session.cache_guard = session.cache_guard or mock.Mock()
+        session.cache_guard.health.return_value = not late
+        return session.check_storage()
+
+    def test_a_late_answer_of_the_native_cache_holds_entries_without_a_deadline_and_reopens_at_once(self):
+        pending, now = self.pending(time.time_ns(), bar_type=BAR), time.monotonic()
+        self.session.pending_entries.append(pending)
+        self.assertFalse(self.late(self.session))
+        self.assertEqual((live_connection.reasons(self.session), pending.held, pending.deadline_ns),
+                         ({"persistence_late"}, True, None))
+        self.assertFalse(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))  # the next bar goes on
+        with mock.patch.object(live_observation, "start_observation") as start:
+            self.session.connection.observation = read = mock.Mock()
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), now)
+            self.assertIsNone(self.session.connection.observation)  # nothing is judged on a cache not confirmed
+            read.result.cancel.assert_called_once()
+            commands.dispatch_entry(self.session)
+            start.assert_not_called()
+            self.assertTrue(self.late(self.session, False))
+            start.assert_called_once_with(self.session, "entry")
+        self.assertEqual((self.session.connection.closed, self.session.pending_entries), ({}, [pending]))
+        self.assertFalse(self.session.stopping or self.session.failed)
+        self.assertEqual([row["event"] for row in self.events()], ["storage_late", "entry_held", "storage_answered"])
+
+    def test_a_cache_late_again_and_again_denies_the_entry_alone_after_a_minute(self):
+        pending = self.pending(time.time_ns())
+        self.session.pending_entries.append(pending)
+        self.session.entry_gate = mock.Mock()
+        for late in (True, False, True):
+            with mock.patch.object(live_observation, "start_observation"):
+                self.late(self.session, late)
+        observer, waits = SimpleNamespace(cache=Cache()), self.session.connection.unsent_since
+        live_connection.tick(self.session, observer, waits + 60)
+        self.session.entry_gate.deny_order.assert_not_called()
+        with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 60.1):
+            live_connection.tick(self.session, observer, waits + 60.1)
+        self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "the native cache kept answering late")
+        self.assertEqual(self.session.pending_entries, [])
+        self.assertEqual(self.session.connection.unsent_since, waits + 60.1)  # the next one waits its own minute
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_denied_for_another_reason_restarts_the_next_ones_minute(self):
+        first, second = self.pending(time.time_ns()), self.pending(time.time_ns())
+        self.session.pending_entries.extend((first, second))
+        self.session.entry_gate = mock.Mock()
+        self.late(self.session)
+        waits = self.session.connection.unsent_since
+        with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 55):
+            live_connection.deny_staged(self.session, "contract_status", only=lambda pending: pending is first)
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), waits + 61)
+        self.session.entry_gate.deny_order.assert_called_once_with(first.order, mock.ANY)
+        self.assertEqual(self.session.pending_entries, [second])
+
+    def test_a_late_answer_lifts_no_other_reason_and_gives_way_to_its_deadline(self):
+        pending = self.pending(time.time_ns())
+        self.session.pending_entries.append(pending)
+        self.late(self.session)
+        self.socket(SocketState.DISCONNECTED)
+        self.assertEqual(pending.deadline_ns, pending.order.ts_init + live_connection.HOLD_NS)
+        self.assertTrue(self.late(self.session, False))
+        self.assertEqual(set(self.session.connection.closed), {"disconnected"})
+        self.assertEqual([row["event"] for row in self.events()], ["storage_late", "entry_held", "entries_closed", "storage_answered"])
+
+    def test_a_late_answer_keeps_an_agreeing_comparison_and_the_next_is_asked_at_once(self):
+        state = self.session.connection
+        state.closed, state.agreed, state.last_compare, state.observation = {"unverified": 0.0}, 1, 100.0, mock.Mock()
+        self.late(self.session)
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 101.0)
+        self.late(self.session, False)
+        with mock.patch.object(live_observation, "observe_account") as read:
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 102.0)
+        read.assert_called_once_with(self.session, "compare")
+        self.assertEqual((state.agreed, set(state.closed)), (1, {"unverified"}))
+
+    def test_a_late_answer_drops_a_starts_own_read_before_it_grows_stale(self):
+        self.session.account_verified, self.session.account_observation = False, (read := mock.Mock(purpose="connected"))
+        self.late(self.session)
+        read.result.cancel.assert_called_once()
+        self.assertIsNone(self.session.account_observation)  # the Observer asks again
+
+    def test_two_stalls_deny_nothing_while_entries_go_out_between_them(self):
+        self.session.pending_entries.append(self.pending(time.time_ns()))
+        self.late(self.session)
+        self.session.pending_entries.clear()
+        commands.dispatch_entry(self.session)  # the queue emptied
+        self.session.pending_entries.append(self.pending(time.time_ns()))
+        with mock.patch.object(live_observation, "start_observation"):
+            self.late(self.session, False)
+        with mock.patch.object(live_connection.time, "monotonic", return_value=time.monotonic() + 61):
+            self.late(self.session)
+            live_connection.tick(self.session, SimpleNamespace(cache=Cache()), time.monotonic())
+        self.assertEqual(len(self.session.pending_entries), 1)
+
+    def test_an_entry_whose_own_check_finds_the_answer_late_is_held_unsent(self):
+        pending = self.pending(time.time_ns())
+        self.session.pending_entries.append(pending)
+        read: Future = Future()
+        read.set_result(self.snapshot)
+        self.session.account_observation = live_observation.AccountObservation("entry", read, time.monotonic(), time.monotonic())
+        with mock.patch.object(commands, "require_admission"), mock.patch.object(live_connection, "contract"), \
+                mock.patch.object(commands, "require_entry", side_effect=lambda *_: self.late(self.session)):
+            commands.dispatch_entry(self.session)
+        self.assertEqual((self.session.pending_entries, self.session.account_observation), ([pending], None))
+        pending.submit.assert_not_called()
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_a_claim_on_what_the_cache_kept_waits_for_the_late_answer(self):
+        self.session.cache_guard = mock.Mock()
+        self.session.cache_guard.health.side_effect = [False, False, True]
+        self.assertTrue(self.session.settle_storage())
+        self.session.persistence_late = self.session.journal_failed = True  # both on one disk: no wait without end
+        self.assertFalse(self.session.settle_storage())
+        self.session.journal_failed = False
+        self.session.cache_guard.health.side_effect = [False, LiveRefusal("LIVE_CACHE_HEALTH", "silent")]
+        self.assertFalse(self.session.settle_storage())
+        self.assertTrue(self.session.persistence_failed and self.session.stopping)
+
     def test_without_a_native_denial_a_held_entry_ends_the_run_at_its_deadline_or_at_the_next_bar_of_its_type(self):
         self.socket(SocketState.DISCONNECTED)
         now = time.time_ns()

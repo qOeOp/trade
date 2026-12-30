@@ -73,7 +73,7 @@ def require_entry(session: Session, order) -> None:
     if source is None or not Strategy.is_running(source):
         raise Refusal("LIVE_ENTRY_STOPPED", "only a running native source may dispatch its entry")
     require_order_identity(session, order, strategy)
-    if session.observe_stop_intent() or not session.check_storage():
+    if session.observe_stop_intent() or not session.check_storage() and not session.persistence_late:
         raise Refusal("LIVE_ENTRY_STOPPED", "new entries require an active run and healthy persistence")
     if order.status != OrderStatus.INITIALIZED:
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "an entry is dispatched once, before the venue has seen it")
@@ -171,13 +171,16 @@ def deny_first(session: Session, detail: str, reason: str) -> None:
     """Deny only the entry whose account read has ended, natively; the run goes on, and the next entry reads for itself.
     Removed first, as before a submit: its callbacks run at once."""
     pending = session.pending_entries.pop(0)
-    session.account_observation = None
+    session.account_observation, session.connection.unsent_since = None, None
     live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
     live_connection.next_entry(session)
 
 
 def dispatch_entry(session: Session) -> None:
-    if not session.pending_entries or session.refused_closes:  # none goes out while a refused close may end the run
+    if not session.pending_entries:
+        session.connection.unsent_since = None
+        return
+    if session.refused_closes:  # none goes out while a refused close may end the run
         return
     if not live_connection.entries_open(session):
         if not live_connection.holdable(session):
@@ -214,9 +217,15 @@ def dispatch_entry(session: Session) -> None:
             return  # a source cancelled it while it handled such a denial
         equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol])
         require_entry(session, pending.order)
+        if session.persistence_late:
+            return  # found late by this check: the entry waits and reads the account again (engine.live_connection)
         require_entry_size(session, pending.order, equity)
         if live_connection.expired(pending) and session.entry_gate is not None:
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
+            return
+        if pending.held and pending.deadline_ns is None and session.entry_gate is not None and not live_connection.in_time(
+                pending.order):
+            deny_first(session, "entry_hold_expired", "its expiry came too close while the native cache did not answer")
             return
         live_connection.require_send_time(pending)
         differences = live_connection.entry_differences(session, snapshot)
@@ -251,8 +260,8 @@ def dispatch_entry(session: Session) -> None:
         # Native submit may synchronously dispatch callbacks. Remove this
         # unsubmitted intent first; no retries or fabricated native events.
         session.pending_entries.pop(0)
-        session.account_observation = None
-        if pending.deadline_ns is not None:
+        session.account_observation, session.connection.unsent_since = None, None
+        if pending.held:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
         pending.submit(pending.order, client_id=pending.client_id)
