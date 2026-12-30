@@ -236,7 +236,10 @@ def resend_close(session, cache, event) -> None:
         session.resent[position] += 1
         session.event("close_resent", strict=False, position_id=position, reason=reason)
     del session.exits[position]
-    session.stop_held.pop(position, None)  # part of what Binance held at the stop's read may be closed by now
+    if rejected and position in session.phantoms:
+        # Binance held less than the cache: what the cache lost since may be a fill from before that read or a new one, so
+        # Binance is read again before the next close (engine.live_lifecycle.venue_held).
+        session.stop_read, session.stop_held = None, {}
 
 
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:

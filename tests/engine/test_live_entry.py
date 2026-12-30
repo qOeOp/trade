@@ -40,6 +40,7 @@ from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, Credentials, moment
 from engine.membership import month_end_ns
+from tests.engine.helpers import native_cache_mock
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import fixture, venue_clock
 from tests.helpers import refused
@@ -703,49 +704,67 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.native_flat)
         self.assertFalse(self.session.failed)
 
-    def test_an_expired_close_is_never_sent_again_for_more_than_binance_holds(self):
-        """#6786: Binance held 0.300 of the 0.500 at the stop, and 0.200 of that is closed now."""
-        self.venue_mirrors = False
-        sent, observer = self.expiring("0.200")
-        self.reader.snapshot_value["positions"] = [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.300"}]
-        for _ in range(6):
-            live_lifecycle.Observer.observe(observer)
-            if self.session.account_observation is not None:
-                self.session.account_observation.result.result(timeout=2)
-            self.advance("100.50", "101.00")
-        self.assertEqual(sent, ["0.300", "0.100"])
-        self.assertEqual([str(found.quantity) for found in self.engine.cache.positions_open()], ["0.200"])
-        self.assertTrue(self.session.stop_venue_flat)
+    def test_a_close_that_failed_is_sent_again_for_what_binance_holds_then(self):
+        """#6786: Binance held 0.300 of the cache's 0.500 at the stop. What the cache loses after the close failed is a fill
+        from before that read, heard late, or a new one: only Binance can tell, so it is read again."""
+        for event, cached, binance, expected in (
+                ("OrderExpired", "0.300", "0.100", "0.100"), ("OrderRejected", "0.300", "0.300", "0.300"),
+                ("OrderExpired", "0.300", "0.300", "0.300"), ("OrderRejected", "0.400", "0.200", "0.200"),
+                ("OrderRejected", "0.200", "0.200", "0.200"), ("OrderRejected", "0.200", "0", None),
+                ("OrderRejected", "0.100", None, None), ("OrderRejected", "0.300", None, "0.100"),
+                ("OrderRejected", "0.100", "late", None)):  # no answer: less what Binance did not hold at the first read
+            with self.subTest(event=event, cached=cached, binance=binance):
+                owner, sent, orders = Mock(), [], []
+                position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                           side=PositionSide.LONG, quantity=Quantity.from_str("0.500"), entry=OrderSide.BUY)
+                owner.close_position = lambda found, **_: sent.append(str(found.quantity))
+                owner.order_factory.market = lambda _iid, _side, quantity, **_: sent.append(str(quantity))
+                session = live.Session(self.manifest, self.root, "run", account_reader=self.reader, account_verified=True)
+                session.node, session.sources, session.owner = Mock(), {"BTCUSDT": owner}, lambda _: owner
+                session.stopping, session.stop_at = True, time.monotonic() - 6
+                cache = native_cache_mock(positions_open=lambda **_: [position], orders=lambda **_: orders,
+                                          orders_inflight=lambda **_: [], orders_active_local=lambda **_: [])
+                cache.position_id.side_effect = lambda cid: "Q" if cid == "other" else "P"
+                observer = SimpleNamespace(session=session, cache=cache, last_query=time.monotonic(), query_account=Mock())
 
-    def test_a_close_is_for_what_a_stop_filled_meanwhile_left(self):
-        """#6786: more than is left is denied, and the position stayed open. A close waits for its turn behind five others, or
-        is sent again after a rejection."""
+                def tick(held):
+                    (self.reader.release.clear if held == "late" else self.reader.release.set)()
+                    self.reader.failure = OSError("no answer") if held is None else None
+                    self.reader.snapshot_value.update(orders=[], algo_orders=[], positions=[
+                        {"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": held if held and held != "late" else "0"}])
+                    for _ in range(3):
+                        live_lifecycle.Observer.observe(observer)
+                        if held != "late" and session.account_observation is not None:
+                            session.account_observation.result.exception(timeout=2)
+                tick("0.300")
+                self.assertEqual(sent, ["0.300"])
+                position.quantity = Quantity.from_str(cached)
+                close = SimpleNamespace(order_type=OrderType.MARKET, is_reduce_only=True)
+                found = SimpleNamespace(order=lambda _: close, position_id=lambda _: "P")
+                live_source_runtime.resend_close(session, found, type(event, (SimpleNamespace,), {})(
+                    client_order_id="1", reason=live_source_runtime.NOT_TAKEN + "x"))
+                session.exits["Q"] = Decimal(1)
+                orders.append(SimpleNamespace(client_order_id="other", strategy_id=self.source.strategy_id, is_closed=False,
+                    is_reduce_only=True, order_type=OrderType.MARKET, status=OrderStatus.SUBMITTED, instrument_id=self.iid))
+                tick(binance)  # another position's close is in flight: the answer could show a fill the cache has not heard
+                self.assertEqual(sent, ["0.300"])
+                orders.clear()
+                with patch.object(live_lifecycle, "STOP_READ_SECONDS", -1 if binance == "late" else 10):
+                    tick(binance)
+                self.assertEqual(sent, ["0.300"] + ([expected] if expected else []))
+                self.assertEqual(session.phantoms["P"], Decimal("0.200") if binance in (None, "late") else Decimal(cached) - Decimal(binance))
+                self.assertEqual(session.stop_venue_flat, expected is None)
+
+    def test_a_close_that_waited_for_its_turn_is_for_what_a_stop_left_meanwhile(self):
+        """#6786: more than is left is denied, and the position stayed open."""
         sent = Mock()
         self.session.owner = Mock(return_value=sent)
-        filled = {"P": Decimal("0.500")}
-        cache = SimpleNamespace(position_id=lambda _: "P")
-        for binance, sent_before, left, expected in (("0.500", False, "0.300", None), ("0.500", True, "0.300", None),
-                                                     ("0.300", True, "0.400", "0.200"), ("0.300", True, "0.100", "")):
-            with self.subTest(binance=binance, sent_before=sent_before, left=left):
-                sent.reset_mock()
-                position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
-                                           side=PositionSide.LONG, quantity=Quantity.from_str("0.500"))
-                self.session.exits, self.session.phantoms, self.session.stop_asked = {}, {}, dict(filled)
-                self.session.stop_held = held = {"P": Decimal(binance)}
-                if sent_before:
-                    live_lifecycle.close_held(self.session, position, held, filled)
-                    live_source_runtime.resend_close(self.session, cache, type("OrderRejected", (SimpleNamespace,), {})(
-                        client_order_id="1", reason=live_source_runtime.NOT_TAKEN + "x"))
-                    sent.reset_mock()
-                position.quantity = Quantity.from_str(left)
-                live_lifecycle.close_held(self.session, position, held, filled)
-                if expected is None:
-                    sent.close_position.assert_called_once_with(position, reduce_only=True)
-                    sent.submit_order.assert_not_called()
-                else:
-                    sent.close_position.assert_not_called()
-                    self.assertEqual([str(call.args[2]) for call in sent.order_factory.market.call_args_list],
-                                     [expected] if expected else [])
+        position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                   side=PositionSide.LONG, quantity=Quantity.from_str("0.300"))
+        self.session.stop_asked = filled = {"P": Decimal("0.500")}
+        live_lifecycle.close_held(self.session, position, {"P": Decimal("0.500")}, filled)
+        sent.close_position.assert_called_once_with(position, reduce_only=True)
+        sent.submit_order.assert_not_called()
 
     def test_only_an_expired_close_of_the_stops_own_is_sent_again_and_a_few_times(self):
         def order(kind=OrderType.MARKET, reduce_only=True):
