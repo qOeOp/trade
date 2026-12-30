@@ -402,13 +402,14 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         if attention:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
-    elif current == "unresolved" and terminal.get("event") in runs.FLAT:
-        # A key of its own: another reconciliation that then finds something open is still told.
-        result.append((f"{run_id}:unresolved:{mode}:flat",
+    # A run may be reconciled again, so each such ending is told: one with something open also after a flat one.
+    ending = f"{run_id}:unresolved:{mode}" + (f":{terminal['observed_ns']}" if mode == "reconcile" and terminal else "")
+    if current == "unresolved" and terminal.get("event") in runs.FLAT:
+        result.append((f"{ending}:flat",
                        f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
                        f"Live page frees the account.{reason}"))
     elif current == "unresolved":
-        result.append((f"{run_id}:unresolved:{mode}",
+        result.append((ending,
                        f"{name} is UNRESOLVED and needs attention now: exposure may remain at Binance and nothing "
                        f"will close it. Follow 'Unresolved Live runs' in live/README.md.{reason}"))
     return result

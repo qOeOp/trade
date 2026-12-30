@@ -506,10 +506,14 @@ class Sending(Base):
                 self.assertEqual("exposure may remain" in text, not flat)
                 self.assertEqual("did not end cleanly" in text and "Reconcile account" in text, flat)
                 self.assertIn("native_order_failure", text)
-        self.facts = [run("run-9", "unresolved", mode="reconcile", terminal={"event": "reconciled_flat", "observed_ns": "9"})]
-        self.assertIn("did not end cleanly", self.tick(DAY + 20).texts()[0])
-        self.facts = [run("run-9", "unresolved", mode="reconcile", terminal={"event": "reconcile_stopped", "observed_ns": "10"})]
-        self.assertIn("exposure may remain", self.tick(DAY + 21).texts()[0], "reconciled again, with something open")
+        # Reconciled again and again: the last message says what the last one found.
+        for at, (event, said) in enumerate((("reconcile_stopped", "exposure may remain"),
+                                            ("reconciled_flat", "did not end cleanly"),
+                                            ("reconcile_stopped", "exposure may remain"))):
+            self.facts = [run("run-9", "unresolved", mode="reconcile", terminal={"event": event, "observed_ns": str(at)})]
+            (text,) = self.tick(DAY + 20 + at).texts()
+            self.assertIn(said, text)
+            self.assertEqual(self.tick(DAY + 20 + at).texts(), [], "once")
 
     def test_entries_closed_beyond_a_brief_reconnect_are_noticed_and_so_is_their_reopening(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["disconnected"], "socket": "BINANCE user"},
