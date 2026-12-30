@@ -733,6 +733,23 @@ class RestartTests(unittest.TestCase):
                 daemon.seal_ended()
             self.assertEqual(err.getvalue().count("paper sealing: OSError"), 2)
 
+    def test_the_egress_that_stopped_beside_a_running_runner_is_started_again(self):
+        """#6736: a paused run's and one without a runner yet stay as they are; a start that fails keeps no other run
+        waiting, is tried again and said once."""
+        states = {1: (True, False), 2: (False, False), 3: (True, True), 4: (None, False), 5: (True, False)}  # runner, egress
+        present = [{"name": f"p{i}-{role}", "paper_id": i, "role": role, "source_sha256": None, "running": on}
+                   for i, found in states.items() for role, on in zip(("runner", "egress"), found, strict=True) if on is not None]
+        with mock.patch.object(runs, "containers", side_effect=[present, OSError("no docker"), present]), \
+                mock.patch.object(runs, "_docker", side_effect=lambda _, name: mock.Mock(
+                    returncode=int(name == "p1-egress"), stderr=b"no network")) as docker, \
+                mock.patch.object(serve.time, "sleep", side_effect=[None] * 3 + [KeyboardInterrupt]), \
+                redirect_stderr(io.StringIO()) as err, self.assertRaises(KeyboardInterrupt):
+            self.daemon(Path("/nonexistent")).keep_egress()
+        self.assertEqual([call.args for call in docker.call_args_list], [("start", "p1-egress"), ("start", "p5-egress")] * 2)
+        self.assertEqual(err.getvalue().splitlines(), [
+            "paper run 1: its egress proxy had stopped: no network", "paper run 5: its egress proxy had stopped: started again",
+            "paper egress: OSError: no docker"])
+
     def test_the_months_thread_serves_the_running_runs_and_outlives_a_failed_pass(self):
         daemon = self.daemon(Path("/nonexistent"))
         daemon.write_months, daemon.active = mock.Mock(side_effect=[ValueError("odd"), None]), mock.Mock(side_effect=[True, True, False])
