@@ -754,7 +754,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     explained = equity_differences(run_equity, replayed, compared, run.get("taken") or {}, run.get("paused") or (),
                                    archived_marks, {symbol: next(iter(item["places"])) for symbol, item in found.items()
                                                     if len(item["places"]) == 1})
-    # The list stops at LISTED; the count is complete.
-    equity["differences"] = explained[:LISTED]
+    # The list stops at LISTED, those with no known cause first; the count is complete.
+    equity["differences"] = sorted(explained, key=lambda item: item["cause"] != "unexplained")[:LISTED]
     summary["equity_unexplained_minutes"] = sum(item["cause"] == "unexplained" for item in explained)
     return {"summary": summary, "inputs": inputs, "groups": compared, "equity": equity}

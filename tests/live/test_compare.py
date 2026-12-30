@@ -649,7 +649,7 @@ class Compare(unittest.TestCase):
                 return json.loads(Path(compare.compare(self.root, "trial-xrp", {}, None, self.root / output)["path"]).read_text())
         result = whole("out-xrp")
         self.assertEqual([(item["minute_ns"], item["cause"]) for item in result["equity"]["differences"]],
-                         [(START + MINUTE, "mark_rounding"), (START + 2 * MINUTE, "unexplained")])
+                         [(START + 2 * MINUTE, "unexplained"), (START + MINUTE, "mark_rounding")])
         self.assertEqual(result["summary"]["equity_unexplained_minutes"], 1)
         # Bars that show two precisions name none: no rounding is taken for the marks'.
         (evidence / "market.jsonl").write_text("".join(json.dumps(row) + "\n" for row in [

@@ -1,0 +1,1 @@
+- Fixed — A Paper or Live comparison lists the equity minutes that differ for no known cause before the others, so its list of 50 names them, and the Paper page the first of them, also in a run with many rounded marks.

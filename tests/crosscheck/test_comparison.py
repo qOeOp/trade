@@ -699,6 +699,16 @@ class EquityOrdersDiffer(unittest.TestCase):
         self.assertEqual(self.cause(None, replay_cut + 1), "unexplained")
         self.assertEqual(self.cause(None, None), "unexplained")
 
+    def test_a_minute_with_no_known_cause_is_listed_before_any_number_of_explained_ones(self):
+        """Paper run 4 listed 50 rounded marks and none of its 22 unexplained minutes; the page names the first of these."""
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "account.csv").write_text(f"ts_event,total\n{utc_text(START)},100\n")
+            found = comparison.compare({"equity": [(START + i * MINUTE, Decimal(101)) for i in range(60)],
+                                        "paused": [(START, START + 57 * MINUTE)]}, [], {"BTCUSDT": archived(60)},
+                                       Path(directory), START, START + 60 * MINUTE)
+        listed = [(item["minute_ns"] - START) // MINUTE for item in found["equity"]["differences"]]
+        self.assertEqual((found["summary"]["equity_unexplained_minutes"], listed), (2, [58, 59, *range(48)]))
+
 
 class Warmup(unittest.TestCase):
     def test_the_markets_klines_are_the_warm_up_the_run_received(self):
