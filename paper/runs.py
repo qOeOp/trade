@@ -342,9 +342,15 @@ def restart_egress(profile: db.LedgerProfile) -> dict[int, str]:
     present = containers(profile)
     trading = {item["paper_id"] for item in present if item["role"] == "runner" and item["running"]}
     down = [item for item in present if item["role"] == "egress" and not item["running"] and item["paper_id"] in trading]
-    started = {item["paper_id"]: _docker("start", item["name"]) for item in down}
-    return {paper_id: found.stderr.decode(errors="replace").strip() if found.returncode else "started again"
-            for paper_id, found in started.items()}
+    result = {}
+    for item in down:
+        try:
+            found = _docker("start", item["name"])
+            said = found.stderr.decode(errors="replace").strip() if found.returncode else "started again"
+        except Refusal as exc:  # Docker did not answer: the next run's is tried all the same
+            said = str(exc)
+        result[item["paper_id"]] = said
+    return result
 
 
 def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
