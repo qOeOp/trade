@@ -197,7 +197,7 @@ class RefetchTests(unittest.TestCase):
         def counted():
             return sum(units for _, units in rest_pace._spent.get("fapi.binance.com weight", ()))
         kinds = {KIND.replace("BTC", f"C{number}") for number in range(5)}
-        for name in ("reported", "ban", "budget", "minute over"):
+        for name in ("reported", "ban", "minute over"):
             with self.subTest(name):
                 rest_pace.clear()
                 self.source._runner_klines["bars"], paces = kinds, []
@@ -214,8 +214,6 @@ class RefetchTests(unittest.TestCase):
                     continue
                 if name == "reported":
                     paces[0].heard({live_refetch.USED_HEADER: str(live_refetch.USED)})
-                elif name == "budget":  # another public read came in between
-                    self.assertTrue(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE - 2))
                 before = counted()
                 with mock.patch.object(binance_ban, "left", return_value=5.0 if name == "ban" else 0.0):
                     self.assertRaises(OSError, paces[2].start)
@@ -223,6 +221,15 @@ class RefetchTests(unittest.TestCase):
                 self.assertEqual(counted(), before)
                 self.tick(17)
                 self.assertEqual(self.session.event.call_args.kwargs["unread"], sorted(kinds))
+
+    def test_account_reads_meanwhile_do_not_stop_the_reads(self):
+        """They all fitted at the start; what the IP has left is Binance's to say."""
+        pace = live_refetch.Pace(2, BASE)
+        pace.start()
+        for _ in range(rest_pace.ACCOUNT_WEIGHT_PER_MINUTE // 40):
+            rest_pace.sent(BASE + "/fapi/v1/openOrders")
+        pace.start()
+        self.assertEqual(pace.left, 0)
 
     def test_the_weight_heard_never_falls(self):
         """Answers come in any order."""
@@ -303,8 +310,10 @@ class RefetchTests(unittest.TestCase):
                     self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=sorted(kinds))
 
     def test_nothing_is_read_past_the_budget_during_a_ban_while_entries_are_closed_or_on_a_halted_contract(self):
-        self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
-        self.assertTrue(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE))
+        self.assertFalse(rest_pace.fits(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
+        self.assertTrue(rest_pace.fits(BASE, rest_pace.WEIGHT_PER_MINUTE))
+        for _ in range(rest_pace.WEIGHT_PER_MINUTE // 40):
+            rest_pace.sent(BASE + "/fapi/v1/openOrders")
         self.tick(16)
         self.assertEqual(self.session.event.call_args.kwargs["unread"], [KIND])
         rest_pace.clear()

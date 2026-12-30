@@ -52,11 +52,11 @@ class Pace:
     def start(self) -> None:
         """Before each read, on POOL: at most its few threads' reads are on their way unreported."""
         with self.lock:
-            self.stopped = self.stopped or self.used + self.left > USED or binance_ban.left(self.base) > 0 \
-                or not rest_pace.claim(self.base, 1)
+            self.stopped = self.stopped or self.used + self.left > USED or binance_ban.left(self.base) > 0
             if self.stopped:
                 raise OSError("not sent: a ban, or too little of Binance's minute is left")
             self.left -= 1
+            rest_pace.sent(f"{self.base}/fapi/v1/klines?limit=1")
 
     def heard(self, headers) -> None:
         with self.lock:
@@ -173,7 +173,7 @@ def _read(session, close: int) -> None:
         return
     cache = native_cache(session.any_source())
     terms = {kind: cache.instrument(warmup.bar_type(*_parts(kind)).instrument_id) for kind in wanted}
-    if None in terms.values() or binance_ban.left(base) > 0 or not rest_pace.claim(base, len(wanted), count=False):
+    if None in terms.values() or binance_ban.left(base) > 0 or not rest_pace.fits(base, len(wanted)):
         session.event("klines_fetched", strict=False, close_ns=close, bar_types=[], unread=wanted)
         return
     state.pace = Pace(len(wanted), base)
