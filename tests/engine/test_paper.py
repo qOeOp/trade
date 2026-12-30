@@ -2,6 +2,7 @@
 data callbacks held until the next data dispatch, when the fills their data caused are applied, the instances a run plans and the event fields
 the live view draws from."""
 
+import email.message
 import functools
 import hashlib
 import io
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -1626,9 +1628,10 @@ class EntryTermsTests(unittest.TestCase):
         self.journal.reset_mock()
         left = SimpleNamespace(_runner_membership=SimpleNamespace(scheduled=True))
         with mock.patch.dict(paper_source.strategy_runtime.STRATEGIES, {str(IID): left}):
-            self.submit(self.exchange("0.10"))
+            for answer in (self.exchange("0.10"), OSError("connection reset")):
+                self.submit(answer)
         self.sent.assert_not_called()
-        self.assertEqual(self.journal.call_args.kwargs["code"], "PAPER_NOT_A_MEMBER")
+        self.assertEqual([call.kwargs["code"] for call in self.journal.call_args_list], ["PAPER_NOT_A_MEMBER"] * 2)
         order, get = self.submit(self.exchange("0.10", status="SETTLING"), reduce_only=True)
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)
@@ -1654,14 +1657,46 @@ class EntryTermsTests(unittest.TestCase):
         self.sent.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
 
-    def test_terms_binance_does_not_give_refuse_the_entry(self):
-        for answer in ({"symbols": [{"symbol": "ETHUSDT", "filters": []}]}, OSError("connection reset")):
-            with self.subTest(answer=answer):
-                self.submit(answer)
+    def test_an_answer_without_the_contract_refuses_the_entry(self):
+        self.submit({"symbols": [{"symbol": "ETHUSDT", "filters": []}]})
+        self.sent.assert_not_called()
+        self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
+
+    def test_a_failed_read_ends_only_its_entry_and_the_run_goes_on(self):
+        """#6748: a ban of some seconds says nothing of the contract's terms."""
+        def banned(status: int) -> urllib.error.HTTPError:
+            headers = email.message.Message()
+            headers["Retry-After"] = "10"
+            return urllib.error.HTTPError("https://fapi.binance.com/fapi/v1/exchangeInfo", status, "banned", headers, io.BytesIO())
+        for failure in (OSError("connection reset"), banned(429), banned(418), {"code": -1003}):
+            if isinstance(failure, urllib.error.HTTPError):
+                self.addCleanup(failure.close)
+            with self.subTest(failure=failure), \
+                    mock.patch.object(paper.paper_terms, "native_cache", lambda _: SimpleNamespace(order=lambda _: None)), \
+                    mock.patch.object(order_rules.OrderRules, "_runner_orders_allowed", return_value=True), \
+                    mock.patch.object(paper.paper_terms, "CANCELLER", mock.sentinel.canceller), \
+                    mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
+                self.journal.reset_mock()
+                self.sent.reset_mock()
+                order, _ = self.submit(failure)
                 self.sent.assert_not_called()
-                self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
-                paper_journal.STOP.clear()
-                paper_journal.STOP_REASON.clear()
+                ended.assert_called_once_with(mock.sentinel.canceller, order, paper.paper_terms.ENTRY_GATE)
+                self.assertFalse(paper_journal.STOP.is_set())
+                [call] = self.journal.call_args_list
+                self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
+                                 (("entry_not_sent",), "PAPER_TERMS_UNREAD", "O-1"))
+                self.assertIn("were not read", call.kwargs["reason"])
+                later, _ = self.submit(self.exchange("0.10"), name="O-2")
+                self.assertEqual([sent.args[0] for sent in self.sent.call_args_list], [later])
+
+    def test_a_failed_read_at_the_stop_ends_no_entry(self):
+        """Its source could answer the cancel with another entry while the last ones are released."""
+        paper_journal.STOP.set()
+        with mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
+            self.submit(OSError("connection reset"))
+        ended.assert_not_called()
+        self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
+                                             client_order_id="O-1")
 
     def test_a_slow_read_holds_only_its_entry_and_later_ones_not_the_node(self):
         """While Binance is slow to answer, the entry waits unsent and the node goes on: its submit returns at once, a

@@ -18,13 +18,15 @@ from tests.engine.test_paper_membership import FEB, JAN, MINUTE, SOURCE, Clocked
 
 SOURCE += '''
     def on_start(self):
-        self.denials, self.cancels, self.act = [], [], None
+        self.denials, self.cancels, self.act, self.again = [], [], None, []
 
     def on_order_denied(self, event):
         self.denials.append(str(event.reason))
 
     def on_order_canceled(self, event):
         self.cancels.append((str(event.client_order_id), self.cache.order(event.client_order_id).status.name))
+        if self.again:
+            self.submit_order(self.again.pop())
 
     def on_bar(self, bar):
         act, self.act = self.act, None
@@ -42,10 +44,10 @@ class MarketExitTests(Clocked):
         path = self.root / "source.py"
         path.write_text(SOURCE)
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
-        self.changed: list[str] = []
+        self.answer: tuple = (None, [])  # engine.paper_terms.entries' for each entry
         inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
                                           paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN, None, None,
-                                          lambda ids: [(None, self.changed)] * len(ids))
+                                          lambda ids: [self.answer] * len(ids))
         commander = Strategy(strategy_runtime.source_config(paper_terms.CANCELLER_ID))
         self.engine = self.enterContext(fixture.native_engine(commander))
         self.engine.add_exec_algorithm(ExecutionAlgorithm(ExecutionAlgorithmConfig(
@@ -117,7 +119,7 @@ class MarketExitTests(Clocked):
     def test_changed_terms_still_stop_the_run(self):
         self.addCleanup(paper_journal.STOP.clear)
         self.addCleanup(paper_journal.STOP_REASON.clear)
-        self.changed = ["price_increment: market 0.10, exchange 0.01"]
+        self.answer = (None, ["price_increment: market 0.10, exchange 0.01"])
 
         def act(source):
             source.submit_order(self.entry("limit"))
@@ -135,6 +137,25 @@ class MarketExitTests(Clocked):
     def test_a_replay_cancels_the_same_entry(self):
         self.sent_at_once()
         self.exit_with_entry("limit", after=False, price="90.00")  # resting: a marketable one fills before the exit
+
+    def test_an_entry_whose_read_failed_ends_cancelled_and_the_next_is_sent(self):
+        """#6748: its source hears it, and an entry it submits from that callback waits for a read of its own."""
+        self.answer = ("Binance's terms were not read (HTTPError: 429)", None)
+        orders = [self.entry("limit"), self.entry("limit"), self.entry("limit")]
+        self.source.again = orders[1:2]
+        self.on_next_bar(lambda source: source.submit_order(orders[0]))
+        self.release()
+        self.assertEqual([item.order for item in paper_terms.QUEUE], orders[1:2])
+        self.release()
+        self.answer = (None, [])
+        self.on_next_bar(lambda source: source.submit_order(orders[2]))
+        self.release()
+        self.feed(self.now + MINUTE)
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status.name for order in orders],
+                         ["CANCELED", "CANCELED", "FILLED"])
+        self.assertEqual(self.source.cancels, [(str(order.client_order_id), "CANCELED") for order in orders[:2]])
+        self.assertEqual((self.source.denials, strategy_runtime.BREACHES, strategy_runtime.FAILURES), ([], [], []))
+        self.assertEqual((paper_journal.STOP.is_set(), paper_terms.QUEUE), (False, []))
 
     def test_a_second_exit_is_ignored_and_hides_no_denial(self):
         order = self.entry("limit")
@@ -188,7 +209,7 @@ class MarketExitTests(Clocked):
         self.source.submit_order(self.entry("limit"))
         self.release()
         self.feed(self.now + MINUTE)
-        self.changed = ["price_increment: market 0.10, exchange 0.01"]
+        self.answer = (None, ["price_increment: market 0.10, exchange 0.01"])
         order = self.source.order_factory.limit(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010"),
                                                 Price.from_str("100.50"), tags=[order_rules.MARKET_EXIT_TAG])
 
@@ -200,6 +221,15 @@ class MarketExitTests(Clocked):
         self.feed(self.now + MINUTE)
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
         self.assertIsNone(self.engine.cache.order(order.client_order_id))
+
+    def test_a_failed_read_of_an_order_submitted_again_leaves_the_resting_one(self):
+        resting = self.entry("limit", "90.00")
+        for answer in ((None, []), ("Binance's terms were not read (HTTPError: 429)", None)):
+            self.answer = answer
+            self.on_next_bar(lambda source: source.submit_order(resting))
+            self.release()
+        self.feed(self.now + MINUTE)
+        self.assertEqual((self.engine.cache.order(resting.client_order_id).status.name, self.source.cancels), ("ACCEPTED", []))
 
     def test_a_sources_own_is_exiting_is_not_the_native_flag(self):
         for own in (lambda _: True, False):

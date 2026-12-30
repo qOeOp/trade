@@ -110,7 +110,19 @@ class Compare(unittest.TestCase):
         for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
             found = compare.parts(given, Reading.of(given), [])
             self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
-                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else []}))
+                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [], "withdrawn": []}))
+
+    def test_an_entry_not_sent_for_its_unread_terms_is_the_gates_difference(self):
+        """#6748: Paper ends it CANCELED natively where the replay's fills."""
+        canceled = {"type": "OrderCanceled", "client_order_id": "P1", "ts_event": close_of(2) + 25 * 10**6}
+        unread = {"kind": "entry_not_sent", "code": "PAPER_TERMS_UNREAD", "client_order_id": "P1",
+                  "instrument_id": "BTCUSDT-PERP.BINANCE"}
+        replay = [initialized("R1", "ENTRY"), filled("R1", close_of(2), "100.0", "1")]
+        for noted, cause in (([unread], "entry_gate"), ([], "unexplained")):
+            with self.subTest(cause=cause):
+                lines = [*journal([initialized("P1", "ENTRY"), canceled], 5), *noted]
+                [group] = compared(lines, replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
+                self.assertEqual(group["cause"], cause)
 
     def test_after_a_held_resume_a_difference_is_the_holds_not_unexplained(self):
         """A source without the recovery protocol is held after an interruption (engine.paper_session): it sends no
