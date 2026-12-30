@@ -66,34 +66,21 @@ class FetchedKlineTests(unittest.TestCase):
         self.assertEqual(probed(run, "long", close + STEP), [[one, "1", "True"] for one in instances])
         ends_clean(self, run)
 
-    def test_a_drop_over_a_close_costs_only_the_entry_that_waits_and_entries_open_again(self):
-        """A kline read from REST does not reopen entries: the next pushed one does."""
-        run = self.enterContext(Loopback(wallet="1000", source=SOURCE, symbols=(SYMBOL, OTHER)))
+    def test_after_a_drop_no_kline_is_read_and_no_entry_made_on_one(self):
+        """The minute is pushed again at the close, so entries open within its minute; the three-minute kline is not."""
+        run = self.enterContext(Loopback(wallet="1000", source=SOURCE))
         run.start()
         run.ready()
-        run.venue.bar(OTHER, TERMS["price"], volume=2)
-        run.wait(lambda: run.venue.open_algos(), 130, "a position and its stop")
-        close = (int(time.time() + 60) // STEP + 1) * STEP
-        run.wait(lambda: time.time() > close - 50, STEP + 70, "the last minute before the close")
+        close = (int(time.time() + 5) // STEP + 1) * STEP
+        run.venue.withhold(SYMBOL, "3m")
+        run.wait(lambda: time.time() > close - 50, STEP + 10, "the last minute before the close")
         run.venue.bar(SYMBOL, TERMS["price"], volume=2)
-        run.wait(lambda: time.time() > close - 3, what="the close")
-        run.venue.silence_market(True)
+        run.wait(lambda: time.time() > close - 6, what="the close")
         for socket in list(run.venue.market_sockets):
             socket.close()
-        run.wait(lambda: time.time() > close + 5, what="the pushes gone by")
-        run.venue.silence_market(False)
-        run.wait(lambda: run.named("entries_opened"), 150, "the gate")
-        self.assertGreater(run.named("entries_opened")[0]["observed_ns"], (close + 60) * 10**9)
-        [fetched], [denied] = run.named("klines_fetched"), run.named("entry_denied")
-        self.assertEqual((sorted(fetched["bar_types"]), fetched["unread"]), (sorted([KLINE, *MINUTES]), []))
-        self.assertIn(denied["detail"], ("entry_hold_bar", "entry_hold_expired"))
-        self.assertEqual([row["reason"] for row in run.named("entries_closed")], ["disconnected"])
-        self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.named("stopping")), (0, []))
-        self.assertTrue(run.venue.position(OTHER, "LONG"))
-        run.venue.bar(SYMBOL, TERMS["price"], volume=2)
-        run.wait(lambda: run.venue.position(SYMBOL, "LONG"), 130, "the next entry")
-        run.stop()
-        self.assertEqual(run.wait_exit(120), 0)
+        run.wait(lambda: run.named("kline_missing"), 90, "the kline missing")
+        self.assertEqual((run.named("klines_fetched"), run.venue.requested("POST", "/fapi/v1/order")), ([], 0))
+        self.assertEqual(run.named("entries_closed")[0]["reason"], "disconnected")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import tempfile
-import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -11,7 +10,7 @@ from nautilus_trader.indicators import SimpleMovingAverage
 from nautilus_trader.model import Bar, BarType, Price, Quantity, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from engine import binance_ban, boundary, live_bars, live_connection, live_refetch, rest_pace
+from engine import binance_ban, boundary, live_connection, live_refetch, rest_pace
 from engine.config import MINUTE_NS
 from engine.live_refetch import SETTLE_NS
 
@@ -212,6 +211,8 @@ class RefetchTests(unittest.TestCase):
         with mock.patch.object(live_refetch.history, "ACTORS", [actor]):
             for period, calls in (("5-MINUTE", 0), ("1-MINUTE", 1)):
                 kline = bar(CLOSE, KIND.replace("5-MINUTE", period))
+                self.source._runner_klines["bars"].add(str(kline.bar_type))
+                self.came[str(kline.bar_type)] = CLOSE - live_refetch.warmup.period_ns(period)
                 self.session.refetch.close = self.session.refetch.fetched[str(kline.bar_type)] = CLOSE
                 self.session.refetch.asked[str(kline.bar_type)] = live_refetch.Asked(kline, [], self.root / "none" / "none", [self.source])
                 self.assertTrue(live_refetch.answered(self.source, [answer(kline)]))
@@ -269,13 +270,13 @@ class RefetchTests(unittest.TestCase):
                 if sent == 1:
                     self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=sorted(kinds))
 
-    def test_nothing_is_read_past_the_budget_during_a_ban_after_a_missing_bar_or_on_a_halted_contract(self):
+    def test_nothing_is_read_past_the_budget_during_a_ban_while_entries_are_closed_or_on_a_halted_contract(self):
         self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))
         self.assertTrue(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE))
         self.tick(16)
         self.assertEqual(self.session.event.call_args.kwargs["unread"], [KIND])
         rest_pace.clear()
-        for name, where in (("ban", None), ("bars_missing", "closed"), ("BTCUSDT", "halted")):
+        for name, where in (("ban", None), ("bars_missing", "closed"), ("disconnected", "closed"), ("BTCUSDT", "halted")):
             with self.subTest(name):
                 self.session.refetch, self.session.connection = live_refetch.Refetch(), live_connection.Connection()
                 if where:
@@ -284,20 +285,38 @@ class RefetchTests(unittest.TestCase):
                     self.tick(16)
         self.assertEqual(self.asked, [])
 
-    def test_a_kline_read_here_does_not_show_that_klines_arrive_again(self):
-        state = self.session.connection
-        state.reconnected, state.bar_since_reconnect = time.monotonic(), False
-        self.session.refetch.fetched[KIND] = CLOSE
-        self.assertFalse(live_bars.bar(self.session, bar(CLOSE), "BTCUSDT"))
-        self.assertFalse(state.bar_since_reconnect)
-        self.assertTrue(live_bars.bar(self.session, bar(CLOSE), "BTCUSDT"))  # its push after all: a repeat
-        self.assertFalse(live_bars.bar(self.session, bar(CLOSE + STEP), "BTCUSDT"))
-        self.assertTrue(state.bar_since_reconnect)
+    def test_a_kline_the_source_went_on_without_or_that_comes_once_entries_closed_reaches_no_source(self):
+        for name in ("handed", "disconnected"):  # handed: the system clock was set back after the minute
+            with self.subTest(name):
+                self.session.refetch, self.rows = live_refetch.Refetch(), [kline := self.kline()]
+                self.session.event.reset_mock()
+                self.source._boundary["handed"] = -1
+                self.tick(16)
+                if name == "handed":
+                    self.source._boundary["handed"] = CLOSE + MINUTE_NS
+                else:
+                    self.session.connection.closed[name] = 0.0
+                self.assertTrue(live_refetch.answered(self.source, [answer(kline[0])]))
+                self.tick(17)
+                self.assertEqual(self.files(), 0)
+                self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[], unread=[KIND])
+        self.source.on_bar.assert_not_called()
+
+    def test_the_weight_comes_from_the_answers_header(self):
+        opener = mock.MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.read.return_value, response.headers = b"[]", {live_refetch.USED_HEADER: "77"}
+        pace = live_refetch.Pace(1)
+        with mock.patch.object(live_refetch.klines, "_opener", return_value=opener):
+            self.assertEqual(live_refetch.klines.get_json(BASE, None, paced=False, heard=pace.heard), [])
+        self.assertEqual(pace.used, 77)
 
     def test_what_is_expected_at_a_close_is_what_the_source_waits_for(self):
         source = self.session.sources["BTCUSDT"]
         self.assertEqual(boundary.expected(source, CLOSE), {KIND})
         self.assertEqual(boundary.expected(source, CLOSE + MINUTE_NS), set())
+        source._boundary["handed"] = CLOSE
+        self.assertEqual(boundary.expected(source, CLOSE), set())
 
 
 if __name__ == "__main__":

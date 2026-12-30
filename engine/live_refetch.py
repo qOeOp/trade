@@ -1,5 +1,5 @@
-"""A kline Binance did not push is read once from its REST while engine.boundary still waits for it, so that a short
-drop of the market stream at a close does not cost the source that close (#6704).
+"""A kline Binance did not push is read once from its REST while engine.boundary still waits for it, so that a push lost
+at a close does not cost the source that close (#6704).
 
 SETTLE_NS after a close, by when Binance's REST gives a closed kline's final values, each kline due at it that has not come is
 read: one request of weight 1 each, all of them or none. None when they do not fit what is left of the minute for public reads
@@ -11,8 +11,9 @@ push that still comes is a repeat (engine.live_bars.bar), which Nautilus would c
 a run whose source has one reads nothing here. What a source does not have within the minute is missing, as before, and a
 later answer reaches none.
 
-Only a kline whose last one was pushed is read, so never two closes of a kline in a row: a stream that stays silent is no
-stream to trade on, and a kline read here does not show that klines arrive again after a reconnect.
+Nothing is read or handed over while entries are closed, as after a drop of a stream: they would open again within the minute
+and send what the source decided on it. Only a kline whose last one was pushed is read, so never two closes of a kline in a
+row: a stream that stays silent is no stream to trade on.
 """
 from __future__ import annotations
 
@@ -159,8 +160,8 @@ def _missing(session, close: int) -> dict[str, list]:
 
 def _read(session, close: int) -> None:
     state, base = session.refetch, VENUES[session.manifest["config"]["environment"]]["rest"]
-    if "bars_missing" in session.connection.closed:
-        return  # the next start warms up on complete klines
+    if session.connection.closed:
+        return
     if any(source.registered_indicators for source in session.sources.values()):
         return
     missing = _missing(session, close)
@@ -208,18 +209,23 @@ def _ask(session, kind: str, sources: list, bar: Bar, row: list) -> None:
 
 
 def answered(source, bars) -> bool:
-    """Whether `bars`, which the source requested, are a kline read here; it gets the bar as a pushed one, unless its minute is over."""
+    """Whether `bars`, which the source requested, are a kline read here; it gets the bar as a pushed one, unless its minute is
+    over, the push came, the source went on without either (the system clock may be set back), or entries closed meanwhile."""
     state = source._live.refetch
     if not bars or bars[0].ts_event + MILLISECOND_NS != state.fetched.get(kind := str(bars[0].bar_type)):
         return False  # by ts_event: an answer's ts_init is when it came
     asked = state.asked.get(kind)
-    if asked is None or source not in asked.sources or time.time_ns() >= state.close + MINUTE_NS:
+    if asked is None or source not in asked.sources:
         return True
+    late = time.time_ns() >= state.close + MINUTE_NS or source._live.connection.closed \
+        or kind not in boundary.expected(source, state.close)
     asked.sources.remove(source)
     if not asked.sources:
         del state.asked[kind]
-        state.handed.append(kind)
+        (state.failed if late else state.handed).append(kind)
         _remove(asked.file)
+    if late:
+        return True
     bar = asked.bar
     bar = Bar(bar.bar_type, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.ts_event, time.time_ns())
     if _parts(kind)[1] == "1-MINUTE":

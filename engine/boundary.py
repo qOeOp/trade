@@ -115,9 +115,10 @@ def event(source, at: int, call: Callable[[], object], held: bool = True, trigge
 
 
 def expected(source, close: int) -> set[str]:
-    """The klines the source is subscribed to whose latest close to come is the one before `close`."""
+    """The klines the source is subscribed to whose latest close to come is the one before `close`; none once `close` was
+    handed without them."""
     came = _state(source)["came"]
-    return {kind for kind in strategy_runtime.klines_of(source)["bars"]
+    return set() if close <= _state(source)["handed"] else {kind for kind in strategy_runtime.klines_of(source)["bars"]
             if (period := _parts(kind)[1]) and came.get(kind) == close - warmup.period_ns(period)}
 
 
