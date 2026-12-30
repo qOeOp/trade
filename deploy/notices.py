@@ -13,7 +13,7 @@ from .control import NOTICED
 from .generation import JOURNAL
 from .live_configuration import ROOT
 from .durable import durable_json
-from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT
+from .release_host import LEDGER, NOTICE_TEXT, SERVICES
 from .telegram import RETRIED, Failure, settings, telegram
 
 
@@ -36,7 +36,7 @@ LOW_BYTES, CLEAR_BYTES = 10 * 2**30, 15 * 2**30
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
 # Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
 WEB_HEALTH = (("/api/live", "The Live control"), ("/api/paper/health", "The Paper controller"))
-# What an unhealthy compose service's own health check says (deploy/compose.yaml).
+# What an unhealthy compose service's own health check says (deploy/compose.yaml), where it has words of its own.
 UNHEALTHY = {"ledger": "its check cannot read the research ledger",
              "market-import": "an import is stopped or lagging, or its status is a day old"}
 
@@ -44,9 +44,9 @@ UNHEALTHY = {"ledger": "its check cannot read the research ledger",
 class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
-    answer, or whose Live control or Paper controller is not healthy behind it; a ledger or market-import
-    container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
-    stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
+    answer, or whose Live control or Paper controller is not healthy behind it; a long-lived compose service
+    (release_host.SERVICES) that exists and does not run, is unhealthy, was killed out of memory or restarted (not while
+    a cutover's archive steps have some stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
     held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a due UTC day
     boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
     runner exit, a stop the user did not ask for); a research ledger whose publish has failed
@@ -127,15 +127,19 @@ class Notices:
             if archiving:
                 raise LookupError  # unknown this tick, as an unreadable Docker
             services = {}
-            for service, container, _ in FOLLOWERS:
+            for service, container, _ in SERVICES:
                 found = condition(container)
                 if found is None:
                     continue  # not deployed on this host
-                if found["health"] == "unhealthy":
+                if not found["running"]:
+                    services[f"service:{service}:stopped"] = (
+                        f"The {service} container is not running, and the release does not start a stopped service: see "
+                        f"docker logs {container}, then start it (docker start).")
+                elif found["health"] == "unhealthy":
                     output = found.get("output")
                     said = output.strip() if service in QUOTED_HEALTH and isinstance(output, str) else ""
                     services[f"service:{service}:unhealthy"] = (
-                        f"The {service} service reports unhealthy: {UNHEALTHY[service]}"
+                        f"The {service} service reports unhealthy: {UNHEALTHY.get(service, 'its own health check fails')}"
                         + (f" (its check: {said})." if HEALTH_TEXT.fullmatch(said) else "."))
                 if found["oom"] is True:
                     services[f"service:{service}:oom"] = (
