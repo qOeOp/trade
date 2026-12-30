@@ -80,13 +80,13 @@ test("session expiry, an unreadable reply, a foreign receipt or Live's unconfirm
   }
 });
 
-test("a refusal is Live's answer, with its message: no Send again holds its body", async () => {
+test("a refusal is Live's answer, in the page's words: no Send again holds its body", async () => {
   for (const status of [400, 409, 503]) {
     const h = await harness(); h.handle(() => refused("LIVE_CREDENTIAL_BUSY", status));
     const request = await h.client.invoke("credential_save", "/credentials", {}, () => ({ api_key: "dummy-key", api_secret: "dummy-secret" }));
     assert.equal(request.outcome, "refused");
     assert.equal(request.code, "LIVE_CREDENTIAL_BUSY");
-    assert.equal(request.message, "Safe service message");
+    assert.match(request.message, /^A Live run that has not ended still uses the saved API key/, "the page's words for the code");
     assert.equal(await h.client.resend(request.request_id), null);
     assert.equal(h.calls.length, 1);
   }

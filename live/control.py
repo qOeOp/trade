@@ -25,46 +25,6 @@ REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
 RUN_ACTIONS = frozenset({"preflight", "start", "reconcile", "stop"})
 LAUNCHES = {"preflight": "preflight", "start": "run", "reconcile": "reconcile"}  # action: runner mode
 
-MESSAGES = {
-    "LIVE_RELEASE_UNAVAILABLE": "This Live control is not accepting new operations during release handover.",
-    "LIVE_DEMO_ONLY": "This workstation's Live control trades only Binance Demo Trading.",
-    "LIVE_CONFIG": "Check the candidate and the supported run settings.",
-    "LIVE_SOURCE_MISSING": "This version is no candidate Live can run: it is absent at the research head or its source does not load.",
-    "LIVE_SYMBOLS": "Name distinct Binance USDT perpetuals such as BTCUSDT.",
-    "LIVE_UNIVERSE": "The market directory gives these contracts no membership this month.",
-    "LIVE_REQUEST_CONFLICT": "This request ID already belongs to a different operation.",
-    "LIVE_CREDENTIAL_CHANGED": "The selected credential changed. Prepare a new run.",
-    "LIVE_CREDENTIAL_BUSY": "An active or unresolved execution still requires its credential version.",
-    "LIVE_CREDENTIAL_UNAVAILABLE": "The required local credential version is unavailable.",
-    "LIVE_CREDENTIAL_UNMANAGED": "This run has no managed credential version and cannot launch.",
-    "LIVE_ACCOUNT_OWNED": "Another Live execution is active or cannot yet be verified as resolved.",
-    "LIVE_KEY_WITHDRAWAL": "This API key permits withdrawals and cannot start this Live run.",
-    "LIVE_KEY_IP_UNRESTRICTED": "A Live run needs an API key restricted to this host's IP at Binance.",
-    "LIVE_KEY_UNVERIFIED": "The API key permissions could not be verified.",
-    "LIVE_IDENTITY_CHANGED": "The retained inputs, confirmation or resource identity do not match.",
-    "LIVE_EVIDENCE_MISSING": "No passed replay of this candidate on these instruments runs this image's replay code.",
-    "LIVE_CANDIDATE_FALSIFIED": "The line's closing history test found this candidate failing the closing rule.",
-    "LIVE_HISTORY_UNDECIDED": "The line's closing history test has not decided this candidate yet.",
-    "LIVE_PAPER_UNRECONCILED": "No sealed Paper run of this candidate on these contracts matches its replay yet.",
-    "LIVE_RESTART_REQUIRES_RECONCILIATION": "An attempted run cannot restart its strategy. Review the original execution.",
-    "LIVE_NOTIFY_TOKEN": "Telegram did not accept this bot token. Copy it again from @BotFather.",
-    "LIVE_NOTIFY_NO_CHAT": "No private chat has messaged this bot yet. Send it any message from Telegram, then save again.",
-    "LIVE_NOTIFY_CHATS": "More than one private chat has messaged this bot. Create a new bot that only you message.",
-    "LIVE_NOTIFY_TELEGRAM": "Telegram could not be reached or did not deliver. Try again later.",
-    "LIVE_NOTIFY_UNCONFIGURED": "Save a Telegram bot token first.",
-    "LIVE_NOTIFY_STORE": "The private notification settings are unavailable.",
-    "LIVE_NOTIFY_BUSY": "Another Live control is sending notifications. Try again in a moment.",
-    "LIVE_REPLAY_BUSY": "Live is replaying another candidate or balance. Ask again once it ends.",
-    "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate at this leverage to replay at the wallet.",
-    "LIVE_EXECUTION_ONLY": "This Live control only executes: the workstation reads the research ledger and market for it.",
-    "LIVE_KEY_ON_HOST": "Save or remove this host's API keys on the host itself: sudo /opt/trade-exec/live-key.",
-    "LIVE_ADMISSION_ONLY": "This computer's Live control only reads research for the remote host; it takes no account action.",
-    "LIVE_PASSPHRASE_UNSET": "Set the start passphrase on the host first: sudo /opt/trade-exec/exec-passphrase.",
-    "LIVE_PASSPHRASE_WRONG": "The start passphrase is wrong. Nothing was started or changed.",
-    "LIVE_PASSPHRASE_LOCKED": "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
-    "LIVE_PASSPHRASE_UNAVAILABLE": "The start passphrase cannot be checked now. Nothing was started or changed.",
-}
-
 
 def code_of(exc: Exception) -> str:
     """The code an answer gives for `exc`: a refusal's own, else that the record cannot be read."""
@@ -73,9 +33,10 @@ def code_of(exc: Exception) -> str:
 
 def error(code: str, request_id: str | None = None, exc: Exception | None = None) -> dict:
     known = code if code in REFUSALS else "LIVE_RECORD_UNAVAILABLE"
-    body = {"ok": False, "error": {"code": known, "message": MESSAGES.get(
-        known, exc.message if known == "LIVE_MEMORY" and isinstance(exc, LiveRefusal) else  # it says how much
-        "Live could not confirm this operation. Check the run or key, then send the same request again.")}}
+    # The page has each code's words (ide/web/src/lib/liveRefusals.ts); only this one's says more: how much memory.
+    message = exc.message if known == "LIVE_MEMORY" and isinstance(exc, LiveRefusal) else \
+        "Live refused this request or could not confirm it. Check the run or key before you send it again."
+    body = {"ok": False, "error": {"code": known, "message": message}}
     if isinstance(request_id, str) and REQUEST_ID.fullmatch(request_id):
         body["request_id"] = request_id
     return body

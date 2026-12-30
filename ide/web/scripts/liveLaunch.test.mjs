@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading", "lib/place"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "lib/liveRefusals", "model/liveSettings", "model/liveTrading", "lib/place"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -70,7 +70,10 @@ test("where Live is not answering every column is still drawn, each row it holds
   assert.doesNotMatch(JSON.stringify(cols), /LIVE_[A-Z_]+/);
   assert.match(model.checkBlocker({ view: closed, source: null }, false), /not answering/);
   assert.doesNotMatch(model.unavailableReason({ ...closed, reason: "LIVE_SOMETHING_NEW" }), /LIVE_/);
-  for (const code of ["LIVE_SOMETHING_NEW", "LIVE_SOURCE_MISSING", "LIVE_SYMBOLS", "LIVE_UNIVERSE"]) assert.doesNotMatch(model.refusalText(code), /LIVE_/);
+  for (const code of ["LIVE_SOURCE_MISSING", "LIVE_SYMBOLS", "LIVE_UNIVERSE", "LIVE_MARKET_TERMS", "LIVE_DOCKER_UNAVAILABLE", "LIVE_OBSERVATION_STALE"])
+    assert.doesNotMatch(model.refusalText(code), /LIVE_|Live refused this step/);
+  assert.equal(model.refusalText("LIVE_SOMETHING_NEW", "Live refused this request."), "Live refused this step and gave only a code: LIVE_SOMETHING_NEW.");
+  assert.equal(model.refusalText("EXEC_REQUEST", "The request is too large."), "The request is too large.");
 });
 
 test("the candidate is the selected version: none selected, one Live cannot run, or one still being read holds back the check", () => {
@@ -241,7 +244,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
   // The row's action (widgets/live/LiveLaunch.tsx LivePaperAction): start a Paper run here, or open the version's unsealed one and
   // say what remains, never a second run of the version.
-  const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
+  const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/liveRefusals", "lib/place"], packages: [] });
   const read = (state) => ({ state, paperId: null, reasons: [] });
   assert.deepEqual(["reconciled", "unknown", "checking", "unreconciled"].map((state) => paperModel.paperAction(read(state), null)), [null, null, "start", "start"]);
   assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
@@ -272,7 +275,7 @@ test("the account rows answer from the check: modes, funds, and a replay that st
 });
 
 test("a replay from the wallet: offered once the wallet is read and no replay is near it, then said as it goes (live/wallet_replay.py)", async () => {
-  const wallet = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
+  const wallet = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/liveRefusals", "lib/place"], packages: [] });
   const item = (state, over = {}) => ({ trialId: 12, balance: "200.00", state, problems: [], reason: null, annualReturn: null, maxDrawdown: null, ...over });
   const far = { ...found, wallet: [] }, missing = { state: "missing", replays: [], tolerance: "0.1", wallet: [] };
   assert.equal(wallet.walletAction(far, null), false, "not before the account check reads the wallet");
@@ -328,7 +331,7 @@ test("the real account is held over every machine: another's run, and one that d
   for (const hostState of ["prepared", "preflight_complete", "preflight_failed"])
     assert.equal(alone({ elsewhere: [{ ...untold, hostState }] }).mark, "pass", `${hostState}: it never traded`);
   assert.equal(alone({ elsewhere: [other], environment: "demo" }).mark, "pass", "a demo run needs only its own machine's slot");
-  const { slotHeld } = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/place"], packages: [] });
+  const { slotHeld } = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText", "lib/liveRefusals", "lib/place"], packages: [] });
   assert.match(slotHeld([{ ...other, environment: "demo" }], null), /web-9 holds its one Live slot\. Paper can still run there/, "one Live run a machine, whatever its key");
   assert.equal(slotHeld([other], "osaka/web-9"), null, "the run this page prepared is no other");
   const silent = alone({ unread: ["osaka"] });
@@ -436,7 +439,7 @@ test("check account prepares the selected version on its contracts and asks for 
 });
 
 test("typed contracts take a non-ASCII coin as the market names it (market/sources.py SYMBOL)", async () => {
-  const { contractsOf } = await namespace("model/liveLaunchText.ts", { sources: ["lib/place"], packages: [] });
+  const { contractsOf } = await namespace("model/liveLaunchText.ts", { sources: ["lib/place", "lib/liveRefusals"], packages: [] });
   assert.deepEqual(contractsOf("币安人生usdt, BTCUSDT"), ["币安人生USDT", "BTCUSDT"]);
   assert.equal(contractsOf("BTC_USDT"), null);
 });
