@@ -418,7 +418,7 @@ DATA_CALLBACKS = ("on_bar", "on_mark_price", "on_funding_rate", "on_index_price"
 def guard_callback(name: str, method):
     """The source's callback, recording any exception it raises before raising it unchanged. A row stamped before the
     instance's start is dropped; before its on_start only the source itself can pass one, its warm-up's, which it would
-    lose without a word: that raises (#6644)."""
+    lose without a word: that raises (#6644), always in a replay; Paper and Live may hold such a row back and drop it."""
     data = name in DATA_CALLBACKS
 
     @functools.wraps(method)
