@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterator
 import contextlib
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import date, timedelta
+import functools
 import fcntl
 import json
 import math
@@ -49,7 +50,7 @@ import time
 from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
 from market.tracks import TICKS
-from registration import inputs as registration_inputs, seams as registration_seams
+from registration import inputs as registration_inputs, seams as registration_seams, warmup
 from replay import entry, reproduce, room, seams
 from report import history as report_history, measures
 from runtime import container
@@ -116,10 +117,11 @@ def _span(window: dict) -> dict:
             "end": clock.moment_ns(window["trade_end"])}
 
 
-def _export_key(window: dict, selection, lifecycle_bundle: str | None, tracks: tuple[str, ...]) -> str:
-    """The key of a segment's inputs: its window, selection, lifecycle bundle and tracks, the arguments of
+def _export_key(window: dict, selection, lifecycle_bundle: str | None, tracks: tuple[str, ...],
+                klines: frozenset[str]) -> str:
+    """The key of a segment's inputs: its window, selection, lifecycle bundle, tracks and declared klines, the arguments of
     registration.inputs.market_inputs besides the market day every segment of a call shares."""
-    return json.dumps([_span(window), selection, lifecycle_bundle, tracks], sort_keys=True)
+    return json.dumps([_span(window), selection, lifecycle_bundle, tracks, sorted(klines)], sort_keys=True)
 
 
 def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str) -> str | None:
@@ -138,6 +140,12 @@ def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str)
     return later if {name for name in cited if notices.FILE.fullmatch(name)} <= held.keys() else recorded
 
 
+@functools.lru_cache(maxsize=256)
+def _declared_klines(image_ref: str, source: bytes, entry_class: str) -> frozenset[str]:
+    """registration.warmup.declared_klines of one source, read once for all its segments."""
+    return warmup.declared_klines(registration_seams.current.resolve_runtime(image_ref), [(source, entry_class)])
+
+
 def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str, coverage: dict | None) -> str | None:
     """The export key `item` (of lines.history_plan) will have at `market_day`, read from its research run's coverage
     receipt (the input identity's selection, execution.recorded_inputs' tracks, and the lifecycle bundle _lifecycle
@@ -147,10 +155,12 @@ def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str, coverag
         return None
     try:
         given = execution.recorded_inputs(coverage)
+        candidate = strategies.candidate_by_sha(conn, item["source_sha256"])
+        klines = _declared_klines(item["image"], candidate["source"], candidate["entry_class"])
     except Refusal:
         return None
     bundle = _lifecycle(conn, coverage["input_identity"].get("lifecycle_bundle"), market_day)
-    return _export_key(item["window"], given["selection"], bundle, given["tracks"])
+    return _export_key(item["window"], given["selection"], bundle, given["tracks"], klines)
 
 
 class _Exports:
@@ -292,13 +302,14 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     if item["image"] != stored["trial"]["image_ref"]:
         effective = _corrected(effective)
     selection = dict(recorded["selection"])
-    key = _export_key(window, selection, bundle, tracks)
+    klines = _declared_klines(item["image"], revision["source"], revision["entry_class"])
+    key = _export_key(window, selection, bundle, tracks, klines)
     exported, own = None, False
 
     def export_inputs() -> dict:
         stop.check()  # a segment that waited for another's export, which the stop ended, makes none
         return registration_inputs.market_inputs(market, market_day, _span(window), dict(selection), bundle, True,
-                                                 ledger, tracks=tracks)
+                                                 ledger, tracks=tracks, klines=lambda: klines)
     try:
         exported, own = exports.get(planned, key, export_inputs)
         stop.check()

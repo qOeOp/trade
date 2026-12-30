@@ -170,6 +170,46 @@ class ReproduceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(BINARY, SKIP)
+class OnDemandKlineTests(unittest.TestCase):
+    """#6591: 5m klines a market holds are in the identity of the registrations and replays whose sources declare them."""
+
+    def test_a_control_meets_a_candidate_that_declares_other_klines_once_reproduced_with_them(self):
+        world = ReplayWorld("reproduce_klines")
+        self.addCleanup(world.close)
+        world.fingerprint = FINGERPRINT
+        exported = world.market.export_catalogs
+
+        def with_klines(market_day, symbols, *args, **kwargs):
+            made = exported(market_day, symbols, *args, **kwargs)
+            for symbol in symbols:
+                (made["root"] / symbol / f"{symbol}-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL").mkdir()
+                (made["root"] / symbol / f"{symbol}-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL" / "a.parquet").write_bytes(b"5m")
+            return made
+
+        def run(published, control=None):
+            body = world.body([published["candidate"]], {published["candidate"]: reviews[published["candidate"]]}, control,
+                              ["G3"] if control else None)
+            registered = world.register(body)
+            done = entry.run(world.profile, world.market, None, published["candidate"], None, RUNNER_ARGV,
+                             registration=registered["registration_id"])
+            self.assertEqual(done["status"], "passed")
+            return done["trial_id"], registered["execution"]["export_sha256"]
+        root, five = world.publish("k1", parent=None), world.publish("k3")
+        reviews = {item["candidate"]: world.prechecked(item["source"]) for item in (root, five)}
+        control, before = run(root)
+        declared = {five["source_sha256"]: {"1-MINUTE": 1, "5-MINUTE": 20}}
+        with (patch.object(world.market, "export_catalogs", with_klines), patch.object(register, "require_line_records"),
+              registration_seams.use(declared_warmup=lambda identity, source, entry_class: declared.get(sha(source), {}))):
+            self.assertEqual(reproduce.reproduce(control, world.output("plain"), ledger=world.profile,
+                                                 market=world.market)["trial_id"], control)
+            refusal = refused(run, five, control)
+            self.assertEqual((refusal.code, refusal.missing), ("COMPARABILITY_MISMATCH", ("export_sha256",)))
+            self.assertIn("--klines", str(refusal))
+            reproduce.reproduce(control, world.output("five"), ledger=world.profile, market=world.market, klines=["5m"])
+            self.assertNotEqual(run(five, control)[1], before)
+
+
+@unittest.skipUnless(BINARY, SKIP)
 class InvalidRunRetryTests(unittest.TestCase):
     """#4239: reproducing an invalid run leaves its registration's stated repair, retry_of, admitted."""
 
@@ -199,7 +239,7 @@ class HistoryReproduceTests(unittest.TestCase):
             revision = strategies.candidate_by_sha(conn, published["source_sha256"])
         parsed = registration_runner.runner_inputs(list(RUNNER_ARGV))
         exported = registration_inputs.market_inputs(world.market, MARKET_DAY, parsed["window"], parsed["selection"],
-                                                     None, True, world.profile, tracks=parsed["tracks"])
+                                                     None, True, world.profile, tracks=parsed["tracks"], klines=tuple)
         world.fingerprint = FINGERPRINT
         try:
             sealed = entry.seal(world.profile, revision, RUNTIME["image_ref"], exported, list(RUNNER_ARGV), None,

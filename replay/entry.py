@@ -37,7 +37,7 @@ from ledger.coverage import FORMAT as COVERAGE_FORMAT
 from shared import clock, files, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import inputs as registration_inputs, precheck as source_precheck, register
+from registration import inputs as registration_inputs, precheck as source_precheck, register, warmup
 from registration import runner as registration_runner, seams as registration_seams
 from replay import room, seams
 from runtime import container, pairing
@@ -140,7 +140,7 @@ def _built(identity: Mapping) -> dict:
                                        if identity.get("build_revision") else {})}
 
 
-def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research,
+def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research, klines,
             membership_end: int | None = None, terms_day: str | None = None,
             settlements: Mapping[str, tuple[int, str]] | None = None,
             notices: Mapping[str, int] | None = None) -> tuple[dict, dict]:
@@ -149,7 +149,7 @@ def _export(market, at: str | None, runner_argv: list[str], fresh: bool, researc
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
                                                      membership_end=membership_end, terms_day=terms_day, settlements=settlements, notices=notices,
-                                                     tracks=runner["tracks"])
+                                                     tracks=runner["tracks"], klines=klines)
 
 
 def _prepare(workdir: Path, source: bytes, entry_class: str, source_sha256: str, identity: Mapping,
@@ -519,7 +519,8 @@ class Unrecorded:
     def export(self) -> dict:
         """Its inputs, exported fresh, so that they go with it (registration.inputs.cleanup): on the Paper host the
         temporary directory persists."""
-        return _export(self.market, self.at, self.argv, True, None, self.membership_end, self.terms_day,
+        return _export(self.market, self.at, self.argv, True, None, lambda: warmup.declared_klines(
+            registration_seams.current.resolve_runtime(self.runtime), [(self.source, self.entry_class)]), self.membership_end, self.terms_day,
                        self.settlements, self.notices)[1]
 
     def inspect(self, identity: Mapping, exported: Mapping) -> Mapping:
@@ -624,7 +625,8 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     pairing.check(identity)
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, False, ledger)
+        runner, exported = _export(market, at, runner_argv, False, ledger,
+                                   lambda: warmup.declared_klines(identity, [(source, strategy_class)]))
         with admitted(ledger, "the exploration", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
@@ -658,7 +660,8 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
     pairing.check(identity)
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, True, ledger)
+        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: warmup.declared_klines(
+            identity, [(revision["source"], revision["entry_class"])]))
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration, and the one whose review failed on activity alone before it, can be "
@@ -699,9 +702,13 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
         counted = precheck_fills(conn, found, revision["source_sha256"])
         at = str(registered["market_day"]) if at is None else at
         runtime = registered["image_ref"] if runtime is None else runtime
+
+    def klines() -> frozenset[str]:
+        with db.connect(ledger, "reader") as conn:
+            return register.registered_klines(conn, registered["image_ref"], found["grid"], found["control_trial_id"])
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, True, ledger)
+        runner, exported = _export(market, at, runner_argv, True, ledger, klines)
         sealed = seal(ledger, revision, runtime, exported, runner_argv, registration, output=output,
                       fills=research_fills(counted, runner["window"], len(exported["symbols"])))
     finally:

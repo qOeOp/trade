@@ -16,7 +16,7 @@ no more.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import contextlib
 from contextlib import AbstractContextManager
 import copy
@@ -554,6 +554,17 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
+def registered_klines(conn: db.LedgerConnection, image_ref: str, grid: Iterable[Mapping],
+                      control: int | None) -> frozenset[str]:
+    """warmup.declared_klines of a registration's grid sources and its control run's, read on its image: every grid
+    point's trial and the registration have one export identity."""
+    shas = {point["source_sha256"] for point in grid}
+    if control is not None:
+        shas.add(control_trial(conn, control)["source_sha256"])
+    found = [strategies.candidate_by_sha(conn, sha) for sha in sorted(shas)]
+    return warmup.declared_klines(seams.current.resolve_runtime(image_ref), [(item["source"], item["entry_class"]) for item in found])
+
+
 def _require_planned(identity: dict, runner_argv: list[str], exported: Mapping, sources: Mapping[str, tuple[bytes, str]],
                      held) -> None:
     """RUNNER_REFUSED when the image's runner would refuse the replay of a grid candidate (`sources`: ref -> (source, entry
@@ -606,7 +617,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                      given=frozenset(name for name, _ in sources))
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     tracks=parsed["tracks"])
+                                                     tracks=parsed["tracks"], klines=lambda: registered_klines(
+                                                         conn, identity["image_ref"], points, plan["control_trial_id"]))
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)

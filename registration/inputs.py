@@ -12,7 +12,7 @@ here writes the ledger, drops an instrument, shortens a window or fills data.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 import hashlib
 import json
 import os
@@ -54,16 +54,25 @@ def _read_facts(name: str, data: bytes) -> bytes:
         raise _invalid(f"{name} in the export root holds no replay facts", name) from exc
 
 
-def export_fingerprint(inputs: Mapping, semantic: bool) -> dict:
+def _on_demand(name: str) -> str | None:
+    """The interval of an export's file of klines the market holds only once someone imports it (market.klines.PREPARED
+    lists the others); None for any other file."""
+    from market import klines
+    return next((interval for interval, period in klines.PERIODS.items() if interval not in klines.PREPARED
+                 and any(part.endswith(f"-{period}-LAST-EXTERNAL") for part in name.split("/"))), None)
+
+
+def export_fingerprint(inputs: Mapping, semantic: bool, klines: Callable[[], Collection[str]] = tuple) -> dict:
     """{export_content_sha256} of the selected contracts' directories and the lifecycle evidence under the export
     root, plus the membership file: with `semantic` what a replay reads (the input identity), without it every byte
     of every file (a check that nothing changed during a replay). A cached export root is shared with other
-    selections, so other contracts' directories in it are not part of the identity."""
-    content, raw = _fingerprints(inputs, semantic)
+    selections, so other contracts' directories in it are not part of the identity; nor are klines imported on demand
+    whose interval `klines` (market_inputs) does not name."""
+    content, raw = _fingerprints(inputs, semantic, klines)
     return {"export_content_sha256": content if semantic else raw}
 
 
-def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
+def _fingerprints(inputs: Mapping, semantic: bool, klines: Callable[[], Collection[str]]) -> tuple[str, str]:
     """(export_fingerprint's semantic hash, or "" without `semantic`; its every-byte hash), read in one pass."""
     root, membership = Path(inputs["root"]), Path(inputs["membership_file"])
     if root.is_symlink() or not root.is_dir():
@@ -84,6 +93,7 @@ def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
                         for name in files if (Path(directory) / name).is_file()]
     entries.append((MEMBERSHIP, membership))
     content, raw = hashlib.sha256(), hashlib.sha256()
+    declared: Collection[str] | None = None
 
     def add(total, name: str, digest: bytes) -> None:
         encoded = name.encode("utf-8")
@@ -94,6 +104,10 @@ def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
         with path.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").digest()
         add(raw, name, digest)
+        if semantic and (interval := _on_demand(name)) is not None:
+            declared = klines() if declared is None else declared  # asked only of an export that holds one
+            if interval not in declared:
+                continue
         if semantic and Path(name).name in (RECEIPT, MEMBERSHIP) and not name.startswith(LIFECYCLE_EVIDENCE):
             add(content, name, hashlib.sha256(_read_facts(name, path.read_bytes())).digest())
         elif semantic and not name.startswith(LIFECYCLE_EVIDENCE):
@@ -200,13 +214,14 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
 
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
-                  fresh: bool, research=None, *, tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None,
+                  fresh: bool, research=None, *, klines: Callable[[], Collection[str]], tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None,
                   settlements: Mapping[str, tuple[int, str]] | None = None, notices: Mapping[str, int] | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
     trade_start and end in UTC nanoseconds; `selection` is {"universe": True} or {"symbols": [...]}; `tracks` are
-    market.tracks names.
+    market.tracks names. `klines` gives the intervals imported on demand (3m, 5m) that the replayed sources declare
+    (registration.warmup.declared_klines): one no source declares is exported and stays out of the identity (#6591).
     Returns {identity, root, membership_file, symbols, fresh, export_bytes_sha256} (the last, every byte as exported,
     is no part of the identity); the membership path handed to the strategy is the
     membership file, cut to the input window, or from its start to `membership_end` when a comparison's replay
@@ -263,7 +278,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         end =window["end"] if membership_end is None else max(membership_end, window["end"])
         membership_file.write_bytes(_encoded({"market_day": market_day, "universe_rule": rule, "membership": {
             symbol: _clipped(intervals, window["start"], end) for symbol, intervals in membership.items()}}))
-        content, raw = _fingerprints(inputs, semantic=True)
+        content, raw = _fingerprints(inputs, True, klines)
     except BaseException:
         cleanup(inputs)
         raise
