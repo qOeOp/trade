@@ -1,6 +1,6 @@
 """Run-local lifecycle state and evidence; orders and positions stay in native cache."""
 from __future__ import annotations
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
 import json
@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any
 from collections.abc import Callable
-from nautilus_trader.model import OrderStatus, PositionSide
+from nautilus_trader.model import OrderSide, OrderStatus, PositionSide
 from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
@@ -140,7 +140,7 @@ class Session:
     priced: dict[str, float] = field(default_factory=dict)  # contract -> when a finishing start last asked for its bars
     resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
-    excess: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # since its stops exceed it
+    excess: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # as gaps (check_excess)
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
     # Contract -> its working orders that the last two comparisons did not list, and the positions such an order was to
@@ -304,11 +304,9 @@ class Session:
 
     def check_protection(self, cache, now: float) -> None:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
-        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds. Resting stops above their position while
-        another of the run shares its side only go to the journal: Binance would fill the rest out of that one (#6593),
-        where the replay's and Paper's venue shrinks them with the position."""
+        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds."""
         try:
-            uncovered, stops = {}, {}
+            uncovered = {}
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
@@ -323,22 +321,38 @@ class Session:
                     if gone else orders
                 if not protection.covered(held, listed):
                     uncovered[str(position.id)] = protection.filling(held, orders)
-                stops[str(position.id)] = (position.instrument_id, position.side), held, listed
-            sides = Counter(side for side, _, _ in stops.values())
-            exceeded = {key: (Decimal(0), False) for key, (side, held, listed) in stops.items()
-                        if sides[side] > 1 and protection.stop_quantity(held, listed) > abs(held)}
         except Exception as exc:
             self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("protection_unverified")
             return
-        if above := self.excess.update(round(now * 1_000_000_000), exceeded):
-            self.event("stops_exceed_position", strict=False, positions=above)
         late = self.gaps.update(round(now * 1_000_000_000), uncovered)
         if late:
             self.failed = True
             self.event("protection_missing", strict=False, positions=late)
             self.begin_stop("protection_missing")
+
+    def check_excess(self, cache, now: float) -> None:
+        """Journal once each position whose resting stops hold more than it (none of it left included) while another
+        position of the run is open on that side of its contract: Binance would fill the rest out of that one (#6593),
+        where the replay's and Paper's venue shrinks the stop with its position. Timed as check_protection; the run
+        goes on."""
+        held: dict[tuple, dict] = {}
+        for position in owned(cache.positions_open, self.manifest):
+            if str(position.id) not in self.closed_at_venue:
+                held.setdefault((position.instrument_id, position.side), {})[position.id] = position.quantity.as_decimal()
+        stops: dict[tuple, Decimal] = defaultdict(Decimal)
+        for order in owned(cache.orders_open, self.manifest) if held else ():
+            stop = protection.native(order, self.matching)
+            if stop.reduce_only and stop.order_type in protection.STOP_TYPES and stop.status == "ACCEPTED" and \
+                    str(order.venue_order_id) not in self.missing.get(symbol_of(order.instrument_id), ()):
+                side = PositionSide.LONG if order.side == OrderSide.SELL else PositionSide.SHORT
+                stops[order.instrument_id, side, cache.position_id(order.client_order_id)] += stop.leaves
+        symbols = {str(position): symbol_of(contract) for (contract, side, position), quantity in stops.items()
+                   if held.get((contract, side), {}).keys() - {position}
+                   and quantity > held[contract, side].get(position, 0)}
+        for position in self.excess.update(round(now * 1_000_000_000), dict.fromkeys(symbols, (Decimal(0), False))):
+            self.event("stops_exceed_position", strict=False, symbol=symbols[position], position=position)
 
     def follow_submissions(self, cache, now: float) -> None:
         """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native

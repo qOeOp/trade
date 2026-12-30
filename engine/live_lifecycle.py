@@ -242,6 +242,7 @@ class Observer(Strategy):
             if session.mode == "run":
                 live_connection.tick(session, self, now)
                 session.check_protection(self.cache, now)
+                session.check_excess(self.cache, now)
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
                 rest = VENUES[session.manifest["config"]["environment"]]["rest"]
                 if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (

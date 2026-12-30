@@ -116,10 +116,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
-  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. When the stop
-  holds less than its position, or more (left after a partial exit) while another position is open on
-  its side, which Binance would then close in part (check on its `OrderAccepted` and on later fills,
-  exits' and the other position's included), replace it at most
+  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. Replace a stop
+  that holds less than its position (check on its `OrderAccepted` and on later fills), and, while
+  another position is open on its side, one that holds more, as after a partial exit: Binance would
+  fill the rest out of that other position. Replace it at most
   once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in

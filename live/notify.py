@@ -465,10 +465,10 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "ten minutes. Entries stay closed and the run cannot warm up again until they are "
                                 "gone; cancel them at Binance if nothing needs them."))
         elif event == "stops_exceed_position":
-            result.append((key, f"{name}: a stop at Binance holds more than its position, and the run holds another "
-                                "position on the same side of that contract. If that stop fills, it also closes part "
-                                "of the other one. The run goes on and changes nothing; the strategy should have "
-                                "replaced the stop after it reduced the position."))
+            result.append((key, f"{name}: a stop on {row.get('symbol') or 'a contract'} at Binance holds more than its "
+                                "position, and the run holds another position on the same side of that contract. If "
+                                "that stop fills, it also closes part or all of the other one. The run goes on and "
+                                "changes nothing; the strategy should have replaced or cancelled the stop."))
         elif event == "entries_opened" and noticed:
             noticed = False
             result.append((key, f"{name}: Binance and the run agree again; entries are open."))

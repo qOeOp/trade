@@ -296,7 +296,7 @@ class LiveViewTests(LiveViewFixture):
         self.native("comparison", agreed=True)
         self.native("connection_lost", socket="BINANCE wss://fstream.binance.com/ws", seconds=60)
         self.native("orphan_orders", orders=["O-7"], seconds=600)
-        self.native("stops_exceed_position", positions=["P-1"])
+        self.native("stops_exceed_position", symbol="BTCUSDT", position="P-1")
         self.native("contract_settled", symbol="ETHUSDT", observation="settlement-account-1.json")
         self.native("entries_closed", reason="contract_status", status="SETTLING", symbol="SECRET symbol")
         self.native("entries_closed", reason="contract_status", status="SECRET status")

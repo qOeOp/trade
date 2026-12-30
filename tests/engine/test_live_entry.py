@@ -1647,35 +1647,41 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_a_stop_above_its_position_is_told_once_while_another_shares_the_side(self):
         """#6593: Binance fills a stop left at its old quantity out of the side's other position. The run goes on."""
-        position, stop, cache = self.owned_position(), self.stop(), Mock()
-        cache.orders_open.return_value = cache.orders_inflight.return_value = []
+        ether, late = InstrumentId.from_str("ETHUSDT-PERP.BINANCE"), live_session.PROTECTION_NS / 1e9 + 0.001
 
-        def holding(identity, left, side=position.side):
-            return SimpleNamespace(id=identity, instrument_id=position.instrument_id, side=side,
-                                   quantity=Quantity.from_str(left), strategy_id=position.strategy_id)
+        def told(positions, stops):
+            """What the check journals of `positions` (ID, side, quantity, contract) and `stops` (position ID, side,
+            quantity, contract)."""
+            cache, before = Mock(), len(self.read_events("stops_exceed_position"))
+            cache.positions_open.return_value = [SimpleNamespace(
+                id=identity, side=side, quantity=Quantity.from_str(quantity), instrument_id=contract)
+                for identity, side, quantity, contract in positions]
+            cache.orders_open.return_value = [SimpleNamespace(
+                client_order_id=identity, instrument_id=contract, is_reduce_only=True, side=side,
+                status=OrderStatus.ACCEPTED, order_type=OrderType.STOP_MARKET, leaves_qty=Quantity.from_str(quantity),
+                filled_qty=Quantity.from_str("0.000"), venue_order_id=identity, venue_order_ids=[identity])
+                for identity, side, quantity, contract in stops]
+            cache.position_id.side_effect = lambda identity: identity
+            self.session.excess = protection.Gaps(live_session.PROTECTION_NS)
+            for now in (0, late - 0.001):
+                self.session.check_excess(cache, now)
+            self.assertEqual(len(self.read_events("stops_exceed_position")), before)
+            for now in (late, 1000):
+                self.session.check_excess(cache, now)
+            return [(row["symbol"], row["position"]) for row in self.read_events("stops_exceed_position")[before:]]
 
-        def working(quantity, side=stop.side):
-            return SimpleNamespace(client_order_id=quantity, instrument_id=stop.instrument_id, is_reduce_only=True,
-                                   side=side, status=OrderStatus.ACCEPTED, order_type=stop.order_type,
-                                   leaves_qty=Quantity.from_str(quantity), filled_qty=Quantity.from_str("0.000"),
-                                   venue_order_id=stop.venue_order_id, venue_order_ids=[stop.venue_order_id])
-
-        def told(positions, start, stops):
-            cache.positions_open.return_value = positions
-            cache.orders_for_position.side_effect = stops.get
-            for now in (start, start + live_session.PROTECTION_NS / 1e9, start + live_session.PROTECTION_NS / 1e9 + 0.001,
-                        start + 1000):
-                self.session.check_protection(cache, now)
-            return [row["positions"] for row in self.read_events("stops_exceed_position")]
-
-        reduced, other = holding(position.id, "0.300"), holding("other", "0.500")
-        full = {position.id: [working("0.500")], "other": [working("0.500")]}
-        fits = {position.id: [working("0.300")], "other": [working("0.500")]}
-        opposite = holding("other", "0.500", PositionSide.SHORT)
-        self.assertEqual(told([reduced], 0, full), [])  # alone: Binance closes what the side holds
-        self.assertEqual(told([reduced, other], 2000, fits), [])
-        self.assertEqual(told([reduced, opposite], 4000, {**full, "other": [working("0.500", OrderSide.BUY)]}), [])
-        self.assertEqual(told([reduced, other], 6000, full), [[str(position.id)]])
+        LONG, SHORT, SELL, BUY = PositionSide.LONG, PositionSide.SHORT, OrderSide.SELL, OrderSide.BUY
+        a, b, full = ("a", LONG, "0.300", self.iid), ("b", LONG, "0.500", self.iid), ("a", SELL, "0.500", self.iid)
+        rests = ("b", SELL, "0.500", self.iid)
+        for name, positions, stops, expected in (
+                ("alone: Binance closes what the side holds", [a], [full], []),
+                ("fits", [a, b], [("a", SELL, "0.300", self.iid), rests], []),
+                ("the other is on the other side", [a, ("b", SHORT, "0.500", self.iid)], [full, ("b", BUY, "0.500", self.iid)], []),
+                ("the other is on another contract", [a, ("b", LONG, "0.500", ether)], [full, ("b", SELL, "0.500", ether)], []),
+                ("left at its old quantity", [a, b], [full, rests], [("BTCUSDT", "a")]),
+                ("left after its position closed", [b], [full, rests], [("BTCUSDT", "a")])):
+            with self.subTest(name):
+                self.assertEqual(told(positions, stops), expected)
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_first_limit_waits_for_fresh_account_then_native_accepts(self):
