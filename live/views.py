@@ -432,7 +432,7 @@ def _minute_results(rows):
 
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
 # entry (entry_held and the like) is live.compare's.
-GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "contract_settled"}
+GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "stops_exceed_position", "contract_settled"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
 GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}

@@ -1,0 +1,1 @@
+- Added — Live: when a stop at Binance holds more than its position while the run holds another position on the same side of the contract, the run journals `stops_exceed_position` after 90 seconds and Telegram says so: such a stop also closes part of the other position. The run goes on. The authoring rules now have a source replace such a stop (#6593).

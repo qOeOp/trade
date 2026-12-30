@@ -539,6 +539,10 @@ class Sending(Base):
         self.assertEqual(key, "run-a:gate:7")
         self.assertIn("Binance has kept its reduce-only orders for over ten minutes", text)
         self.assertIn("cancel them at Binance if nothing needs them", text)
+        gate = [{"event": "stops_exceed_position", "observed_ns": "8", "reasons": [], "socket": None}]
+        [(key, text)] = [(key, text) for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+        self.assertEqual(key, "run-a:gate:8")
+        self.assertIn("holds more than its position", text)
 
     def test_a_contract_not_trading_and_the_reopening_after_it_are_noticed(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None,

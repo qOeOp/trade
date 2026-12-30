@@ -140,6 +140,7 @@ class Session:
     priced: dict[str, float] = field(default_factory=dict)  # contract -> when a finishing start last asked for its bars
     resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
+    excess: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # since its stops exceed it
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
     # Contract -> its working orders that the last two comparisons did not list, and the positions such an order was to
@@ -303,9 +304,11 @@ class Session:
 
     def check_protection(self, cache, now: float) -> None:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
-        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds."""
+        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds. Resting stops above their position while
+        another of the run shares its side only go to the journal: Binance would fill the rest out of that one (#6593),
+        where the replay's and Paper's venue shrinks them with the position."""
         try:
-            uncovered = {}
+            uncovered, stops = {}, {}
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
@@ -320,11 +323,17 @@ class Session:
                     if gone else orders
                 if not protection.covered(held, listed):
                     uncovered[str(position.id)] = protection.filling(held, orders)
+                stops[str(position.id)] = (position.instrument_id, position.side), held, listed
+            sides = Counter(side for side, _, _ in stops.values())
+            exceeded = {key: (Decimal(0), False) for key, (side, held, listed) in stops.items()
+                        if sides[side] > 1 and protection.stop_quantity(held, listed) > abs(held)}
         except Exception as exc:
             self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("protection_unverified")
             return
+        if above := self.excess.update(round(now * 1_000_000_000), exceeded):
+            self.event("stops_exceed_position", strict=False, positions=above)
         late = self.gaps.update(round(now * 1_000_000_000), uncovered)
         if late:
             self.failed = True

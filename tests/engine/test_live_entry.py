@@ -1645,6 +1645,39 @@ class NativeEntryTests(unittest.TestCase):
         at(3 * allowance + 0.001, "0.200")
         self.assertTrue(self.session.stopping and self.session.failed)
 
+    def test_a_stop_above_its_position_is_told_once_while_another_shares_the_side(self):
+        """#6593: Binance fills a stop left at its old quantity out of the side's other position. The run goes on."""
+        position, stop, cache = self.owned_position(), self.stop(), Mock()
+        cache.orders_open.return_value = cache.orders_inflight.return_value = []
+
+        def holding(identity, left, side=position.side):
+            return SimpleNamespace(id=identity, instrument_id=position.instrument_id, side=side,
+                                   quantity=Quantity.from_str(left), strategy_id=position.strategy_id)
+
+        def working(quantity, side=stop.side):
+            return SimpleNamespace(client_order_id=quantity, instrument_id=stop.instrument_id, is_reduce_only=True,
+                                   side=side, status=OrderStatus.ACCEPTED, order_type=stop.order_type,
+                                   leaves_qty=Quantity.from_str(quantity), filled_qty=Quantity.from_str("0.000"),
+                                   venue_order_id=stop.venue_order_id, venue_order_ids=[stop.venue_order_id])
+
+        def told(positions, start, stops):
+            cache.positions_open.return_value = positions
+            cache.orders_for_position.side_effect = stops.get
+            for now in (start, start + live_session.PROTECTION_NS / 1e9, start + live_session.PROTECTION_NS / 1e9 + 0.001,
+                        start + 1000):
+                self.session.check_protection(cache, now)
+            return [row["positions"] for row in self.read_events("stops_exceed_position")]
+
+        reduced, other = holding(position.id, "0.300"), holding("other", "0.500")
+        full = {position.id: [working("0.500")], "other": [working("0.500")]}
+        fits = {position.id: [working("0.300")], "other": [working("0.500")]}
+        opposite = holding("other", "0.500", PositionSide.SHORT)
+        self.assertEqual(told([reduced], 0, full), [])  # alone: Binance closes what the side holds
+        self.assertEqual(told([reduced, other], 2000, fits), [])
+        self.assertEqual(told([reduced, opposite], 4000, {**full, "other": [working("0.500", OrderSide.BUY)]}), [])
+        self.assertEqual(told([reduced, other], 6000, full), [[str(position.id)]])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_first_limit_waits_for_fresh_account_then_native_accepts(self):
         order, observation = self.submit_pending()
         commands.dispatch_entry(self.session)
