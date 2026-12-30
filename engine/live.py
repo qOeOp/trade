@@ -184,10 +184,10 @@ def venue_flat(session: Session, snapshot: dict, observation: str) -> bool:
 
 
 def ban_refused_disconnect(session: Session, cache, said: str, origin: str) -> bool:
-    """Whether what rc7's run() raised is only a ban refusing the deletion of its listen key, at the end of a start that
-    ends as an interruption and holds nothing (#6769). rc7 does not say why a disconnect failed: with a ban of the host
-    still on, that deletion is refused as every request is. The key left behind lapses within 60 minutes, or is given to
-    the next start, which asks for one as every start does."""
+    """Whether what rc7's run() raised is taken for a ban refusing the deletion of its listen key, at the end of a start
+    that ends as an interruption and holds nothing (#6769). rc7 does not say why a disconnect failed: with a ban of the
+    host still on, that deletion is refused as every request is. The key left behind lapses within 60 minutes, or is
+    given to the next start, which asks for one as every start does."""
     return (said == UNDISCONNECTED and binance_ban.left(origin) > 0 and session.mode == "run" and session.interrupting
             and not (session.failed or pending_orders(cache) or cache.positions_open()))
 
