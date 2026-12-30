@@ -1055,7 +1055,7 @@ class LiveCustodyTests(LiveFixture):
         names = host_runtime.resource_names(self.root, self.run_id)
         base = self.inspected("egress", running=False)
         state.append(self.directory / "lifecycle.jsonl", "egress_created", self.run_id, container_id="c" * 64)
-        for changed in ("label", "mount", "bridge", "image", "container-id"):
+        for changed in ("label", "mount", "bridge", "network", "image", "container-id"):
             resources = copy.deepcopy(base)
             found = resources[("container", names["egress"])]
             if changed == "label":
@@ -1065,6 +1065,8 @@ class LiveCustodyTests(LiveFixture):
                                          "Destination": "/run/secrets/binance.json", "RW": False})
             elif changed == "bridge":
                 found["NetworkSettings"]["Networks"].pop("bridge")
+            elif changed == "network":
+                found["NetworkSettings"]["Networks"][names["network"]]["NetworkID"] = "f" * 64
             elif changed == "image":
                 found["Image"] = "sha256:" + "f" * 64
             else:
@@ -1073,9 +1075,16 @@ class LiveCustodyTests(LiveFixture):
                     patch.object(host_runtime, "checked", side_effect=AssertionError("unrelated container must not start")):
                 self.assertEqual(refused(runs._network, self.root, self.run_id, self.directory, self.manifest,
                                          error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
-        with patch.object(host_runtime, "docker", side_effect=self.docker_view(base, [])), patch.object(host_runtime, "checked") as action:
-            runs._network(self.root, self.run_id, self.directory, self.manifest)
-        action.assert_called_once_with("start", "c" * 64)
+        rebooted = copy.deepcopy(base)  # Docker's bridge has another ID since its daemon started again (#6749)
+        rebooted[("network", "bridge")]["Id"] = "9" * 64
+        for resources in (base, rebooted):
+            with self.subTest(bridge=resources[("network", "bridge")]["Id"]), \
+                    patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])), patch.object(host_runtime, "checked") as action:
+                try:
+                    runs._network(self.root, self.run_id, self.directory, self.manifest)
+                except LiveRefusal as exc:
+                    self.fail(exc.code)
+                action.assert_called_once_with("start", "c" * 64)
 
     def test_changed_network_labels_and_missing_retained_resources_are_not_recreated(self):
         names = host_runtime.resource_names(self.root, self.run_id)
