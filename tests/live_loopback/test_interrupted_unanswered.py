@@ -8,7 +8,8 @@ from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 from tests.live_loopback.test_unknown_submit import UNKNOWN
 
 ORDER, ALGO = ("POST", "/fapi/v1/order"), ("POST", "/fapi/v1/algoOrder")
-ASKED = (("GET", "/fapi/v1/order"), ("DELETE", "/fapi/v1/order"), ("GET", "/fapi/v1/openOrders"))
+ASKED = (("GET", "/fapi/v1/order"), ("DELETE", "/fapi/v1/order"), ("DELETE", "/fapi/v1/batchOrders"))
+OPEN = ("GET", "/fapi/v1/openOrders")
 EXIT = live_session.STOP_GRACE_SECONDS + 60
 HOLD = live_held.HELD_READ_SECONDS * live_held.PHANTOM_READS + 60
 
@@ -24,12 +25,12 @@ class InterruptedUnansweredTests(unittest.TestCase):
         else:
             run.venue.fail(*ORDER, 503, UNKNOWN)
             # Binance answers the interruption's cancel: it knows no such order.
-        for asked in ASKED[:2] if placed else ():
+        for asked in ASKED if placed else ():
             run.venue.fail(*asked, 503, UNKNOWN, times=10_000)
         run.venue.bar(SYMBOL, TERMS["price"] if fills else "76000", volume=2 if fills else 7)
         run.wait(lambda: run.venue.requested(*ORDER), what="the entry's submission")
         if placed:
-            run.venue.fail(*ASKED[2], 503, UNKNOWN, times=10_000)
+            run.venue.fail(*OPEN, 503, UNKNOWN, times=10_000)
         run.interrupt()
         self.assertEqual(run.wait_exit(timeout=EXIT), 3, run.log()[-2000:])
         self.assertEqual(run.events()[-1]["event"], "interrupted")
