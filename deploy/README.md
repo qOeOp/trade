@@ -402,7 +402,7 @@ The new ledger starts empty while a line's holdout stays the same two years, so 
 ledgers looked at the market (table `earlier_look`, [the decision](../docs/plans/carry-holdout-looks-20261225.zh.md)).
 Before Paper stops, the update has the old ledger count them (`ledger looks`, its own version's code) and refuses a
 version without that command: update to the last version of its line first. It counts again after the last publish, writes
-the result into `generation.json` before the ledger is archived, and hands it to the first start in
+the result into `generation-looks.json`, beside `generation.json`, before the ledger is archived, and hands it to the first start in
 `$TRADE_DATA/dolt-backups/earlier-looks.json`, which stays there, so that a reset ledger finds it again. A first start that would replace an earlier line's `main` without that file, as on
 another computer, is refused, and so is any new ledger beside a file made for another line. Which
 earlier lines, from v0.4 on, a ledger holds no looks of, the update, the ledger's log, `research status` and every

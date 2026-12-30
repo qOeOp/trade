@@ -293,8 +293,8 @@ def _from_main(binary: str, directory: Path, environment: dict, origin: str, kin
         if main is not None and looks is None:
             raise refuse("BOOTSTRAP_FAILED", f"{origin} holds the ledger of line {main['line']}, and nothing here says how "
                                              "often it looked at the market, which the new line's holdout gate counts: "
-                                             f"install the last version of {main['line']}, let it fetch that ledger, and "
-                                             "update from it", missing=(origin,))
+                                             f"update to {publish.LINE} on the computer that runs that ledger first, then "
+                                             "start this one again, which takes the ledger it makes", missing=(origin,))
         if main is not None:
             say(f"archiving line {main['line']} of {origin} as its branch {main['line']}")
             publish.archive(binary, directory, environment, main["line"], main["head"])

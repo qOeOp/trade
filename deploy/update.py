@@ -35,6 +35,9 @@ MARKET_IMPORT = "market-import"
 # In $TRADE_DATA/deploy, put there by hand once, for the cutover from v0.9: the looks of v0.4 to v0.8, which v0.9's
 # ledger does not hold (docs/plans/carry-holdout-looks-20261225.zh.md §3). The next line removes it.
 SEED = "earlier-looks.json"
+# Beside the journal: what the old ledger counted, {"archive": the journal's, "looks"}. Not in the journal, whose keys an
+# earlier line's version checks when it drops a cutover that archived nothing (deploy/setup.py).
+COUNTED = "generation-looks.json"
 PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml)
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
 DOWN = ("", "created", "exited")  # a container's states in which nothing in it runs or is about to ("": there is none)
@@ -337,7 +340,7 @@ def left(data: Path) -> dict | None:
         return None
     value = json.loads(journal.read_text())
     keys = {"revision", "line", "archive", "phase", "market"}
-    if (not isinstance(value, dict) or set(value) - {"origin", "seed", "looks"} != keys
+    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"origin"})
             or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
             or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
             or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
@@ -597,7 +600,7 @@ class Cutover:
                 write_file(self.data / "deploy" / ARCHIVES_KEPT, f"{generation.LOCAL}\n")
             journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
                        "phase": "archiving", "market": market.read_text() if market.exists() else None,
-                       "origin": origin, "seed": seed}
+                       "origin": origin}
             self.journal.parent.mkdir(parents=True, exist_ok=True)
             write_file(self.journal, json.dumps(journal) + "\n")
         except (OSError, RuntimeError):
@@ -684,11 +687,14 @@ class Cutover:
             print("The old generation's Paper runs are sealed", flush=True)
 
     def counted(self, journal: dict) -> list[dict]:
-        """The looks the journal holds; without them the new ledger would count from zero, so nothing goes on."""
-        if "looks" not in journal:
-            raise RuntimeError(f"{self.journal} holds no count of the old ledger's looks at the market, and its ledger is "
-                               "gone; the cutover does not go on without it. Report it")
-        return journal["looks"]
+        """The looks COUNTED holds for this cutover; without them the new ledger would count from zero, so nothing goes
+        on."""
+        path = self.data / "deploy" / COUNTED
+        held = json.loads(path.read_text()) if path.exists() else {}
+        if held.get("archive") != journal["archive"]:  # none, or one a dropped cutover left
+            raise RuntimeError(f"{path} holds no count of the old ledger's looks at the market for this cutover, and its "
+                               "container is not there to count them; the cutover does not go on without it. Report it")
+        return held["looks"]
 
     def run(self, journal: dict, base: list[str]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption."""
@@ -709,10 +715,10 @@ class Cutover:
             if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and prepare again (the cutover resumes here)")
-            if state is not None:  # in the journal before the ledger goes, for a later step to find
+            if state is not None:  # written before the ledger goes, for a later step to find
                 own = self.looks(journal["line"])  # a SEED put there since the cutover began counts too
-                journal = {**journal, "looks": [*(self.seed(journal["line"], own) or journal.get("seed", [])), *own]}
-                write_file(self.journal, json.dumps(journal) + "\n")
+                write_file(self.data / "deploy" / COUNTED, json.dumps(
+                    {"archive": journal["archive"], "looks": [*self.seed(journal["line"], own), *own]}) + "\n")
             self.counted(journal)
             self.docker(*base, "stop")
             self.docker("rm", "--force", LEDGER, check=False)  # it holds the volume
@@ -739,6 +745,7 @@ class Cutover:
         removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, kept)).strip()
         self.told(journal["line"], looks)
         self.journal.unlink()
+        (self.data / "deploy" / COUNTED).unlink(missing_ok=True)
         print(f"New data generation started; old data in {archive}"
               + (f"; removed {'the market data of older archives' if kept else 'older archives'} {removed}"
                  if removed else ""), flush=True)
