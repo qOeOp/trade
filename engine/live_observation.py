@@ -35,8 +35,6 @@ class AccountObservation:
         return (self.asked + PACE_SECONDS if begun is None else begun) + 30
 
 
-# These also bound the clock, and wait while the IP has used too much of Binance's minute (BinanceReadOnly.heed), unless a
-# delisting settlement or a refused close is judged by them. A stop's read, the brake's or a held start's never waits for it.
 CLOCKED = frozenset({"entry", "compare"})
 
 
@@ -48,7 +46,6 @@ def observe_account(session, purpose: str) -> AccountObservation:
                if symbol in session.settlement.awaited} \
         if purpose in ("connected", "entry", "compare", "held") else {}
     fees = purpose == "connected" and session.mode == "run"  # one that trades nothing never read them (engine.live)
-    heed = purpose in CLOCKED and not awaited and not session.refused_closes
     future: Future = Future()
 
     def read():
@@ -56,7 +53,7 @@ def observe_account(session, purpose: str) -> AccountObservation:
             return
         try:
             reader.wait_room(symbols, fees=fees, clock=purpose in CLOCKED, wallet=purpose == "brake",
-                             settlements=len(awaited), heed=heed)
+                             settlements=len(awaited))
             observation.begun = time.monotonic()
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
@@ -86,6 +83,8 @@ def start_observation(session, purpose: str) -> None:
     banned = binance_ban.left(origin) if purpose == "entry" else 0.0
     if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
         return  # begun by a later tick (dispatch_entry): the read waits the end out, the native refresh would not (#6674)
+    if purpose == "entry" and (left := session.account_reader.crowded()) and can_wait(session, left + READ_SECONDS):
+        return  # begun by a later tick too: what is left of the IP's minute is for closes and stops (#6758)
     if banned > RETRY_AFTER_LIMIT_SECONDS:
         # Binance lengthens a ban for an IP that keeps sending: neither the read nor the native refresh below goes out.
         # The read counts as failed at once, so the entry is never sent on a balance not refreshed for it (#6652).

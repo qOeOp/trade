@@ -122,25 +122,17 @@ class ClockTests(unittest.TestCase):
         reader.snapshot.side_effect = lambda symbols, fees: {}
         reader.wallet.side_effect = dict
         reader.clock.return_value = ["sample"]
-        for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False), ("stop", False), ("held", False)):
+        for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):
                 reader.clock.reset_mock(), reader.snapshot.reset_mock()
                 session = SimpleNamespace(account_reader=reader, mode="run", manifest={"symbols": ["BTCUSDT"], "config": {"environment": "live"}},
-                                          settlement=Settlement(), refused_closes={})
+                                          settlement=Settlement())
                 result = live_observation.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)
                 self.assertEqual("clock" in result, clocked)
-                self.assertEqual(reader.wait_room.call_args.kwargs["heed"], clocked)  # no close waits for it (#6758)
                 self.assertEqual(reader.snapshot.called, purpose != "brake")  # the brake reads the wallet alone (#3982)
                 if purpose != "brake":  # each contract's commission: a connected start's read alone (#4225)
                     self.assertEqual(reader.snapshot.call_args.kwargs, {"fees": purpose == "connected"})
-        session.settlement.awaited, session.settlement.delivery = {"BTCUSDT"}, {"BTCUSDT": 1}
-        with mock.patch.object(live_observation.live_settlement, "read", return_value={}):  # its claim has seconds
-            live_observation.observe_account(session, "compare").result.result(timeout=2)
-        self.assertFalse(reader.wait_room.call_args.kwargs["heed"])
-        session.settlement, session.refused_closes = Settlement(), {"C1": object()}  # sent again after what it finds
-        live_observation.observe_account(session, "compare").result.result(timeout=2)
-        self.assertFalse(reader.wait_room.call_args.kwargs["heed"])
         for mode in ("held", "finish", "reconcile"):  # trades nothing (#6735)
             session.mode = mode
             live_observation.observe_account(session, "connected").result.result(timeout=2)

@@ -53,10 +53,13 @@ class DeferredAccount:
         self.started = threading.Event()
         self.release = threading.Event()
         self.calls = []
-        self.failure, self.failures = None, 0
+        self.failure, self.failures, self.wait = None, 0, 0.0
 
     def clock(self):
         return venue_clock()
+
+    def crowded(self):
+        return self.wait
 
     def wait_room(self, symbols, **_):
         pass
@@ -1236,6 +1239,27 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED)
         self.assertEqual((len(self.reader.calls), refresh.call_count), (1, 1))
         self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_waits_unread_while_the_ips_minute_is_for_closes_unless_it_cannot_wait(self):
+        """No read has begun, so nothing goes stale and a stop reads at once (#6758). A GTD entry that would expire goes as before."""
+        for fits in (True, False):
+            with self.subTest(fits=fits), patch.object(live_observation, "can_wait", return_value=fits) as asked:
+                self.doCleanups()
+                self.setUp()
+                self.reader.wait = 40.0
+                self.source.submit_order(self.limit(price="95.00"))
+                commands.dispatch_entry(self.session)
+                self.assertEqual((self.session.account_observation is None, len(self.session.pending_entries)), (fits, 1))
+                self.assertEqual(asked.call_args.args[1], 45)
+                self.reader.wait = 0.0  # Binance's next minute
+                commands.dispatch_entry(self.session)
+                self.finish_read(self.session.account_observation)
+                self.assertFalse(self.session.stopping or self.session.failed)
+        self.reader.wait, self.session.account_observation = 40.0, None
+        for purpose in ("stop", "connected"):
+            live_observation.start_observation(self.session, purpose)
+            self.assertEqual(self.session.account_observation.purpose, purpose)
+            self.session.account_observation = None
 
     def test_an_entry_whose_read_succeeds_after_a_failed_attempt_refreshes_the_native_balance_once_more(self):
         """Nautilus's own refresh probably met the same failure. An entry with no second to spare is sent as it is."""

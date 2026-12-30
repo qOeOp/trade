@@ -35,11 +35,10 @@ READ_ATTEMPTS = 3
 RETRY_AFTER_LIMIT_SECONDS = 5
 USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on Binance's answers: the IP's weight in Binance's current minute, every process's
 WEIGHT_CAP = 2400  # past it Binance refuses every request of the IP, closes and stops too
-# What reads that can wait leave of it (BinanceReadOnly.heed): for what is left of the minute, Nautilus's own checks of
-# two runs (340 a minute each, engine.rest_pace; they come 80 at a time), and another run's observation (117) begun at the
-# same moment.
+# What an entry's read leaves of it (BinanceReadOnly.crowded): for what is left of the minute, Nautilus's own checks of two
+# runs (340 a minute each, engine.rest_pace; they come 80 at a time), and another run's observation (117) begun since.
 CHECKS_PER_MINUTE, CHECKS_AT_ONCE, UNREPORTED = 2 * 340, 170, 120
-HEED_SECONDS = 5  # between two questions, so at most 13 in a minute
+ENTRY_WEIGHT = 125  # an entry's snapshot (117), clock (3) and native refresh (5)
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
 # Binance Demo Trading, its own account, keys, order book, prices and funding. It publishes no /futures/data, so a run
@@ -104,7 +103,7 @@ class BinanceReadOnly:
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
         self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
-        self.used = 0  # the weight Binance last reported (USED_HEADER)
+        self.used, self.resets = 0, 0.0  # the weight Binance last reported, and when its minute then ended (monotonic)
 
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
@@ -162,6 +161,7 @@ class BinanceReadOnly:
         response, a refusal like every other unusable read, not a KeyError the callers do not expect."""
         answer = self.get(self.TIME)
         try:
+            self.resets = time.monotonic() + 60 - answer["serverTime"] % 60_000 / 1000
             return answer["serverTime"]
         except (KeyError, TypeError) as exc:
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply a usable server time") from exc
@@ -198,27 +198,18 @@ class BinanceReadOnly:
         return sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads)
 
     def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False,
-                  settlements: int = 0, heed: bool = False) -> None:
+                  settlements: int = 0) -> None:
         """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
-        wallet()'s, and clock()'s three with `clock`. Its reads then wait no more. First this process's own pace, then, with
-        `heed`, the IP's, for rest_pace's window at most; the pace has room for its questions too (weight 1 each)."""
-        until = time.monotonic() + 60
-        units = self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements) + 3 * clock
-        rest_pace.room(self.origin, units + 15 * heed)
-        if heed:
-            self.heed(units, until)
+        wallet()'s, and clock()'s three with `clock`. Its reads then wait no more."""
+        rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
+                       + 3 * clock)
 
-    def heed(self, units: int, until: float = float("inf")) -> None:
-        """Wait, at most for Binance's next minute, while the weight it reports for the IP, another run's and Nautilus's included,
-        leaves no room for `units` beside Nautilus's checks and UNREPORTED (#6758)."""
-        while True:
-            left = 60 - self.server_time() % 60_000 / 1000  # its answer reports the weight too, and the minute is Binance's
-            if self.used + units + UNREPORTED + max(CHECKS_PER_MINUTE * left / 60, CHECKS_AT_ONCE) <= WEIGHT_CAP:
-                return
-            if time.monotonic() >= until:
-                raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"not sent: this IP has used {self.used} of Binance's {WEIGHT_CAP} "
-                                                          "request weight a minute")
-            time.sleep(min(left + 0.1, HEED_SECONDS))  # less has to be left as the minute goes on
+    def crowded(self, units: int = ENTRY_WEIGHT) -> float:
+        """Seconds until Binance's next minute if the weight it last reported for the IP, another run's and Nautilus's included,
+        leaves no room for `units` in this one; else 0 (#6758). It asks nothing: every signed read reports both."""
+        left = self.resets - time.monotonic()
+        checks = max(CHECKS_PER_MINUTE * left / 60, CHECKS_AT_ONCE)
+        return left if left > 0 and self.used + units + UNREPORTED + checks > WEIGHT_CAP else 0.0
 
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
         """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and
@@ -228,9 +219,8 @@ class BinanceReadOnly:
         an entry's, a comparison's or a held start's do not need it. The account's reads wait for room for all of them first, never between."""
         unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
         rest_pace.room(self.origin, self.weight(symbols, fees=fees))
-        for index, symbol in enumerate(unread):
-            if index % 10 == 0:
-                self.heed(210)
+        for symbol in unread:
+            time.sleep(self.crowded(21))
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         if unread:  # many contracts' commissions take minutes and may have left no room for the account
             rest_pace.room(self.origin, self.weight(symbols))

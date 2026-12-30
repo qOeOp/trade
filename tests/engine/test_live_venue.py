@@ -556,62 +556,33 @@ class ReadWeightTest(unittest.TestCase):
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
 
-    def test_an_observation_waits_for_the_next_minute_where_the_ip_has_used_too_much_of_this_one(self):
-        """Another run's reads and Nautilus's are in Binance's count alone (#6758)."""
-        for others, seconds, waits in ((1430, 0, False), (1500, 0, True), (1500, 30, False), (1980, 58, False), (2000, 58, True)):
-            with self.subTest(others=others, seconds=seconds):
-                rest_pace.clear()
+    def test_too_little_left_of_the_ips_minute_is_told_until_that_minute_ends(self):
+        """Another run's reads and Nautilus's are in Binance's count alone, which each signed read reports (#6758)."""
+        for others, second, left in ((1460, 0, 0), (1500, 0, 60), (1500, 30, 0), (1970, 58, 0), (2000, 58, 2)):
+            with self.subTest(others=others, second=second):
                 self.sent.clear()
-                self.now, self.others = float(seconds), {0: others}
-                client = self.client()
-                client.wait_room(self.SYMBOLS, clock=True, heed=True)
-                began = self.now
-                self.assertEqual(began > seconds, waits)
-                self.assertLess(began, 65)
-                client.clock()
-                self.observe(client, self.SYMBOLS)
-                self.assertEqual(self.now, began)  # begun, it waits no more
-        self.others = {0: 2300, 1: 2300}
-        self.now = 30.0
-        self.assertEqual(refused(self.client().wait_room, self.SYMBOLS, heed=True, error=Refusal).code, "LIVE_ACCOUNT_UNAVAILABLE")
-        self.assertLess(self.now, 100)  # an entry's read may wait 60 s for its room, noticed 30 s later (engine.live_observation)
-        asked = self.now
-        client.wait_room(self.SYMBOLS)  # a stop's and the brake's go
-        self.assertEqual(self.now, asked)
+                self.now, self.others, client = float(second), {0: others}, self.client()
+                self.assertEqual(client.crowded(), 0)  # nothing reported yet
+                client.wallet()
+                asked = len(self.sent)
+                self.assertEqual(client.crowded(), left)
+                self.now = 60.0
+                self.assertEqual(client.crowded(), 0)  # another minute
+                self.assertEqual(len(self.sent), asked)  # it asks nothing
 
-    def test_thirteen_entries_in_a_row_wait_for_nothing_on_an_ip_with_no_other_run(self):
-        """One a second, Nautilus's checks beside them; this process's own 1 800 has room for fourteen."""
-        client, began = self.client(), []
-        for second in range(14):  # beside each entry its native refresh (5), and the brake's reads
-            self.others = {0: second * 340 // 60 + 5 * (second + 1) + 6 * (second // 15 + 1)}
-            client.wait_room(self.SYMBOLS, clock=True, heed=True)
-            began.append(self.now)
+    def test_a_run_alone_on_its_ip_reads_twelve_times_in_a_row(self):
+        client = self.client()
+        for second in range(12):  # one a second, beside them Nautilus's checks and an entry's native refresh
+            self.others = {0: 90 + second * 340 // 60 + 5 * (second + 1)}
+            self.assertEqual(client.crowded(), 0, second)
             client.clock()
             client.snapshot(self.SYMBOLS)
             self.now += 1
-        self.assertEqual(began[:13], [float(second) for second in range(13)])
-        self.assertLessEqual(began[13], 35)
 
-    def test_an_exact_fit_in_this_process_pace_does_not_wait_again_once_begun(self):
-        """The questions weigh too: a read begun must not wait, or it passes its 30 s and the run ends."""
-        for free in range(100, 160, 3):
-            with self.subTest(free=free):
-                rest_pace.clear()
-                self.sent.clear()
-                self.now, self.others, client = 0.0, {0: 2000}, self.client()
-                for _ in range(1800 - free):
-                    rest_pace.take("https://fapi.binance.com/fapi/v1/time", account=True)
-                self.now = 1.0
-                client.wait_room(self.SYMBOLS, clock=True, heed=True)
-                began = self.now
-                client.clock()
-                self.observe(client, self.SYMBOLS)
-                self.assertEqual(self.now, began)
-
-    def test_a_starts_commissions_wait_for_the_ips_room_too(self):
-        self.others = {0: 2000}
-        self.client().snapshot(self.SYMBOLS, fees=True)
-        self.assertGreaterEqual(min(at for at, path, _ in self.sent if path == "/fapi/v1/commissionRate"), 60)
+    def test_a_starts_commissions_leave_the_ips_minute_its_room(self):
+        self.others, client = {0: 2000}, self.client()
+        client.snapshot(self.SYMBOLS, fees=True)
+        self.assertEqual([at >= 60 for at, path, _ in self.sent if path == "/fapi/v1/commissionRate"][:3], [False, True, True])
 
     def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
         """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""

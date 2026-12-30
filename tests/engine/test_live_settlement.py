@@ -90,8 +90,7 @@ class SettlementTests(unittest.TestCase):
     def test_an_observation_waits_for_room_for_the_settlement_reads_too(self):
         reader = object.__new__(BinanceReadOnly)
         reader.origin, asked = "o", []
-        with mock.patch("engine.rest_pace.room", side_effect=lambda origin, weight: asked.append(weight)), \
-                mock.patch.object(BinanceReadOnly, "heed"):
+        with mock.patch("engine.rest_pace.room", side_effect=lambda origin, weight: asked.append(weight)):
             for contracts in (0, 1, 2):
                 reader.wait_room([A], settlements=contracts)
         self.assertEqual([weight - asked[0] for weight in asked], [0, 18, 36])  # 6 for the orders, 6 for a leg's trades
