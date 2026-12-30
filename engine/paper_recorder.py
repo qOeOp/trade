@@ -82,7 +82,7 @@ class Recorder(DataActor):
         self.stopping_since: float | None = None
         self.handle = None
         self.checked_account = False
-        self.connected: dict[tuple[str, str], float] = {}  # a connected socket's (client, endpoint) -> since when
+        self.sockets: dict[tuple[str, str], float | None] = {}  # (client, endpoint) -> connected since; None: down
         self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
         self.settlements: settlement.Settlements | None = None  # of the contracts Binance delists (build_node)
 
@@ -107,21 +107,19 @@ class Recorder(DataActor):
     @paper_journal.mutation
     def on_socket_state(self, event):
         paper_journal.journal("socket", endpoint=event.endpoint, state=str(event.state), ts_event=event.ts_event)
-        key = (str(event.client_id), event.endpoint)
-        if event.state == SocketState.CONNECTED:
-            self.connected[key] = time.monotonic()
-        elif event.state == SocketState.DISCONNECTED:
-            self.connected.pop(key, None)
+        connected = event.state == SocketState.CONNECTED
+        self.sockets[str(event.client_id), event.endpoint] = time.monotonic() if connected else None
 
     def _renew(self) -> None:
         """Reconnect a socket Binance would soon cut for its age, in the middle of a minute, as Live does
-        (engine.live_connection.renew): a cut over a minute's last MARK leaves an open position valued at an earlier one,
-        and its comparison `diverged` (#6605). Positions do not matter to it: orders here match bars, which come at a
-        minute's end."""
-        now = time.monotonic()
-        old = [key for key, since in self.connected.items() if now - since >= RENEW_AFTER_SECONDS]
-        if old and time.gmtime().tm_sec in RENEW_SECONDS:
-            self.connected[old[0]] = now  # one attempt a day
+        (engine.live_connection.renew): an outage over a minute's last MARK leaves an open position valued at an earlier
+        one, and its comparison `diverged` (#6605). One at a time, none while another is down. Positions do not matter to
+        it: orders here match bars, which come at a minute's end."""
+        if None in self.sockets.values() or time.gmtime().tm_sec not in RENEW_SECONDS:
+            return
+        old = [key for key, since in self.sockets.items() if time.monotonic() - cast(float, since) >= RENEW_AFTER_SECONDS]
+        if old:
+            self.sockets[old[0]] = None  # until it is back
             self.reconnect_socket(ClientId(old[0][0]), old[0][1])
 
     @paper_journal.mutation
