@@ -139,6 +139,8 @@ class Notices(unittest.TestCase):
         def condition(container):
             if services is None:
                 raise RuntimeError("docker inspect failed")
+            if isinstance(services.get(container), Exception):
+                raise services[container]
             return services.get(container)
 
         notices = notices_module.Notices(self.state, call or self.call, self.logged.append, lambda: NOW)
@@ -454,8 +456,8 @@ class Notices(unittest.TestCase):
         journal.write_text(json.dumps({"phase": "started"}))  # started, yet still down: named
         self.tick(services=stopped)
         self.assertEqual(self.call.texts(), ["The market-import container is not running, and the release does not start "
-                                             "a stopped service: see docker logs trade-ide-market-import-1, then start "
-                                             "it (docker start)."])
+                                             "a stopped service: see docker logs trade-ide-market-import-1. Unless you "
+                                             "stopped it on purpose, start it (docker start)."])
 
     def test_the_paper_controller_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
         """#5530: the v0.8.0 cutover stopped the ledger, and the same tick sent the Paper controller's health as an
@@ -510,6 +512,15 @@ class Notices(unittest.TestCase):
                 self.tick(services={container: {**well, "restarts": 1}})
                 self.assertIn(f"The {service} container has restarted 1 times", self.call.texts()[-1])
         self.assertEqual({"oauth2", "edge"} - {service for service, _, _ in release_host.SERVICES}, set())
+
+    def test_a_container_docker_cannot_show_hides_no_other_service_and_clears_nothing(self):
+        stopped = {"running": False, "health": None, "oom": False, "restarts": 0}
+        self.tick(services={release_host.EDGE: stopped})
+        gone = RuntimeError("recreated between docker ps and inspect")
+        self.tick(services={release_host.EDGE: gone, release_host.LEDGER: stopped})
+        self.assertEqual([text.split(" container")[0] for text in self.call.texts()], ["The edge", "The ledger"])
+        self.tick(services={release_host.EDGE: stopped, release_host.LEDGER: stopped})
+        self.assertEqual(len(self.call.texts()), 2)
 
     def test_an_unhealthy_service_without_words_of_its_own_hides_no_other_notice(self):
         sick = {"running": True, "health": "unhealthy", "oom": False, "restarts": 0}
