@@ -38,7 +38,7 @@ from shared import clock, files, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck as source_precheck, register
-from registration import runner as registration_runner, seams as registration_seams
+from registration import runner as registration_runner, seams as registration_seams, warmup as declared_warmup
 from replay import room, seams
 from runtime import container, pairing
 from runtime.identity import IDENTITY_FIELDS, LAYOUT
@@ -187,24 +187,6 @@ def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T
     return db.write_once_back(ledger, write, patience, seams.pause)
 
 
-def _require_klines(identity: Mapping, source: bytes, entry_class: str, inputs: Mapping, window: Mapping) -> None:
-    """KLINE_INTERVAL_NOT_HELD while the market has not imported a month of klines the source declares, from its history at the
-    trading start on. The runner refuses only an interval the export holds nowhere, and would trade without those months'."""
-    from engine import warmup
-    if not (unimported := inputs.get("klines_unimported")):
-        return
-    for period, count in registration_seams.current.declared_warmup(dict(identity), source, entry_class).items():
-        months = unimported.get(warmup.INTERVALS.get(period), [])
-        if not months:
-            continue
-        first = warmup.history_range(window["trade_start"], period, count)[0] // 1_000_000
-        if missing := [month.isoformat()[:7] for month in months if clock.day_ms(clock.next_month(month)) > first]:
-            interval = warmup.INTERVALS[period]
-            raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market has not imported the {interval} klines of {', '.join(missing)}, which the "
-                         "source declares; market follow imports them when it keeps the interval (its status names klines caught_up), else "
-                         f"`market import-klines --month YYYY-MM --intervals {interval}`", missing=tuple(missing))
-
-
 def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision: Mapping, identity: Mapping,
                 inspection: Mapping, inputs: Mapping, runner_argv: list[str], window: Mapping,
                 binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
@@ -214,7 +196,7 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
     written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
     is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
     seams.outlive_the_reader()
-    _require_klines(identity, revision["source"], revision["entry_class"], inputs, window)
+    declared_warmup.require_klines(identity, revision["source"], revision["entry_class"], inputs, window)
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)

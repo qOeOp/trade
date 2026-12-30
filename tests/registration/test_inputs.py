@@ -242,3 +242,11 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(caught.code, "LIFECYCLE_INPUT")
         self.assertEqual(refused(inputs.market_inputs, world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
                                  "lifecycle-" + "n" * 32, True, world.profile).code, "LIFECYCLE_INPUT")
+
+    def test_an_export_names_the_intervals_imported_on_demand_it_holds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for period in ("1-MINUTE", "15-MINUTE", "1-DAY"):
+                (Path(temp) / f"BTCUSDT/data/bars/BTCUSDT-PERP.BINANCE-{period}-LAST-EXTERNAL").mkdir(parents=True)
+            self.assertEqual(inputs._on_demand(Path(temp)), [])
+            (Path(temp) / "BTCUSDT/data/bars/BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL").mkdir()
+            self.assertEqual(inputs._on_demand(Path(temp)), ["5m"])

@@ -20,6 +20,7 @@ must equal what the sources give again (MONTH_EXISTS otherwise).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import cache, partial
@@ -30,7 +31,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from engine.config import KLINE_VOLUME_SHORT
-from market import files, history, importers, kline_flow, schema, series, store
+from market import files, history, importers, kline_flow, schema, series, store, universe
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -119,24 +120,34 @@ def due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: l
     return found
 
 
-def unimported(market: files.Market, market_day: str, end_ms: int, intervals) -> dict[str, list[date]]:
-    """{interval of `intervals`: the months of bars before `end_ms` at the market day not imported yet}: no contract there holds the
-    interval's last kline that closes in the month's bars. A month is written whole, so a contract that lacks an interval others hold
-    was refused at its import, which is not told here (15 of the 208,762 contract months and intervals of 2020 to 2026)."""
+def unimported(market: files.Market, market_day: str, end_ms: int, intervals: Collection[str], symbols: Collection[str]) -> dict[str, list[date]]:
+    """{interval of `intervals`: the months of bars before `end_ms` at the market day not imported yet}: no contract holds the
+    interval's last kline that closes in the month's bars, or one of `symbols`, a member that month, holds no kline at all, left out
+    by an import that stopped. A member that lacks one interval was refused it at its import (15 of the 208,762 contract
+    months and intervals of 2020 to 2026), or `import-klines --symbols` left it out, which nothing stored tells: neither is named."""
     found: dict[str, list[date]] = {}
+    members: dict[date, set[str]] = {}
+    for month, symbol in universe.months_of(market, market_day):
+        members.setdefault(month, set()).add(symbol)
+
+    def last(entry: files.DataFile, stop: int) -> dict[str, int]:
+        return {interval: opened for interval in intervals if (
+            opened := stop // (step := schema.KLINE_INTERVALS[interval]) * step - step) >= entry.start_ms}
     for entry in files.month_files(market, "bar", None, None, files.visible("bar", market_day, end_ms)):
         month, stop = clock.ms_day(entry.start_ms), min(entry.end_ms, end_ms, files.day_end("bar", market_day))
-        last = {interval: stop // step * step - step for interval, step in schema.KLINE_INTERVALS.items() if interval in intervals}
-        last = {interval: opened for interval, opened in last.items() if opened >= entry.start_ms}
-        for _, batch in files.contract_batches(market, files.entries(market, "kline", None, entry.start_ms, entry.end_ms),
-                                               ["interval", "ts_open"]):
-            for interval, latest in zip(*_latest(batch), strict=True):
-                if latest >= last.get(interval, latest + 1):
-                    del last[interval]
-            if not last:
-                break
-        for interval in last:
-            found.setdefault(interval, []).append(month)
+        held = files.entries(market, "kline", None, entry.start_ms, entry.end_ms)
+        reached: dict[str, int] = {}
+        if not (members.get(month, set()) & set(symbols)) - {str(own.symbol) for own in held}:
+            for _, batch in files.contract_batches(market, held, ["interval", "ts_open"]):
+                for interval, latest in zip(*_latest(batch), strict=True):
+                    reached[interval] = max(latest, reached.get(interval, latest))
+                if all(reached.get(interval, -1) >= opened for interval, opened in last(entry, stop).items()):
+                    break
+            else:  # the month's minutes may stop sooner than its days
+                stop = min(stop, max(bar_contracts(market, month).values(), default=0))
+        for interval, opened in last(entry, stop).items():
+            if reached.get(interval, -1) < opened:
+                found.setdefault(interval, []).append(month)
     return found
 
 
