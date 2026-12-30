@@ -87,6 +87,8 @@ export type LiveRunDto = {
     entries?: number; entries_kept?: boolean; unreadable?: boolean }[] | null;
   /** The entry gate's events (live/views.py _gate): when entries closed, why, and when they reopened. */
   gate: { event: string; observed_ns: string; reasons: string[]; symbol?: string | null; held?: boolean | null; status: string | null }[] | null;
+  /** The contracts entries are closed on because they do not trade, whatever the gate says of the run (live/views.py). */
+  halted?: { symbol: string; status: string | null }[] | null;
   /** The control's hourly checks of the run's key that failed, and a pass after one (live/views.py _key_checks). */
   key_checks: { event: "key_check_failed" | "key_check_passed"; code: string | null; observed_ns: string }[] | null;
   /** The control's latest daily comparison with a replay (live/daily.py). */

@@ -415,10 +415,21 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
         "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
 
 
+def _open(run: dict) -> str:
+    """What a reopening opens: every contract but those that do not trade."""
+    halted = run.get("halted") or []
+    named = ", ".join(row["symbol"] + (f" ({row['status']})" if row["status"] else "") for row in halted)
+    if not halted:
+        return "entries are open"
+    if {row["symbol"] for row in halted} >= set(run.get("symbols") or [None]):
+        return f"entries stay closed, since no contract trades: {named}"
+    return f"entries are open except on {named}"
+
+
 def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
-    passed for ten minutes, a reason that holds them closed for the run, the contract not trading, and the reopening
-    after a notice."""
+    passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
+    after a notice or once such a contract trades again."""
     result, noticed = [], False
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
@@ -436,8 +447,9 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
-        elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
+        elif event == "entries_checking":
             noticed = True
+        elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             symbol = row.get("symbol") or "a contract"
             why = (f"Binance lists {symbol} as {row['status']}" if row.get("status")
                    else f"the delisting time of {symbol} has come")
@@ -466,7 +478,7 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "gone; cancel them at Binance if nothing needs them."))
         elif event == "entries_opened" and noticed:
             noticed = False
-            result.append((key, f"{name}: Binance and the run agree again; entries are open."))
+            result.append((key, f"{name}: Binance and the run agree again; {_open(run)}."))
     return result
 
 

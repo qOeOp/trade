@@ -544,7 +544,7 @@ class Sending(Base):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None,
                  "status": "SETTLING", "symbol": "ETHUSDT"},
                 {"event": "entries_checking", "observed_ns": "2", "reasons": ["unverified"], "socket": None,
-                 "status": "TRADING"},
+                 "status": "TRADING", "symbol": "ETHUSDT"},
                 {"event": "entries_opened", "observed_ns": "3", "reasons": ["unverified"], "socket": None, "status": None}]
         sent = [(key, text) for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
         self.assertEqual([key for key, _ in sent], ["run-a:gate:1", "run-a:gate:3"])
@@ -552,6 +552,20 @@ class Sending(Base):
         self.assertIn("a new one from the strategy is denied and the run goes on", sent[0][1])
         self.assertIn("if it only paused, entries on it reopen once it trades again", sent[0][1])
         self.assertIn("entries are open", sent[1][1])
+
+    def test_a_reopening_never_says_that_entries_are_open_on_a_contract_that_does_not_trade(self):
+        halted = {"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "status": "SETTLING",
+                  "symbol": "ETHUSDT"}
+        opened = {"event": "entries_opened", "observed_ns": "3", "reasons": ["disconnected"], "status": None}
+        facts = {"symbols": ["BTCUSDT", "ETHUSDT"], "halted": [{"symbol": "ETHUSDT", "status": "SETTLING"}]}
+
+        def told(gate, **more):
+            return [text for key, text in notify.messages(run(gate=gate, **{**facts, **more})) if ":gate:" in key]
+        self.assertEqual(len(told([halted, opened])), 1)  # a brief reconnect, which is not told by itself either
+        lost = {"event": "connection_lost", "observed_ns": "2", "reasons": [], "status": None}
+        self.assertIn("agree again; entries are open except on ETHUSDT (SETTLING).", told([halted, lost, opened])[-1])
+        self.assertIn("agree again; entries stay closed, since no contract trades: ETHUSDT (SETTLING).",
+                      told([halted, lost, opened], symbols=["ETHUSDT"])[-1])
 
     def test_a_delisting_time_that_has_come_is_noticed(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None, "status": None}]
