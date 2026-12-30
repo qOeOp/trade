@@ -16,7 +16,7 @@ from engine.config import symbol_of
 
 
 def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
-    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) whose bucket ends
+    """Per contract, the klines its source received late (late_aggregate rows) whose bucket ends
     in (start, end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
     found: dict[str, list[tuple[int, str, int]]] = {}
     for row in rows:

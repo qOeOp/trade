@@ -13,7 +13,7 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import binance_ban, boundary, live_bars, live_connection, live_refetch, rest_pace
 from engine.config import MINUTE_NS
-from engine.live_refetch import FETCH_NS
+from engine.live_refetch import SETTLE_NS
 
 KIND = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL"
 STEP = 5 * MINUTE_NS
@@ -77,7 +77,7 @@ class RefetchTests(unittest.TestCase):
 
     def test_a_missing_kline_is_read_once_at_its_time_and_never_two_closes_in_a_row(self):
         self.rows = [self.kline()]
-        self.tick(FETCH_NS // 10**9 - 1)
+        self.tick(SETTLE_NS // 10**9 - 1)
         self.assertEqual(self.asked, [])
         self.tick(16)
         self.tick(17)
@@ -140,6 +140,65 @@ class RefetchTests(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("*MINUTE*")), [])  # an empty directory costs as much as a file
         self.tick(17)
         self.assertEqual(sorted(kind for call in self.session.event.call_args_list for kind in call.kwargs["bar_types"]), sorted(kinds))
+
+    def test_what_needs_no_hand_over_takes_no_place_of_what_does(self):
+        kinds = [KIND.replace("BTC", f"C{number:02}") for number in range(40)]
+        self.source._runner_klines["bars"] = set(kinds)
+        self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
+        with mock.patch.object(live_refetch.POOL, "submit", lambda _, kind, *rest: rest[-1].start() or self.read("running")):
+            self.tick(16)
+        for kind in kinds:
+            self.session.refetch.reading[kind] = self.read(OSError() if kind < kinds[20] else (bar(CLOSE, kind), [])), [self.source]
+        self.came.update(dict.fromkeys(kinds[20:-1], CLOSE))  # pushed meanwhile
+        self.tick(17)
+        self.assertEqual([str(call.args[1]) for call in self.requested.call_args_list], kinds[-1:])
+        self.assertEqual(self.session.event.call_args.kwargs["unread"], kinds[:20])  # not those that were pushed
+
+    def test_nothing_is_handed_once_the_contract_no_longer_trades_or_the_minute_is_over(self):
+        for name in ("halted", "ended", "untraded", "late"):
+            with self.subTest(name):
+                self.session.refetch, self.rows = live_refetch.Refetch(), ["running"]
+                self.session.connection = connection = live_connection.Connection()
+                self.session.settlement.ended = set()
+                self.tick(16)
+                self.session.refetch.reading[KIND] = self.read(self.kline()), [self.source]
+                if name == "halted":
+                    connection.halted["BTCUSDT"] = 0.0
+                elif name == "ended":
+                    self.session.settlement.ended.add("BTCUSDT")
+                elif name == "untraded":
+                    connection.trading = {"ETHUSDT"}
+                self.now = CLOSE + (MINUTE_NS if name == "late" else 17 * 10**9)
+                live_refetch._hand(self.session)
+                self.requested.assert_not_called()
+
+    def test_a_read_asks_the_runs_venue_for_the_one_kline_that_closed_and_counts_it_once(self):
+        opened, asked = (CLOSE - STEP) // 10**6, []
+
+        def get(url, *args, **kwargs):
+            self.assertEqual(asked, [])  # one page
+            asked.append(url)
+            return [[opened, "1.0", "2.0", "0.5", "1.5", "7.000", opened + STEP // 10**6 - 1, "10.5", 3, "4.000", "6.0", "0"]]
+        pace = live_refetch.Pace(1)
+        found, row = live_refetch._kline(KIND, CLOSE, (1, 3), None, get, "https://venue", pace)
+        self.assertEqual(found.ts_event, CLOSE - 10**6)
+        self.assertEqual([str(value) for value in (found.open, found.high, found.low, found.close, found.volume)],
+                         ["1.0", "2.0", "0.5", "1.5", "7.000"])
+        [url] = asked
+        self.assertTrue(url.startswith("https://venue/fapi/v1/klines?"), url)
+        self.assertIn(f"startTime={opened}", url)
+        self.assertEqual((pace.left, row[0]), (0, opened))
+        with mock.patch.object(live_refetch.POOL, "submit", side_effect=lambda *args: args) as submit:
+            self.tick(16)
+        *_, precisions, _, get, base, _ = submit.call_args.args
+        self.assertEqual((precisions, get.func, get.keywords["paced"], base), ((1, 3), live_refetch.klines.get_json, False, BASE))
+
+    def test_the_weight_heard_never_falls(self):
+        """Answers come in any order."""
+        pace = live_refetch.Pace(2)
+        pace.heard({live_refetch.USED_HEADER: str(live_refetch.USED - 1)})
+        pace.heard({live_refetch.USED_HEADER: "5"})
+        self.assertRaises(OSError, pace.start)
 
     def test_a_catalog_that_cannot_be_written_leaves_the_kline_missing(self):
         self.rows = [self.kline()]

@@ -1,7 +1,7 @@
 """A kline Binance did not push is read once from its REST while engine.boundary still waits for it, so that a short
 drop of the market stream at a close does not cost the source that close (#6704).
 
-FETCH_NS after a close, by when Binance's REST gives a closed kline's final values, each kline due at it that has not come is
+SETTLE_NS after a close, by when Binance's REST gives a closed kline's final values, each kline due at it that has not come is
 read: one request of weight 1 each, all of them or none. None when they do not fit what is left of the minute for public reads
 (engine.rest_pace), during a ban, or once the weight Binance reports for the IP, another run's included, leaves too little
 (Pace): what was read by then is dropped. The bar goes the way of a warm-up's (engine.warmup_venue): into the run's
@@ -33,12 +33,11 @@ from engine.config import MINUTE_NS, symbol_of
 from engine.live_venue import VENUES
 from engine.order_rules import native_cache
 from engine.warmup import MILLISECOND_NS
-from engine.warmup_venue import POOL
+from engine.warmup_venue import POOL, SETTLE_NS
 
-FETCH_NS = 15 * 1_000_000_000
 HANDED = 4  # klines in the Catalog and requested at a time: rc7 lists all of it for every request (engine.warmup_venue.Turns)
 
-USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on every answer: the IP's weight in Binance's current minute, of 2 400
+USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on every successful answer: the IP's weight in Binance's current minute, of 2 400
 USED = 1400  # these reads take it no further: the rest is for the account's reads (770 beside 1 030 klines) and Nautilus's own
 
 
@@ -82,7 +81,7 @@ class Refetch:
 
 
 def tick(session, now: int) -> None:
-    """From the Observer's 1 s timer: at a close's FETCH_NS read what has not come, then hand over what was read."""
+    """From the Observer's 1 s timer: at a close's SETTLE_NS read what has not come, then hand over what was read."""
     state, close = session.refetch, now // MINUTE_NS * MINUTE_NS
     if state.close != close:
         _drop(state)  # read or handed over too late: missing
@@ -91,7 +90,7 @@ def tick(session, now: int) -> None:
         for asked in state.asked.values():
             _remove(asked.file)
         state.asked.clear()
-        if now >= close + FETCH_NS:
+        if now >= close + SETTLE_NS:
             state.close = close
             _read(session, close)
     _hand(session)
@@ -128,7 +127,9 @@ def _hand(session) -> None:
     if state.pace.left or time.time_ns() >= state.close + MINUTE_NS:
         return
     # One no source waits for any more was pushed meanwhile.
-    for kind in [kind for kind, (read, _) in state.reading.items() if read.done()][:HANDED - len(state.asked)]:
+    for kind in [kind for kind, (read, _) in state.reading.items() if read.done()]:
+        if len(state.asked) >= HANDED:
+            return
         read, sources = state.reading.pop(kind)
         if read.exception() is not None:
             state.failed.append(kind)
