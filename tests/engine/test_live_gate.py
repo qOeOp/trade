@@ -300,7 +300,7 @@ class GateTests(unittest.TestCase):
                          "entry_hold_expired")
 
     def test_a_held_entry_at_its_limit_is_denied_alone_and_the_run_goes_on(self):
-        """#6605: before the source sees the next bar of the type it decided on, at the deadline, and at its own read."""
+        """#6605: before the source sees the next bar of the type it decided on, and at the deadline."""
         self.session.entry_gate = gate = mock.Mock()
         now, hour = time.time_ns(), BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")
         self.socket(SocketState.DISCONNECTED)

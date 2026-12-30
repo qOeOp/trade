@@ -9,8 +9,8 @@
 - **No dead man's switch.** Live does not arm Binance's `countdownCancelAll`: on Demo it cancelled every open order on the
   contract, the reduce-only stop of a held position included (#5194), so a host down past the countdown would leave the
   position unprotected.
-- A held entry that expires ends the run because the source cannot see a product refusal, and the pinned Python
-  `Strategy` has no native `deny_order`.
+- A held entry that expires is denied natively through `LIVE-GATE`, since the pinned Python `Strategy` has no
+  `deny_order`; the source receives `OrderDenied` and the run goes on (the owner, 2026-12-30, #6605).
 - An entry its own source cancels while it waits is ended natively as `CANCELED` through `LIVE-GATE`
   (`engine/unsent.py`) on the Observer's next tick; a run that stops before that tick journals it as `entry_refused`.
 - **The gate's denials are no source failure** (finding 20261114-28, the user 2026-11-15). Authored sources report every
