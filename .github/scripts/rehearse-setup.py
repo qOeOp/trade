@@ -28,7 +28,7 @@ from typing import Any, Self
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path.home() / ".local/share/trade"
 OWNER = {"data": str(DATA), "uid": os.getuid(), "gid": os.getgid()}
-PROJECT = "label=com.docker.compose.project=trade-ide"
+PROJECT = "label=com.docker.compose.project=atelier"
 PAGE = "http://127.0.0.1:8765"
 TABLES = ("candidate", "research_line", "research_registration", "trial", "trial_capture", "run", "source_review",
           "evidence", "judgment")
@@ -597,7 +597,7 @@ def interrupted() -> None:
     moments: dict[str, Callable[[str], bool]] = {
         "while it pulls": lambda log: '"step": "pull"' in log,
         "as it starts the services": lambda log: '"step": "start"' in log,
-        "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "trade-ide-ledger-1",
+        "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "atelier-ledger",
                                                           check=False) == RELEASES["new"]["TRADE_SERVICE_IMAGE"]}
     for moment, reached in moments.items():
         agent = Agent("new")

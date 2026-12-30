@@ -35,6 +35,8 @@ class Docker(WebHost):
         self.mounts: list[str] = []  # the bind mount sources of the host's containers
 
     def docker(self, *args, check=True, timeout=120):
+        if args[:3] == ("ps", "-aq", "--filter") or args[:2] == ("volume", "ls"):
+            return ""  # names.in_place: no deployment of the earlier names
         self.calls.append(args)
         if args[0] in {"pull", "rm"}:
             return ""

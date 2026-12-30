@@ -36,7 +36,7 @@ on DoltHub starts again from there instead: a local backup behind it would be re
 Putting it back replaces the active ledger, so it needs the user's authority ([`AGENTS.md`](../AGENTS.md)). The accounts and
 passwords are not in it and stay valid. With `D` the deployment's data directory, from the checkout or bundle that runs it:
 
-1. Stop every session that uses the ledger, then the service: `docker compose -p trade-ide stop ledger`.
+1. Stop every session that uses the ledger, then the service: `docker compose -p atelier stop ledger`.
 2. Move the damaged database aside (where there is one) and restore the backup in its place:
 
    ```sh
@@ -46,7 +46,7 @@ passwords are not in it and stay valid. With `D` the deployment's data directory
      DOLT_ROOT_PATH='$D/dolt/home' dolt backup restore 'file://$D/dolt-backups/research/backup' research"
    ```
 
-3. Start it, `docker compose -p trade-ide start ledger`, and check it with `ledger review`. Delete
+3. Start it, `docker compose -p atelier start ledger`, and check it with `ledger review`. Delete
    `research-before-restore` only once the user has seen that nothing is missing.
 
 ## Reading a run again
