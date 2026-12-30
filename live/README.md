@@ -122,9 +122,10 @@ are repeated after 1, 2 and 4 seconds, so an outage of some ten seconds from the
 run; a start again is given back ([Restarts](#restarts)), but not when the native cache does not load or a position cannot be
 reconciled: those do not pass by themselves.
 
-Binance gives an IP 2,400 request weight a minute and past it refuses every request, closes and stops too. Before each account
-read but the brake's, Live asks Binance how much the IP has used, other runs and Nautilus's own checks included, and waits, at
-most for the next minute, while too little would be left. That is about 13 account reads a minute for the whole IP, and an entry
+Binance gives an IP 2,400 request weight a minute and past it refuses every request, closes and stops too. Before the account
+read of an entry or a comparison, and during a start's reads of commissions, Live asks Binance how much the IP has used, other
+runs and Nautilus's own checks included, and waits, at most for the next minute, while too little would be left. No read that a
+stop, a refused close, the brake, a held start or a settlement needs waits for this. That is about 13 account reads a minute for the whole IP, and an entry
 takes one or two. **Two Live runs behind one IP should not rebalance in the same minute**: of ten entries each, the last went
 out two minutes later. A held or GTD entry whose time ends before its turn is denied.
 

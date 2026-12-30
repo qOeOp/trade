@@ -24,8 +24,8 @@ WEIGHT_PER_MINUTE = 1200
 # repeats of failed refreshes not counted here (105 while Binance answers 5xx). Not in that sum: the account refresh every
 # 60 seconds (15 with repeats), open orders read again as the user stream reconnects (80, or 160 if those reads fail: about
 # 2 455 in the worst minute), trades read after a position mismatch, single orders, cancels, instruments (1 each).
-# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an account observation also looks at
-# what Binance has counted for the IP before it begins (engine.live_venue.BinanceReadOnly.heed): other processes and all of these.
+# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's and a comparison's read also
+# look at what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.heed): other processes and all of these.
 ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")

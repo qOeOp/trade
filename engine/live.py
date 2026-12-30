@@ -220,7 +220,6 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     observer = BinanceReadOnly(credentials, origin=venue["rest"], proxy_url=manifest["config"].get("proxy_url"))
     session.account_reader = observer
     try:
-        observer.wait_room(manifest["symbols"], clock=args.mode in ("preflight", "run"))
         clock = observer.clock() if args.mode in ("preflight", "run") else None
         # Many contracts' commissions take minutes (rest_pace): a start again looks at its positions first, and only one that
         # will trade reads them, then the account anew (#6735).
