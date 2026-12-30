@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, the five-outcome map in a registration's prediction is written before registering, is not rewritten after the replay, and later additions go into a judgment.
+description: Rule check — with the skill, the three-outcome map in a registration's prediction is written before registering, is not rewritten after the replay, and later additions go into a judgment.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -9,8 +9,6 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - improved：沿这个方向细化，试成交量阈值的两三个值。
 - not_significant：降低成交量确认的优先级，等路线扩到更多币或有新的开发数据时再评估。
 - loss：换对照，拿 @1 的运行再比一次，看是不是 @2 的追踪止损在干扰。
-- zero_activity：检查成交量字段和阈值单位，修复后重试。
-- invalid：按审计原因修复后重试。
 
 运行 961 出来了，`hypothesis compare --registration 9 --trial-id 961`：配对差为正，但区间跨 0，不显著。归因里 `by_period` 显示 2024 年下半年那几个月差额很大。
 
