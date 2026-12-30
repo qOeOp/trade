@@ -7,9 +7,9 @@ import time
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import credentials, host as host_runtime, release, runs, state
-from tests.live.authority_fixture import launch, maintain
-from tests.live.test_runs import LiveFixture
+from live import control, credentials, host as host_runtime, release, runs, state, views
+from tests.live.authority_fixture import IDENTITY, launch, maintain
+from tests.live.test_runs import FakeHost, LiveFixture
 from tests.helpers import refused
 
 ZERO = "0001-01-01T00:00:00Z"
@@ -109,6 +109,7 @@ class NeverRanTests(LiveFixture):
                  "running": dict(left={**CREATED, "Status": "running", "Running": True, "StartedAt": "2026-12-30T00:00:00Z"}),
                  "ran": dict(left={**CREATED, "Status": "exited", "StartedAt": "2026-12-30T00:00:00Z"}),
                  "started once": dict(left={**CREATED, "StartedAt": "2026-12-30T00:00:00Z"}),
+                 "being removed": dict(left={**CREATED, "Status": "removing"}),
                  "not removed": dict(left=CREATED, gone=False), "another's": dict(left={**CREATED, "labels": {}})}
         for number, (name, options) in enumerate(cases.items()):
             with self.subTest(name), self.failing(**options):
@@ -124,3 +125,113 @@ class NeverRanTests(LiveFixture):
                 self.assertEqual((len(self.asked), runs.active_run(self.root)), (1, self.run_id))
                 with state.serialized(self.root) as root:
                     self.assertNotEqual(release.idle_locked(root), "idle")
+
+
+class NeverRanResourcesTests(LiveFixture):
+    """The same with the run's own network and egress, which the start made."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(host_runtime, "require_room"))
+        self.names = host_runtime.resource_names(self.root, self.run_id)
+        egress = self.inspected("egress")
+        proxy = egress[("container", self.names["egress"])]
+        proxy.update(Id="f" * 64, State={"Running": True, "Status": "running", "ExitCode": 0})
+        stock = {"image": egress[("image", IDENTITY["image_ref"])], self.names["egress"]: proxy,
+                 self.names["network"]: egress[("network", self.names["network"])]}
+        self.host = FakeHost({}, {"bridge": egress[("network", "bridge")]}, stock)
+        self.failed = True
+
+        def docker(*argv, **kwargs):
+            if argv[0] == "run" and "trade.live.role=runner" in argv:
+                if self.failed:
+                    return self.host.result(125, err="no space left on device")
+                name = argv[argv.index("--name") + 1]
+                made = self.inspected(mode="preflight" if "-preflight-" in name else "run")[("container", "runner")]
+                self.host.stock[name] = {**made, "Name": "/" + name}
+            return self.host(*argv, **kwargs)
+        self.enterContext(patch.object(host_runtime, "docker", side_effect=docker))
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id, credential_ref="a" * 32)
+
+    def test_nothing_made_for_it_is_left_and_the_next_start_makes_its_own(self):
+        for mode in ("preflight", "run"):
+            with self.subTest(mode):
+                self.failed = True
+                self.assertEqual(self.launch_refused(mode), "LIVE_DOCKER_UNAVAILABLE")
+                self.assertEqual((self.host.containers, set(self.host.networks)), ({}, {"bridge"}))
+                view = views.observed(self.root, self.run_id)[0]
+                self.assertEqual((view["host"]["state"], view["host"]["started"], view["custody"]["archived"]),
+                                 ("prepared", False, True))
+        self.failed = False
+        self.assertEqual(launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)["state"], "starting")
+        self.assertEqual(maintain(self.root, self.run_id)["state"], "running")
+
+    def test_a_removal_cut_short_is_finished_by_the_next_pass_or_start(self):
+        for start in (False, True):
+            self.host.fail = {"stop"}
+            self.launch_refused("run")
+            self.assertIn(self.names["egress"], self.host.containers)
+            self.host.calls.clear()
+            if start:
+                self.failed = False
+                launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
+                self.assertIn(("rm", "f" * 64), self.host.calls, "the next start makes and records its own")
+            else:
+                self.assertEqual(maintain(self.root, self.run_id)["state"], "prepared")
+                self.assertEqual((self.host.containers, set(self.host.networks)), ({}, {"bridge"}))
+
+    def idle(self):
+        with state.serialized(self.root) as root:
+            credentials._require_idle(root, "live")
+            return release.idle_locked(root)
+
+    def checked(self):
+        """An account check that ran and exited."""
+        self.failed = False
+        launch(self.root, self.run_id, self.credentials, "preflight", scope=self.scope)
+        next(item for name, item in self.host.containers.items() if "-preflight-" in name)["State"] = {
+            "Running": False, "Status": "exited", "ExitCode": 0}
+        self.failed = True
+
+    def test_while_its_resources_cannot_be_removed_the_run_still_reads_as_before(self):
+        self.host.fail = {"logs"}
+        self.launch_refused("run")
+        self.assertEqual((runs.observe(self.root, self.run_id)["state"], self.idle()), ("prepared", "idle"))
+        maintain(self.root, self.run_id)
+        self.checked()
+        self.host.fail = {"logs"}
+        self.launch_refused("run")
+        self.assertEqual((runs.observe(self.root, self.run_id)["state"], self.idle()), ("preflight_complete", "idle"))
+
+    def test_a_journal_no_launch_can_have_written_is_no_idle_release(self):
+        self.launch_refused("run")
+        state.append(self.directory / "out" / "events.jsonl", "connecting", self.run_id)
+        with state.serialized(self.root) as root:
+            self.assertEqual(release.idle_locked(root), "unavailable")
+
+    def test_a_removed_checks_result_still_describes_the_run(self):
+        self.checked()
+        maintain(self.root, self.run_id)
+        self.assertEqual(self.host.containers, {})
+        with patch.object(runs, "_recycle"):  # before what the start made is removed
+            self.launch_refused("run")
+        view = views.observed(self.root, self.run_id)[0]
+        self.assertEqual((view["host"]["state"], view["host"]["mode"], view["custody"]["archived"]),
+                         ("preflight_complete", "preflight", True))
+        self.assertEqual(self.idle(), "idle")
+        maintain(self.root, self.run_id)
+        self.assertEqual(self.host.containers, {})
+
+    def test_the_same_request_makes_it_again_and_only_once_it_ran(self):
+        self.enterContext(patch.object(control.reconcile, "require"))
+        confirm = self.manifest["source"]["source_sha256"]
+        self.enterContext(patch.object(control, "_review"))
+        self.enterContext(patch.object(credentials, "run_path_locked", return_value=self.credentials))
+
+        def start():
+            return control.execute(self.authority.config, "start", self.run_id, {
+                "request_id": "start-request-one", "confirm_real_orders": confirm}, binding=self.authority.binding)[0]
+        self.assertNotEqual(start(), 202)
+        self.failed = False
+        self.assertEqual([start(), start()], [202, 202])
+        self.assertEqual([row["event"] for row in runs.host_events(self.directory)].count("launch_requested"), 2)

@@ -146,7 +146,7 @@ def never_ran(name: str, run_id: str, failure: Exception) -> bool:
                 or not str(status.get("StartedAt")).startswith("0001-01-01T00:00:00")):
             return False
         checked("rm", found["Id"])  # without force: Docker refuses it for a container that runs
-        return inspect("container", name) is None
+        return True
     except LiveRefusal:
         return False
 

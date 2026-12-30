@@ -76,7 +76,8 @@ no reply it offers **Send again**, which sends the same request: a published pre
 container cannot be found, no new launch of the run is made, the control's own restart included (`LIVE_DOCKER_UNAVAILABLE`),
 and STOP stays available. One case is settled at once: `docker run` answered an error, and Docker says there is no such
 container, or one created and never started, which is removed (`launch_never_ran`). The run is then as it was before: a first
-start gives the account back and can be asked again, with its Paper check and passphrase; an interrupted run is started again,
+start gives the account and its network back and can be asked again, by the same request too, with its Paper check and
+passphrase; an interrupted run is started again,
 within the control's restarts an hour. After a timeout, or while Docker does not answer, the runner may be alive and the
 account stays held.
 
