@@ -22,6 +22,14 @@ from engine.live_venue import (
 from tests.helpers import refused
 
 
+class Answer(io.BytesIO):
+    """An HTTP 200 answer, with the IP's weight in Binance's minute when `used` is given."""
+
+    def __init__(self, body, used=None):
+        super().__init__(json.dumps(body).encode())
+        self.headers = {} if used is None else {"X-MBX-USED-WEIGHT-1M": str(used)}
+
+
 def venue_clock() -> list[dict]:
     """A reading of the venue's time with no offset, as BinanceReadOnly.clock returns it."""
     now = time.time_ns()
@@ -95,7 +103,7 @@ def answering_200(server_time=None, exchange_info=None, **wrong) -> BinanceReadO
         path = urllib.parse.urlsplit(request.full_url).path
         answer = (server_time or {"serverTime": time.time_ns() // 1_000_000}) if path == BinanceReadOnly.TIME \
             else answers[path]
-        return io.BytesIO(json.dumps(answer).encode())
+        return Answer(answer)
 
     client = BinanceReadOnly(Credentials("test-key", "test-secret"))
     client.opener = SimpleNamespace(open=respond)
@@ -460,7 +468,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
         def response(request, timeout):
             seen.append(request)
             if request.full_url.endswith("/time"):
-                return io.BytesIO(b'{"serverTime":123}')
+                return Answer({"serverTime": 123})
             raise urllib.error.HTTPError(request.full_url, 401, "hidden-key", {}, io.BytesIO(b"hidden-secret"))
 
         with patch.object(client.opener, "open", side_effect=response):
@@ -482,10 +490,12 @@ class ReadWeightTest(unittest.TestCase):
         self.addCleanup(rest_pace.clear)
         self.now = 0.0
         self.sent: list[tuple[float, str, int]] = []  # (when, path, Binance's weight)
-        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
-        paced = patch("engine.rest_pace.time", clock)
-        paced.start()
-        self.addCleanup(paced.stop)
+        self.others: dict[float, int] = {}  # minute -> what else the IP sends in it
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep, time_ns=time.time_ns, monotonic_ns=time.monotonic_ns)
+        for module in ("rest_pace", "live_venue"):
+            paced = patch(f"engine.{module}.time", clock)
+            paced.start()
+            self.addCleanup(paced.stop)
 
     def sleep(self, seconds):
         self.now += seconds
@@ -499,7 +509,7 @@ class ReadWeightTest(unittest.TestCase):
                    "/fapi/v1/symbolConfig": [{**details["config"][0], "symbol": name} for name in self.SYMBOLS],
                    "/fapi/v1/premiumIndex": [{**details["mark"], "symbol": name} for name in self.SYMBOLS],
                    "/fapi/v1/commissionRate": {"makerCommissionRate": "0.0002", "takerCommissionRate": "0.0005"},
-                   BinanceReadOnly.TIME: {"serverTime": 1}}
+                   }
         # Binance's published weights (with a symbol, without one), independent of engine.rest_pace's table
         weights = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v3/positionRisk": (5, 5),
                    "/fapi/v1/symbolConfig": (5, 5), "/fapi/v1/commissionRate": (20, 20),
@@ -509,7 +519,9 @@ class ReadWeightTest(unittest.TestCase):
             parts = urllib.parse.urlsplit(request.full_url)
             weight = weights.get(parts.path, (1, 1))[0 if "symbol" in urllib.parse.parse_qs(parts.query) else 1]
             self.sent.append((self.now, parts.path, weight))
-            return io.BytesIO(json.dumps(answers[parts.path]).encode())
+            minute = [weight for at, _, weight in self.sent if at // 60 == self.now // 60]
+            return Answer(answers.get(parts.path, {"serverTime": int(self.now * 1000)}),
+                          sum(minute) + self.others.get(self.now // 60, 0))
 
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))
         client.opener = SimpleNamespace(open=respond)
@@ -551,6 +563,42 @@ class ReadWeightTest(unittest.TestCase):
         self.assertLessEqual(heaviest, 1800)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
+
+    def test_an_observation_waits_for_the_next_minute_where_the_ip_has_used_too_much_of_this_one(self):
+        """Another run's reads and Nautilus's are in Binance's count alone (#6758)."""
+        for others, seconds, waits in ((1430, 0, False), (1500, 0, True), (1500, 30, False), (2130, 58, False), (2160, 58, True)):
+            with self.subTest(others=others, seconds=seconds):
+                rest_pace.clear()
+                self.sent.clear()
+                self.now, self.others = float(seconds), {0: others}
+                client = self.client()
+                client.wait_room(self.SYMBOLS, clock=True)
+                began = self.now
+                self.assertEqual(began > seconds, waits)
+                self.assertLess(began, 65)
+                client.clock()
+                self.observe(client, self.SYMBOLS)
+                self.assertEqual(self.now, began)  # begun, it waits no more
+        self.others = {0: 2300, 1: 2300}
+        self.now = 30.0
+        self.assertEqual(refused(self.client().wait_room, self.SYMBOLS, error=Refusal).code, "LIVE_ACCOUNT_UNAVAILABLE")
+        self.assertLess(self.now, 100)  # an entry's read may wait 60 s for its room, noticed 30 s later (engine.live_observation)
+        asked = self.now
+        client.wait_room(self.SYMBOLS, wallet=True)  # the brake's own light read goes
+        self.assertEqual(self.now, asked)
+
+    def test_thirteen_entries_in_a_row_wait_for_nothing_on_an_ip_with_no_other_run(self):
+        """One a second, Nautilus's checks beside them; this process's own 1 800 has room for fourteen."""
+        client, began = self.client(), []
+        for second in range(14):
+            self.others = {0: second * 340 // 60}
+            client.wait_room(self.SYMBOLS, clock=True)
+            began.append(self.now)
+            client.clock()
+            client.snapshot(self.SYMBOLS)
+            self.now += 1
+        self.assertEqual(began[:13], [float(second) for second in range(13)])
+        self.assertLessEqual(began[13], 20)
 
     def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
         """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""
@@ -603,7 +651,7 @@ class ReadRetryTest(unittest.TestCase):
                 raise urllib.error.HTTPError(request.full_url, answer % 1000, "x", headers, io.BytesIO(b""))
             if isinstance(answer, Exception):
                 raise answer
-            return io.BytesIO(json.dumps(answer).encode())
+            return Answer(answer)
 
         client.opener = SimpleNamespace(open=respond)
         with patch("engine.live_venue.time.sleep") as sleep:
