@@ -830,7 +830,7 @@ class LiveTests(unittest.TestCase):
             with self.subTest(name):
                 (self.output / "events.jsonl").write_text(journal)
                 self.assertTrue(live.resumable(self.output))
-                with mock.patch.object(live.BinanceReadOnly, "snapshot", side_effect=reads), \
+                with mock.patch.object(live.BinanceReadOnly, "snapshot", side_effect=[self.flat_snapshot(), *reads]), \
                         mock.patch.object(live, "source_outcome"), \
                         mock.patch.object(live, "build_node", side_effect=exits_flat), \
                         mock.patch.multiple(live, **{"LiveCache": mock.Mock(), **replaced}):
@@ -1119,7 +1119,7 @@ class LiveTests(unittest.TestCase):
                 return node
 
             with mock.patch.object(live.BinanceReadOnly, "snapshot",
-                                   side_effect=[self.flat_snapshot(), final_snapshot]), \
+                                   side_effect=[self.flat_snapshot(), self.flat_snapshot(), final_snapshot]), \
                     mock.patch.object(live, "LiveCache"), mock.patch.object(live, "KlineEvents"), \
                     mock.patch.object(live, "source_outcome"), mock.patch.object(live, "build_node", side_effect=build):
                 return live.execute(args), seen[0]
@@ -1485,6 +1485,35 @@ class LiveTests(unittest.TestCase):
         last = self.events()[-1]
         self.assertEqual((last["event"], last["code"]), ("unresolved", "LIVE_ACCOUNT_RESPONSE"))
         self.assertFalse(live.resumable(self.output))
+
+    def test_a_start_again_reads_its_positions_before_any_commission(self):
+        """#6735: many contracts' commissions take minutes. Only a start that will trade reads them, then the account anew."""
+        args = self.armed_run()
+        journal = (self.output / "events.jsonl").read_text()
+        flat, held = self.flat_snapshot(), self.held_snapshot()
+        cases = {"flat": ([flat, flat], None, [False, True], "run"), "holding": ([held], None, [False], "held"),
+                 "opened meanwhile": ([flat, held], None, [False, True], "held"),
+                 "a begun stop": ([held], "drawdown", [False], "finish"), "a begun stop, flat": ([flat], "drawdown", [False], "finish")}
+        for name, (reads, begun, fees, mode) in cases.items():
+            with self.subTest(name):
+                (self.output / "events.jsonl").write_text(journal)
+                if begun:
+                    live.Session(self.manifest, self.output, "run").event("stopping", reason=begun)
+                with mock.patch.object(live.BinanceReadOnly, "snapshot", side_effect=reads) as read, \
+                        mock.patch.object(live, "LiveCache"), \
+                        mock.patch.object(live, "build_node", side_effect=RuntimeError("built")) as build:
+                    with self.assertRaisesRegex(RuntimeError, "built"):
+                        live.execute(args)
+                self.assertEqual([call.kwargs["fees"] for call in read.call_args_list], fees)
+                self.assertEqual(build.call_args.args[0].mode, mode)
+
+    def test_a_first_start_reads_the_commissions_and_a_reconciliation_none(self):
+        for mode, fees in (("preflight", True), ("reconcile", False)):
+            (self.output / "armed.json").write_text("{}")
+            with self.subTest(mode), mock.patch.object(live, "require_admission"), \
+                    mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=self.flat_snapshot()) as read:
+                self.assertEqual(live.execute(self.runner_args(mode)), 0)
+                read.assert_called_once_with(["BTCUSDT"], fees=fees)
 
     def test_a_start_again_whose_first_read_succeeds_after_long_retries_goes_on(self):
         """Only the stamp of the read's first request is old: its retries outlasted the age limit, then it succeeded."""

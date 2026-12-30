@@ -198,9 +198,9 @@ class BinanceReadOnly:
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
         """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and
         mark come in one read each, so a snapshot weighs the same (117) for one contract or hundreds (#4682). With
-        `fees`, each contract's commission too (weight 20 a contract): read once a process, at its start's read
-        (engine.live), before that read's account (observed_ns); a start's observations record it (live/compare.py),
-        an entry's or a comparison's do not need it. The account's reads wait for room for all of them first, never between."""
+        `fees`, each contract's commission too (weight 20 a contract): read once a process, at the start's read of one that
+        will trade (engine.live), before that read's account (observed_ns); its observations record it (live/compare.py),
+        an entry's, a comparison's or a held start's do not need it. The account's reads wait for room for all of them first, never between."""
         unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
         rest_pace.room(self.origin, self.weight(symbols, fees=fees))
         for symbol in unread:
@@ -259,14 +259,19 @@ def require_clock(snapshot: dict) -> None:
                                     f"the limits are {CLOCK_AHEAD_MS} and {CLOCK_BEHIND_MS}")
 
 
-def require_flat(snapshot: dict) -> None:
-    """First arming never claims pre-existing positions or orders as strategy-owned."""
+def flat(snapshot: dict) -> bool:
+    """Whether the account holds no position and no open or conditional order."""
     try:
         held = any(Decimal(row["positionAmt"]) != 0 for row in snapshot["positions"])
         working = bool(snapshot["orders"] or snapshot["algo_orders"])
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position/order observations") from exc
-    if held or working:
+    return not (held or working)
+
+
+def require_flat(snapshot: dict) -> None:
+    """First arming never claims pre-existing positions or orders as strategy-owned."""
+    if not flat(snapshot):
         raise Refusal("LIVE_ACCOUNT_NOT_FLAT", "new Live execution requires no account positions or open orders")
 
 

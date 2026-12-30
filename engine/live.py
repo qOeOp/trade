@@ -36,7 +36,7 @@ from engine import strategy as strategy_runtime
 from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
-from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
+from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, flat, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
 from engine.live_records import contract, journal, keep, pending_orders, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
@@ -225,7 +225,11 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     session.account_reader = observer
     try:
         clock = observer.clock() if args.mode in ("preflight", "run") else None
-        snapshot = observer.snapshot(manifest["symbols"], fees=True)
+        # Many contracts' commissions take minutes (rest_pace): a start again looks at its positions first, and only one that
+        # will trade reads them, then the account anew (#6735).
+        snapshot = observer.snapshot(manifest["symbols"], fees=args.mode != "reconcile" and not resuming)
+        if resuming and session.begun_stop is None and flat(snapshot):
+            snapshot = observer.snapshot(manifest["symbols"], fees=True)
         answered = moment()
         if clock is not None:
             snapshot["clock"] = clock
@@ -250,13 +254,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         require_account_mode(snapshot, manifest, answered=answered)
         if session.begun_stop is not None:
             session.mode = "finish"  # no source, on a flat account too: the run is over once the stop is finished
-        else:
-            try:
-                require_flat(snapshot)
-            except Refusal as exc:
-                if exc.code != "LIVE_ACCOUNT_NOT_FLAT":
-                    raise
-                session.mode = "held"  # observe only until the account is flat; the user is told
+        elif not flat(snapshot):
+            session.mode = "held"  # observe only until the account is flat; the user is told
         session.armed_ns = json.loads(read_regular_file(args.output / "armed.json"))["observed_ns"]
         live_brake.resume(session, args.output)  # the first arming's cash floor and the highest equity since
         session.event("resuming", held=session.mode != "run", observation=observation)
