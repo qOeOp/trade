@@ -1,5 +1,7 @@
-"""The klines Binance did not push, read once from its REST (engine.live_refetch); on a node: test_lost_kline."""
+"""The klines Binance did not push, read once from its REST (engine.live_refetch); on a node: tests.live_loopback.test_fetched_kline."""
 
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -24,6 +26,7 @@ def bar(close):
 
 class RefetchTests(unittest.TestCase):
     def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         rest_pace.clear()
         self.addCleanup(rest_pace.clear)
         source = SimpleNamespace(_runner_klines={"bars": {KIND}, "flows": set()}, _live_symbol="BTCUSDT",
@@ -31,44 +34,68 @@ class RefetchTests(unittest.TestCase):
         self.came = source._boundary["came"]
         self.session = SimpleNamespace(refetch=live_refetch.Refetch(), sources={"BTCUSDT": source}, event=mock.Mock(),
                                        connection=live_connection.Connection(), settlement=SimpleNamespace(ended=set()),
-                                       manifest={"config": {"environment": "live"}})
+                                       manifest={"config": {"environment": "live"}}, any_source=lambda: source,
+                                       catalog=lambda: self.root)
+        source._live, source.on_bar, source.on_data = self.session, mock.Mock(), mock.Mock()
+        self.source = source
         self.rows: list = []  # what each read answers
         self.asked: list = []
         self.cancelled: list = []
 
         def submit(_, kind, close, *rest):
             self.asked.append((kind, close))
-            found = self.rows.pop(0)
-            return SimpleNamespace(done=lambda: found != "running", exception=lambda: found if isinstance(found, OSError) else None,
-                                   result=lambda: found, cancel=lambda: self.cancelled.append(kind))
+            return self.read(self.rows.pop(0), kind)
         self.enterContext(mock.patch.object(live_refetch.POOL, "submit", submit))
-        self.hand = self.enterContext(mock.patch.object(live_refetch, "_hand", side_effect=self.handed))
+        self.enterContext(mock.patch.object(live_refetch, "native_cache", return_value=SimpleNamespace(
+            instrument=lambda _: SimpleNamespace(price_precision=1, size_precision=3))))
+        self.requested = self.enterContext(mock.patch.object(live_refetch.Strategy, "request_bars"))
 
-    def handed(self, session, kind, close, row):
-        if row is None:
-            raise TypeError("no row")
-        self.came[kind] = session.refetch.fetched[kind] = close
+    def read(self, found, kind=KIND):
+        return SimpleNamespace(done=lambda: found != "running", exception=lambda: found if isinstance(found, OSError) else None,
+                               result=lambda: found, cancel=lambda: self.cancelled.append(kind))
+
+    def kline(self, close=CLOSE):
+        file = self.root / f"{close}.parquet"
+        file.touch()
+        return bar(close), [], file
 
     def tick(self, seconds, close=CLOSE):
         live_refetch.tick(self.session, close + seconds * 10**9)
 
     def test_a_missing_kline_is_read_once_at_its_time_and_never_two_closes_in_a_row(self):
-        self.rows = [["row"]]
+        self.rows = [self.kline()]
         self.tick(FETCH_NS // 10**9 - 1)
         self.assertEqual(self.asked, [])
         self.tick(16)
         self.tick(17)
-        self.assertEqual((self.asked, self.hand.call_count), ([(KIND, CLOSE)], 1))
+        self.assertEqual((self.asked, self.requested.call_count), ([(KIND, CLOSE)], 1))
         self.session.event.assert_called_once_with("klines_fetched", strict=False, close_ns=CLOSE, bar_types=[KIND], unread=[])
+        self.came[KIND] = CLOSE
         self.tick(16, CLOSE + STEP)  # the stream stays silent: this one is missing
         self.assertEqual(len(self.asked), 1)
         self.came[KIND] = CLOSE + STEP  # pushed again
-        self.rows = [["row"]]
+        self.rows = [self.kline(CLOSE + 2 * STEP)]
         self.tick(16, CLOSE + 2 * STEP)
         self.assertEqual(self.asked[1:], [(KIND, CLOSE + 2 * STEP)])
 
+    def test_each_instance_gets_its_own_answer_once_and_the_last_takes_the_file_away(self):
+        other = SimpleNamespace(**{**vars(self.source), "on_bar": mock.Mock()})
+        self.session.sources["ETHUSDT"] = other
+        self.source._runner_klines = {"bars": {KIND}, "flows": {KIND}}
+        self.rows = [kline := self.kline()]
+        self.tick(16)
+        self.assertFalse(live_refetch.answered(self.source, [bar(CLOSE - STEP)]))  # another request's
+        with mock.patch.object(live_refetch.flow, "of_kline", return_value="flow"):
+            self.assertTrue(live_refetch.answered(self.source, [kline[0]]))
+        self.assertFalse(live_refetch.answered(self.source, [kline[0]]))
+        self.assertTrue(kline[2].exists())
+        self.assertTrue(live_refetch.answered(other, [kline[0]]))
+        self.assertFalse(kline[2].exists())
+        self.assertEqual([one.on_bar.call_args.args[0].ts_event for one in (self.source, other)], [kline[0].ts_event] * 2)
+        self.source.on_data.assert_called_once_with("flow")
+
     def test_nothing_is_handed_from_a_failed_or_late_read_nor_when_the_push_came_first(self):
-        for rows, late in (([OSError()], False), ([None], False), (["running"], True)):
+        for rows, late in (([OSError()], False), (["running"], True)):
             with self.subTest(rows=rows):
                 self.session.refetch, self.rows = live_refetch.Refetch(), rows
                 self.tick(16)
@@ -76,11 +103,18 @@ class RefetchTests(unittest.TestCase):
         self.session.refetch, self.rows = live_refetch.Refetch(), ["running"]
         self.tick(16)
         self.came[KIND] = CLOSE
-        self.session.refetch.reading[KIND] = SimpleNamespace(done=lambda: True, exception=lambda: None, result=lambda: ["row"])
+        self.session.refetch.reading[KIND] = self.read(kline := self.kline())
         self.tick(17)
-        self.assertEqual(self.session.refetch.fetched, {})
-        self.assertEqual([call.kwargs["unread"] for call in self.session.event.call_args_list], [[KIND]] * 3)
+        self.assertEqual((self.session.refetch.fetched, kline[2].exists()), ({}, False))
+        self.assertEqual([call.kwargs["unread"] for call in self.session.event.call_args_list], [[KIND]] * 2)
         self.assertEqual(self.cancelled, [KIND])
+        self.requested.assert_not_called()
+
+    def test_an_answer_that_never_comes_is_given_up_with_its_file_at_the_next_minute(self):
+        self.rows = [kline := self.kline()]
+        self.tick(16)
+        self.tick(61)
+        self.assertFalse(kline[2].exists() or live_refetch.answered(self.source, [kline[0]]))
 
     def test_nothing_is_read_past_the_budget_during_a_ban_after_a_missing_bar_or_on_a_halted_contract(self):
         self.assertFalse(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE + 1))

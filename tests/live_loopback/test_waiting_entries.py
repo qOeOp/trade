@@ -62,6 +62,7 @@ class WaitingEntryTests(unittest.TestCase):
             run.ready()
             entering.append(True)
             run.venue.withhold(SYMBOLS[0], "5m", 59)
+            run.venue.fail("GET", "/fapi/v1/klines", 503, times=9)  # else it is read 15 s after its close (engine.live_refetch)
             minute = int(time.time()) // 60 + 1  # the first planned bar's close; the five minutes' is a multiple of 5
             for _ in range(-minute % 5):
                 run.venue.bar(SYMBOLS[0], TERMS["price"])

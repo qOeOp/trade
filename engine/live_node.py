@@ -8,7 +8,7 @@ from nautilus_trader.common import Environment
 from nautilus_trader.live import LiveExecutionEngineConfig, LiveRiskEngineConfig, SubmissionRecoveryPolicy
 from nautilus_trader.model import AccountId, ExecAlgorithmId, OmsType
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
-from engine import history, live_refetch, strategy as strategy_runtime, warmup_venue
+from engine import history, strategy as strategy_runtime, warmup_venue
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import Credentials
 from engine.live_lifecycle import Keeper, Observer
@@ -62,8 +62,6 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     # entry is valued at the admission boundary; all remaining native risk stays on.
     builder.with_risk_engine_config(LiveRiskEngineConfig(max_order_submit_rate=MAX_ORDER_SUBMIT_RATE))
     builder.with_delay_post_stop_secs(5)
-    if session.mode == "run":
-        live_refetch.add_client(builder, session)
     builder.add_exec_client("BINANCE", BinanceExecutionClientFactory(), BinanceExecutionClientConfig(
         account_id=AccountId(manifest["account_id"]), product_type=BinanceProductType.USD_M,
         environment=binance, api_key=credentials.api_key, api_secret=credentials.api_secret,

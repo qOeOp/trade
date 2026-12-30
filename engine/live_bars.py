@@ -27,7 +27,7 @@ def bar(session, bar, symbol: str, since: int | None = None) -> bool:
     state.bars[symbol, kind] = bar.ts_event
     if since is not None:  # later than `previous` after the source subscribed again
         previous = max(since - MILLISECOND_NS, previous or 0)
-    fetched = session.refetch is not None and session.refetch.fetched.get(kind) == bar.ts_event + MILLISECOND_NS
+    fetched = session.refetch.fetched.get(kind) == bar.ts_event + MILLISECOND_NS
     if state.reconnected is not None and not state.bar_since_reconnect and not fetched:  # one read shows no feed
         state.bar_since_reconnect = True
     if previous is not None and bar.ts_event - previous > step:
