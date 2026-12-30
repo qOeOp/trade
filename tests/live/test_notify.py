@@ -506,11 +506,12 @@ class Sending(Base):
                 self.assertEqual("exposure may remain" in text, not flat)
                 self.assertEqual("did not end cleanly" in text and "Reconcile account" in text, flat)
                 self.assertIn("native_order_failure", text)
-        # Reconciled again and again: the last message says what the last one found.
-        for at, (event, said) in enumerate((("reconcile_stopped", "exposure may remain"),
-                                            ("reconciled_flat", "did not end cleanly"),
+        # Reconciled again and again: the last message says what the last one found; one that was killed wrote no event.
+        for at, (event, said) in enumerate(((None, "exposure may remain"), ("reconciled_flat", "did not end cleanly"),
+                                            (None, "exposure may remain"), ("venue_flat", "did not end cleanly"),
                                             ("reconcile_stopped", "exposure may remain"))):
-            self.facts = [run("run-9", "unresolved", mode="reconcile", terminal={"event": event, "observed_ns": str(at)})]
+            self.facts = [run("run-9", "unresolved", mode="reconcile", launched_ns=at,
+                              terminal=event and {"event": event, "observed_ns": "9"})]
             (text,) = self.tick(DAY + 20 + at).texts()
             self.assertIn(said, text)
             self.assertEqual(self.tick(DAY + 20 + at).texts(), [], "once")
@@ -824,6 +825,7 @@ class Collecting(LiveViewFixture):
         facts = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
         self.assertEqual([fact["source_name"] for fact in facts], ["example@1"])
         self.assertEqual(facts[0]["stop_reason"], "other")
+        self.assertIsNone(facts[0]["launched_ns"], "never launched")
         texts = [text for _, text in notify.messages(facts[0])]
         self.assertEqual(texts, ["Live run probe-one (example@1) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."])
         # The release names the IDE's page; each notice then ends with the run's page there, under the same key.
@@ -837,3 +839,7 @@ class Collecting(LiveViewFixture):
         self.assertEqual(notify.collect(SimpleNamespace(root=self.root,
                                                         runtime=self.manifest["runtime"]["image_ref"]), {"probe-one"}),
                          [])
+        state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="reconcile", container="r",
+                     observed_ns=7)
+        (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
+        self.assertEqual(fact["launched_ns"], 7)

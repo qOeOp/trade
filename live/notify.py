@@ -12,7 +12,7 @@ docs/plans/live-telegram-notify-20261110.zh.md records the decision.
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import copy
 from datetime import date, timedelta
 import os
@@ -226,6 +226,8 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
         run["inputs_damaged"] = _inputs_damaged(config.root, run)
+        with suppress(LiveRefusal):
+            run["launched_ns"] = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         result.append(run)
     return result
 
@@ -402,8 +404,8 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         if attention:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
-    # A run may be reconciled again, so each such ending is told: one with something open also after a flat one.
-    ending = f"{run_id}:unresolved:{mode}" + (f":{terminal['observed_ns']}" if mode == "reconcile" and terminal else "")
+    # A run may be reconciled again, so each reconciliation's ending is told: one with something open also after a flat one.
+    ending = f"{run_id}:unresolved:{mode}" + (f":{run.get('launched_ns')}" if mode == "reconcile" else "")
     if current == "unresolved" and terminal.get("event") in runs.FLAT:
         result.append((f"{ending}:flat",
                        f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
