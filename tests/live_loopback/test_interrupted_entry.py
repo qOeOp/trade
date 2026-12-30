@@ -1,6 +1,7 @@
 """Live on the loopback venue when SIGTERM interrupts a run whose source answers an order event with a new entry (#6752): the
 entry is denied alone, the position keeps its stop, and the run starts again."""
 
+import threading
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, Loopback, needs_redis
@@ -52,10 +53,13 @@ class InterruptedEntryTests(unittest.TestCase):
     def test_an_entry_sent_on_a_fill_of_the_stop_while_the_interruption_waits(self):
         with Loopback(wallet="1000", source=SOURCE + AGAIN.replace("if not self.cache.order(event.client_order_id).is_reduce_only", "if False")) as run:
             self.begin(run, True)
-            run.venue.fail("DELETE", "/fapi/v1/order", 503, {"code": -1001, "msg": "Internal error."})  # the first cancel is asked for again
+            filled = threading.Event()
+            run.venue.hang("DELETE", "/fapi/v1/order", filled)  # the resting entry's cancel is still on its way
             run.interrupt()
             run.wait_event("stopping")
             run.venue.trade_at(SYMBOL, "75200.0")  # the stop, not yet the resting entry
+            run.wait_event("entry_denied")
+            filled.set()
             self.placed += 1  # the stop's own order
             self.interrupted(run)
             run.start()
