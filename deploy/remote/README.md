@@ -78,7 +78,7 @@ When the release list cannot be read, `release-ready` fails and `deploy-ready` s
 Before a release that changes setup, the entry, the services' definition or Paper's containers, rehearse it: `gh
 workflow run rehearse-setup.yml` installs the newest released version on throwaway runners and moves it to `main`'s images,
 with a ledger and an open Paper run (about 13 minutes; [`rehearse-setup.py`](../../.github/scripts/rehearse-setup.py)). It
-publishes nothing.
+publishes nothing. With `-f later_line=true` the version starts a new line and the move is the confirmed cutover.
 
 To release, start the `release` workflow (Actions, release, Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`)
 with a version above the released ones of its line and of earlier lines. Starting it is the owner's release decision, and everything after is automatic:
