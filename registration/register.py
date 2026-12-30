@@ -3,7 +3,7 @@
 `registration.retryable`, `registration.control_trial`).
 
 A registration locks one hypothesis before any replay of it: the pre-registered text (prediction, changed
-duties, rationale, sources, conditions), the control run and comparison design, the registration it retries,
+duties, rationale, sources), the control run and comparison design, the registration it retries,
 the grid of candidates with the source review of each one's precheck, and the execution identity the product
 probed (runtime image, market day, universe rule, lifecycle bundle, export content, comparable
 configuration): one research_registration row on its open line, its grid points and its design. Its parent
@@ -166,7 +166,7 @@ def validate_design(value) -> None:
         lacking, extra = sorted(set(DESIGN_KEYS) - set(value)), sorted(map(str, set(value) - set(DESIGN_KEYS)))
         raise _invalid("comparison must hold exactly " + ", ".join(DESIGN_KEYS),
                        *[f"comparison.{key}" for key in lacking + extra])
-    if value["method"] not in METHODS:
+    if value["method"] not in list(METHODS):  # it may be no text
         raise invalid(f"must be {' or '.join(METHODS)}", "method")
     effect = value["minimum_effect"]
     if not isinstance(effect, (int, float)) or isinstance(effect, bool) or not math.isfinite(effect) or effect < 0:
@@ -661,6 +661,7 @@ def design_of(row: Mapping) -> dict | None:
 
 def with_constants(design: Mapping) -> dict:
     """A declared design with its method's constants, as the comparison computes with it."""
+    validate_design(design)
     return {**design, **METHODS[design["method"]]}
 
 

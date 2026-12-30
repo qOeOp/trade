@@ -37,7 +37,7 @@ class DesignTests(unittest.TestCase):
         register.validate_design(DESIGN)
         register.validate_design({**DESIGN, "minimum_effect": 0})
         cases = [None, {**DESIGN, "extra": 1}, {k: v for k, v in DESIGN.items() if k != "minimum_effect"},
-                 {**DESIGN, "method": "t-test"}, {**DESIGN, "alpha": 0.05}, register.with_constants(DESIGN),
+                 {**DESIGN, "method": "t-test"}, {**DESIGN, "method": [DESIGN["method"]]}, {**DESIGN, "alpha": 0.05}, register.with_constants(DESIGN),
                  {**DESIGN, "minimum_effect": -0.01}, {**DESIGN, "minimum_effect": float("inf")},
                  {**DESIGN, "design_reason": "  "}, {**DESIGN, "design_reason": "x" * (register.TEXT_LIMIT + 1)}]
         for case in cases:
