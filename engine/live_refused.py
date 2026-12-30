@@ -19,13 +19,14 @@ NOT_TAKEN = "submit-order-error: "
 REDUCE_ONLY_REFUSED = "Binance error -2022 "  # "ReduceOnly Order is rejected."; read from the loopback venue only
 REDUCE_ONLY_DENIED = "REDUCE_ONLY_WOULD_INCREASE_POSITION"  # Nautilus's reason for a close of a position it holds closed
 # A close of the source's refused for having nothing to close is judged within this long, a comparison under way and its own
-# included; then it fails the run (settle_refused).
+# included, once the native cache answers (Session.persistence_late); then it fails the run (settle_refused).
 REFUSED_NS = 15 * 10**9
 
 
 @dataclass
 class RefusedClose:
     refused_ns: int  # monotonic
+    judged_from_ns: int  # monotonic: REFUSED_NS counts from here, the refusal or the last tick without the native cache's answer
     position_id: Any
     flat: bool = False  # a read begun after the refusal found nothing on the position's contract and side
 
@@ -48,7 +49,7 @@ def nothing_to_close(session, cache, event) -> bool:
     if session.mode != "run" or session.stopping or position is None or not order.is_reduce_only \
             or order.order_type not in (OrderType.MARKET, OrderType.LIMIT):
         return False
-    session.refused_closes[str(cid)] = RefusedClose(time.monotonic_ns(), position)
+    session.refused_closes[str(cid)] = RefusedClose(now := time.monotonic_ns(), now, position)
     session.event("close_refused", strict=False, client_order_id=str(cid), position_id=str(position), reason=str(event.reason))
     return True
 
@@ -78,5 +79,7 @@ def settle_refused(session, cache, snapshot: dict | None = None) -> None:
         if refused.flat and position.is_closed:
             del session.refused_closes[cid]
             session.event("close_unneeded", strict=False, client_order_id=cid, position_id=str(position.id))
-        elif time.monotonic_ns() - refused.refused_ns > REFUSED_NS:
+        elif session.persistence_late:  # no comparison is judged meanwhile (engine.live_connection.tick)
+            refused.judged_from_ns = time.monotonic_ns()
+        elif time.monotonic_ns() - refused.judged_from_ns > REFUSED_NS:
             return fail_refused(session)

@@ -307,11 +307,24 @@ class GateTests(unittest.TestCase):
         observer, waits = SimpleNamespace(cache=Cache()), self.session.connection.unsent_since
         live_connection.tick(self.session, observer, waits + 60)
         self.session.entry_gate.deny_order.assert_not_called()
-        live_connection.tick(self.session, observer, waits + 60.1)
+        with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 60.1):
+            live_connection.tick(self.session, observer, waits + 60.1)
         self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "the native cache kept answering late")
         self.assertEqual(self.session.pending_entries, [])
         self.assertEqual(self.session.connection.unsent_since, waits + 60.1)  # the next one waits its own minute
         self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_denied_for_another_reason_restarts_the_next_ones_minute(self):
+        first, second = self.pending(time.time_ns()), self.pending(time.time_ns())
+        self.session.pending_entries.extend((first, second))
+        self.session.entry_gate = mock.Mock()
+        self.late(self.session)
+        waits = self.session.connection.unsent_since
+        with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 55):
+            live_connection.deny_staged(self.session, "contract_status", only=lambda pending: pending is first)
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), waits + 61)
+        self.session.entry_gate.deny_order.assert_called_once_with(first.order, mock.ANY)
+        self.assertEqual(self.session.pending_entries, [second])
 
     def test_a_late_answer_lifts_no_other_reason_and_gives_way_to_its_deadline(self):
         pending = self.pending(time.time_ns())

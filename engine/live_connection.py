@@ -207,6 +207,8 @@ def deny_staged(session, reason: str, symbol: str | None = None, native: str | N
     if session.entry_gate is None:
         deny_queued(session, reason)
         return
+    if session.connection.unsent_since is not None:
+        session.connection.unsent_since = time.monotonic()  # the next entry waits its own minute
     if session.pending_entries[0] is chosen[0]:  # the account check under way is for a denied entry
         live_observation.drop_observation(session)
     for pending in chosen:
@@ -518,8 +520,7 @@ def tick(session, observer, now: float) -> None:
             state.observation, state.last_compare = None, float("-inf")  # asked again at once after the answer
         if session.pending_entries and state.unsent_since is not None and (now - state.unsent_since) * 10**9 > HOLD_NS:
             # Late again and again, so that no entry's account read was finished: the first is not sent any more.
-            first, state.unsent_since = session.pending_entries[0], now
-            deny_staged(session, "entry_hold_expired", symbol_of(first.order.instrument_id),
+            deny_staged(session, "entry_hold_expired", symbol_of(session.pending_entries[0].order.instrument_id),
                         "the native cache kept answering late")
         return
     if state.observation is not None:
