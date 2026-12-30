@@ -425,3 +425,15 @@ def require_evidence(snapshot: dict, manifest: dict) -> dict:
         raise Refusal("LIVE_EVIDENCE_BALANCE", f"no replay of this source started within {EVIDENCE_TOLERANCE:%} of "
                                                f"the USDT wallet {wallet} (nearest: {nearest}); replay it at the wallet")
     return found
+
+
+def venue_legs(snapshot: dict) -> dict[tuple[str, str], Decimal]:
+    """Binance's position on each contract and Hedge side that holds one; another side, or a row that cannot be
+    judged, raises KeyError, TypeError, ValueError or ArithmeticError."""
+    legs: dict[tuple[str, str], Decimal] = {}
+    for row in snapshot["positions"]:
+        amount, side = abs(Decimal(row["positionAmt"])), row["positionSide"]
+        if amount:
+            leg = (row["symbol"], {"LONG": "LONG", "SHORT": "SHORT"}[side])
+            legs[leg] = legs.get(leg, Decimal(0)) + amount
+    return legs

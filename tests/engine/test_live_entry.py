@@ -35,7 +35,7 @@ from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
-from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
+from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, Credentials, moment
@@ -1009,6 +1009,66 @@ class NativeEntryTests(unittest.TestCase):
         self.session.entry_gate.deny_order(entry, "not the entry gate")
         self.advance()
         self.assertTrue(self.session.native_order_failure and self.session.failed and self.session.stopping)
+
+    def refused_close(self, order=None):
+        """The source's own close (`order`, else at market) of a position that is closed by then, which Nautilus denies; and what
+        judges it, given the rows of a read that began `after` ns after the refusal."""
+        position = self.owned_position()
+        for close in (self.reduction("0.500"), order or self.reduction("0.500")):
+            Strategy.submit_order(self.source, close, position_id=position.id)  # checked before the fill came
+            self.advance("99.00", "100.00")
+        self.assertTrue(self.engine.cache.position(position.id).is_closed)
+        self.assertEqual(self.engine.cache.order(close.client_order_id).status, OrderStatus.DENIED)
+
+        def judge(rows, after=1):
+            live_refused.settle_refused(self.session, self.engine.cache, {
+                "positions": rows, "monotonic_ns": self.session.refused_closes[str(close.client_order_id)].refused_ns + after})
+        return close, judge
+
+    def test_a_close_with_nothing_left_to_close_is_no_failure_once_binance_is_read_flat(self):
+        close, judge = self.refused_close()
+        self.session.pending_entries.append(Mock())
+        commands.dispatch_entry(self.session)  # an entry waits for the verdict
+        self.assertIsNone(self.session.account_observation)
+        self.session.pending_entries.clear()
+        judge([], after=-1)  # a read under way at the refusal says nothing of it
+        judge([{"symbol": "BTCUSDT", "positionSide": "?", "positionAmt": "1"}])  # nor one that cannot be judged
+        self.assertEqual((self.read_events("close_unneeded"), self.session.stopping), ([], False))
+        judge([{"symbol": "BTCUSDT", "positionSide": "SHORT", "positionAmt": "-1"}, {"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0"}])
+        self.assertEqual([row["client_order_id"] for row in self.read_events("close_unneeded")], [str(close.client_order_id)])
+        self.session.interrupt_requested.set()
+        self.session.observe_stop_intent()
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertEqual((self.session.interrupting, self.session.failed), (True, False), self.read_events("source_findings"))
+
+    def test_a_refused_close_not_found_flat_ends_the_run(self):
+        """Negative controls: Binance still holds some, no read in time, an interruption or a stop before the verdict."""
+        for case in ("held", "no read", "interrupted", "stopped"):
+            with self.subTest(case):
+                if case != "held":
+                    self.doCleanups()
+                    self.setUp()
+                _, judge = self.refused_close()
+                self.assertFalse(self.session.stopping)
+                if case == "held":
+                    judge([{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.001"}])
+                elif case == "no read":
+                    with patch.object(live_refused, "REFUSED_NS", 0):
+                        live_refused.settle_refused(self.session, self.engine.cache)
+                elif case == "interrupted":
+                    self.session.interrupt_requested.set()
+                    self.session.observe_stop_intent()
+                else:
+                    self.session.begin_stop("requested")
+                self.assertEqual((self.read_events("stopping")[0]["reason"], self.session.interrupting),
+                                 ("requested" if case == "stopped" else "native_order_failure", False))
+                live_lifecycle.source_outcome(self.session, self.engine.cache)
+                self.assertTrue(self.session.failed)
+
+    def test_a_refused_stop_of_a_closed_position_ends_the_run_at_once(self):
+        self.refused_close(self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"),
+                                                                 Price.from_str("90.00"), reduce_only=True))
+        self.assertTrue(self.session.native_order_failure and self.session.stopping)
 
     def test_a_missing_bar_with_another_lasting_reason_or_while_flat_still_refuses_and_ends_the_run(self):
         # Negative controls: only a missing bar alone, with a position held, denies and goes on.

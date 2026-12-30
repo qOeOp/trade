@@ -16,7 +16,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, keep, owned, pending_orders
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS, STOP_SETTLE_SECONDS
 from engine.live_source import native_event, record_native
-from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
+from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES, venue_legs
 from engine.order_rules import over_cap
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
@@ -41,11 +41,11 @@ def source_outcome(session: Session, cache) -> None:
     the start: the denial was the product's, and the run goes on after it."""
     if session.mode not in ("run", "finish"):
         return  # Old source failures do not invalidate a later successful flat reconciliation.
-    # An entry the entry gate denied in any start (engine.live_connection.deny) is no native failure.
-    gated = live_connection.denied_entries(session)
+    # An entry the entry gate denied in any start (engine.live_connection.deny) is no native failure, nor is a close
+    # with nothing left to close.
+    excused = live_connection.excused_orders(session)
     denied = session.native_order_failure or any(
-        order.status == OrderStatus.REJECTED
-        or order.status == OrderStatus.DENIED and str(order.client_order_id) not in gated
+        order.status in (OrderStatus.REJECTED, OrderStatus.DENIED) and str(order.client_order_id) not in excused
         for order in cache.orders())
     session.failed = session.failed or denied
     if not session.sources:
@@ -383,7 +383,7 @@ def venue_held(session, positions: list, filled: dict) -> dict | None:
         snapshot = live_observation.observed_account(session, "stop")
         if snapshot is None:
             return None if time.monotonic() - session.account_observation.asked <= STOP_READ_SECONDS else {}
-        legs = live_connection.venue_legs(snapshot)
+        legs = venue_legs(snapshot)
         held = {}
         for position in [found for found in positions if str(found.id) in session.stop_asked]:
             leg = (symbol_of(position.instrument_id), "LONG" if position.side == PositionSide.LONG else "SHORT")

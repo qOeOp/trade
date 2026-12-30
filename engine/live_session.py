@@ -16,7 +16,7 @@ from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_brake import Brake
-from engine import live_connection
+from engine import live_connection, live_refused
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
@@ -98,6 +98,9 @@ class Session:
     # What each instance added to its own findings while it handled one of those denials (engine.live_source):
     # strategy ID -> finding -> count. The gate's denial is the product's doing, so these do not fail the start.
     gate_findings: dict[str, Counter] = field(default_factory=dict)
+    # Client order ID -> a close of the source's refused for having nothing to close, until its position is found flat
+    # or the run fails for it (engine.live_refused).
+    refused_closes: dict[str, live_refused.RefusedClose] = field(default_factory=dict)
     denying: bool = False  # inside a denial's native callbacks
     started: float | None = None
     stopping: bool = False
@@ -218,6 +221,8 @@ class Session:
                 self.interrupting = True
                 self.begin_stop("interrupted")
             return self.stopping
+        if self.refused_closes and self.interrupt_requested.is_set() and not self.stopping:
+            live_refused.fail_refused(self)  # no later start would judge it
         superseding = (self.rewarming or self.interrupting and self.awaiting_cancels) and bool(
             strategy_runtime.FAILURES or (self.output / "STOP").exists() or self.duration_reached())
         if superseding:

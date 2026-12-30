@@ -366,6 +366,15 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual([row["event"] for row in rows], ["resuming", "finishing"])
         self.assertFalse(any("text" in row for row in rows), "neither holds what it found")
 
+    def test_a_start_after_a_refused_close_finishes_only_one_left_unjudged(self):
+        for judged, shown in ((True, "resuming"), (False, "finishing")):
+            self.native("preflight", mode="run")
+            self.native("close_refused", client_order_id=f"O-{judged}")
+            if judged:
+                self.native("close_unneeded", client_order_id=f"O-{judged}")
+            self.native("resuming", held=True)
+            self.assertEqual(views.run_view(self.root, self.run_id)["restarts"][-1]["event"], shown)
+
     def test_a_held_starts_verdicts_show_only_checked_values(self):
         self.native("resuming", held=True)
         self.native("held_uncovered", holding=1, entries=[{"symbol": "BTCUSDT", "side": "LONG"}], entries_kept=True,

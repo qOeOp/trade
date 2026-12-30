@@ -24,7 +24,7 @@ from engine import live_commands as commands, live_connection, live_lifecycle, l
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
-from engine.live_stop import first_stop
+from engine.live_stop import STOP_EVENTS, first_stop
 from engine.live_venue import Credentials, require_account_mode
 from tests.engine.test_live_venue import MARKET_DAY
 from tests.engine.helpers import native_cache_mock
@@ -519,7 +519,7 @@ class LiveTests(unittest.TestCase):
         session.sources = {"BTCUSDT": source}
         source.replay_integrity_findings.return_value = []
         cache = native_cache_mock()
-        cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED)]
+        cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED, client_order_id="O-1")]
         live.source_outcome(session, cache)
         source.replay_integrity_findings.assert_called_once_with(True)
         self.assertTrue(session.failed)
@@ -974,6 +974,15 @@ class LiveTests(unittest.TestCase):
         begun = [{"event": "preflight", "mode": "run"}, {"event": "stopping", "reason": "interrupted"},
                  {"event": "stopping", "reason": "drawdown"}]
         self.assertEqual(live.begun_stop(begun + rows), "drawdown")
+
+    def test_a_refused_close_left_unjudged_is_a_begun_stop(self):
+        """The start was killed before the verdict (#6718), or stopped for another reason first."""
+        rows = [{"event": "preflight", "mode": "run"}, {"event": "close_refused", "client_order_id": "O-1"}]
+        judged = [*rows, {"event": "close_unneeded", "client_order_id": "O-1"}]
+        requested, resumed = {"event": "stopping", "reason": "requested"}, {"event": "resuming", "held": True}
+        for case, reason in ((rows, "native_order_failure"), ([*rows, resumed], "native_order_failure"),
+                             ([*rows, requested], "native_order_failure"), (judged, None), ([*judged, requested], "requested")):
+            self.assertEqual(live.begun_stop([row for row in case if row["event"] in STOP_EVENTS]), reason)  # as the control reads it
 
     def test_an_interrupted_finish_is_finished_by_the_next_start(self):
         args = self.armed_run()

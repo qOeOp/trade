@@ -177,7 +177,7 @@ def deny_first(session: Session, detail: str, reason: str) -> None:
 
 
 def dispatch_entry(session: Session) -> None:
-    if not session.pending_entries:
+    if not session.pending_entries or session.refused_closes:  # none goes out while a refused close may end the run
         return
     if not live_connection.entries_open(session):
         if not live_connection.holdable(session):

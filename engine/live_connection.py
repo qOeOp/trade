@@ -40,11 +40,11 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_settlement, protection
+from engine import delisting, live_observation, live_refused, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
-from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol
+from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
@@ -157,7 +157,7 @@ def deniable(session, symbol: str | None = None) -> bool:
 
 def deny(session, order, detail: str, held_ns: int | None = None, reason: str | None = None) -> None:
     """Deny an entry natively, never sent: the run's ExecutionAlgorithm gives the source's order OrderDenied in the
-    native cache and its callbacks (engine.live_node). That OrderDenied is not a native failure (denied_entries). An
+    native cache and its callbacks (engine.live_node). That OrderDenied is not a native failure (excused_orders). An
     order the cache already knows, or one submitted from within a denial's callbacks, is refused instead."""
     symbol = symbol_of(order.instrument_id)
     if session.entry_gate is None or session.denying:
@@ -180,15 +180,16 @@ def deny(session, order, detail: str, held_ns: int | None = None, reason: str | 
                   held_ns=held_ns, **entry_fields(order))
 
 
-def denied_entries(session) -> set[str]:
-    """The entries the gate denied in any start of this run: they stay DENIED in the native cache a resumed start
-    reloads (engine.live_cache)."""
+def excused_orders(session) -> set[str]:
+    """The refused orders of any start of this run that are no native failure: they stay DENIED or REJECTED in the native
+    cache a resumed start reloads (engine.live_cache). The entries the gate denied, and the closes with nothing left to
+    close (engine.live_refused) but those not judged yet; one judged a failure ended the run, which says so itself."""
     try:
         rows = journal(session.output)
     except (OSError, ValueError):
-        rows = []  # a damaged journal names no denial: each DENIED entry counts as a native failure
-    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") == "entry_denied"
-                                  and isinstance(row.get("client_order_id"), str)}
+        rows = []  # a damaged journal names none: each such order counts as a native failure
+    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") in ("entry_denied", "close_refused")
+                                  and isinstance(row.get("client_order_id"), str)} - set(session.refused_closes)
 
 
 def deny_staged(session, reason: str, symbol: str | None = None, native: str | None = None) -> None:
@@ -334,18 +335,6 @@ def rewarm(session) -> None:
     session.begin_stop("rewarming")
 
 
-def venue_legs(snapshot: dict) -> dict[tuple[str, str], Decimal]:
-    """Binance's position on each contract and Hedge side that holds one; another side, or a row that cannot be
-    judged, raises KeyError, TypeError, ValueError or ArithmeticError."""
-    legs: dict[tuple[str, str], Decimal] = {}
-    for row in snapshot["positions"]:
-        amount, side = abs(Decimal(row["positionAmt"])), row["positionSide"]
-        if amount:
-            leg = (row["symbol"], {"LONG": "LONG", "SHORT": "SHORT"}[side])
-            legs[leg] = legs.get(leg, Decimal(0)) + amount
-    return legs
-
-
 def position_differences(snapshot: dict, cache, manifest: dict) -> list[dict]:
     """The contracts of the run on which Binance's positions per side differ from the instance's own in the native
     cache. A read whose position rows cannot be judged raises KeyError, TypeError, ValueError or ArithmeticError."""
@@ -478,6 +467,9 @@ def disputed(found: dict) -> set[str] | None:
 def tick(session, observer, now: float) -> None:
     """Drive the comparisons from the Observer's 1 s timer, after the run's start was verified."""
     state = session.connection
+    live_refused.settle_refused(session, observer.cache)
+    if session.stopping:
+        return
     if any(pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
            for pending in session.pending_entries):
         deny_queued(session, gate_reason(session), "entry_hold_expired")
@@ -525,7 +517,7 @@ def tick(session, observer, now: float) -> None:
     interval = live_settlement.pace(session) if session.settlement.awaited else \
         (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
         if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
-    if now - state.last_compare >= interval:
+    if now - state.last_compare >= interval or not all(refused.flat for refused in session.refused_closes.values()):
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
@@ -638,6 +630,9 @@ def missing_orders(session, cache, found: dict) -> None:
 
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
+    live_refused.settle_refused(session, cache, snapshot)
+    if session.stopping:
+        return
     contract(session, snapshot)
     live_settlement.prove(session, cache, snapshot)
     if live_settlement.booking(session) or session.settlement.young:

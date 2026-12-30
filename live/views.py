@@ -533,13 +533,12 @@ def _restarts(native, lifecycle):
     again after a terminal stop was begun (engine.live_stop) only finishes it: its `resuming` reads `finishing`."""
     if native is None or lifecycle is None:
         return None
-    begun = next((index for index in range(len(native)) if native[index].get("event") == "stopping"
-                  and begun_stop(native[:index + 1]) is not None), len(native))
+    finishing = {index for index, row in enumerate(native) if row.get("event") == "resuming" and begun_stop(native[:index]) is not None}
     ended = _unbooked(native)
-    rows = [{"event": "finishing" if row["event"] == "resuming" and index > begun else row["event"], "observed_ns": str(row["observed_ns"]),
+    rows = [{"event": "finishing" if index in finishing else row["event"], "observed_ns": str(row["observed_ns"]),
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
              **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
-                {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index <= begun else {})}
+                {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index not in finishing else {})}
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]
     rows += [{"event": "restart_limited", "observed_ns": str(row["observed_ns"]), "held": None, "retry": False}
              for row in lifecycle if row.get("event") == "restart_limited" and type(row.get("observed_ns")) is int]

@@ -16,22 +16,27 @@ MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live 
 # until flat, or killed without a word), with no stop asked for and whose runner did not end by itself in failure,
 # starts again as itself, keeping its slot, positions and exchange stops.
 ENDED_EVENTS = frozenset({"clean_stop", "reconciled_flat", "venue_flat", "reconcile_stopped", "unresolved"})
-STOP_EVENTS = frozenset({"preflight", "resuming", "stopping"})  # the rows begun_stop and first_stop read
+STOP_EVENTS = frozenset({"preflight", "resuming", "stopping", "close_refused", "close_unneeded"})  # the rows begun_stop and first_stop read
 
 
 def begun_stop(rows: list[dict]) -> str | None:
     """The reason of the first stop that was to end the run, journalled by a start that trades; None when there is none.
-    A held start's stop closes nothing and begins no such stop."""
-    trading = False
+    A held start's stop closes nothing and begins no such stop. A refused close that was not judged (engine.live_refused) when the
+    start stopped or was killed is one, as any refused order."""
+    trading, refused = False, set()
     for row in rows:
         event = row.get("event")
-        if event == "preflight":
+        if event == "close_refused":
+            refused.add(row.get("client_order_id"))
+        elif event == "close_unneeded":
+            refused.discard(row.get("client_order_id"))
+        elif event == "preflight":
             trading = row.get("mode") == "run"
         elif event == "resuming":
             trading = not row.get("held")
         elif event == "stopping" and trading and row.get("reason") not in PASSING:
-            return str(row.get("reason"))
-    return None
+            return "native_order_failure" if refused else str(row.get("reason"))
+    return "native_order_failure" if refused else None
 
 
 def first_stop(rows: list[dict]) -> str | None:
