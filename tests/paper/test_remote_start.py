@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 from paper import preparation, recovery, remote_start, runs, serve
+from runtime import container
 from shared.exec_ssh import RemoteRefusal
 from tests.helpers import refused
 from tests.paper.test_runs import RECOVERING
@@ -55,7 +56,7 @@ class SendTests(unittest.TestCase):
         def prepared(market, at, candidate, symbols, runtime, room, **_):
             self.assertEqual(runtime, IMAGE, "prepared on the machine's runtime")
             room.source(GIVEN["source_sha256"])
-            room.memory(preparation.reservation(1))
+            room.memory(preparation.reservation({"symbols": ["A"], "warmup": {}}))
             return {"image_ref": runtime}, copy.deepcopy(GIVEN)
         with mock.patch.object(preparation, "prepare", side_effect=prepare or prepared):
             return remote_start.start(machine.send, "box", {}, None, "a@1", ["BTCUSDT"], OP, research=mock.Mock(),
@@ -132,6 +133,7 @@ class ReceiveTests(unittest.TestCase):
                 mock.patch.object(runs.records, "copy_source") as self.copied, \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row) as self.opened, \
                 mock.patch.object(runs.image, "resolve", side_effect=lambda name, execution: {"image_ref": name}), \
+                mock.patch.object(preparation, "declared_warmup", return_value={"1-MINUTE": 1440, "1-DAY": 365}), \
                 mock.patch.object(runs, "containers", return_value=list(present)), \
                 mock.patch.object(runs, "paused_runs", return_value=set()), \
                 mock.patch.object(runs, "admit"), mock.patch.object(runs, "run_dir", return_value=self.root), \
@@ -145,7 +147,8 @@ class ReceiveTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "inputs/terms.json").read_bytes()), GIVEN["terms"])
         self.assertEqual(recovery.bound_terms(self.root),
                          hashlib.sha256((self.root / "inputs/terms.json").read_bytes()).hexdigest())
-        self.assertEqual(self.opened.call_args.args[5]["scope"], "symbols")
+        self.assertEqual((self.opened.call_args.args[5]["scope"], self.opened.call_args.args[5]["memory"]),
+                         ("symbols", f"{container.runner_mib(1, {'1-MINUTE': 1440, '1-DAY': 365})}m"))
 
     def test_nothing_is_declared_for_a_start_it_does_not_take(self):
         def but(**changed):

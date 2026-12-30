@@ -77,7 +77,7 @@ def require_room(root: Path, run_id: str, manifest: dict) -> None:
     host that runs out of memory kills one with a position open (#6510). So does a run prepared with less than its
     contracts take. What a release's handover, a daily comparison or a held replay may take is not counted. A host whose memory cannot be read (a macOS shell, whose Docker runs in a VM) is not judged."""
     memory, contracts = manifest["config"]["memory"], len(manifest["symbols"])
-    least = configuration.runner_memory(contracts)
+    least = configuration.runner_memory(contracts, {})  # its WARMUP was counted when it was prepared (live.runs.stage)
     if _bytes(memory) < _bytes(least):
         raise state.fail("LIVE_MEMORY", f"This run was prepared with {_bytes(memory) // 2**20} MiB of memory, and its {contracts} "
                                         f"contracts take {_bytes(least) // 2**20} MiB. Nothing was started. Prepare it again.")

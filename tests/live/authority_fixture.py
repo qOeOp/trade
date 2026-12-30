@@ -105,7 +105,7 @@ def prepare(*args, scope, **kwargs):
         chosen = bound["settings"]
         prior = runs.prepared_locked(root, bound["run_id"], chosen["request_id"], bound["candidate"], bound["symbols"],
                                      chosen["credential_ref"], **{name: chosen[name] for name in (
-                                         "environment", "drawdown_brake", "duration_seconds", "memory", "leverage")})
+                                         "environment", "drawdown_brake", "duration_seconds", "leverage")})
         return prior if prior is not None else prepare_locked(root, *args[1:], **kwargs)
 
 
@@ -170,6 +170,7 @@ def fake_image(test, image_ref, code=None):
         "image_ref": image_ref, "image_digest": "sha256:" + image_ref[-64:], "platform": "linux/amd64",
         "runtime_contract": RUNTIME_CONTRACT}))
     test.enterContext(patch.object(runs.image, "require_main_build"))
+    test.enterContext(patch.object(runs.image, "declared_warmup", return_value={}))
     return test.enterContext(patch.object(runs.image, "inspect_runtime", return_value=code or {}))
 
 

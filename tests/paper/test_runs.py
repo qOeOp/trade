@@ -212,10 +212,18 @@ class AdmissionTests(unittest.TestCase):
         return caught.message
 
     def test_a_runner_reserves_by_its_contracts_in_steps(self):
-        one, many = container.runner_mib(1), container.runner_mib(21)
+        one, many = container.runner_mib(1, {}), container.runner_mib(21, {})
         self.assertEqual((one % container.RUNNER_STEP_MIB, many % container.RUNNER_STEP_MIB), (0, 0))
         self.assertGreater(many, one)
         self.assertGreaterEqual(one, container.RUNNER_BASE_MIB + container.RUNNER_PER_CONTRACT_MIB)
+
+    def test_a_long_warm_up_raises_a_runners_limit_and_a_short_one_changes_nothing(self):
+        """#6712: 200 contracts of the long one peaked at 2 497 MiB and were killed at the 2 112 their count gave."""
+        long = {"1-MINUTE": 1440, "1-HOUR": 720, "1-DAY": 365}
+        for contracts, peak in ((25, 665), (50, 933), (100, 1486), (200, 2497)):
+            self.assertGreaterEqual(container.runner_mib(contracts, long), 1.4 * peak)
+        for short in ({"1-MINUTE": 1, "1-DAY": 60}, {"1-HOUR": 682}, {"1-DAY": 60, "FUNDING": 5000}):
+            self.assertEqual(container.runner_mib(513, short), container.runner_mib(513, {}))
 
     def test_free_memory_is_available_less_the_handoff_the_live_comparison_and_what_running_runs_may_grow(self):
         headroom = release_host.RELEASE_MEMORY_MIB
@@ -297,7 +305,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(self.refused(4096, 4000).endswith(
             "stopping runs cannot free that much: name fewer contracts or free host memory"))
         # the smallest run cannot be named smaller: only more host memory helps
-        smallest = container.runner_mib(1) + memory.mib(memory.EGRESS_MEMORY)
+        smallest = container.runner_mib(1, {}) + memory.mib(memory.EGRESS_MEMORY)
         lacking = self.refused(smallest, headroom + smallest - 1, {}, [])
         self.assertTrue(lacking.endswith("stopping runs cannot free that much: free host memory"), lacking)
         self.assertNotIn("fewer contracts", lacking)
@@ -576,6 +584,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(preparation, "terms_of", return_value={}), mock.patch.object(runs, "admit"), \
                 mock.patch("engine.klines.contracts", return_value=[]), \
                 mock.patch.object(preparation, "recovery_diverges"), \
+                mock.patch.object(preparation, "declared_warmup", return_value={}), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "bind", side_effect=failing), \
@@ -727,6 +736,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(preparation, "terms_of", return_value={}), \
                 mock.patch.object(preparation, "recovery_diverges", side_effect=checked), \
+                mock.patch.object(preparation, "declared_warmup", return_value={}), \
                 mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,

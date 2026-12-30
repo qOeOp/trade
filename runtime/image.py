@@ -213,19 +213,21 @@ def inspect_runtime(identity: dict, runner_args: list[str],
     return {**value, "image_config_digest": actual.get("Id"), "platform": identity["platform"]}
 
 
-def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
+def declared_warmup(identity: dict, source: bytes, entry_class: str, held: Path | None = None) -> dict[str, int]:
     """The WARMUP of `declared`."""
-    return declared(identity, source, entry_class)[0]
+    return declared(identity, source, entry_class, held)[0]
 
 
-def declared(identity: dict, source: bytes, entry_class: str) -> tuple[dict[str, int], str]:
+def declared(identity: dict, source: bytes, entry_class: str, held: Path | None = None) -> tuple[dict[str, int], str]:
     """The WARMUP `source` declares ({period: bars, "FUNDING": settlements}) and its METRICS (engine.config.METRICS_RHYTHMS), read by the image `identity` names with
     its own loader, as a replay on it reads it (container.DECLARED_WARMUP): a period declared with no history included,
-    which a run's warm-up record does not hold."""
+    which a run's warm-up record does not hold. `held`: a directory whose strategy.py is `source`, for a caller whose
+    temporary directory the Docker host does not see (the Live control's)."""
     identity = validate_identity(identity)
     name = f"runtime-warmup-{os.getpid()}-{time.time_ns()}"
-    with tempfile.TemporaryDirectory(prefix="trade-warmup-") as directory:
-        (Path(directory) / "strategy.py").write_bytes(source)
+    with contextlib.nullcontext(held) if held else tempfile.TemporaryDirectory(prefix="trade-warmup-") as directory:
+        if held is None:
+            (Path(directory) / "strategy.py").write_bytes(source)
         value = _in_image(container.declared_warmup_command(identity, Path(directory), entry_class,
                                                             hashlib.sha256(source).hexdigest(), name=name),
                           name, identity["image_ref"])

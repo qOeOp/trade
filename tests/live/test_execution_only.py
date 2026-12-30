@@ -331,7 +331,7 @@ class SameMaterialTests(unittest.TestCase):
         self.enterContext(patch.object(dossier.admission, "unfalsified", return_value=found["history"]))
         self.enterContext(patch.object(dossier, "evidence", return_value=found["evidence"]))
         self.enterContext(patch.object(dossier, "market_terms", return_value=found["market"]))
-        settings = {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None, "memory": "2g",
+        settings = {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None,
                     "leverage": "3", "credential_ref": "c" * 32, "request_id": "prepare-same-one"}
         for name in ("full", "execution"):
             root = home / name / "live-root"

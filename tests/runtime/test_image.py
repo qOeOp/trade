@@ -84,6 +84,11 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--network") + 1], "none")
         [mount] = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
         self.assertTrue(mount.endswith(",target=/strategy,readonly"))
+        with (tempfile.TemporaryDirectory() as staging,
+              patch("runtime.image.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "{}", "")) as calls):
+            image.declared_warmup(IDENTITY, source, "S", held=Path(staging).resolve())
+            self.assertIn(f"source={Path(staging).resolve()},", " ".join(calls.call_args.args[0]),
+                          "a caller in a container names a directory the Docker host sees (#6712)")
         with patch("runtime.image.subprocess.run", return_value=subprocess.CompletedProcess([], 0, '["1-HOUR"]', "")):
             self.assertEqual(refused(image.declared_warmup, IDENTITY, source, "S").code, "RUNTIME_PROBE_INVALID")
 

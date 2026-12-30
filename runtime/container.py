@@ -11,7 +11,7 @@ network, never the host's), its own memory limit, labels, and running detached.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -394,13 +394,21 @@ def compare_child_mib(days: int) -> int:
 RUNNER_BASE_MIB = 512
 RUNNER_PER_CONTRACT_MIB = 8
 RUNNER_STEP_MIB = 64
+# A long WARMUP takes more than PER_CONTRACT while it is read, as rows, bars and trade flows at once: 2 525 klines a contract
+# peaked at 665, 923, 1 435 and 2 437 MiB with 25, 50, 100 and 200 contracts
+# (#6712). A contract then counts WARM and PER_BAR for each kline declared, where that is more than PER_CONTRACT:
+# above 682 klines a contract.
+RUNNER_WARM_MIB = 4
+RUNNER_PER_BAR_KIB = 6
 
 
-def runner_mib(contracts: int) -> int:
-    """The memory limit in MiB of a runner of `contracts` contracts; Live gives one no less than
-    live.configuration.RUNNER_MIN_MIB."""
-    need = RUNNER_BASE_MIB + RUNNER_PER_CONTRACT_MIB * contracts
-    return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
+def runner_mib(contracts: int, warmup: Mapping[str, int]) -> int:
+    """The memory limit in MiB of a runner of `contracts` contracts whose source declares `warmup`
+    (runtime.image.declared_warmup); Live gives one no less than live.configuration.RUNNER_MIN_MIB."""
+    klines = sum(count for period, count in warmup.items() if period != "FUNDING")
+    each = max(RUNNER_PER_CONTRACT_MIB * 1024, RUNNER_WARM_MIB * 1024 + RUNNER_PER_BAR_KIB * klines)
+    need = RUNNER_BASE_MIB * 1024 + each * contracts
+    return -(-need // (RUNNER_STEP_MIB * 1024)) * RUNNER_STEP_MIB
 
 
 def host_memory() -> dict[str, int] | None:

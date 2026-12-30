@@ -597,6 +597,12 @@ class Sending(Base):
         self.assertIn("flat account", texts[3])
         self.assertIn("waits, at most an hour, before it starts the run again by itself", texts[4])
         self.assertIn("closes its positions and is then over", texts[5])
+        killed = run(state_="interrupted", restarts=restarts)
+        killed["host"]["memory_killed"] = True
+        told = [text for key, text in notify.messages(killed) if ":restart:" in key]
+        self.assertEqual((told[:4], told[5:]), (texts[:4], texts[5:]))
+        self.assertIn("killed at its memory limit", told[4])
+        self.assertNotIn("memory", texts[4])
 
     def test_a_run_left_without_its_strategy_is_told_once_when_that_lasts(self):
         """#5455, #5456: damaged records, a restart refused every pass and a stuck runner each left a position with

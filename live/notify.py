@@ -271,7 +271,8 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             latest.get("event") == "restart_limited" and now - int(latest["observed_ns"]) < runs.HOUR_NS):
         return f"{run_id}:not-restarted:{latest.get('observed_ns', 0)}", (
             "was interrupted and has not started again for over ten minutes"
-            + (f" ({refusal})" if refusal else "") + ". It closed no position and cancelled no stop at Binance, and "
+            + (f" ({refusal})" if refusal else "") + (", killed at its memory limit" if host.get("memory_killed") else "")
+            + ". It closed no position and cancelled no stop at Binance, and "
             "nothing manages its exits now. The control keeps trying; look at the run, and at its position at Binance."), PERSISTS_NS
     if host.get("state") == "running" and host.get("mode") == "run" and not held:
         last = next((timestamp(minute) for minute, _ in reversed(run.get("minute_results") or [])), None)
@@ -560,6 +561,9 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "before it starts the run again by itself: it closed no position and cancelled no stop "
                                 "at Binance, and nothing checks them until then. Look at the run; you can start or stop "
                                 "it sooner."}
+    if (run.get("host") or {}).get("memory_killed"):
+        texts["restart_limited"] += (" Its runner was last killed at its memory limit, so starting it again as it is will likely "
+                                     "end the same way: stop it, and prepare a new run on fewer contracts.")
     result: list[tuple[str, str]] = []
     rewarming = False
     for row in run.get("restarts") or []:

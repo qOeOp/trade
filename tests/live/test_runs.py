@@ -20,9 +20,10 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, compare, configuration, control, dossier, inventory, release, runs, state
+from live import authority, compare, configuration, control, dossier, inventory, release, runs, state, views
 from tests.live.authority_fixture import (EVIDENCE, IDENTITY, docker_shows, fake_host, fake_image, install, launch,
                                           maintain, prepare, prepare_locked, runner, write_run)
+from runtime import container
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
 
@@ -181,7 +182,7 @@ class LiveCustodyTests(LiveFixture):
     def test_status_says_why_the_run_began_to_stop_and_a_damaged_journal_does_not_hide_the_state(self):
         self.launch_record()
         journal = self.directory / "out" / "events.jsonl"
-        with patch.object(runs, "_outcome", return_value=("unresolved", 137)):
+        with patch.object(runs, "_outcome", return_value=("unresolved", 137, False)):
             self.assertIsNone(runs.status(self.root, self.run_id)["stop_reason"])
             for reason, shown in (("interrupted", "interrupted"), ("rewarming", None), ("held_flat", "held_flat")):
                 state.append(journal, "stopping", self.run_id, reason=reason)
@@ -720,7 +721,7 @@ class LiveCustodyTests(LiveFixture):
         read = self.prepare_patches()
         manifest = prepare(self.root, "candidate-run", object(), "a" * 32, "original@2", ["BTCUSDT"], b"{}",
                                self.credentials, IDENTITY["image_ref"], scope=self.scope, environment="live", drawdown_brake="0.15",
-                               duration_seconds=60, memory="2g", leverage="3", market_root=Path("unused"),
+                               duration_seconds=60, leverage="3", market_root=Path("unused"),
                                credential_ref="a" * 32, request_id="prepare-candidate")
         self.assertEqual(read.call_args.args[1], "a" * 32)
         self.assertEqual((manifest["format"], manifest["research_at"]), (runs.MANIFEST_FORMAT, "a" * 32))
@@ -744,7 +745,7 @@ class LiveCustodyTests(LiveFixture):
                     self.scope.serialized(self.root) as root:
                 caught = refused(prepare_locked, root, "unloadable", object(), "a" * 32, "original@2", ["BTCUSDT"],
                                  b"{}", self.credentials, IDENTITY["image_ref"], environment="live",
-                                 drawdown_brake="0.15", duration_seconds=60, memory="2g", leverage="3",
+                                 drawdown_brake="0.15", duration_seconds=60, leverage="3",
                                  market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-unloadable",
                                  error=LiveRefusal)
             self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
@@ -762,7 +763,7 @@ class LiveCustodyTests(LiveFixture):
     ORIGIN = {"strategy_id": "original", "revision": 2, "entry_class": "Original", "source": b"class Original: pass\n",
               "source_sha256": hashlib.sha256(b"class Original: pass\n").hexdigest()}
     SAME = {"candidate": "original@2", "symbols": ["BTCUSDT"], "universe": b"{}", "runtime": IDENTITY["image_ref"],
-            "environment": "live", "drawdown_brake": "0.15", "duration_seconds": 60, "memory": "2g", "leverage": "3",
+            "environment": "live", "drawdown_brake": "0.15", "duration_seconds": 60, "leverage": "3",
             "market_root": Path("unused"), "credential_ref": "a" * 32, "request_id": "prepare-conflict"}
 
     def again(self, research_at="a" * 32, **changes):
@@ -777,7 +778,7 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(self.again("b" * 32), manifest)
         self.assertEqual(manifest["research_at"], "a" * 32)
         for changes in ({"candidate": "original@3"}, {"symbols": ["ETHUSDT"]}, {"drawdown_brake": "0.1"},
-                        {"duration_seconds": 61}, {"memory": "3g"}, {"credential_ref": "b" * 32}):
+                        {"duration_seconds": 61}, {"credential_ref": "b" * 32}):
             with self.subTest(changes=changes):
                 self.assertEqual(refused(self.again, **changes, error=LiveRefusal).code, "LIVE_REQUEST_CONFLICT")
         self.assertEqual(refused(self.again, request_id="another-request", error=LiveRefusal).code,
@@ -1014,9 +1015,31 @@ class LiveCustodyTests(LiveFixture):
             self.assertRaises(Reached, start, 0)
         self.assertEqual(asked, [])
 
+    def test_an_interrupted_run_killed_at_its_memory_limit_says_so(self):
+        self.launch_record()
+        (self.directory / "out" / "armed.json").write_text("{}")
+        for exit_code, oom, killed in ((137, True, True), (137, False, None), (1, True, None)):
+            shown = runner(exit_code)
+            shown["State"]["OOMKilled"] = oom
+            with self.subTest(exit_code=exit_code, oom=oom), patch.object(runs, "inspect_runner", return_value=shown):
+                self.assertEqual(runs.observe(self.root, self.run_id).get("memory_killed"), killed)
+                self.assertEqual(views.run_view(self.root, self.run_id)["host"].get("memory_killed"), killed)
+
     def test_a_runners_limit_follows_its_contracts_and_is_never_under_2_gib(self):
-        self.assertEqual([configuration.runner_memory(count) for count in (1, 192, 193, 513)],
+        self.assertEqual([configuration.runner_memory(count, {"1-MINUTE": 1, "1-DAY": 60}) for count in (1, 192, 193, 513)],
                          ["2048m", "2048m", "2112m", "4672m"])
+
+    def test_a_prepared_runs_limit_counts_its_sources_warm_up_read_where_the_docker_host_sees_it(self):
+        self.prepare_patches()
+        with patch.object(runs.image, "declared_warmup", return_value={"1-MINUTE": 1440, "1-HOUR": 720, "1-DAY": 365}) as read:
+            symbols = [f"S{n}USDT" for n in range(200)]
+            manifest = self.again(symbols=symbols)
+            self.assertEqual(self.again(symbols=symbols), manifest, "sent again, it is the same run")
+        self.assertEqual(manifest["config"]["memory"], f"{container.runner_mib(200, read.return_value)}m")
+        self.assertGreater(container.runner_mib(200, read.return_value), 1.5 * 2497, "what it took (#6712)")
+        (_, source, _, held), = (call.args for call in read.call_args_list)
+        self.assertTrue(held.is_relative_to(self.root), "the control's /tmp is its own")
+        self.assertEqual((state.directory(self.root, "conflict") / "inputs" / "strategy.py").read_bytes(), source)
 
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()

@@ -678,6 +678,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                      "mode": _enum(host.get("mode"), MODES) if host else None,
                      "account_owned": None, "exit_code": host.get("exit_code") if host and
                      type(host.get("exit_code")) is int else None,
+                     **({"memory_killed": True} if host and host.get("memory_killed") else {}),
                      # a remote start's IDE reads it (ide/research_graph/exec_remote.py)
                      "started": runs.started(directory) if host else None}
         released, reason = None, None

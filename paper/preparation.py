@@ -34,9 +34,16 @@ def scope_of(symbols: list[str] | None, pool: bool) -> str:
     return "symbols" if symbols is not None else "pool" if pool else "last"
 
 
-def reservation(contracts: int) -> int:
-    """What a run of this many contracts reserves in MiB: its runner's and its egress proxy's limits."""
-    return container.runner_mib(contracts) + mib(EGRESS_MEMORY)
+def reservation(given: dict) -> int:
+    """What a prepared run reserves in MiB: its runner's limit, by its contracts and its source's WARMUP, and its
+    egress proxy's."""
+    return container.runner_mib(len(given["symbols"]), given["warmup"]) + mib(EGRESS_MEMORY)
+
+
+def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
+    """The WARMUP `source` declares, as the image that runs it reads it (runtime.image.declared_warmup)."""
+    from registration import seams
+    return seams.current.declared_warmup(identity, source, entry_class)
 
 
 def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
@@ -168,9 +175,10 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
             f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
     chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
     terms = terms_of(market, market_day, chosen)
-    room.memory(reservation(len(chosen)))
+    warmup = declared_warmup(identity, runnable["source"], runnable["entry_class"])
+    room.memory(reservation({"symbols": chosen, "warmup": warmup}))
     recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage)
-    return identity, {"candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
+    return identity, {"warmup": warmup, "candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
                       "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
                       "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,
                       "scope": scope_of(symbols, pool)}
