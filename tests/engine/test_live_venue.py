@@ -575,14 +575,46 @@ class ReadWeightTest(unittest.TestCase):
                 self.assertEqual(client.crowded(), 0)  # another minute
                 self.assertEqual(len(self.sent), asked)  # it asks nothing
 
-    def test_a_run_alone_on_its_ip_reads_seven_times_in_a_row(self):
-        client = self.client()
-        for second in range(0, 14, 2):  # one every two seconds, beside them Nautilus's checks and an entry's native refresh
-            self.others = {0: 90 + second * 340 // 60 + 5 * (second // 2 + 1)}
-            self.assertEqual(client.crowded(), 0, second)
-            client.clock()
-            client.snapshot(self.SYMBOLS)
-            self.now += 2
+    def test_a_run_that_sees_itself_alone_keeps_its_own_pace_and_one_that_does_not_takes_care(self):
+        """Another run's idle checks are in Binance's count before the two ever enter at one close (#6758)."""
+        def checks(second, runs):  # Nautilus's: 80 every 18 seconds, 5 every 20
+            return runs * (80 * (second // 18 + 1) + 5 * (second // 20 + 1))
+        def idle(client, minute, runs, seconds=(8, 23, 38, 53)):  # the drawdown brake's reads
+            for second in seconds:
+                self.now, self.others = 60.0 * minute + second, {minute: checks(second, runs) + 6 * (runs - 1) * (second // 15 + 1)}
+                client.wallet()
+        for runs, alone in ((1, True), (2, False), (3, False)):
+            with self.subTest(runs=runs):
+                rest_pace.clear()
+                self.sent.clear()
+                client = self.client()
+                idle(client, 0, runs, (8, 23, 38))
+                self.assertFalse(client.alone)  # not known yet
+                idle(client, 0, runs, (53,))
+                self.assertEqual(client.alone, alone)
+                self.now = 61.0
+                for _ in range(10):
+                    client.wallet(), client.clock(), client.snapshot(self.SYMBOLS)  # its own are not another's
+                self.assertEqual((client.alone, client.crowded() > 0), (alone, not alone))
+        idle(client := self.client(), 5, 1)
+        self.assertTrue(client.alone)
+        idle(client, 6, 2, (8, 23))  # another run comes: seen within the minute
+        self.others[6] += 300  # its first reads
+        client.wallet()
+        self.assertFalse(client.alone)
+
+    def test_what_binance_counts_beside_this_runs_reads_tells_whether_it_is_alone(self):
+        for second, others, was, alone in ((10, 105, True, True), (10, 106, True, False), (50, 265, True, True), (50, 266, True, False),
+                                           (55, 345, True, True), (55, 346, True, False), (41, 0, False, False), (42, 0, False, True),
+                                           (55, 300, False, True), (55, 301, False, False)):
+            with self.subTest(second=second, others=others, was=was):
+                rest_pace.clear()
+                client = self.client()
+                client.resets, client.alone, self.now = 120.0, was, 59.0
+                rest_pace.sent(BinanceReadOnly.ORIGIN + "/fapi/v1/openOrders")  # its own of the minute before, not of this one
+                self.now = 60.0 + second
+                client.heard(others)
+                self.assertEqual(client.alone, alone)
 
     def test_a_starts_commissions_leave_the_ips_minute_its_room(self):
         self.others, client = {0: 2000}, self.client()

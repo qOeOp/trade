@@ -124,11 +124,13 @@ reconciled: those do not pass by themselves.
 
 Binance gives an IP 2,400 request weight a minute and past it refuses every request, closes and stops too. Every account read
 brings back what the IP has used, other runs and Nautilus's own checks included. While too little would be left, an entry's
-read, and a start's reads of commissions, wait for Binance's next minute; no other read does. A run alone sends
-about ten entries in the first minute. If a GTD or held entry among those waiting cannot wait that long, the
-first is read and sent as if there were room. **Two Live runs behind one IP should not start or rebalance in the same minute**:
-of ten entries each, the last went out one to two minutes later. The limit can still be passed by two that stop in the minute
-of their entries, by three runs, and by two that read `premium_index` or `index_price` of 200 contracts or more each.
+read, and a start's reads of commissions, wait for Binance's next minute; no other read does. If a GTD or held entry among
+those waiting cannot wait that long, the first is read and sent as if there were room. A run alone on its IP does not wait: it
+knows another Live run, an idle one too, by what Binance counts beside its own reads, within a few minutes of its start.
+Other traffic on the IP, such as an open Live page, makes it wait too. **Two Live runs behind one IP should not start or
+rebalance in the same minute**: of ten entries each, the last went out about three minutes after the close. The limit can
+still be passed by two runs that stop in the minute of their entries, by three, by two whose entries cannot wait, and by two
+that read `premium_index` or `index_price` of 200 contracts or more each.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
