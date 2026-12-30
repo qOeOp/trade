@@ -218,16 +218,18 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     for run_id in state.listed(config.root):
         if run_id in skip:
             continue
+        launched_ns = None  # read before the state: an ending is never told under a later launch's key
+        with suppress(Exception):  # damaged records hide no run's notices
+            launched_ns = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         try:
             run, reason = views.observed(config.root, run_id)
         except Exception:
             continue  # unknown this tick; never a reason to stop the others
+        run["launched_ns"] = launched_ns
         run["source_name"] = _source_name(run)
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
         run["inputs_damaged"] = _inputs_damaged(config.root, run)
-        with suppress(Exception):  # damaged records hide no run's notices
-            run["launched_ns"] = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         result.append(run)
     return result
 
