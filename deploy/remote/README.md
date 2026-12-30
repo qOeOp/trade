@@ -662,8 +662,9 @@ the ledger (`trade-ide-ledger-1`) and Paper's way to Docker (`trade-ide-docker-a
 `/var/lib/trade-release/router/active.json` and `/var/lib/trade-release/paper-router/active.json` name, then `docker
 restart trade-ide-ide-router-1 trade-ide-paper-router-1`, which loads those routes again. Where a data generation cutover
 had already removed the ledger's container, make none again: its Paper runs were sealed, and what it held is in
-`$TRADE_DATA/archive/` or, before that step, still in its volume. Notices about its `trade-ide` containers (health, memory, restarts, Paper's backup) stop too, so do not leave it
-so for long. There is no move in place: [install a new host](#installing-a-host), whose ledger mirror fetches `main`, and point
+`$TRADE_DATA/archive/` or, before that step, still in its volume. Notices about its `trade-ide` containers (health, memory, restarts, Paper's backup) stop too, and nothing but Docker's
+restart policy starts a stopped Live control again, so do not leave it so for long. An open Live run goes on, and a
+workstation of 0.10 still lists and stops it. There is no move in place: [install a new host](#installing-a-host), whose ledger mirror fetches `main`, and point
 the domain to it. End the old host's Live and Paper runs in the IDE first and
 [back up its Live root](#backing-up-the-live-root); its Paper database and run directories stay in its `TRADE_DATA`.
 
