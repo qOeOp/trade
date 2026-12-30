@@ -33,7 +33,7 @@ class UnsentCancelTests(unittest.TestCase):
     def test_the_run_and_its_protected_position_go_on(self):
         with Loopback(wallet="1000") as run:
             identity = self.entered_and_canceled(run)
-            settled = time.monotonic() + 75  # two native position checks and seven open-order checks
+            settled = time.monotonic() + 75  # two native position checks and about four open-order checks
             run.wait(lambda: run.named("stopping") or time.monotonic() > settled, what="a stop or none")
             self.assertEqual(run.named("stopping"), [])
             self.assertEqual(run.venue.requested("POST", "/fapi/v1/order"), self.posted)

@@ -19,11 +19,12 @@ from engine.live_session import Session
 from engine.live_source import live_source
 
 ENTRY_GATE = ExecAlgorithmId("LIVE-GATE")
-# Nautilus's check of all open orders and algo orders weighs 80 of the 2 400 Binance allows a minute, answered or not, and past
-# 2 400 stops and closes are refused too (#6677). A failed read is sent again once, 20 seconds later (rc7: after 1, 2 and 4
-# seconds), and no check starts while one runs: with a check every 12 seconds these checks send at most six in a minute, however
-# they fail. Without the one repeat a single failed read would end a start, one around held positions too.
-OPEN_CHECK_SECONDS = 12.0
+# Nautilus's check of all open orders and algo orders weighs 80 of the 2 400 Binance allows a minute, answered or not, and
+# past 2 400 stops and closes are refused too (#6677). A failed read is sent again once, 20 seconds later (rc7: after 1, 2
+# and 4 seconds), and no check starts while one runs: with a check every 18 seconds these checks send at most four in a
+# minute, a rare one five, however they fail; at 16 seconds or less, or 19 or more, six (#6687). Without the one repeat a
+# single failed read would end a start, one around held positions too.
+OPEN_CHECK_SECONDS = 18.0
 READ_RETRY_MS = 20_000
 RECONCILIATION_SECONDS = 45  # Nautilus's limit (rc7: 30) of a start's reconciliation, and of a check: room for two such repeats
 # The native adapter's environment of each Live environment (engine.live_venue.VENUES): DEMO is Binance Demo Trading.
