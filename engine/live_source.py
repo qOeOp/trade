@@ -87,8 +87,8 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         if self._live.observe_stop_intent() and not order.is_reduce_only:
             if not self._live.interrupting or self._live.denying:
                 raise Refusal("LIVE_ENTRY_STOPPED", "new entries are disabled while Live is stopping")
-            # Decided on an order or position event of an interruption, whose cancels are the runner's own: only this entry
-            # is denied, natively, and the run starts again (the owner, 2026-12-30). A breach of the rules is still raised.
+            # Most often the source's answer to a cancel the interruption itself sent: only this entry is denied, natively,
+            # and the run starts again (the owner, 2026-12-30). A breach of the rules is still raised.
             commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
             self._runner_orders_allowed(order, position_id, client_id, params)
             live_connection.deny(self._live, order, "entry_while_interrupted", reason="the run is being interrupted")
