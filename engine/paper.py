@@ -306,8 +306,8 @@ REPORTS = "reports"
 def record_missed(output: Path, cache) -> None:
     """Journal the native order events the journal lacks (#6636), with the event of each position such a fill touched: the
     node matches a queued bar for up to 100 ms after the sources and the recorder stopped, so an order can fill unheard,
-    as in Live (engine.live_lifecycle.record_missed). A pause then publishes no checkpoint: its source would go on
-    without the event."""
+    as in Live (engine.live_lifecycle.record_missed). A pause whose resume restores the source then publishes no
+    checkpoint: that source would go on without the event."""
     with (output / "events.jsonl").open(encoding="utf-8") as lines:
         known = {row["event"] for line in lines if '"kind": "order"' in line and (row := json.loads(line))["kind"] == "order"}
     missed = set()
@@ -323,7 +323,7 @@ def record_missed(output: Path, cache) -> None:
             last = position.events()[-1]
             event = kind.create(position, last, UUID4(), last.ts_init)
             paper_journal.journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
-    if missed:
+    if missed and paper_journal.SESSION.supported:
         paper_journal.SESSION.pause_error = "an order's event came after the sources had stopped; no checkpoint holds it"
 
 

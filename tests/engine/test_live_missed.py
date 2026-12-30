@@ -85,7 +85,7 @@ class PaperMissedEventTests(Fills):
         self.path.write_text("")
         journal = paper_journal.Journal(self.path.parent)
         self.addCleanup(journal.close)
-        self.paper = SimpleNamespace(pause_error=None)
+        self.paper = SimpleNamespace(pause_error=None, supported=True)
         for name, value in (("JOURNAL", journal), ("SESSION", self.paper)):
             self.enterContext(mock.patch.object(paper_journal, name, value))
 
@@ -106,6 +106,11 @@ class PaperMissedEventTests(Fills):
         self.assertEqual(self.record(opened, closed), [("OrderFilled", "2"), ("PositionClosed", "0.0")])
         self.assertIn("after the sources had stopped", self.paper.pause_error)
         self.assertEqual(self.record(opened, closed), [])
+
+    def test_a_held_runs_pause_keeps_its_checkpoint(self):
+        self.paper.supported = False  # its resume restores no source
+        self.assertEqual(self.record(self.fill(1, OrderSide.BUY, "0.003"))[0], ("OrderFilled", "1"))
+        self.assertIsNone(self.paper.pause_error)
 
 
 if __name__ == "__main__":
