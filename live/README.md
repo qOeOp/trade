@@ -127,7 +127,7 @@ brings back what the IP has used, other runs and Nautilus's own checks included.
 read, and a start's reads of commissions, wait for Binance's next minute; no other read does. A run alone has room for about 9
 of an entry's reads a minute, and an entry takes one or two. If a GTD or held entry among those waiting cannot wait that long,
 the first is read and sent as if there were room. **Two Live runs behind one IP should not start or rebalance in the same minute**: of ten entries each, the
-last went out two minutes later.
+last went out two to three minutes later, and with three runs the limit can still be passed.
 
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
