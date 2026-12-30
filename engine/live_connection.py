@@ -4,8 +4,8 @@ docs/plans/live-continuous-operation-design-20261110.zh.md §3.2. While any Bina
 and the native cache agree again, entries are closed: working entries are withdrawn. An entry the source submits, or
 one still waiting for its account check, is held unsent (docs/plans/live-entry-hold-20261113.zh.md): it is sent once,
 unchanged, when the gate reopens within HOLD_NS of its decision and before the source receives another bar of the
-type it decided on; otherwise the run ends as for any refused entry (rc7's Python Strategy has no native deny_order,
-and the source cannot see a product refusal). A gate closed for a reason a check cannot clear refuses at once, except a
+type it decided on; otherwise it alone is denied natively and the run goes on (the owner, 2026-12-30; #6605). A gate closed for a reason a check
+cannot clear refuses at once and ends the run (rc7's Python Strategy has no native deny_order), except a
 missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an entry staged then, and a new one (after a
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
 the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit or fails
@@ -192,16 +192,16 @@ def excused_orders(session) -> set[str]:
                                   and isinstance(row.get("client_order_id"), str)} - set(session.refused_closes)
 
 
-def deny_staged(session, reason: str, symbol: str | None = None, native: str | None = None) -> None:
-    """Entries staged when a missing bar closed the gate, or those on `symbol` when that contract stopped TRADING
-    (waiting for their account check, or held): each is denied natively, never sent, and the run goes on. `native`: the
-    reason its source reads, by default the gate's."""
+def deny_staged(session, reason: str, symbol: str | None = None, native: str | None = None, only=lambda pending: True) -> None:
+    """Entries staged when a missing bar closed the gate, those on `symbol` when that contract stopped TRADING (waiting
+    for their account check, or held), or held ones at their limit (`only`): each is denied natively, never sent, and the
+    run goes on. `native`: the reason its source reads, by default the gate's."""
+    chosen = [pending for pending in session.pending_entries
+              if only(pending) and (symbol is None or symbol_of(pending.order.instrument_id) == symbol)]
+    if not chosen:
+        return
     if session.entry_gate is None:
         deny_queued(session, reason)
-        return
-    chosen = [pending for pending in session.pending_entries
-              if symbol is None or symbol_of(pending.order.instrument_id) == symbol]
-    if not chosen:
         return
     if session.pending_entries[0] is chosen[0]:  # the account check under way is for a denied entry
         live_observation.drop_observation(session)
@@ -253,13 +253,17 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
+def expired(pending) -> bool:
+    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
+
+
 def require_send_time(pending) -> None:
     """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
     Binance's own minimum: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
     order, now = pending.order, time.time_ns()
     if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - now <= GTD_MINIMUM_NS:
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 600 seconds left")
-    if pending.deadline_ns is not None and now > pending.deadline_ns:
+    if expired(pending):
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
 
 
@@ -276,13 +280,12 @@ def deny_queued(session, reason: str, detail: str | None = None) -> None:
 
 
 def held_bar(session, bar) -> bool:
-    """A bar of the type a held entry was decided on, while it is unsent, ends the run before the source sees it:
-    the source never decides again on an entry the native cache does not hold yet."""
-    if any(pending.deadline_ns is not None and (pending.bar is None or pending.bar.bar_type == bar.bar_type)
-           for pending in session.pending_entries):
-        deny_queued(session, gate_reason(session), "entry_hold_bar")
-        return True
-    return False
+    """A bar of the type a held entry was decided on, while it is unsent, denies the entry natively before the source sees
+    it: the source never decides again on an entry the native cache does not hold yet. Whether the run ends instead, as
+    when the entry cannot be denied: the source then sees no bar."""
+    deny_staged(session, "entry_hold_bar", native="entry_hold_bar", only=lambda pending: pending.deadline_ns is not None and (
+        pending.bar is None or pending.bar.bar_type == bar.bar_type))
+    return session.stopping
 
 
 def gate_reason(session, symbol: str | None = None) -> str:
@@ -470,9 +473,8 @@ def tick(session, observer, now: float) -> None:
     live_refused.settle_refused(session, observer.cache)
     if session.stopping:
         return
-    if any(pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
-           for pending in session.pending_entries):
-        deny_queued(session, gate_reason(session), "entry_hold_expired")
+    if any(expired(pending) for pending in session.pending_entries):
+        deny_staged(session, "entry_hold_expired", native="entry_hold_expired", only=expired)
         return
     for symbol in session.settlement.delivery:
         if live_settlement.due(session, symbol):

@@ -41,11 +41,10 @@ class Delayed(unittest.TestCase):
             run.stop()
             code = run.wait_exit(600)
             context = f"seed {seed}\n{run.log()[-3000:]}\n{stopping}\n{run.events()[-6:]}"
-            if stopping:  # a late account read, or an entry held too long, ends the run (live/README.md): still flat
+            if stopping:  # a late account read ends the run (live/README.md): still flat
                 refused = run.named("entry_refused")[0]
                 self.assertEqual((stopping[0]["reason"], code), ("entry_admission_failed", 1), context)
-                self.assertTrue(refused["code"] == "LIVE_OBSERVATION_STALE" or
-                                str(refused["detail"]).startswith("entry_hold_"), context)
+                self.assertEqual(refused["code"], "LIVE_OBSERVATION_STALE", context)
             else:
                 self.assertEqual((run.events()[-1]["event"], code), ("clean_stop", 0), context)
                 self.assertGreater(len(run.venue.trades), 3, context)

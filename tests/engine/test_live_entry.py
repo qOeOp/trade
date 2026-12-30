@@ -1176,6 +1176,22 @@ class NativeEntryTests(unittest.TestCase):
         live_lifecycle.source_outcome(self.session, self.engine.cache)
         self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
 
+    def test_a_held_entry_whose_limit_passes_during_its_read_is_denied_natively_and_the_next_one_is_sent(self):
+        """#6605; the owner, 2026-12-30."""
+        first, observation = self.submit_pending(self.limit(price="95.00"))
+        second = self.limit(price="96.00")
+        self.source.submit_order(second)
+        self.session.pending_entries[0].deadline_ns = time.time_ns() - 1
+        self.finish_read(observation)
+        commands.dispatch_entry(self.session)
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (first, second)],
+                         [OrderStatus.DENIED, OrderStatus.ACCEPTED])
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_hold_expired"])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_an_entry_decided_in_a_ban_is_denied_even_when_the_ban_ends_before_its_dispatch(self):
         """Neither its read nor the native balance's refresh goes out, so it is not checked against an older balance."""
         with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:

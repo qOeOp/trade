@@ -1,0 +1,1 @@
+- Changed — Live: when a connection drops while entries wait to be sent, an entry that cannot be sent in time is denied alone and the run goes on; before, the run ended and closed every position (#6605).
