@@ -192,6 +192,38 @@ class RefetchTests(unittest.TestCase):
         *_, precisions, _, get, base, _ = submit.call_args.args
         self.assertEqual((precisions, get.func, get.keywords["paced"], base), ((1, 3), live_refetch.klines.get_json, False, BASE))
 
+    def test_only_reads_that_are_sent_are_counted(self):
+        """What is counted and not sent would hide another run on the IP in the weight Binance reports (#6758)."""
+        def counted():
+            return sum(units for _, units in rest_pace._spent.get("fapi.binance.com weight", ()))
+        kinds = {KIND.replace("BTC", f"C{number}") for number in range(5)}
+        for name in ("reported", "ban", "budget", "minute over"):
+            with self.subTest(name):
+                rest_pace.clear()
+                self.source._runner_klines["bars"], paces = kinds, []
+                self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
+                self.session.refetch = live_refetch.Refetch()
+                with mock.patch.object(live_refetch.POOL, "submit", lambda *args: paces.append(args[-1]) or self.read("running")):
+                    self.tick(16)
+                self.assertEqual((len(paces), counted()), (5, 0))
+                paces[0].start()
+                paces[1].start()
+                if name == "minute over":
+                    self.tick(1, CLOSE + MINUTE_NS)  # the other three are cancelled
+                    self.assertEqual(counted(), 2)
+                    continue
+                if name == "reported":
+                    paces[0].heard({live_refetch.USED_HEADER: str(live_refetch.USED)})
+                elif name == "budget":  # another public read came in between
+                    self.assertTrue(rest_pace.claim(BASE, rest_pace.WEIGHT_PER_MINUTE - 2))
+                before = counted()
+                with mock.patch.object(binance_ban, "left", return_value=5.0 if name == "ban" else 0.0):
+                    self.assertRaises(OSError, paces[2].start)
+                self.assertRaises(OSError, paces[3].start)  # all or none: the rest is not sent either
+                self.assertEqual(counted(), before)
+                self.tick(17)
+                self.assertEqual(self.session.event.call_args.kwargs["unread"], sorted(kinds))
+
     def test_the_weight_heard_never_falls(self):
         """Answers come in any order."""
         pace = live_refetch.Pace(2)

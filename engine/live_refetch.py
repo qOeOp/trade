@@ -43,17 +43,19 @@ USED = 1400  # these reads take it no further: the rest is for the account's rea
 
 
 class Pace:
-    """What is left to send of a close's reads, and whether Binance's minute still has room for all of it."""
+    """What is left to send of a close's reads, and whether Binance's minute still has room for all of it. Each read is counted
+    (engine.rest_pace) as it is sent: weight counted and not sent would hide another run in what Binance reports (#6758)."""
 
-    def __init__(self, left: int = 0) -> None:
-        self.left, self.used, self.stopped, self.lock = left, 0, False, threading.Lock()
+    def __init__(self, left: int = 0, base: str = "") -> None:
+        self.base, self.left, self.used, self.stopped, self.lock = base, left, 0, False, threading.Lock()
 
     def start(self) -> None:
         """Before each read, on POOL: at most its few threads' reads are on their way unreported."""
         with self.lock:
-            self.stopped = self.stopped or self.used + self.left > USED
+            self.stopped = self.stopped or self.used + self.left > USED or binance_ban.left(self.base) > 0 \
+                or not rest_pace.claim(self.base, 1)
             if self.stopped:
-                raise OSError("not sent: too little of Binance's minute is left")
+                raise OSError("not sent: a ban, or too little of Binance's minute is left")
             self.left -= 1
 
     def heard(self, headers) -> None:
@@ -171,10 +173,10 @@ def _read(session, close: int) -> None:
         return
     cache = native_cache(session.any_source())
     terms = {kind: cache.instrument(warmup.bar_type(*_parts(kind)).instrument_id) for kind in wanted}
-    if None in terms.values() or binance_ban.left(base) > 0 or not rest_pace.claim(base, len(wanted)):
+    if None in terms.values() or binance_ban.left(base) > 0 or not rest_pace.claim(base, len(wanted), count=False):
         session.event("klines_fetched", strict=False, close_ns=close, bar_types=[], unread=wanted)
         return
-    state.pace = Pace(len(wanted))
+    state.pace = Pace(len(wanted), base)
     get = functools.partial(klines.get_json, paced=False, heard=state.pace.heard)
     for kind, instrument in terms.items():
         state.reading[kind] = POOL.submit(_kline, kind, close, (instrument.price_precision, instrument.size_precision),
