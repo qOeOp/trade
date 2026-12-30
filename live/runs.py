@@ -628,7 +628,10 @@ def ended_flat(directory: Path) -> bool:
         launch, rows = latest_launch(directory), state.events(directory / "out" / "events.jsonl", ENDED_EVENTS)
     except LiveRefusal:
         return False
-    return bool(launch and rows and rows[-1]["event"] in FLAT and rows[-1].get("observed_ns", 0) >= launch["observed_ns"])
+    if launch is None or not rows:
+        return False
+    at = rows[-1].get("observed_ns")
+    return rows[-1]["event"] in FLAT and isinstance(at, int) and at >= launch["observed_ns"]
 
 
 def maintain_locked(root: Path, run_id: str) -> dict:

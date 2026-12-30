@@ -336,6 +336,10 @@ class LiveCustodyTests(LiveFixture):
                 self.assertEqual((found["state"], found["account_owned"]), ("unresolved", True))
                 self.assertEqual(found["note"], runs.FLAT_NOTE if flat else runs.UNRESOLVED_NOTE)
         journal.unlink()
+        state.append(journal, "clean_stop", self.run_id, observed_ns=None)
+        with docker_shows(1):
+            self.assertEqual(runs.status(self.root, self.run_id)["note"], runs.UNRESOLVED_NOTE)
+        journal.unlink()
         self.reset_slot("run")
         state.append(journal, "clean_stop", self.run_id)
         for damage in (b'{"event":"unres', b"\n"):  # a line cut short, which may have been its end; then a damaged one

@@ -403,7 +403,8 @@ def _messages(run: dict) -> list[tuple[str, str]]:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
     elif current == "unresolved" and terminal.get("event") in runs.FLAT:
-        result.append((f"{run_id}:unresolved:{mode}",
+        # A key of its own: another reconciliation that then finds something open is still told.
+        result.append((f"{run_id}:unresolved:{mode}:flat",
                        f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
                        f"Live page frees the account.{reason}"))
     elif current == "unresolved":
