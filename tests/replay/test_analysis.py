@@ -138,7 +138,7 @@ class AnalysisTests(unittest.TestCase):
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait(60)
                 until = time.monotonic() + 30
-                while calls and not log.exists() and time.monotonic() < until:
+                while calls and not (log.exists() and log.read_text()) and time.monotonic() < until:
                     time.sleep(0.05)
                 self.assertEqual(log.read_text() if log.exists() else "", calls.format(name))
 
