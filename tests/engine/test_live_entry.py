@@ -1275,7 +1275,7 @@ class NativeEntryTests(unittest.TestCase):
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
-            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 606 * 10**9), deadline_ns=None)
+            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 612 * 10**9), deadline_ns=None)
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)

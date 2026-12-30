@@ -24,7 +24,7 @@ class SharedIpTests(unittest.TestCase):
                 run.venue.bar(symbol, TERMS["price"], volume=2)
         for run in runs:
             run.wait(lambda run=run: len(run.venue.open_algos()) == len(SYMBOLS), 300, "every entry's stop")
-        self.assertLess(time.time(), close + 200)
+        self.assertLess(time.time(), close + 260)
         self.assertEqual(shared.refused, [])
         self.assertGreater(time.time(), close + 60)  # a run alone is done by then: the two did meet
         for run in runs:

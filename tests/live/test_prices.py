@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
 from live import prices as marks, serve
+from tests.helpers import Answer
 
 
 def listing(*runs):
@@ -82,6 +83,12 @@ class MarksTests(unittest.TestCase):
         self.assertEqual(len(found), 2000)
         self.assertEqual(found[1], [60_000, 1.0, 2.0, 0.5, 1.5, 10.0])
         self.assertEqual(asked, [("https://demo-fapi.binance.com", 0, 1500), ("https://demo-fapi.binance.com", 90_000_000, 500)])
+
+    def test_an_answer_that_reports_the_ips_weight_is_read_too(self):
+        """Binance's all do; the page's reader has its own constructor (#6758)."""
+        rows = {"symbols": [{"symbol": "MOVRUSDT", "status": "SETTLING"}]}
+        with patch("urllib.request.OpenerDirector.open", return_value=Answer(rows, used=12)):
+            self.assertEqual(marks.not_trading(["MOVRUSDT"]), {"MOVRUSDT": "SETTLING"})
 
     def test_a_contract_binance_is_delisting_is_not_trading_and_no_answer_says_nothing(self):
         rows = {"symbols": [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "MOVRUSDT", "status": "SETTLING"}]}

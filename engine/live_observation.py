@@ -15,7 +15,7 @@ from engine.order_rules import GTD_MINIMUM_NS
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
-ENTRY_SECONDS = 3  # an entry that reads twice takes about this long before the next one's turn
+ENTRY_SECONDS = 9  # an entry that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 READ_SECONDS = 5  # what waiting for a limit's end leaves an entry's read, about 20 requests in turn
 
 
