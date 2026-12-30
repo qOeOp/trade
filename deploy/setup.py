@@ -46,7 +46,7 @@ import sys
 from . import generation, release_list
 from .durable import write_file
 from .images import ARCHITECTURES, write_env
-from .names import PROJECT, container, in_place
+from .names import EARLIER, PROJECT, container, in_place, volume
 from .paper_host import profiles
 from .release_host import identities, paper_runs
 from .update import (EARLIER_REMEDY, FIRST, MARKET_IMPORT, Cutover, Docker, Refused, clean, compose, containers, hashes,
@@ -429,6 +429,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         assert stands is not None  # an update has a release to move from
         # Without a ledger there is nothing to start in order to read: its first start is this release's own, below.
         held = LEDGER_SERVICE in running or (data / "dolt" / "service.json").exists()
+        if (held and LEDGER_SERVICE not in running
+                and volume("dolt-data", project) not in docker("volume", "ls", "--format", "{{.Name}}").split()):
+            # Starting the ledger would only make an empty volume, which it refuses without a word of what is missing.
+            made = EARLIER if generation.order(stands["line"]) < (0, 10) else PROJECT  # deploy/names.py
+            raise Refused("LEDGER_UNCHECKED", f"{data / 'dolt'} belongs to a ledger, but this Docker has no volume "
+                                              f"{volume('dolt-data', made)}, which held its data: it went with a reset of "
+                                              "Docker, or stayed on another machine. Nothing was started. Restore that "
+                                              "volume from a copy; without one, give an empty data directory, where a new "
+                                              "ledger starts")
         if held and not resumed and not check and not ready(docker, running, project):
             progress.step("start", services=[LEDGER_SERVICE], definition=stands["version"])
             if undone:

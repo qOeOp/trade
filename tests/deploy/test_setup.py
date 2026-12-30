@@ -965,11 +965,28 @@ class SetupTests(unittest.TestCase):
         del self.docker.containers["ledger"]
         (self.data / "dolt").mkdir(exist_ok=True)
         (self.data / "dolt" / "service.json").write_text("{}")  # its data is kept
+        self.docker.volumes = ["atelier-dolt-data"]
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             code, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual((code, state["message"]), (0, "update"))
         self.assertEqual(self.ups()[1][-1], "ledger")
+
+    def test_a_ledger_whose_volume_is_gone_starts_nothing_and_is_named(self):
+        """Docker was reset and the data directory kept (#5928): a start would leave a container of the new name on an
+        empty volume, and the refusal would send the user to its log."""
+        self.prepare()
+        self.docker.containers.clear()
+        (self.data / "dolt").mkdir(exist_ok=True)
+        (self.data / "dolt" / "service.json").write_text("{}")
+        (self.data / setup.CONFIRMED).parent.mkdir(exist_ok=True)
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.10.0", "line": "v0.10", "from_line": "v0.8"}))
+        for version in ("0.8.6", "0.10.0"):
+            self.docker.calls.clear()
+            _, state = self.prepare(release(version, NEWER), task=f"t-{version}")
+            self.assertEqual((state["code"], self.ups(every=True)), ("LEDGER_UNCHECKED", []), state)
+            self.assertIn("no volume trade-ide_trade-dolt-data", state["message"])
+        self.assertFalse((self.data / "deploy" / NEWER).exists(), "nothing written")
 
     def test_a_ledger_that_runs_but_never_turns_healthy_is_moved_on_from(self):
         self.prepare()
