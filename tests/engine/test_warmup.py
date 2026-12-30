@@ -22,7 +22,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
 
-from engine import flow, history, klines, run, warmup, warmup_log, warmup_read, warmup_venue
+from engine import flow, history, klines, run, strategy, warmup, warmup_log, warmup_read, warmup_venue
 from market import writers
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
@@ -327,6 +327,21 @@ class ReplayWarmupTests(unittest.TestCase):
         finished, strategies, limitations = run.replay(self.rows, window, loaded, self.universe, output)
         finished.engine.dispose()
         return strategies["AAA"].seen, limitations
+
+    def test_a_source_that_hands_its_warm_up_to_its_own_callback_is_refused(self):
+        """#6644: the row is stamped before the start, so the callback dropped it without a word."""
+        for callback in ("on_bar", "on_funding_rate"):
+            with self.subTest(callback):
+                path = self.root / f"handed_{callback}.py"
+                path.write_text(WARMED.replace("DECLARED", "{'1-MINUTE': 2}").replace("ORDER_IN_HISTORY", "False")
+                                .replace("ON_START", "pass").replace(
+                    "        if False:\n", f"        self.{callback}(bars[0])\n        if False:\n", 1))
+                strategy.clear_failures()
+                self.addCleanup(strategy.clear_failures)
+                self.replay(load_strategy(path, "Warmed", hashlib.sha256(path.read_bytes()).hexdigest()), START + DAY)
+                self.assertEqual([(row["stage"], row["message"]) for row in strategy.FAILURES], [
+                    (stage, f"{callback} got a row of the warm-up from the source itself: keep it where "
+                            "on_historical_* hands it over") for stage in (callback, "on_historical_bars")])
 
     def test_each_history_arrives_once_adjacent_before_on_start_and_the_first_aggregated_bars_are_whole(self):
         loaded = source(self.root, {"1-MINUTE": 30, "15-MINUTE": 8, "1-HOUR": 0})
