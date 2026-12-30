@@ -26,8 +26,8 @@ the old line's branch gives back; the Paper database in that volume has no other
 archive stays whole: the others go once the new generation runs, but for a local ledger's (prune `keep_ledgers`). The market directory (`$TRADE_DATA/market`) goes into
 the same archive, but its lock, only when its members were recorded under another universe rule than the version's
 (market/universe.py RULE, raised only with a new line) or the version's line is the one whose import stores held months
-differently (market/files.py REBUILT_LINE): market import builds it anew from the deployment's range
-(`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/files.py retired:
+differently (market/directory.py REBUILT_LINE): market import builds it anew from the deployment's range
+(`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/directory.py retired:
 a table of an earlier version, or one it stored otherwise, which market import builds anew), which goes into the archive's `market-retired/`.
 
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the setup container's.
@@ -88,10 +88,10 @@ ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line'
 # Run in the version's service image with the reader's profile: where the host's ledger publishes (publish.where).
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
 # Run in the version's service image by archiver: the archive, told by the version's own market code whether its
-# cutover builds the market directory anew (market/files.py stale) and what in it the version no longer stores (retired).
-ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import files, "
-                   "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE), "
-                   "files.retired, files.restored)")
+# cutover builds the market directory anew (market/directory.py stale) and what in it the version no longer stores (retired).
+ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import directory, "
+                   "universe\ngeneration.main(sys.argv[1:], lambda root: directory.stale(root, universe.RULE, publish.LINE), "
+                   "directory.retired, directory.restored)")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
 LOCAL = "local"  # TRADE_RESEARCH_ORIGIN of a ledger kept on the user's computer, with no repository (ledger/service.py)

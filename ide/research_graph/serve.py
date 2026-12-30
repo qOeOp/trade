@@ -117,7 +117,7 @@ ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Pap
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
-STALE = timedelta(hours=26)  # market.follow.STALE: a status older than this is a stuck command
+STALE = timedelta(hours=26)  # market.health.STALE: a status older than this is a stuck command
 
 
 def _market_day(at: str) -> bool:

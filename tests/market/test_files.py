@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, importers, schema, universe
+from market import directory as market_directory, files, importers, schema, universe
 from shared import clock
 from shared.errors import Refusal
 from tests.helpers import bind_mounted, tempdir
@@ -227,7 +227,7 @@ class PoolFiles(Directory):
         pq.write_table(pa.Table.from_batches([klines("BTCUSDT", [JAN - DAY])]), self.root / "kline/2024-12/BTCUSDT.parquet")
         self.assertEqual((self.root / "kline/2025-01.parquet").read_bytes(), before)
         self.assertEqual(self.rows(None, "kline")["ts_open"].to_pylist(), [JAN])
-        self.assertEqual(files.retired(self.root), [self.root / "kline"])
+        self.assertEqual(market_directory.retired(self.root), [self.root / "kline"])
 
     def test_what_a_gather_read_stands_unless_its_own_contracts_rows_changed(self):
         self.add("kline", {"BTCUSDT": [klines("BTCUSDT", [JAN])]})
@@ -528,10 +528,10 @@ class Refusals(Directory):
             # BTCUSDT's terms are computed from its minutes; XRPUSDT has neither terms nor minutes
             written = files.write_file(market, "universe_month", JAN_1, None,
                                        [members(JAN_1, ["BTCUSDT", "ETHUSDT", "XRPUSDT"])])
-            self.assertEqual(sorted(files.data_tests(market, universe.RULE)),
+            self.assertEqual(sorted(market_directory.data_tests(market, universe.RULE)),
                              ["universe_members_have_terms", "universe_members_traded_on_the_eve"])
             written = files.write_file(market, "universe_month", JAN_1, None, [members(JAN_1, ["ETHUSDT"], "another-rule")])
-            self.assertEqual(files.data_tests(market, universe.RULE), ["universe_rule_is_recorded"])
+            self.assertEqual(market_directory.data_tests(market, universe.RULE), ["universe_rule_is_recorded"])
             written = files.write_file(market, "universe_month", JAN_1, None, [members(JAN_1, ["ETHUSDT"])])
-            self.assertEqual(files.data_tests(market, universe.RULE), [])
+            self.assertEqual(market_directory.data_tests(market, universe.RULE), [])
             files.place(market, [written])

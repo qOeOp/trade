@@ -517,8 +517,8 @@ class AdditionTests(unittest.TestCase):
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
                        "kinds": {"klines": {"*": {"state": "caught_up"}}}}
             opened = []
-            real = follow.write_status
-            with patch.object(follow, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
+            real = health.write_status
+            with patch.object(health, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
                 status, _ = follow._round({}, bars, Path("."), follow.Memory(), at(today), lambda _: None, (path, running))
         self.assertEqual(opened[0]["running_since"], running["running_since"])
         self.assertEqual(opened[0]["kinds"]["klines"], {"*": {"state": "caught_up"}})
@@ -708,16 +708,16 @@ class CheckTests(unittest.TestCase):
             path = Path(temp) / "status.json"
             said: list[str] = []
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
+            health.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
             self.assertEqual(health.check(path, now, said.append), 1)
             stopped = {"state": "stopped", "refusal": {"code": "MONTH_GAP", "message": "private detail"}}
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {
+            health.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "caught_up"}},
                 "metrics": {"BTCUSDT": {"state": "lagging"}, "ETHUSDT": stopped}}})
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "unknown"}}}})
+            health.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "unknown"}}}})
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {
+            health.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "waiting"}},
                 "trades": {"BTCUSDT": {"state": "caught_up", "skipped": ["2025-01"]}}}})
             self.assertEqual(health.check(path, now, said.append), 0)
@@ -739,7 +739,7 @@ class CheckTests(unittest.TestCase):
                       "running_since": (now - timedelta(hours=27)).isoformat()}, 1,
                      f"a round running since {(now - timedelta(hours=27)).isoformat()} is stuck"),
                     ({"at": (now - timedelta(hours=27)).isoformat()}, 1, "status is 27.0 h old")):  # finished
-                follow.write_status(path, {**status, "kinds": kinds})
+                health.write_status(path, {**status, "kinds": kinds})
                 said: list[str] = []
                 with self.subTest(status=status):
                     self.assertEqual(health.check(path, now, said.append), expected)
@@ -792,9 +792,9 @@ class LoopTests(unittest.TestCase):
         running = (first + timedelta(seconds=follow.START_DELAY)).isoformat()
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
-            follow.write_status(path, {"at": last_round, "kinds": stopped})
+            health.write_status(path, {"at": last_round, "kinds": stopped})
             start = first
-            while start < first + follow.STALE + timedelta(hours=1):  # one restart every few minutes
+            while start < first + health.STALE + timedelta(hours=1):  # one restart every few minutes
                 restart(path, start)
                 start += timedelta(seconds=follow.START_DELAY + 38)
             said: list[str] = []
@@ -802,7 +802,7 @@ class LoopTests(unittest.TestCase):
             self.assertEqual(said, [f"a round running since {running} is stuck"])
             # the kinds are the round's: a restart lifts the stop
             self.assertEqual(json.loads(path.read_text()), {"at": last_round, "running_since": running})
-            back = start + follow.STALE  # back from an outage longer than STALE: the round starts afresh
+            back = start + health.STALE  # back from an outage longer than STALE: the round starts afresh
             restart(path, back)
             self.assertEqual(json.loads(path.read_text())["running_since"],
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())

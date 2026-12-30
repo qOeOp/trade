@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, history, importers, instrument, schema, series, sources, universe
+from market import directory, files, history, importers, instrument, schema, series, sources, universe
 from market.sources import DAY, MINUTE
 from shared import clock, pools
 from shared.errors import Refusal
@@ -530,7 +530,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     member_files += [_members_file(market, at, found) for at, found in filled.items() if found]
     grown = _grown_universe(market, month, items, set(prepared)) if adding and bar_file is not None else {}
     member_files += [_members_file(market, at, found) for at, found in grown.items()]
-    failed = files.data_tests(market, universe.RULE)
+    failed = directory.data_tests(market, universe.RULE)
     if failed:
         raise refuse("DATA_TESTS_FAILED", f"the import fails {', '.join(failed)}", missing=tuple(failed))
     # Members after the funding and terms a market day they unlock reads, bars last: the market's newest day comes from

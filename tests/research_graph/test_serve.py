@@ -1016,8 +1016,8 @@ class MarketImportTests(unittest.TestCase):
         return response, json.loads(response.read())
 
     def test_the_status_reaches_the_page_stale_after_the_healthchecks_limit(self):
-        from market import follow, health
-        self.assertEqual(serve.STALE, follow.STALE)
+        from market import health
+        self.assertEqual(serve.STALE, health.STALE)
         now = datetime.now(UTC)
         for age, running, stale in ((25, None, False), (27, None, True),  # hours; a round in progress, as check()
                                     (30, 6, False), (50, 27, True)):

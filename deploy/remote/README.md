@@ -161,7 +161,7 @@ Then, a step a tick, with Paper's writes paused:
    until then the routed earlier version cannot read the new ledger.
 
 The market directory stays as it is, unless its members were recorded under another universe rule or the version's line stores
-held months differently (`market/files.py` `stale`): then it is archived too, and market import, started even if it was
+held months differently (`market/directory.py` `stale`): then it is archived too, and market import, started even if it was
 stopped, builds it anew from `TRADE_MARKET_ARGS`. Until it has, Paper refuses windows the market does not cover.
 
 `/var/lib/trade-release/generation.json` records the step: every tick takes the next one before it recovers or releases

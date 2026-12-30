@@ -16,7 +16,7 @@ import anyio
 import mcp
 
 from cli.main import build_parser
-from market import follow, scope as ranges
+from market import health, scope as ranges
 from mcp_service import market, server, tasks
 from shared.errors import Refusal
 
@@ -49,7 +49,7 @@ class MarketFollowTests(unittest.TestCase):
                                  progress=self.market.progress)
 
     def round_of(self, record: dict, **status) -> None:
-        follow.write_status(self.market.status, {"at": datetime.now(UTC).isoformat(), "kinds": {},
+        health.write_status(self.market.status, {"at": datetime.now(UTC).isoformat(), "kinds": {},
                                                  "next_round": None, "scope": record, **status})
 
     def test_the_state_is_the_range_and_the_last_status_as_written(self) -> None:
@@ -94,7 +94,7 @@ class MarketFollowTests(unittest.TestCase):
         self.assertEqual(ranges.read_scope(self.market.scope), ranges.scope_of(
             date(2025, 1, 1), ["BTCUSDT"], date(2025, 1, 5), date(2025, 2, 1)))
         old = datetime.now(UTC) - timedelta(hours=1)
-        follow.write_status(self.market.status, {"at": old.isoformat(), "kinds": {}, "scope": record})  # before it
+        health.write_status(self.market.status, {"at": old.isoformat(), "kinds": {}, "scope": record})  # before it
         self.round_of(record, running_since="2025-03-01T00:00:00+00:00",  # still running
                       kinds={"trades": {"BTCUSDT": {"state": "lagging", "next_month": "2025-02", "rows": 9}}})
         time.sleep(0.1)

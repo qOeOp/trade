@@ -9,7 +9,8 @@ and `--help` each command's options, writes and refusals.
 | Module | Holds |
 |---|---|
 | `schema.py` | the tables: columns, key, file layout and the row rules every file keeps |
-| `files.py` | the market directory: paths, market days, reads, atomic writes, the import lock |
+| `files.py` | the market directory's files: paths, market days, reads, atomic writes, the import lock |
+| `directory.py` | a new market directory, the checks after a bar import, what a cutover archives |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and public REST, in the standard library alone (Paper and Live read through it too) |
 | `series.py` | klines as Arrow tables, one series stitched from its sources, placeholder minutes |
 | `instrument.py`, `universe.py` | a market day's contract terms and the engine instrument; the universe rule and monthly members |

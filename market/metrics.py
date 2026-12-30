@@ -442,7 +442,7 @@ def ended(profile: dict, held: dict[str, date], bars: dict[date, date]) -> set[s
 
 # The metrics pool's history (market.follow)
 
-SECONDS = 3600  # the longest one round starts a group of contracts for: a round is stuck after follow.STALE
+SECONDS = 3600  # the longest one round starts a group of contracts for: a round is stuck after health.STALE
 GROUP = 50  # contracts a download takes together
 WORKERS = 16  # archives downloaded side by side (measured 2026-12-24: about 246 a second, 11 KB each)
 

@@ -65,10 +65,10 @@ def _day_arg(value: str) -> date:
 
 
 def market_init(args):
-    """An empty market directory and its profile (market.init_market); `--kind active` needs the user's authority,
+    """An empty market directory and its profile (market.directory); `--kind active` needs the user's authority,
     isolated and temporary markets are plain directories."""
-    from market import files
-    return files.init_market(args.name, Path(args.root), args.kind)
+    from market import directory
+    return directory.init_market(args.name, Path(args.root), args.kind)
 
 
 def _month_import(module: str, *between: str):
@@ -84,7 +84,7 @@ def _month_import(module: str, *between: str):
 def market_follow(args):
     """Keep the configured range of the market's bars and the named contracts' metrics and complete aggTrades
     imported, unattended; runs until stopped."""
-    from market import follow, notices, scope as ranges
+    from market import follow, health, notices, scope as ranges
     if args.bars_from is None and args.scope_file is None:
         raise refuse("USAGE_ERROR", "market follow needs --bars-from or --scope-file", missing=("--bars-from",))
     if (args.notice_requests is None) != (args.notice_cache is None):
@@ -95,7 +95,7 @@ def market_follow(args):
         threading.Thread(target=notices.serve, args=(Path(args.notice_requests), Path(args.notice_cache)),
                          name="notices", daemon=True).start()
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
-                         Path(args.status) if args.status else follow.default_status(),
+                         Path(args.status) if args.status else health.default_status(),
                          scope_file=Path(args.scope_file) if args.scope_file else None, log=_market_log,
                          report=lambda line: print(line, flush=True))
 

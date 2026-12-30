@@ -24,7 +24,7 @@ from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
 from deploy.release_host import EXEC, LEDGER, MARKET_IMPORT, WEB, Config
 from ledger import publish
-from market import files, universe
+from market import directory as market_directory, universe
 from tests.deploy._fakes import run_archive, version_image
 
 A, B = "a" * 40, "b" * 40
@@ -824,8 +824,8 @@ class ArchiveTests(unittest.TestCase):
     def test_a_market_of_the_version_rule_or_without_members_stays_but_in_the_line_that_rebuilds_it(self):
         # #5095: the line whose import stores held months differently builds every market anew, one holding bars
         # but no members yet too (#5125).
-        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, files.REBUILT_LINE, True),
-                                  (universe.RULE, files.REBUILT_LINE, True)):
+        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, market_directory.REBUILT_LINE, True),
+                                  (universe.RULE, market_directory.REBUILT_LINE, True)):
             with self.subTest(rule=rule, line=line), tempfile.TemporaryDirectory() as directory, \
                     patch.object(publish, "LINE", line):
                 data = Path(directory)
