@@ -59,7 +59,7 @@ recovery, and the comparison masks the IDs.
 |---|---|
 | `paper stop` (the `STOP` file) or `--duration-seconds` | cancels the working orders, waits up to ten seconds for the cancels and stops the node; positions stay open, valued at their latest MARK in `summary.json`. The daemon seals it |
 | SIGTERM or SIGINT, for a source that declares `PAPER_RECOVERY = 1`, or any other source while it holds a position | pauses without cancelling anything and publishes a checkpoint, from which the daemon resumes the same run ([Recovery](#recovery)). A flat source without the protocol ends as by `STOP` |
-| a pause that cannot publish its checkpoint (a source timer, an entry waiting for its terms read, an order no checkpoint can restore, sources not started yet) | journals why (`PAPER_RECOVERY_UNAVAILABLE`); sealed |
+| a pause that cannot publish its checkpoint (a source timer, an entry waiting for its terms read, an order no checkpoint can restore, of a source with the protocol, an order's event that came after it had stopped, sources not started yet) | journals why (`PAPER_RECOVERY_UNAVAILABLE`); sealed |
 | the disk refuses a write of the journal, `state.json`, the recovery marker or the failure receipts | the run stops instead of trading unrecorded (`PAPER_JOURNAL_WRITE_FAILED`, exit status 3); sealed, it cannot resume. The journal ends at the gap |
 | the runner's Redis cache exited, or 5 PINGs in a row went unanswered over at least 30 seconds | `PAPER_CACHE_UNAVAILABLE`: working orders canceled, positions left open; sealed |
 | a kill at the memory limit | `OUT_OF_MEMORY`; sealed, not resumed |

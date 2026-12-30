@@ -1138,13 +1138,17 @@ class StartedTests(unittest.TestCase):
                         mock.patch.object(paper, "build_node", return_value=(node, mock.Mock()), side_effect=refusal), \
                         mock.patch.object(paper, "watch"), mock.patch.object(paper, "KlineEvents"), \
                         mock.patch.object(paper, "summary", return_value={"stop_reason": "STOP"}), \
-                        mock.patch.object(paper, "write_native_reports"):
+                        mock.patch.object(paper_journal, "pausing", return_value=True), \
+                        mock.patch.object(paper_journal, "STOP_REASON", ["SIGTERM"]), \
+                        mock.patch.object(paper, "record_missed", side_effect=lambda *_: found.append("missed")), \
+                        mock.patch.object(paper, "write_native_reports", side_effect=lambda *_: found.append("reports")), \
+                        mock.patch.object(paper.Session, "final_cut", side_effect=lambda *_, **__: found.append("cut")):
                     if refusal:
                         refused(paper._main, args, error=Refusal)
                         self.assertEqual((found, (root / "summary.json").read_text()), ([], "the pause's"))
                     else:
                         paper._main(args)
-                        self.assertEqual(found, [(False, True)])
+                        self.assertEqual(found, [(False, True), "missed", "reports", "cut"])  # #6636: the cut knows what was missed
                 backend.retain_attempt.assert_called_once_with()
 
     def test_a_run_without_its_recovery_binding_is_refused(self):
