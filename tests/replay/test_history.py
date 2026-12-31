@@ -561,6 +561,14 @@ class ReservationTests(unittest.TestCase):
         # The identity probe of an export with metrics (memory.peak, MiB) is not replayed again when it is killed.
         for contracts, peak in ((3, 951), (600, 3077)):
             self.assertGreater(container.probe_memory(contracts) / mib, 1.3 * peak)
+        # #6837: metrics and both index series over months are held beside a full window's bars. If this fails, such a
+        # probe is killed and the replay refused, or a small export's registration waits for room it does not use.
+        for (contracts, days, tables), held in {(1, 427, 3): 955, (3, 427, 3): 1469, (20, 427, 3): 1602, (20, 427, 1): 1070,
+                                                (20, 61, 3): 1531, (100, 427, 3): 2104, (250, 61, 3): 2032}.items():
+            with self.subTest(contracts=contracts, days=days, tables=tables):
+                self.assertGreater(container.probe_memory(contracts, 0, days, tables) / mib, 1.3 * held)
+        for contracts, days, tables in ((20, 7, 3), (2, 32, 3), (20, 427, 1), (20, 427, 0), (600, 365, 1)):
+            self.assertEqual(container.probe_memory(contracts, 0, days, tables), container.probe_memory(contracts))
 
     def test_a_quote_or_trade_tick_replay_reserves_by_its_exports_busiest_day(self):
         """#6193: such a replay reserved the whole 16 GiB, unmeasured, so on the 16 GiB engine of a 32 GiB computer it
