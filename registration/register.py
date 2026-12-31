@@ -445,8 +445,8 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
             raise _invalid("a comparison design needs a control run to compare with", "comparison")
         duties.check_slices(plan["body"])
+    _check_window(execution, line)  # before the control's, which a wrong window differs from too
     _check_lineage(conn, plan, parent, execution, binding, before_export)
-    _check_window(execution, line)
     precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points}
                           | (set() if binding else precheck.tried_sources(conn)))  # one read
     for point in points:

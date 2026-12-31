@@ -53,5 +53,6 @@ def check_comparable(run: Mapping, execution: Mapping, before_export: bool = Fal
             f"`replay reproduce --trial-id {run['trial_id']} --image {execution['image_ref']}{klines and ' --klines' + klines} "
             f"--output DIR` (DIR a new directory) gives run {run['trial_id']} the new identity; then "
             "give this command again") if "export_sha256" in conflicts else
-            "; the market export and the configuration were not compared yet" if before_export else ""),
+            "; the market export and the configuration were not compared yet. A reproduction of the control also needs "
+            "`--klines` with the 3m or 5m klines a grid source declares" if before_export else ""),
                      missing=tuple(conflicts))
