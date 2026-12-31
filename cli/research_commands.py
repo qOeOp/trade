@@ -93,7 +93,7 @@ def _registration_fields() -> tuple[str, ...]:
 
 
 def registration_add(args):
-    """Lock the registration body, test conditions, grid and execution identity."""
+    """Lock the registration body, comparison design, grid and execution identity."""
     from registration import register
     from replay import entry
     profile = research_profile(args)

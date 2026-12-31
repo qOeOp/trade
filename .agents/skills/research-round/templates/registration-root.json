@@ -4,9 +4,7 @@
     "outcomes": {
       "improved": "One sentence: what follows this outcome.",
       "not_significant": "One sentence: what follows this outcome.",
-      "loss": "One sentence: what follows this outcome.",
-      "zero_activity": "One sentence: what follows this outcome.",
-      "invalid": "Repair record, then a new registration naming this one in retry_of."
+      "loss": "One sentence: what follows this outcome."
     }
   },
   "control_trial_id": null,
@@ -18,6 +16,5 @@
   "sources": ["source-BUNDLE"],
   "comparison": null,
   "grid": ["ROOT-ID@1"],
-  "conditions": "Universe, window and costs the conclusion applies to.",
   "prechecks": {"ROOT-ID@1": 0}
 }

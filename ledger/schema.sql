@@ -110,19 +110,15 @@ CREATE TABLE evidence (
 );
 
 -- A research registration: the prediction, the grid and the execution identity committed before replay.
--- `body` keeps the preregistered text (prediction, conditions, changed duties, rationale, sources).
+-- `body` keeps the preregistered text (prediction, changed duties, rationale, sources).
 CREATE TABLE research_registration (
   registration_id INT AUTO_INCREMENT PRIMARY KEY,
   line_id INT NOT NULL,
   retry_of INT NULL,
   control_trial_id INT NULL,
-  -- The comparison method it commits (registration.register.DESIGN_KEYS): all set or all NULL.
+  -- The comparison method it commits (registration.register.DESIGN_KEYS): all set or all NULL; the method's
+  -- constants are the product's (registration.register.METHODS).
   method VARCHAR(60) NULL,
-  block_days INT NULL,
-  resamples INT NULL,
-  inner_resamples INT NULL,
-  seed BIGINT NULL,
-  alpha DOUBLE NULL,
   minimum_effect DOUBLE NULL,
   design_reason TEXT NULL,
   image_ref VARCHAR(300) NOT NULL,
@@ -141,10 +137,8 @@ CREATE TABLE research_registration (
   FOREIGN KEY (retry_of) REFERENCES research_registration (registration_id),
   FOREIGN KEY (lifecycle_bundle) REFERENCES evidence_bundle (bundle),
   CHECK (retry_of IS NULL OR retry_of < registration_id),
-  CHECK ((method IS NOT NULL) + (block_days IS NOT NULL) + (resamples IS NOT NULL) + (inner_resamples IS NOT NULL)
-         + (seed IS NOT NULL) + (alpha IS NOT NULL) + (minimum_effect IS NOT NULL) + (design_reason IS NOT NULL) IN (0, 8)),
-  CHECK (block_days >= 1 AND resamples >= 1 AND inner_resamples >= 1 AND seed >= 0),
-  CHECK (alpha > 0 AND alpha < 0.5 AND minimum_effect >= 0),
+  CHECK ((method IS NOT NULL) + (minimum_effect IS NOT NULL) + (design_reason IS NOT NULL) IN (0, 3)),
+  CHECK (minimum_effect >= 0),
   CHECK (LENGTH(design_reason) > 0),
   CHECK (JSON_TYPE(body) = 'OBJECT')
 );

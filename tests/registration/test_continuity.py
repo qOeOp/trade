@@ -145,7 +145,7 @@ class ContinuityTests(unittest.TestCase):
         other = self.world.publish("other root", parent=None)
         other_review = self.review_on(other["source"], OTHER_RUNTIME)
         with self.on_new_runtime():
-            for field in ("conditions", "prediction", "grid", "rationale", "comparison"):
+            for field in ("prediction", "grid", "rationale", "comparison"):
                 changed = copy.deepcopy(body)
                 if field == "grid":
                     changed["grid"].append(other["candidate"])
@@ -154,10 +154,8 @@ class ContinuityTests(unittest.TestCase):
                     changed[field]["outcomes"]["loss"] += " and reconsider"
                 elif field == "rationale":
                     changed[field]["local"] += " a different question"
-                elif field == "comparison":
-                    changed[field] = dict(DESIGN)
                 else:
-                    changed[field] += " changed"
+                    changed[field] = dict(DESIGN)
                 with self.subTest(field=field):  # a root (no control) declares no comparison design at all
                     self.assertEqual(refused(self.world.register, changed).code,
                                      "REGISTRATION_INVALID" if field == "comparison" else "RETRY_NOT_ALLOWED")
@@ -192,7 +190,7 @@ class ContinuityTests(unittest.TestCase):
         plan = {"body": {}, "comparison": dict(DESIGN), "points": [], "control_trial_id": None}
         rebuilt = {**execution, "image_digest": "new"}
         self.assertTrue(register._runtime_transition(None, plan, rebuilt, prior))
-        self.assertFalse(register._runtime_transition(None, {**plan, "comparison": {**DESIGN, "seed": 8}}, rebuilt,
+        self.assertFalse(register._runtime_transition(None, {**plan, "comparison": {**DESIGN, "minimum_effect": 0.5}}, rebuilt,
                                                       prior))
 
     def test_a_mismatching_explore_is_still_an_unregistered_exposure(self):

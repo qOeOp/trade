@@ -164,8 +164,6 @@ class PairedTests(unittest.TestCase):
                          "COMPARISON_UNAVAILABLE")
         self.assertEqual(refused(comparison.paired, [0.0, float("nan"), 0.0, 0.0], [0.0] * 4, DESIGN, 1).code,
                          "COMPARISON_UNAVAILABLE")
-        self.assertEqual(refused(comparison.paired, [0.0] * 4, [0.0] * 4, {**DESIGN, "resamples": 10}, 1).code,
-                         "REGISTRATION_INVALID")
         self.assertEqual(refused(comparison.paired, [0.0] * 4, [0.0] * 4, DESIGN, 0).code, "REGISTRATION_INVALID")
 
 
