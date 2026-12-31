@@ -22,7 +22,7 @@ from market import (archives, export, files, follow, health, kline_flow, klines,
                     tradeimport, universe)
 from shared import clock
 from shared.errors import Refusal
-from tests.market.directory import directory, dropped, read, seed, seed_klines
+from tests.market.directory import directory, dropped, forged, read, seed, seed_klines
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
 from tests.market.test_gapfill import raw_archive
@@ -506,7 +506,7 @@ class AdditionTests(unittest.TestCase):
         listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "trades": {"BTCUSDT": {JAN, FEB}},
                                            "metrics": {"BTCUSDT": days_of(JAN, today), "ETHUSDT": set()},
                                            "metrics_from": {"ETHUSDT": JAN}}  # a contract the round keeps beyond the scope
-        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), patch.object(follow, "_index_behind", return_value={}), \
+        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), patch.object(follow, "_behind", return_value={}), \
                 patch.object(files, "open_market"), patch.object(store, "month_contracts",
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
@@ -634,7 +634,7 @@ class RoundOrderTests(unittest.TestCase):
                 "trades": {"BTCUSDT": {JAN, MAR}}}
 
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
-        with patch.object(follow, "_listings", side_effect=self.listing), patch.object(follow, "_index_behind", return_value={}), \
+        with patch.object(follow, "_listings", side_effect=self.listing), patch.object(follow, "_behind", return_value={}), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
                 patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_round_index_klines"), \
                 patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
@@ -1207,6 +1207,46 @@ class RoundTests(unittest.TestCase):
         self.assertEqual([kinds["kline_flow"]["*"]["state"] for kinds in seen], ["waiting", "caught_up"], "a kind's own pass")
         self.assertEqual({kinds["premium_index"]["*"]["state"] for kinds in seen}, {"lagging"}, "a lag nobody filled stays (#6354)")
         self.assertTrue(all("refusal" not in kinds["premium_index"]["*"] for kinds in seen), "a stop the round does not have")
+
+    def test_kline_flow_no_import_brings_is_lagging_once_the_klines_are_days_ahead_of_it(self):
+        """#6776: klines through January 31, their trades and taker buys through January 20, and every import of those fails."""
+        profile = self.market(("BTCUSDT",))
+        seed_klines(profile, "BTCUSDT", sorted(days_of(JAN, FEB)))
+
+        def flow(through: date) -> None:
+            opens = [day_ms(day) for day in sorted(days_of(JAN, through))]
+            forged(profile, "kline_flow", JAN, "BTCUSDT", {
+                "symbol": ["BTCUSDT"] * len(opens), "interval": ["1d"] * len(opens), "ts_open": opens, "count": [1] * len(opens),
+                "quote_volume": [Decimal(1)] * len(opens), "taker_buy_volume": [0] * len(opens),
+                "taker_buy_quote_volume": [Decimal(0)] * len(opens)})
+
+        path, seen = self.cache / "status.json", []
+        for through in (date(2025, 1, 21), FEB):
+            flow(through)
+            with patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
+                    patch.object(follow, "_round_klines"), patch.object(follow, "_round_metrics"), \
+                    patch.object(follow, "_round_index_klines"), \
+                    patch.object(kline_flow, "gather", side_effect=refusal("MARKET_UNREACHABLE")):
+                status = follow.run_round(profile, scope(()), self.cache, follow.Memory(), at(FEB), lambda _: None)
+            entry = status["kinds"]["kline_flow"]["*"]
+            path.write_text(json.dumps({**status, "kinds": {"kline_flow": {"*": entry}}}))
+            seen.append((entry["state"], entry.get("missing_from"), entry["left"], health.check(path, at(FEB), lambda _: None)))
+        self.assertEqual(seen, [("lagging", "2025-01-21", 1, 1), ("caught_up", None, 0, 0)])
+
+    def test_kline_flow_alone_behind_keeps_the_rounds_hourly(self):
+        """#6776: as an index series: each round fills an hour of it, so daily rounds would leave it behind for days."""
+        profile = self.market(("BTCUSDT",))
+
+        def states(listing, scope, memory, now, kinds):
+            for kind, entries in kinds.items():
+                for entry in entries.values():
+                    entry["state"] = "lagging" if kind == "kline_flow" else "caught_up"
+
+        with patch.object(follow, "_states", states), patch.object(follow, "_bars"), patch.object(follow, "_monthly"), \
+                patch.object(follow, "_holes"), patch.object(follow, "_round_klines"), patch.object(follow, "_round_metrics"), \
+                patch.object(follow, "_round_index_klines"), patch.object(follow, "_round_kline_flow"):
+            status = follow.run_round(profile, scope(()), self.cache, follow.Memory(), at(FEB), lambda _: None)
+        self.assertEqual(status["next_round"], (at(FEB) + follow.HOURLY).isoformat())
 
     def test_an_index_history_waits_only_while_a_backfill_before_it_uses_up_its_hour(self):
         """#6549: after a restart it asks again, for hours, for days no source gives."""
