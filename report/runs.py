@@ -230,23 +230,25 @@ FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of
   same image, configuration and market day; its contracts may differ.
 """
 UNSEEN_BRIEF = """
-Its fills are those of trial {trial}, the parent's precheck of the same window: no trade here shows the change. Say so in
-the activity note and name the change as unobserved; the item's own rule still decides its status.
+Its orders and fills are those of trial {trial}, the parent's precheck of the same window: no order here shows the
+change. Say so in the activity note and name the change as unobserved; the item's own rule still decides its status.
 """
 
 
-def _same_fills(conn: db.LedgerConnection, trial_id: int, parent_sha: str) -> int | None:
-    """The newest precheck of the parent over the same window whose sealed fills equal this one's; None without fills."""
-    def fills(precheck_id: int) -> dict | None:
-        return (problems.capture_fingerprint(execution.read_capture(conn, precheck_id))[0] or {}).get("fills")
+def _traded_as_parent(conn: db.LedgerConnection, trial_id: int, parent_sha: str) -> int | None:
+    """The newest precheck of the parent over the same window whose sealed orders and fills equal this one's; None
+    when this one filled nothing."""
+    def traded(precheck_id: int) -> list:
+        fingerprint, _ = problems.capture_fingerprint(execution.read_capture(conn, precheck_id))
+        return [(fingerprint or {}).get(table) for table in ("fills", "orders", "order_events")]
 
-    own = fills(trial_id)
-    if not own or not own["rows"]:
+    own = traded(trial_id)
+    if not own[0] or not own[0]["rows"]:
         return None
     return next((found for found, in conn.rows(
         "SELECT p.trial_id FROM trial p JOIN trial t ON t.trade_start = p.trade_start AND t.trade_end = p.trade_end "
         "WHERE t.trial_id = %s AND p.purpose = 'precheck' AND p.source_sha256 = %s ORDER BY p.trial_id DESC",
-        (trial_id, parent_sha)) if fills(found) == own), None)
+        (trial_id, parent_sha)) if traded(found) == own), None)
 
 
 def _technical(report: Mapping) -> str:
@@ -278,7 +280,8 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
         coverage = execution.read_capture(conn, trial_id)["input_coverage_bytes"]
         first_id = precheck.first_precheck(conn, trial_id) if first is not None else None
         first_coverage = execution.read_capture(conn, first_id)["input_coverage_bytes"] if first_id is not None else None
-        same = _same_fills(conn, trial_id, parent["source_sha256"]) if parent is not None else None
+        # beside a first precheck the item counts both, so equality of one says nothing of the change
+        same = _traded_as_parent(conn, trial_id, parent["source_sha256"]) if parent and first is None else None
     held = db.profile(ledger)  # the review is recorded where the precheck is: named when that is not the research
     # ledger (the active profile, or the services' own, whose kind is null), by its profile file when the profile
     # directory does not hold it (`ledger temp`'s, beside its service)
