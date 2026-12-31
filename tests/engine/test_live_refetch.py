@@ -222,6 +222,17 @@ class RefetchTests(unittest.TestCase):
                 self.tick(17)
                 self.assertEqual(self.session.event.call_args.kwargs["unread"], sorted(kinds))
 
+    def test_none_is_sent_when_only_some_of_them_fit(self):
+        kinds = {KIND.replace("BTC", f"C{number}") for number in range(5)}
+        self.source._runner_klines["bars"] = kinds
+        self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
+        for room, sent in ((4, 0), (5, 5)):
+            with self.subTest(room=room), mock.patch.object(rest_pace, "WEIGHT_PER_MINUTE", room), \
+                    mock.patch.object(live_refetch.POOL, "submit", side_effect=lambda *_: self.read("running")) as submit:
+                self.session.refetch = live_refetch.Refetch()
+                self.tick(16)
+                self.assertEqual(submit.call_count, sent)
+
     def test_account_reads_meanwhile_do_not_stop_the_reads(self):
         """They all fitted at the start; what the IP has left is Binance's to say."""
         pace = live_refetch.Pace(2, BASE)
