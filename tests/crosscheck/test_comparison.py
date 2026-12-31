@@ -541,6 +541,14 @@ class Attribution(unittest.TestCase):
         denied[-1]["type"] = "OrderRejected"
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
+        # The replay's rested unfilled, so the two agree; what the source then did on Live's refusal alone is the gate's (#6873).
+        again = [*denied, *bracket("q", close_of(5), close_of(5), "Q")]
+        for gate, cause in (({"denied": ["p-E"]}, "entry_gate"), ({}, "unexplained")):
+            found = compared(again, replay[:1], gate=gate)["groups"]
+            self.assertEqual([(group["class"], group.get("cause")) for group in found], [("same", None), ("run_only", cause)])
+        agreed = bracket("r", close_of(3), close_of(3), "R")  # a later agreement ends it
+        found = compared([*denied, *agreed, *again[2:]], [*replay[:1], *agreed], gate={"denied": ["p-E"]})["groups"]
+        self.assertEqual(found[-1]["cause"], "unexplained")
         # Decided by Paper alone and never sent: the gate's, and no later difference follows from it (#6814).
         later = bracket("q", close_of(5), close_of(5), "Q")
         for name in ("withheld", "missing"):

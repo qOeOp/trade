@@ -11,7 +11,8 @@ missing bar, while a position is held), are denied natively through the run's ow
 the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit, fails
 (LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28) or does not end in time (the owner, 2026-12-31; #6787), is incomplete,
 or finds only that Binance holds less of the run's positions, one that only the open positions' loss since its submit takes past 3 times equity
-(the owner, 2026-12-31; #6816), one refused for insufficient margin (the owner, 2026-12-31; #6845), and one its source submits while its market exit runs (the user,
+(the owner, 2026-12-31; #6816), one refused for insufficient margin or since the price passed its trigger or would fill it though post-only (the owner, 2026-12-31;
+#6845, #6873), and one its source submits while its market exit runs (the user,
 2026-11-25) or while the run is being interrupted (the owner, 2026-12-30; #6752), or a GTD one that waits in the queue until
 Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its

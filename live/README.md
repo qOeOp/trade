@@ -124,7 +124,7 @@ usable server time is an incomplete one (below); one whose read finds its contra
 (`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
-Four more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
+Six more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
 short may be uneven for a time.
 
 - `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
@@ -144,7 +144,7 @@ short may be uneven for a time.
   stop entry (`-2021`, `-4142`) or so far that a post-only entry would trade at once (`-5022`). The source gets `OrderRejected`. A
   stop of a position refused so still ends the run, and so does a refusal of which only `REJECTED` is known. **A replay differs**: it
   fills such a stop entry, at once when its trigger is passed as it is submitted and else in the bar that reaches it, and it holds
-  such a post-only entry until its price is met. `live compare` names the difference `entry_gate`. A post-only entry that would trade as
+  such a post-only entry until its price is met. `live compare` names the difference `entry_gate`, also when the replay's never fills and the source goes on differently. A post-only entry that would trade as
   it is submitted is rejected in a replay too, and fails it.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or

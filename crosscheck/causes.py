@@ -165,8 +165,11 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     the bars missing there are the hold's, not evidence (every resume misses at least one). A missing or different bar is evidence
     here and no cause (judged gives those), but for one the run was down in (`down`: awaited), which it had once resumed.
     `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
-    (_unbooked_size)."""
+    (_unbooked_size). An agreeing group whose entry Live denied alone (gate `denied`) and the replay never filled still parts
+    the two: the source knows the end of the one and waits for the other, so the next difference is the gate's (#6873)."""
     unbooked = list(unbooked)
+    denied = {*(gate or {}).get("denied", ())}
+    lost: dict[str, bool] = {}  # the contract's latest agreeing group is such a one
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
@@ -177,6 +180,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)
+            lost[symbol] = any(row["run"] and row["run"]["order"] in denied for row in group["orders"])
             continue
         if symbol in parted:
             group |= {"cause": "consequence", "follows": utc_text(parted[symbol]), "look_ahead_suspect": False}
@@ -214,7 +218,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  **{name: any(evidence[f"{kind}_{name}"] for kind in fed.KINDS) for name in fed.VALUES},
                  "warmup": evidence["warmup"],
                  "contract_terms": bool(evidence["terms"]),
-                 "window_end": alone(group, ("run_only", "replay_only")) and arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
+                 "window_end": alone(group, ("run_only", "replay_only")) and arose(group) >= end - MINUTE_NS, "entry_gate": lost.get(symbol, False) or _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None,
                  "missing_bar": _waited(group, inputs.get("down") or {})}
         cause = next((name for name in CAUSES if known.get(name)), "unexplained")
