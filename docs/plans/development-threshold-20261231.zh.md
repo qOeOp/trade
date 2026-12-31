@@ -1,6 +1,6 @@
 # 开发期紧缩夏普门槛提到 0.75 或 0.90：预登记（2026-12-31）
 
-状态：**已登记，比较还没有运行。** 变更类别 S，按[规则 A](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验，不改产品；改门槛还要所有者授权。
+状态：**INCONCLUSIVE（0.75 不定，0.90 FAIL），门槛不改，见第 8 节。** 第 1–7 节在比较之前提交（`33af949e9`），之后没有改。 变更类别 S，按[规则 A](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验，不改产品；改门槛还要所有者授权。
 关联 [#5352](https://github.com/qOeOp/trade/issues/5352)、[#6584](https://github.com/qOeOp/trade/issues/6584)、[#6378](https://github.com/qOeOp/trade/issues/6378)。
 所有者：「门槛是你定的，我只建议改正说明文字。 这个门槛如果不合理我们就讨论把它完善」（前一句是引用我的话）；问「要做一次预登记实验，比较几种开发期门槛吗？」，答「做实验」。
 
@@ -184,6 +184,233 @@ for V in (1,2):
     print(f"\nV={V} rho={rho} prior={prior} K=40 participants=10")
     for S in (0,.5,1,1.5,2):
         o=run(S,40,rho,V,prior,10); print(f"S={S:<4}"+" ".join(f"{k}:{100*x:5.1f}" for k,x in o.items()))
+```
+
+</details>
+
+## 8. 结果：INCONCLUSIVE，门槛不改（2026-12-31）
+
+按登记运行，没有报错或重跑。每档 1,315,800 条线，731 个向量，32 格。
+
+| 总体 | `t50` | `t75` | `t90` |
+|---|---|---|---|
+| U | 0.0284 | 0.0510 | 0.0652 |
+| P | 0.0552 | 0.0661 | 0.0698 |
+| 推荐率 | 20.9% | 20.4% | 17.9% |
+| 推荐里真实夏普 ≤ 0 | 15.7% | 11.6% | 8.4% |
+| 没有真策略的线，有运行过开发期门槛 | 98.0% | 90.0% | 71.2% |
+| 有真策略的线，真策略过开发期门槛 | 94.0% | 88.0% | 76.7% |
+| 出现过真策略的线 | 12.3% | 15.8% | 18.9% |
+| 每线运行数 | 36.3 | 36.0 | 35.4 |
+| 每 100 个运行的 U | 0.078 | 0.142 | 0.185 |
+
+| 与 `t50` 的差 | ΔU（99.69%） | ΔU 的 95% 历史范围 | ΔP（99.69%） | ΔP 的 95% 历史范围 | P 联合下端 | 格子 | 判决 |
+|---|---|---|---|---|---|---|---|
+| `t75` | +0.0226（+0.0213 至 +0.0239） | +0.0053 至 +0.0505 | +0.0109（+0.0099 至 +0.0119） | −0.0015 至 +0.0339 | −0.0028 | 有格子下端低于 −0.02 | **INCONCLUSIVE** |
+| `t90` | +0.0368（+0.0348 至 +0.0388） | +0.0105 至 +0.0789 | +0.0146（+0.0130 至 +0.0162） | −0.0060 至 +0.0500 | −0.0065 | 有格子证实损失超过 0.02 | **FAIL** |
+
+- 99.69% 历史范围（PASS 要看的）：`t75` 的 ΔU +0.0023 至 +0.0629、ΔP −0.0069 至 +0.0399；`t90` 的 ΔU −0.0111 至 +0.0978、ΔP −0.0210 至 +0.0637。
+- 向量 731 个，少于 PASS 要的 1,600 个；即使够，两档也都过不了格子那一条。
+- **损失集中在延续 0.3 的格子**（真实夏普 0.8、1.3、2.0）：`t75` 最多 ΔU −0.024、ΔP −0.023；`t90` 最多 ΔU −0.057、ΔP −0.056。估计为负的格子各 20 个，全文见文末。在这些有优势的格子里，`t75` 的损失几乎全来自关线更严。
+- **预测错了**：我预测两档都 FAIL、ΔU 接近 0、ΔP 为负；总体上两者都为正，`t75` 是不定。损失最大的格子是真实夏普 1.3，不是 0.8。
+
+独立复核用自己的代码重算，两个判决与全部总体读数一致。
+
+### 事后拆分（`split.py`，判决之后写，不参与判决）
+
+门槛变不出真策略，但"出现过真策略的线"从 12.3% 升到 18.9%。所以把每条线按一档走路径、按另一档关线，3 × 3 全算（731 个向量 × 6 条线 × 40 条；格子每格 2,000 条）：
+
+| 与现在的差（总体） | ΔU | ΔP |
+|---|---|---|
+| 只有关线更严：0.75 | +0.0024（标准误 0.0002） | −0.0029（0.0002） |
+| 只有关线更严：0.90 | +0.0043（0.0005） | −0.0081（0.0003） |
+| 只有路径改变：0.75 的路径，0.5 关线 | +0.0223（0.0007） | +0.0140（0.0005） |
+| 只有路径改变：0.90 的路径，0.5 关线 | +0.0424（0.0010） | +0.0262（0.0008） |
+
+- "路径"包括线结束时按各档自己门槛做的邻点检查；去掉它，好处几乎不变（+0.0421 对 +0.0413）。
+- **总体上的好处几乎都来自路径，不是筛选更准。** 换个次序拆也一样：在各档自己的路径上，关线更严使 ΔU −0.0002（0.75）、−0.0056（0.90），ΔP −0.0037、−0.0119。所以关线更严的筛选好处最多 +0.004，另一种次序下为零或为负，P 两种次序都降。
+- 格子平均，只有关线更严：ΔU −0.0056、−0.0147，ΔP −0.0061、−0.0149。
+
+**路径为什么更好（独立复核时测，`mech.py`、`mechb.py`；每处 40 条线，第一行另一批为 +0.0421，第二行 48 个向量，其余 42 个）**，都按 0.5 关线：
+
+| 变体 | 0.90 的路径比 0.50 的路径多出的 U（标准误） | 0.50 的路径本身的 U 比今天 |
+|---|---|---|
+| 照登记 | +0.0413（0.005） | — |
+| 邻点不成立也不退回 | +0.0278（0.003） | −0.0036（0.0008） |
+| 中途邻点不占运行预算 | +0.0331（0.004） | +0.0254 |
+| 两者都改 | +0.0166（0.002） | +0.0198 |
+| 中途不跑邻点（线自己的网格也不查平台） | −0.0002（0.0005） | **+0.0517（0.005）** |
+
+- 好处全部来自中途少跑邻点。"退回"约占三分之一，占预算约占五分之一，两者都去掉仍剩约 40%，原因没有查明。改成"不退回、继续改"反而略差。
+- **这与 [#6235 的实验](closing-candidates-experiment-20261224.zh.md)（第 3 节）方向相反**：那里不在中间跑邻点没有改善。它用的是旧模型，并且关线时要求平台，产品不要求。两个模型说法不一，所以这里只算线索。
+
+### 不能说什么，建议
+
+- 不能说 0.5 是最好的。能说的是：在这个模型里，提高开发期门槛的筛选好处很小或没有，代价是漏掉更多真策略。
+- **建议门槛保持 0.5，也不建议在这个模型上再试。** 按规则下一次两档要 3,200 个向量，但向量再多也修不好格子那一条：`t75` 最差的格子估计已是 −0.0239，低于 −0.02，再精确也多半变成 FAIL。
+- 线索：**研究中途要不要给每个新最好者跑一圈邻点**，在这个模型里比门槛的数值影响大。要另行登记，先从账本核对 Agent 实际怎么走，并解释两个模型为什么不一致。
+
+sha256：split.py `32982c8ad46e5509f3cb706649eacc91ebd86fdbbaf7105a15575f36803edd8c`。
+
+<details><summary>judge 输出</summary>
+
+```
+vectors 731 needed 1600 lines an arm 1315800 cells 32
+population t50 {'U': 0.0284, 'P': 0.0552, 'rec': 0.2086, 'rec_true<=0': 0.0327, 'runs': 36.2517, 'bar': 0.2983, 'noise_line': 0.3785, 'noise_line_passes_dev': 0.3711, 'edge_line': 0.1233, 'edge_line_passes_dev': 0.1159, 'dev_any': 0.984, 'margin': 0.0, 'stars': 2.4962} noise lines passing dev 0.980 edge lines passing dev 0.940 recommendations with a true Sharpe <= 0 0.157 U per 100 runs 0.0783
+population t75 {'U': 0.051, 'P': 0.0661, 'rec': 0.2037, 'rec_true<=0': 0.0236, 'runs': 35.9754, 'bar': 0.7595, 'noise_line': 0.3281, 'noise_line_passes_dev': 0.2955, 'edge_line': 0.1576, 'edge_line_passes_dev': 0.1386, 'dev_any': 0.9287, 'margin': 0.3999, 'stars': 2.2235} noise lines passing dev 0.900 edge lines passing dev 0.880 recommendations with a true Sharpe <= 0 0.116 U per 100 runs 0.1417
+population t90 {'U': 0.0652, 'P': 0.0698, 'rec': 0.1793, 'rec_true<=0': 0.0151, 'runs': 35.3546, 'bar': 1.1949, 'noise_line': 0.2895, 'noise_line_passes_dev': 0.2063, 'edge_line': 0.1894, 'edge_line_passes_dev': 0.1453, 'dev_any': 0.7935, 'margin': 0.7598, 'stars': 1.831} noise lines passing dev 0.712 edge lines passing dev 0.767 recommendations with a true Sharpe <= 0 0.084 U per 100 runs 0.1845
+cells t50 {'U': 0.4915, 'P': 0.4058, 'rec': 0.5658, 'rec_true<=0': 0.008, 'runs': 38.8264, 'bar': 0.356, 'noise_line': 0.0083, 'noise_line_passes_dev': 0.0082, 'edge_line': 0.6372, 'edge_line_passes_dev': 0.6244, 'dev_any': 0.995, 'margin': 0.0, 'stars': 2.1115} noise lines passing dev 0.986 edge lines passing dev 0.980 recommendations with a true Sharpe <= 0 0.014 U per 100 runs 1.2660
+cells t75 {'U': 0.4946, 'P': 0.4063, 'rec': 0.554, 'rec_true<=0': 0.0061, 'runs': 38.8704, 'bar': 0.7465, 'noise_line': 0.008, 'noise_line_passes_dev': 0.0075, 'edge_line': 0.65, 'edge_line_passes_dev': 0.6234, 'dev_any': 0.9852, 'margin': 0.3714, 'stars': 2.0671} noise lines passing dev 0.935 edge lines passing dev 0.959 recommendations with a true Sharpe <= 0 0.011 U per 100 runs 1.2724
+cells t90 {'U': 0.4978, 'P': 0.4069, 'rec': 0.5354, 'rec_true<=0': 0.0041, 'runs': 38.9035, 'bar': 1.1115, 'noise_line': 0.0071, 'noise_line_passes_dev': 0.0058, 'edge_line': 0.669, 'edge_line_passes_dev': 0.6196, 'dev_any': 0.9568, 'margin': 0.7057, 'stars': 1.9865} noise lines passing dev 0.820 edge lines passing dev 0.926 recommendations with a true Sharpe <= 0 0.008 U per 100 runs 1.2795
+the arms differ on the population: [True, True]
+== t75 INCONCLUSIVE clauses U False P True cells False; loss confirmed: population False, cell False
+  dU +0.0226 [+0.0213, +0.0239] history +0.0023 to +0.0629, 95% +0.0053 to +0.0505, noise share 0.15
+  dP +0.0109 [+0.0099, +0.0119] history -0.0069 to +0.0399, 95% -0.0015 to +0.0339, noise share 0.17
+  own g 0.0328 (expected 0.03)  P joint lower end -0.0028
+    edge=0.8 keep=0.3 vol=0.15 changes=20 dU -0.0080 [-0.0108, -0.0048] dP -0.0043 [-0.0078, -0.0002]
+    edge=1.3 keep=0.3 vol=0.15 changes=20 dU -0.0111 [-0.0138, -0.0081] dP -0.0115 [-0.0141, -0.0085]
+    edge=1.3 keep=0.9 vol=0.15 changes=20 dU +0.0029 [+0.0010, +0.0050] dP -0.0010 [-0.0027, +0.0010]
+    edge=2 keep=0.3 vol=0.15 changes=20 dU -0.0052 [-0.0071, -0.0030] dP -0.0037 [-0.0050, -0.0022]
+    edge=2 keep=0.9 vol=0.15 changes=20 dU -0.0002 [-0.0009, +0.0005] dP -0.0005 [-0.0010, +0.0001]
+    edge=0.8 keep=0.3 vol=0.15 changes=40 dU -0.0215 [-0.0254, -0.0171] dP -0.0202 [-0.0245, -0.0153]
+    edge=1.3 keep=0.3 vol=0.15 changes=40 dU -0.0220 [-0.0256, -0.0178] dP -0.0211 [-0.0245, -0.0174]
+    edge=1.3 keep=0.9 vol=0.15 changes=40 dU -0.0007 [-0.0030, +0.0018] dP -0.0042 [-0.0064, -0.0016]
+    edge=2 keep=0.3 vol=0.15 changes=40 dU -0.0149 [-0.0182, -0.0112] dP -0.0097 [-0.0117, -0.0074]
+    edge=2 keep=0.9 vol=0.15 changes=40 dU -0.0019 [-0.0029, -0.0006] dP -0.0019 [-0.0029, -0.0008]
+    edge=0.8 keep=0.3 vol=0.3 changes=20 dU -0.0075 [-0.0105, -0.0042] dP -0.0042 [-0.0078, -0.0000]
+    edge=1.3 keep=0.3 vol=0.3 changes=20 dU -0.0088 [-0.0113, -0.0061] dP -0.0098 [-0.0123, -0.0069]
+    edge=1.3 keep=0.9 vol=0.3 changes=20 dU +0.0025 [+0.0007, +0.0045] dP -0.0008 [-0.0025, +0.0011]
+    edge=2 keep=0.3 vol=0.3 changes=20 dU -0.0054 [-0.0074, -0.0032] dP -0.0037 [-0.0049, -0.0022]
+    edge=2 keep=0.9 vol=0.3 changes=20 dU -0.0002 [-0.0008, +0.0005] dP -0.0005 [-0.0010, +0.0000]
+    edge=0.8 keep=0.3 vol=0.3 changes=40 dU -0.0146 [-0.0183, -0.0105] dP -0.0137 [-0.0177, -0.0092]
+    edge=1.3 keep=0.3 vol=0.3 changes=40 dU -0.0239 [-0.0276, -0.0197] dP -0.0227 [-0.0262, -0.0189]
+    edge=1.3 keep=0.9 vol=0.3 changes=40 dU -0.0006 [-0.0027, +0.0017] dP -0.0031 [-0.0051, -0.0008]
+    edge=2 keep=0.3 vol=0.3 changes=40 dU -0.0163 [-0.0198, -0.0124] dP -0.0106 [-0.0127, -0.0081]
+    edge=2 keep=0.9 vol=0.3 changes=40 dU -0.0016 [-0.0027, -0.0004] dP -0.0016 [-0.0025, -0.0006]
+== t90 FAIL clauses U False P True cells False; loss confirmed: population False, cell True
+  dU +0.0368 [+0.0348, +0.0388] history -0.0111 to +0.0978, 95% +0.0105 to +0.0789, noise share 0.10
+  dP +0.0146 [+0.0130, +0.0162] history -0.0210 to +0.0637, 95% -0.0060 to +0.0500, noise share 0.11
+  own g 0.0505 (expected 0.03)  P joint lower end -0.0065
+    edge=0.8 keep=0.3 vol=0.15 changes=20 dU -0.0111 [-0.0155, -0.0061] dP +0.0006 [-0.0050, +0.0070]
+    edge=1.3 keep=0.3 vol=0.15 changes=20 dU -0.0252 [-0.0295, -0.0203] dP -0.0295 [-0.0338, -0.0246]
+    edge=1.3 keep=0.9 vol=0.15 changes=20 dU +0.0133 [+0.0097, +0.0173] dP -0.0029 [-0.0061, +0.0008]
+    edge=2 keep=0.3 vol=0.15 changes=20 dU -0.0130 [-0.0161, -0.0095] dP -0.0095 [-0.0116, -0.0072]
+    edge=2 keep=0.9 vol=0.15 changes=20 dU -0.0000 [-0.0014, +0.0015] dP -0.0014 [-0.0022, -0.0004]
+    edge=0.8 keep=0.3 vol=0.15 changes=40 dU -0.0372 [-0.0429, -0.0308] dP -0.0309 [-0.0372, -0.0238]
+    edge=1.3 keep=0.3 vol=0.15 changes=40 dU -0.0537 [-0.0595, -0.0472] dP -0.0529 [-0.0583, -0.0469]
+    edge=1.3 keep=0.9 vol=0.15 changes=40 dU +0.0023 [-0.0017, +0.0069] dP -0.0107 [-0.0146, -0.0064]
+    edge=2 keep=0.3 vol=0.15 changes=40 dU -0.0362 [-0.0413, -0.0303] dP -0.0233 [-0.0265, -0.0197]
+    edge=2 keep=0.9 vol=0.15 changes=40 dU -0.0049 [-0.0072, -0.0024] dP -0.0058 [-0.0075, -0.0038]
+    edge=0.8 keep=0.3 vol=0.3 changes=20 dU -0.0129 [-0.0174, -0.0077] dP -0.0003 [-0.0060, +0.0060]
+    edge=1.3 keep=0.3 vol=0.3 changes=20 dU -0.0256 [-0.0299, -0.0208] dP -0.0307 [-0.0351, -0.0259]
+    edge=1.3 keep=0.9 vol=0.3 changes=20 dU +0.0127 [+0.0092, +0.0166] dP -0.0026 [-0.0057, +0.0011]
+    edge=2 keep=0.3 vol=0.3 changes=20 dU -0.0137 [-0.0169, -0.0101] dP -0.0094 [-0.0114, -0.0071]
+    edge=2 keep=0.9 vol=0.3 changes=20 dU -0.0004 [-0.0019, +0.0013] dP -0.0018 [-0.0028, -0.0007]
+    edge=0.8 keep=0.3 vol=0.3 changes=40 dU -0.0312 [-0.0367, -0.0250] dP -0.0260 [-0.0320, -0.0191]
+    edge=1.3 keep=0.3 vol=0.3 changes=40 dU -0.0568 [-0.0627, -0.0501] dP -0.0561 [-0.0616, -0.0500]
+    edge=1.3 keep=0.9 vol=0.3 changes=40 dU +0.0025 [-0.0016, +0.0071] dP -0.0088 [-0.0125, -0.0044]
+    edge=2 keep=0.3 vol=0.3 changes=40 dU -0.0376 [-0.0428, -0.0316] dP -0.0244 [-0.0276, -0.0207]
+    edge=2 keep=0.9 vol=0.3 changes=40 dU -0.0051 [-0.0073, -0.0026] dP -0.0054 [-0.0071, -0.0035]
+EXPERIMENT INCONCLUSIVE
+```
+
+</details>
+
+<details><summary>split.py</summary>
+
+```python
+"""After the verdict, decides nothing: which part of the difference is the closing test and which the path. Each line is walked under each threshold
+(path) and closed under each (closing): 3 x 3. python split.py W PART PARTS OUT;  python split.py W show OUT..."""
+import sys, numpy as np, math, gate_sim as B
+from gate_sim import S, Q, MODES, THETA, walk, closing
+def one(st, p, R, key):
+    m = {k: S.ND.inv_cdf(THETA[k]) * math.sqrt(S.YEAR / st["dev_days"] * st["bracket"]) for k in MODES}; out = np.zeros((3, 3, R, 5))
+    for i, a in enumerate(MODES):
+        L = walk(st, p, R, key, a); base = L["bar"] - L["margin"] * (L["act"].sum(1) > 1); edge = (L["act"] & (L["oos"] >= 1)).any(1)
+        for j, b in enumerate(MODES): k, _ = closing(dict(L, bar=base + m[b])); u, q, t = Q.value(L, k); out[i, j] = np.stack([u, q, k >= 0, (k >= 0) & (t <= 0), edge], 1)
+    return out
+W = sys.argv[1]
+if sys.argv[2] == "show":
+    d = [np.load(f) for f in sys.argv[3:]]; pop = np.concatenate([x["pop"] for x in d]); cel = np.concatenate([x["cel"] for x in d])
+    for n, y in (("population", pop), ("cells", cel)):
+        print(n, y.shape); v = y.mean(1) if n == "population" else y; m = v.mean(0); se = lambda q: q.std(0, ddof=1) / len(q) ** .5
+        for i, a in enumerate(MODES):
+            for j, b in enumerate(MODES): print(" path", a, "closing", b, "U %.4f P %.4f rec %.3f rec<=0 %.4f edge line %.3f" % tuple(m[i, j]), " dU %+.4f (se %.4f) dP %+.4f (se %.4f)" % (m[i, j, 0] - m[0, 0, 0], se(v[:, i, j, 0] - v[:, 0, 0, 0]), m[i, j, 1] - m[0, 0, 1], se(v[:, i, j, 1] - v[:, 0, 0, 1])))
+else:
+    part, parts = int(sys.argv[2]), int(sys.argv[3]); H, A, ps = B.setup(W); med = {k: float(np.median(A[:, i])) for i, k in enumerate(S.NAMES)}; med["n"] = float(np.median([p["n"] for p in ps]))
+    pop = np.stack([np.stack([one(l, ps[i], 40, [B.SEED, 7, i, j]).mean(2) for j, l in enumerate(H)]) for i in range(part, len(ps), parts)])
+    cs = list(Q.cells(med).values())[part::parts]; cel = np.stack([np.mean([one(dict(st, **B.MED), p, 100, [B.SEED, 8, part, c, b]).mean(2) for b in range(20)], 0) for c, (st, p) in enumerate(cs)]); np.savez(sys.argv[4], pop=pop, cel=cel)
+```
+
+</details>
+
+<details><summary>mech.py</summary>
+
+```python
+import sys,types,numpy as np,time,gate_sim as B
+from gate_sim import S,Q
+src=open('gate_sim.py').read()
+def var(reps):
+    t=src
+    for a,b in reps: assert t.count(a)==1,(a,t.count(a)); t=t.replace(a,b)
+    m=types.ModuleType('v');exec(compile(t,'v','exec'),m.__dict__);return m
+g=('new &= ~ok | (nb[s, at + b] >= gate()[s])','pass'); n=('new[h] = holds;','')
+end=('for t in range(TRIES):','for t in range(0):')
+VS={'base':B,'no send-back':var([g,n]),'no end checks':var([end])}
+import math
+H,A,ps=B.setup('.');part=int(sys.argv[1]);out={k:[] for k in VS};t0=time.time();N=0
+for i in range(part*5,731,10):
+    if time.time()-t0>70: break
+    N+=1
+    for k,m in VS.items():
+        r=[]
+        for j,l in enumerate(H):
+            if k: 
+                q=[]
+                for a in ('t50','t90'):
+                    L=m.walk(l,ps[i],40,[99,i,j],a);kk,_=B.closing(dict(L,bar=L['bar']-L['margin']*(L['act'].sum(1)>1)));u,p,_=Q.value(L,kk);k2,_=B.closing(L);u2,p2,_=Q.value(L,k2);q.append([u.mean(),p.mean(),u2.mean(),p2.mean(),(L['act']&(L['oos']>=1)).any(1).mean(),L['act'].sum(1).mean()])
+                r.append(q)
+        out[k].append(np.mean(r,0))
+print('vectors',N)
+for k,v in out.items():
+    v=np.array(v);d=v[:,1]-v[:,0];print(k,'t50 [U0 P0 U P edge runs]',v[:,0].mean(0).round(4),'t90 path-only dU,dP',d[:,:2].mean(0).round(4),'se',(d[:,:2].std(0,ddof=1)/N**.5).round(4),'edge',d[:,4].mean().round(3))
+np.save(f'mech{part}.npy',np.array([out[k] for k in VS]))
+```
+
+</details>
+
+<details><summary>mechb.py</summary>
+
+```python
+import sys,types,numpy as np,time,gate_sim as B
+from gate_sim import S,Q
+src=open('gate_sim.py').read()
+def var(reps):
+    t=src
+    for a,b in reps: assert t.count(a)==1,(a,t.count(a)); t=t.replace(a,b)
+    m=types.ModuleType('v');exec(compile(t,'v','exec'),m.__dict__);return m
+g=('new &= ~ok | (nb[s, at + b] >= gate()[s])','pass'); n=('new[h] = holds;','')
+end=('for t in range(TRIES):','for t in range(0):')
+fr=[('on & (used + K <= T - NB)','on & (used - NB * mid + K <= T - NB)'),(' & (used[s] + NB <= T); c','; c')]; no=('h = new & ok & (ns[s]','h = np.zeros(len(s), bool) & (ns[s]')
+VS={'base':B,'free grids':var(fr),'free+no send-back':var(fr+[g,n]),'no mid grids':var([no,g])}
+import math
+H,A,ps=B.setup('.');part=int(sys.argv[1]);out={k:[] for k in VS};t0=time.time();N=0
+for i in range(part*5,731,10):
+    if time.time()-t0>85: break
+    N+=1
+    for k,m in VS.items():
+        r=[]
+        for j,l in enumerate(H):
+            if k: 
+                q=[]
+                for a in ('t50','t90'):
+                    L=m.walk(l,ps[i],40,[99,i,j],a);kk,_=B.closing(dict(L,bar=L['bar']-L['margin']*(L['act'].sum(1)>1)));u,p,_=Q.value(L,kk);k2,_=B.closing(L);u2,p2,_=Q.value(L,k2);q.append([u.mean(),p.mean(),u2.mean(),p2.mean(),(L['act']&(L['oos']>=1)).any(1).mean(),L['act'].sum(1).mean()])
+                r.append(q)
+        out[k].append(np.mean(r,0))
+print('vectors',N)
+for k,v in out.items():
+    v=np.array(v);d=v[:,1]-v[:,0];print(k,'t50 [U0 P0 U P edge runs]',v[:,0].mean(0).round(4),'t90 path-only dU,dP',d[:,:2].mean(0).round(4),'se',(d[:,:2].std(0,ddof=1)/N**.5).round(4),'edge',d[:,4].mean().round(3))
+np.save(f'mechb{part}.npy',np.array([out[k] for k in VS]))
 ```
 
 </details>
