@@ -1,15 +1,20 @@
 """A close the source sent itself that is refused because nothing was left to close (#6718): its position's stop or target
-filled meanwhile. The refusal is no failure of the run once that position is found flat at Binance and in the native cache."""
+filled meanwhile. The refusal is no failure of the run once that position is found flat at Binance and in the native cache.
+And a stop whose submission Binance answered with a 429 or 5xx, once it is known not to be there (#6736)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import time
 from typing import Any
 
-from nautilus_trader.model import OrderSide, OrderType
+from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
+from nautilus_trader.model import OrderSide, OrderStatus, OrderType
 
+from engine import protection
 from engine.config import symbol_of
+from engine.live_records import contract
 from engine.live_venue import venue_legs
+from engine.order_rules import unclosed
 
 # rc7's Binance futures adapter sends OrderRejected with this reason only when the request certainly left no order at
 # Binance: not sent (validation, credentials), or a definite venue answer that is neither retryable nor ambiguous
@@ -21,6 +26,8 @@ REDUCE_ONLY_DENIED = "REDUCE_ONLY_WOULD_INCREASE_POSITION"  # Nautilus's reason 
 # A close of the source's refused for having nothing to close is judged within this long, a comparison under way and its own
 # included, once the native cache answers (Session.persistence_late); then it fails the run (settle_refused).
 REFUSED_NS = 15 * 10**9
+# Two reads count as two only this far apart (unlisted_stops); while a refused close is judged, one runs every second.
+APART_NS = 9 * 10**9
 
 
 @dataclass
@@ -83,3 +90,43 @@ def settle_refused(session, cache, snapshot: dict | None = None) -> None:
             refused.judged_from_ns = time.monotonic_ns()
         elif time.monotonic_ns() - refused.judged_from_ns > REFUSED_NS:
             return fail_refused(session)
+
+
+def venue_orders(snapshot: dict, symbols) -> dict[str, list[tuple[set[str], str]]]:
+    """The open orders a read lists on each contract: every ID Binance gives one, and its client order ID."""
+    listed: dict[str, list[tuple[set[str], str]]] = {symbol: [] for symbol in symbols}
+    for row in (*snapshot["orders"], *snapshot["algo_orders"]):
+        if row["symbol"] in listed:
+            listed[row["symbol"]].append((
+                {str(row[name]) for name in ("orderId", "algoId", "actualOrderId") if row.get(name) not in (None, "", 0)},
+                # Binance holds the client ID the native adapter encoded; decoded, it is the native one
+                decode_binance_futures_client_order_id(str(row.get("clientOrderId") or row.get("clientAlgoId") or ""))))
+    return listed
+
+
+def unlisted_stops(session, cache, snapshot: dict, found: dict) -> None:
+    """The run's stops still SUBMITTED that two complete reads in a row, both begun after the submission, did not list
+    (#6736): Binance answered it with a 429 or 5xx, which rc7 takes as unknown, and holds none. Session.check_protection
+    then does not wait the allowance out. A read that is slow or failed says nothing. Nor does one of a contract on which
+    Binance holds another quantity than the cache, an order the cache does not know so, or a stop of the run's in flight:
+    the stop may have filled, or an earlier one may still protect the position."""
+    if "response" in found or "observation" in found:
+        return
+    state, read_ns, before = session.connection, snapshot["monotonic_ns"], session.connection.unlisted
+    state.unlisted = {}
+    unsure = {row["symbol"] for row in found.get("positions", ())}.union(
+        found.get("unknown_orders", ()), found.get("stale_orders", ()))
+    flying = found.get("in_flight", {}).keys() - unsure
+    listed = venue_orders(snapshot, flying) if flying else {}
+    for symbol in flying:
+        sent = {str(order.client_order_id): order for order in unclosed(cache, {"instrument_id": contract(symbol)})
+                if str(order.client_order_id) in found["in_flight"][symbol]
+                and order.is_reduce_only and order.order_type.name in protection.STOP_TYPES}
+        ids = {str(order.venue_order_id) for order in sent.values() if order.venue_order_id is not None}
+        if any(client in sent or row & ids for row, client in listed[symbol]):
+            continue
+        for cid, order in sent.items():
+            if order.status == OrderStatus.SUBMITTED and cid in session.submitted \
+                    and read_ns > session.submitted[cid][0] * 10**9:
+                state.unlisted[cid] = before.get(cid, read_ns)
+    session.unplaced = {cid for cid, first in state.unlisted.items() if read_ns - first >= APART_NS}

@@ -57,7 +57,7 @@ ENCODED = "x-aHRE4BCj-U3H8pGALtjy3FZcL6z1EWU4"
 def order(venue_id, status=OrderStatus.ACCEPTED, strategy=None, closed=False, former=()):
     ids = [*former, *([] if venue_id is None else [venue_id])]
     return SimpleNamespace(venue_order_id=venue_id, venue_order_ids=ids, status=status, is_closed=closed, client_order_id="O-" + str(venue_id),
-                           strategy_id=strategy)
+                           strategy_id=strategy, is_reduce_only=False)
 
 
 class GateTests(unittest.TestCase):
@@ -177,6 +177,71 @@ class GateTests(unittest.TestCase):
                         live_connection.judge(self.session, Cache([], [stop, other]), dict(self.snapshot))
                 self.assertEqual(query.call_args_list, [mock.call(self.session.sources[SYMBOL], stop)] * asked)
                 self.assertEqual(self.session.missing, {SYMBOL: {"71"}} if asked else {})
+
+    def test_a_submitted_stop_is_not_at_binance_once_two_complete_reads_running_begun_after_it_do_not_list_it(self):
+        """#6736: Binance answered the stop with a 429 or 5xx, and rc7 leaves it SUBMITTED."""
+        self.session.sources = {SYMBOL: mock.Mock()}
+        self.session.cancel_entries = mock.Mock()
+        native = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+        flying = {"in_flight": {SYMBOL: [native]}}
+        stop, old = order(None, OrderStatus.SUBMITTED, self.strategy), order("70", OrderStatus.PENDING_CANCEL, self.strategy)
+        stop.client_order_id = native
+        for one in (stop, old):
+            one.order_type, one.is_reduce_only = OrderType.STOP_MARKET, True
+        target = order("72", OrderStatus.PENDING_CANCEL, self.strategy)
+        target.order_type, target.is_reduce_only = OrderType.LIMIT, True
+        sent = 1000  # when the run first saw it SUBMITTED, in seconds of the monotonic clock
+        listed = {"algo_orders": [{"symbol": SYMBOL, "algoId": 71, "clientAlgoId": ENCODED}]}
+        with_old = {"algo_orders": [{"symbol": SYMBOL, "algoId": 70, "clientAlgoId": "web_1"}]}
+        cases = (
+            ("two", [(1, flying, {}), (12, flying, {})], True),
+            ("one", [(12, flying, {})], False),
+            ("the first begun before the submission", [(-1, flying, {}), (10, flying, {})], False),
+            ("both within a second", [(1, flying, {}), (2, flying, {})], False),
+            ("listed at the second", [(1, flying, {}), (12, flying, listed)], False),
+            ("listed between", [(1, flying, {}), (12, flying, listed), (23, flying, {})], False),
+            ("listed after", [(1, flying, {}), (12, flying, {}), (23, flying, listed)], False),
+            ("settled after", [(1, flying, {}), (12, flying, {}), (23, {}, listed)], False),
+            ("a slow read", [(1, flying, {}), (12, flying | {"observation": ["LIVE_OBSERVATION_STALE"]}, {})], False),
+            ("a slow read, then a complete one", [(1, flying, {}), (12, flying | {"observation": ["LIVE_OBSERVATION_STALE"]}, {}),
+                                                (23, flying, {})], True),
+            ("an incomplete read", [(1, flying, {}), (12, {"response": ["LIVE_ACCOUNT_RESPONSE"]}, {})], False),
+            ("Binance holds another quantity", [(1, flying, {}), (12, flying | {"positions": [
+                {"symbol": SYMBOL, "native": {"LONG": "0.002", "SHORT": "0"}, "venue": {"LONG": "0.001", "SHORT": "0"}}]}, {})], False),
+            ("an order Binance knows by another ID", [(1, flying, {}), (12, flying | {"stale_orders": {SYMBOL: [["9"]]}}, {})], False),
+            ("an earlier stop's cancel is in flight", [(at, {"in_flight": {SYMBOL: [native, "O-70"]}}, with_old) for at in (1, 12)], False),
+            ("a target's cancel is in flight", [(at, {"in_flight": {SYMBOL: [native, "O-72"]}}, {"orders": [
+                {"symbol": SYMBOL, "orderId": 72, "clientOrderId": "web_2"}]}) for at in (1, 12)], True),
+            ("an earlier stop's cancel is in flight, it is gone", [(at, {"in_flight": {SYMBOL: [native, "O-70"]}}, {}) for at in (1, 12)], True),
+        )
+        for name, reads, unplaced in cases:
+            with self.subTest(name):
+                self.session.connection, self.session.unplaced = live_connection.Connection(), set()
+                self.session.submitted = {native: [float(sent), float(sent)]}
+                for at, found, rows in reads:
+                    with mock.patch.object(live_connection, "compare", return_value=dict(found)), \
+                            mock.patch.object(live_connection.Strategy, "cancel_all_orders"):
+                        live_connection.judge(self.session, Cache([], [stop, old, target]), dict(
+                            self.snapshot, orders=[], algo_orders=[], monotonic_ns=(sent + at) * 10**9) | rows)
+                self.assertEqual(self.session.unplaced, {native} if unplaced else set())
+        for name, change in (("an entry", {"is_reduce_only": False}), ("a target", {"order_type": OrderType.LIMIT}),
+                             ("accepted, its cancel in flight", {"status": OrderStatus.PENDING_CANCEL})):
+            with self.subTest(name), mock.patch.multiple(stop, **change), \
+                    mock.patch.object(live_connection, "compare", return_value=dict(flying)):
+                self.session.connection, self.session.unplaced = live_connection.Connection(), set()
+                for at in (1, 12):
+                    live_connection.judge(self.session, Cache([], [stop]), dict(
+                        self.snapshot, orders=[], algo_orders=[], monotonic_ns=(sent + at) * 10**9))
+                self.assertEqual(self.session.unplaced, set())
+
+    def test_a_failed_read_does_not_count_as_one_without_the_stop(self):
+        state = self.session.connection
+        state.unlisted, state.last_compare = {"O-1": 5}, 0.0
+        state.observation = live_observation.AccountObservation("compare", Future(), time.monotonic())
+        state.observation.result.set_exception(LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"))
+        live_connection.tick(self.session, SimpleNamespace(cache=Cache()), time.monotonic())
+        self.assertEqual((state.unlisted, self.session.unplaced), ({"O-1": 5}, set()))
+        self.assertEqual(self.events()[-1]["found"], {"observation": ["LIVE_ACCOUNT_UNAVAILABLE"]})
 
     def test_a_position_closed_at_binance_needs_no_stop_while_the_others_cover_what_binance_holds(self):
         """Its stop ended unheard and was canceled, so the answer closes nothing in the cache, and healthy positions of
@@ -1572,7 +1637,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(live_connection.excused_orders(later), {"O-1"})
 
     def test_flat_with_reduce_only_orders_left_after_a_missing_bar_the_user_is_told_once_after_ten_minutes(self):
-        stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)), is_reduce_only=True)
+        stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)) | {"is_reduce_only": True})
         start = 10**12
         healthy = Cache(orders=[stop])
         healthy.orders = mock.Mock(side_effect=healthy.orders)
@@ -1594,7 +1659,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.session.stopping or self.session.rewarming)  # nothing is canceled, nothing restarts
         # Negative controls: a position, an entry among the orders, or a gate open for another reason says nothing.
         for cache in (Cache(positions=[SimpleNamespace(strategy_id=self.strategy, is_open=True)], orders=[stop]),
-                      Cache(orders=[stop, SimpleNamespace(**vars(order(8, strategy=self.strategy)), is_reduce_only=False)])):
+                      Cache(orders=[stop, SimpleNamespace(**vars(order(8, strategy=self.strategy)) | {"is_reduce_only": False})])):
             self.session.connection.orphans_since, self.session.connection.notified = None, set()
             read(cache, 0)
             self.assertEqual(len(read(cache, 1200)), 1)

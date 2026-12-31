@@ -1561,6 +1561,51 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.native_flat)
         self.assertTrue(self.session.failed)
 
+    def test_a_position_whose_stop_is_not_at_binance_is_closed_at_once_and_only_once(self):
+        """#6736: two comparisons did not list its stop. The stop turning up afterwards closes nothing a second time."""
+        position = self.owned_position()
+        sent = SimpleNamespace(client_order_id="O-stop", status=OrderStatus.SUBMITTED, is_reduce_only=True, is_closed=False, venue_order_id=None,
+                               venue_order_ids=[], order_type=OrderType.STOP_MARKET, side=OrderSide.SELL, instrument_id=self.iid,
+                               leaves_qty=position.quantity, filled_qty=Quantity.from_str("0.000"))
+        observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+        real = live_session.protection.orders_of
+
+        def observe(now):
+            self.session.marks["BTCUSDT"] = (now, Price.from_str("99.00"))
+            with patch.object(live.time, "monotonic", return_value=now), patch.object(live_brake, "tick"), \
+                    patch.object(live_session.protection, "orders_of", side_effect=lambda cache, name: [*real(cache, name), sent, *more]):
+                live_lifecycle.Observer.observe(observer)
+
+        more = []
+        observe(1000.0)
+        self.session.unplaced = {"another"}
+        observe(1001.0)
+        self.assertFalse(self.session.stopping)
+        self.session.unplaced = {"O-stop"}
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]  # listed late: it covers
+        observe(1002.0)
+        self.assertFalse(self.session.stopping)
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.SUBMITTED, None, []
+        for number, change in enumerate(({}, {"order_type": OrderType.MARKET}, {"order_type": OrderType.MARKET, "status": OrderStatus.ACCEPTED},  # a newer stop or a close on its way, a stop closing it
+                                         {"status": OrderStatus.PARTIALLY_FILLED})):
+            more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-newer"} | change)]
+            observe(1002.1 + number / 10)
+            self.assertFalse(self.session.stopping, change)
+        more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
+        observe(1003.0)
+        self.assertTrue(self.session.stopping and self.session.failed)
+        [row] = self.read_events("protection_missing")
+        self.assertEqual(row["positions"], [str(position.id)])
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]
+        observe(1004.0)
+        self.advance("99.00", "100.00")
+        observe(1005.0)
+        observe(1006.0)
+        self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [])
+        self.assertEqual(len([order for order in self.engine.cache.orders(strategy_id=self.source.strategy_id)
+                              if order.order_type == OrderType.MARKET and order.is_reduce_only]), 1)
+        self.assertEqual(len(self.read_events("protection_missing")), 1)
+
     def test_reconciliation_has_no_source_and_runs_no_protection_check(self):
         self.owned_position()
         self.session.mode, self.session.sources = "reconcile", {}
