@@ -47,7 +47,7 @@ STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 # FILL_BYTES is the most a fill was measured to take, at 202k fills: with fewer a replay is reserved more than it holds.
 # Metrics (about 50 MiB for 600 contracts over a year) and the index series (about 0.6 GiB each for 599 contracts over a
 # month; a year with both, metrics and every kline flow held 5.85 GiB, docs/plans/premium-index-20261224.zh.md) are left
-# to the margin (replay.room.HEADROOM).
+# to the margin (replay.room.HEADROOM); an identity probe has a smaller one and counts their rows (ROW_BYTES).
 BASE_BYTES = 1_050 * 2**20
 CONTRACT_BYTES = 5_972 * 2**10
 PERIOD_BYTES = 2_458 * 2**10
