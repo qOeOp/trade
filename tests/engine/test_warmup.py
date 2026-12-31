@@ -747,6 +747,11 @@ class FetchTests(unittest.TestCase):
             subscribe.reset_mock()
             actor.hold(IID, at + minute, declared)  # T closes a five-minute kline, not an hourly one
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[1:])
+            subscribe.reset_mock()
+            actor.release(IID)
+            with mock.patch.object(warmup_venue, "STREAMS", 1):  # one free: the minutes' own are not taken
+                actor.hold(IID, at, declared)
+            self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[:1])
 
     def test_a_source_starts_before_the_warm_up_leaves_its_klines(self):
         """Left before, a stream would end and begin again (rc7 counts its subscribers)."""
@@ -930,9 +935,18 @@ class FetchTests(unittest.TestCase):
             warmup_venue.Warming._warming_setup(source, sid, IID, at, declared, 0, fetch, since=since)
             state = history.STATES[sid]
             source._warming_state, source._warming_clock = (lambda s=state: s), (lambda c=clock: c)  # type: ignore[method-assign]
+            clock.timestamp_ns.return_value = at - warmup_venue.PRIME_LEAD_NS
             with (mock.patch.object(history, "ACTORS", [actor]),
                   mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache))):
                 source._warming_prime()
+                clock.timestamp_ns.return_value = at - warmup_venue.SETTLE_NS + 1  # too late for longer klines (#6807)
+                with mock.patch.object(warmup_venue.POOL, "submit"):
+                    primed, state["priming"] = state["priming"], None
+                    late = mock.Mock()
+                    with mock.patch.object(history, "ACTORS", [late]):
+                        source._warming_prime()
+                    late.hold.assert_not_called()
+                    state["priming"] = primed
             actor.hold.assert_called_once_with(IID, at, declared)
             if follows_now:
                 actor.follow.assert_called_once_with(source, IID, at)

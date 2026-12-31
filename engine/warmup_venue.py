@@ -38,6 +38,7 @@ WAIT = timedelta(milliseconds=200)
 FOLLOW_NS = 3 * SECOND_NS
 # Paper and Live prime the cache this long before T (prime), once the minute that closed at T - 1 min has settled.
 PRIME_LEAD_NS = MINUTE_NS - SETTLE_NS
+STREAMS = 4_000  # rc7's market streams a process: 20 connections of 200; it only logs one above them
 # The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
 # cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
 WORKERS = 8
@@ -222,7 +223,8 @@ class Warming(history.Warming):
         cut = state["at"] - MINUTE_NS - warmup.MILLISECOND_NS
         planned = requests(state["at"], state["declared"], state["since"])
         actor = cast("WarmupActor", history.ACTORS[0])
-        actor.hold(state["instrument_id"], state["at"], state["declared"])
+        if self._warming_clock().timestamp_ns() <= state["at"] - SETTLE_NS:
+            actor.hold(state["instrument_id"], state["at"], state["declared"])
         if not any(period == "1-MINUTE" and first <= cut for _, period, first, _ in planned):
             actor.follow(self, state["instrument_id"], state["at"])
             if not any(role == "history" and period != "1-MINUTE" for role, period, _, _ in planned):
@@ -475,9 +477,11 @@ class WarmupActor(history.WarmupActor):
         connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
         kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
-        after the warm-up's deadline."""
+        after the warm-up's deadline. A node that starts later than T - SETTLE_NS holds none: they would keep the
+        minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams."""
         for period, _ in declared:
-            if period != "1-MINUTE" and warmup.bucket_start(at, period) != at:
+            free = STREAMS - 2 * len(history.STATES) - sum(map(len, self.holding.values()))  # each a minute and a mark price
+            if period != "1-MINUTE" and warmup.bucket_start(at, period) != at and free > 0:
                 self.holding.setdefault(str(instrument_id), []).append(kind := warmup.bar_type(instrument_id, period))
                 self.subscribe_bars(kind)
 
