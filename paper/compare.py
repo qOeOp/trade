@@ -131,8 +131,8 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
     starts, events, taken, held, unsent, begun = [], [], {}, read.held_since, [], set()
-    withdrawn: list[str] = []  # the client order IDs of the entries given up, but `missing`: for a missing longer kline
-    missing: list[str] = []
+    # The client order IDs of the entries given up: for unread terms, for a missing longer kline, and for the contract's own state.
+    given_up: dict[str, list[str]] = {"withdrawn": [], "missing": [], "withheld": []}
     klines = []  # the stamps of the longer klines journalled as missing
     for line in lines:
         kind = line["kind"]
@@ -150,7 +150,8 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
             # Written before the entry's own events (engine.paper_terms.release). An order with earlier ones was submitted
             # again: what withheld it then explains nothing of its first submission.
             if line["client_order_id"] not in begun:
-                (missing if line["code"] == "PAPER_KLINE_MISSING" else withdrawn).append(line["client_order_id"])
+                given_up[{"PAPER_TERMS_UNREAD": "withdrawn", "PAPER_KLINE_MISSING": "missing"}.get(line["code"], "withheld")].append(
+                    line["client_order_id"])
         elif kind == "kline_missing":
             klines.append(line["missing_ns"])
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
@@ -160,7 +161,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
-            "ended": delistings.of(read), "gate": {"unsent": unsent, "withdrawn": withdrawn, "missing": missing, "klines": klines},
+            "ended": delistings.of(read), "gate": {"unsent": unsent, **given_up, "klines": klines},
             "noticed": {**read.scheduled, **{symbol_of(iid): at for iid, at in read.noticed.items()}},
             "delisted": {order: line["termination_ns"] for line in read.settlements.values()
                          for order in line.get("orders") or ()},

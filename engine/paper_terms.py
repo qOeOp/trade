@@ -15,7 +15,7 @@ done, entries in the order they came. An entry its source cancels while it waits
 done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come. So does every entry the
 run gives up while it goes on (`_given_up`), so that a source which waits for its order's end knows; Live denies it natively,
 but in Paper a DENIED order would count as the run's fault. The end goes
-through another strategy, so a market exit the source is in does not deny it. An entry the source submits during its
+through another strategy, so a market exit the source is in does not deny it. An entry in its pool that the source submits during its
 market exit does not wait: Nautilus denies it at once, as in a replay. An entry submitted, or due to be sent, while a longer
 kline that Binance never pushed is missing is given up too (PAPER_KLINE_MISSING, engine.paper_klines)."""
 
@@ -173,8 +173,7 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
     """On the node's thread, the entries queued by now whose read is done (every one when `final`), in order: on other terms
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; one the run gives up
     while it goes on (`_given_up`) ends natively after its record, so its source knows; else it is sent. One its source
-    cancelled is ended natively instead of any of these. On a contract past its delisting none given up is ended: the audit
-    takes no order event there, and nothing can enter it again."""
+    cancelled is ended natively instead of any of these, after the record of what withheld it when it was submitted."""
     absent = cache(missing)  # read once a call
     queued = len(QUEUE)  # one its source submits as another ends waits for the next call: it may do so each time
     while QUEUE and (final or queued > 0 and QUEUE[0].reading.done.is_set()):
@@ -184,16 +183,16 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
             record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")
             stopping = True
+        why = item.withheld or (None if item.canceled or stopping else _given_up(item, absent))
+        if why:
+            record("entry_not_sent", **why, **fields)
         if item.canceled:
             item.end(True)
-        elif changed:
-            pass  # refused
         elif stopping:
-            record("entry_not_sent", **(item.withheld or {"reason": "the run is stopping"}), **fields)
-        elif why := _given_up(item, absent):
-            record("entry_not_sent", **why, **fields)
-            if not passed(item.instrument_id, time.time_ns()):
-                item.end(False)  # its source hears OrderCanceled, and may submit another
+            if not why and not changed:
+                record("entry_not_sent", reason="the run is stopping", **fields)
+        elif why:
+            item.end(False)  # its source hears OrderCanceled, and may submit another
         else:
             item.send()
 
@@ -245,13 +244,15 @@ class Waiting(unsent.Waiting):
               lambda canceled: self._paper_end(canceled, submitted_ns, order, *args), withheld or kline_missing(self._paper_missing(submitted_ns)))
 
     def _paper_end(self, canceled, submitted_ns, order, position_id, client_id, params) -> None:
-        """End an entry its source `canceled` or the run gave up. An unsent order keeps the order rules too, as in a replay, which checks it before
+        """End an entry its source `canceled` or the run gave up. An unsent order its source cancelled keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
-        gate again (unsent.Waiting._unsent_check)."""
+        gate again (unsent.Waiting._unsent_check). The rules allowed one given up when it was submitted, and it goes nowhere.
+        Past the contract's delisting no order is ended: the audit takes no order event there, and none can enter it again."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before
             if canceled:
                 super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
-        elif self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
+        elif not passed(self._paper_instrument_id, time.time_ns()) and (
+                not canceled or self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns)):
             assert CANCELLER is not None  # add_gate's
             unsent.cancel(CANCELLER, order, ENTRY_GATE)
 

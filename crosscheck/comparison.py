@@ -535,8 +535,9 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
     """An entry gate, Live's (engine.live_connection) or Paper's (engine.paper_terms), changed this group: its run entry was sent after a hold, withdrawn
     or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
     refused after holding it or Paper did not send (gate: {released, withdrawn, denied: run client order IDs; refused: the
-    decision times of those entries; unsent: (instrument ID, decision time) of Paper's; missing: client order IDs of the
-    entries Paper ended unsent while a longer kline had not come (engine.paper_klines); klines: the stamps of all that had
+    decision times of those entries; unsent: (instrument ID, decision time) of Paper's; withheld: client
+    order IDs of the entries Paper ended unsent for the contract's halt, scheduled delisting or pool, which it may have
+    decided alone; missing: those of the entries it ended unsent while a longer kline had not come (engine.paper_klines); klines: the stamps of all that had
     not). Of the last only what not sending it explains, or waiting for a kline first: the replay decided within a minute from
     the stamp of one, and Paper later than the replay by no more than the minute of waiting and ON_TIME_NS, with the same size
     and prices."""
@@ -549,10 +550,11 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
                 and 0 < run["init_ns"] - replay["init_ns"] <= MINUTE_NS + ON_TIME_NS
                 and all(run.get(term) == replay.get(term) for term in (
                     "qty", "price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS))))
-    gated = {*gate.get("released", ()), *gate.get("withdrawn", ()), *gate.get("denied", ())}
+    gated = {*gate.get("withheld", ()), *gate.get("released", ()), *gate.get("withdrawn", ()), *gate.get("denied", ())}
     entry = next((row for row in group["orders"] if row["run"] and row["run"]["order"] in gated), None)
     if entry is not None:
-        return entry["stage"] == "fill"  # decided as the replay did, filled otherwise; what follows is its consequence
+        # Decided as the replay did, filled otherwise; what follows is its consequence.
+        return entry["stage"] == "fill" or entry["class"] == "run_only" and entry["run"]["order"] in gate.get("withheld", ())
     return group["class"] == "replay_only" and any(
         abs(decided - row["replay"]["init_ns"]) <= ON_TIME_NS
         for row in group["orders"] if row["replay"] for decided in (

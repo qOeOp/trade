@@ -112,7 +112,7 @@ class Compare(unittest.TestCase):
             found = compare.parts(given, Reading.of(given), [])
             self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
                 "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [],
-                "withdrawn": ["P1"] if unsent in given else [], "missing": [], "klines": []}))
+                "withheld": ["P1"] if unsent in given else [], "withdrawn": [], "missing": [], "klines": []}))
 
     def test_an_entry_not_sent_for_its_unread_terms_is_the_gates_difference(self):
         """#6748: Paper ends it CANCELED natively where the replay's fills, also when its source then submits it again."""
@@ -123,11 +123,13 @@ class Compare(unittest.TestCase):
         ended = [initialized("P1", "ENTRY"), canceled]
         again = [*ended, initialized("P1", "ENTRY"),
                  {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(3)}, filled("P1", close_of(3), "107.0", "1")]
-        for noted, events, cause in (([unread], ended, "entry_gate"), ([unread], again, "entry_gate"),
-                                     ([], ended, "unexplained")):
-            with self.subTest(cause=cause, events=len(events)):
+        halted = {**unread, "code": "PAPER_INSTRUMENT"}  # #6814: the contract's own state, also when Paper alone decided
+        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([unread], again, replay, "entry_gate"),
+                                             ([halted], ended, replay, "entry_gate"), ([halted], ended, [], "entry_gate"),
+                                             ([unread], ended, [], "unexplained"), ([], ended, replay, "unexplained")):
+            with self.subTest(noted=noted, events=len(events), replayed=bool(theirs)):
                 lines = [*noted, *journal(events, 5)]  # the runner's order (engine.paper_terms.release)
-                [group] = compared(lines, replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
+                [group] = compared(lines, theirs, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
                 self.assertEqual(group["cause"], cause)
 
     def test_the_unread_terms_of_an_order_submitted_again_explain_nothing_of_its_first_submission(self):

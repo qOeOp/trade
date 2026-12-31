@@ -232,11 +232,16 @@ class MarketExitTests(Clocked):
 
     def test_an_entry_given_up_past_the_contracts_delisting_leaves_no_order_event(self):
         """The audit takes none from the delisting on (engine.audit.lifecycle_findings), and the runner's next read comes later."""
-        for due, events in ((self.now // 10**6, 0), (self.now // 10**6 + 86_400_000, 2)):
+        def submitted(source):
+            source.submit_order(order)
+            if canceled:
+                source.cancel_order(order.client_order_id)
+        for due, events, canceled in ((self.now // 10**6, 0, False), (self.now // 10**6, 0, True),
+                                      (self.now // 10**6 + 86_400_000, 2, False), (self.now // 10**6 + 86_400_000, 2, True)):
             order = self.entry("limit")
             self.source._runner_membership.listed({"status": "TRADING", "contractType": "PERPETUAL", "deliveryDate": due})
-            with self.subTest(due=due), mock.patch.object(paper_terms.time, "time_ns", lambda: self.now):
-                self.on_next_bar(lambda source, order=order: source.submit_order(order))
+            with self.subTest(due=due, canceled=canceled), mock.patch.object(paper_terms.time, "time_ns", lambda: self.now):
+                self.on_next_bar(submitted)
                 self.release()
                 found = [kind for kind, line in self.lines if line.get("client_order_id") == str(order.client_order_id)]
                 self.assertEqual(found, ["entry_not_sent"] + ["order"] * events)
