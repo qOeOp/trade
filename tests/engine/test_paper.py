@@ -1831,8 +1831,9 @@ class EntryTermsTests(unittest.TestCase):
                 if waiting != orders[2:4]:
                     for order in waiting:
                         paper_source._PaperConfigured.submit_order(source, order)  # type: ignore[arg-type]
-                for item in paper.paper_terms.QUEUE:
-                    item.reading.done.wait(5)
+                    for item in paper.paper_terms.QUEUE:
+                        item.reading.done.wait(5)
+                self.assertTrue(all(item.reading.done.is_set() for item in paper.paper_terms.QUEUE))  # the pause waits for no answer's read
                 release(stopping=True)
         self.assertEqual([call.args[1] for call in self.ended.call_args_list], [*orders[:2], orders[4]])
         self.assertEqual([call.kwargs["client_order_id"] for call in self.journal.call_args_list], [f"O-{n}" for n in range(5)])

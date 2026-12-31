@@ -181,8 +181,8 @@ entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run g
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
 goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still
-waiting as the run pauses does too, before the source's state is saved for the resume. Two
-are only journalled: one past its contract's delisting time, where the audit takes no order event, and one whose order the
+waiting as the run pauses does too, before the source's state is saved for the resume. Three
+are only journalled: one a source submits in answer to that end at a pause, which could go on without end; one past its contract's delisting time, where the audit takes no order event, and one whose order the
 source had submitted before. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an

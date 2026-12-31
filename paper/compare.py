@@ -131,7 +131,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
     starts, events, taken, held, unsent, begun = [], [], {}, read.held_since, [], set()
-    # The client order IDs of the entries given up: for unread terms, for a missing longer kline, and for the contract's own state.
+    # The client order IDs of the entries given up: for unread terms or a pause, for a missing longer kline, and for the contract's own state.
     given_up: dict[str, list[str]] = {"withdrawn": [], "missing": [], "withheld": []}
     klines = []  # the stamps of the longer klines journalled as missing
     for line in lines:
@@ -144,13 +144,13 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
             known = (trailing or {}).get(name) if line.get("type") == "OrderInitialized" and isinstance(name, str) else None
             events.append({**line, **known} if known else line)
             begun.add(name)
-        elif kind == "entry_not_sent" and line.get("code") and line.get("client_order_id"):
-            if line["code"] == "PAPER_NOT_A_MEMBER":
+        elif kind == "entry_not_sent" and line.get("client_order_id"):  # without a code: the run was stopping
+            if line.get("code") == "PAPER_NOT_A_MEMBER":
                 unsent.append((line["instrument_id"], line["ts_ns"]))
             # Written before the entry's own events (engine.paper_terms.release). An order with earlier ones was submitted
             # again: what withheld it then explains nothing of its first submission.
             if line["client_order_id"] not in begun:
-                given_up[{"PAPER_TERMS_UNREAD": "withdrawn", "PAPER_KLINE_MISSING": "missing"}.get(line["code"], "withheld")].append(
+                given_up[{None: "withdrawn", "PAPER_TERMS_UNREAD": "withdrawn", "PAPER_KLINE_MISSING": "missing"}.get(line.get("code"), "withheld")].append(
                     line["client_order_id"])
         elif kind == "kline_missing":
             klines.append(line["missing_ns"])

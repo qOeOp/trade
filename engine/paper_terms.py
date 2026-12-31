@@ -198,6 +198,7 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
                 item.end(False)
                 for answer in QUEUE[waiting:]:
                     answer.answer = True
+                    answer.reading.done.set()  # it is not sent, so the pause waits for no read
         elif why:
             item.end(False)  # its source hears OrderCanceled, and may submit another
         else:
