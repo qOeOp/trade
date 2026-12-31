@@ -81,8 +81,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
   stop not yet activated: its activation price), which ends it; it is held as above only if the interruption
   crossed a funding settlement; an activated trailing stop (one without an activation price activates at once)
-  or a trigger on another price than the last or the mark makes every interruption end the run. A
-  trailing stop needs an initial trigger price, or replay and Paper deny it (Nautilus's own `OrderDenied` reason `MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
+  or a trigger on another price than the last or the mark makes every interruption end the run. The
+  restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
   do not submit its stop again, which breaches the stop rule below. A resume past a bucket end of a
   declared period hands the klines it missed (also those of another contract of the run it
@@ -109,7 +109,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
   `close_position`, `market_exit`) holds at most the contract's `max_market_quantity`
   (`market_coverage`, `terms`) where that is known: keep the position within it, or enter with a LIMIT
-  and stop with a STOP_LIMIT. A
+  and stop with a STOP_LIMIT. A trailing stop needs a
+  first `trigger_price`, or replay and Paper deny it (Nautilus's own `OrderDenied` reason
+  `MARKET_PRICE_UNAVAILABLE`): one offset from the latest price. Binance is never sent it, so Live's
+  stop starts one offset away, and a nearer trigger would stop only the replay and Paper out. A
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
