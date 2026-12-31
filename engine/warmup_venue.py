@@ -28,7 +28,8 @@ from engine.config import MINUTE_NS, Refusal
 from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
-DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else see _warming_limit
+DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else LIMIT_NS
+LIMIT_NS = 55 * SECOND_NS  # the sources' starts and the first mark prices fit in the rest of the minute (_warming_limit)
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
@@ -306,15 +307,15 @@ class Warming(history.Warming):
                                                self._warming_late)
 
     def _warming_limit(self) -> int:
-        """How long after T the warm-up may take: until the first live minute closes, whose bar is subscribed apart from
-        it (#6705). DEADLINE_NS when that minute also ends something the source subscribes only once started: a funding
-        settlement, or a declared longer kline that is not held for it (WarmupActor.hold)."""
+        """How long after T the warm-up may take: LIMIT_NS, as the first live minute is subscribed apart from it (#6705).
+        DEADLINE_NS when that minute also ends something the source subscribes only once started: a funding settlement,
+        or a declared longer kline that is not held for it (WarmupActor.hold)."""
         state = self._warming_state()
         iid, end = str(state["instrument_id"]), state["at"] + MINUTE_NS
         held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid, ()) if history.ACTORS else ()
         unheld = any(period != "1-MINUTE" and warmup.bucket_start(end, period) == end
                      and warmup.bar_type(iid, period) not in held for period, _ in state["declared"])
-        return DEADLINE_NS if unheld or end % history.HOUR_NS == 0 else MINUTE_NS
+        return DEADLINE_NS if unheld or end % history.HOUR_NS == 0 else LIMIT_NS
 
     def _warming_late(self, _event=None, *, came: bool = False) -> None:
         """WARMUP_TIMEOUT at T + _warming_limit, or when the first live bar `came` before it (WarmupActor.on_bar)."""

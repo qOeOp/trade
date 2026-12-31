@@ -754,13 +754,13 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
     def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
-        """#6705: T + 1 min, but T + 45 s when the first live minute ends an hour (a settlement, which Paper and Live hear
-        only from the sources' streams) or a declared longer kline not held; Paper's held start keeps T + 45 s too."""
+        """#6705: T + 55 s, but T + 45 s when the first live minute ends an hour (a settlement, which Paper hears only
+        from streams subscribed once warmed) or a declared longer kline not held."""
         self.addCleanup(history.clear)
         minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
-        for name, at, held, limit in (("plain", hour + 7 * minute, False, 60), ("five minutes", hour + 4 * minute, False, 45),
-                                      ("held", hour + 4 * minute, True, 60), ("hour", hour + 59 * minute, True, 45)):
+        for name, at, held, limit in (("plain", hour + 7 * minute, False, 55), ("five minutes", hour + 4 * minute, False, 45),
+                                      ("held", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
             with self.subTest(name):
                 history.clear()
                 actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
@@ -772,7 +772,7 @@ class FetchTests(unittest.TestCase):
                 self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
 
     def test_the_first_live_bar_refuses_what_is_still_warming(self):
-        """#6705: the bar decides, before T + DEADLINE_NS too, as on a clock behind Binance's; one closing at T does not,
+        """#6705: the bar decides, before the limit too, as on a clock behind Binance's; one closing at T does not,
         and an instance that has warmed is left alone. A longer kline closing with the first minute counts as well."""
         minute = 60_000 * NS
         at = 1_767_225_600_000 * NS + 59 * minute
