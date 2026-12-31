@@ -123,13 +123,10 @@ A commit there passes the same checks as one on `main`; a failed one opens no is
 it. The branch starts on the replay image its line's newest release runs
 on and keeps it until a fix changes a replay input. The version gets its GitHub release, its place in the release list
 and its record on `deploy-ready`; "latest", the plugin and what a new host installs stay the newest line's.
+Only a 0.9 host, from 0.9.11, stays on its line and so installs a patch admitted after a later line's version; a host of a
+later line follows the channel's newest version.
 
 ### A version that starts a new data generation
-
-**From 0.9.11 a host stays on its line.** Its control neither hands over to a version of a later line nor releases it, and
-says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line,
-admitted before that version or [after it](#fixing-an-earlier-line), is installed once Live is idle. 0.10 is reached by
-installing the host again. The rest of this section therefore applies only to a control already of the new line.
 
 `TRADE_RESEARCH_ORIGIN` names one DoltHub repository whose `main` is always the ledger in use; an earlier line's ledger is
 kept as the branch of that line's name, and a ledger's line is the tag `line/<line>` on its first commit
@@ -252,7 +249,7 @@ The release tick sends to the same chat, from the host, what fails outside Live 
 | About | Sent when |
 |---|---|
 | the tick | it failed; one that timed out (75 minutes), was killed or failed outside its own notices is told by `trade-release-failed.service`, once until a tick succeeds |
-| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. Also, once, that a version of a later line is out, which this host does not install. A release that finds Live already busy waits without a notice: see the journal |
+| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. A release that finds Live already busy waits without a notice: see the journal |
 | the routed Web | it does not answer, or its Live control's or Paper controller's health fails through the router |
 | each long-lived compose service (`ledger`, `market-import`, `exec`, `docker-api`, `ide-router`, `paper-router`, `oauth2`, `edge`) | its container exists and is not running, is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has some stopped |
 | a Paper run | it stopped and could not resume; it ended by itself; it runs without a bar for 30 minutes; it is held with a position no working stop protects; its comparison with the replay diverged, failed twice in a row or waited past a boundary |
@@ -653,6 +650,8 @@ unresolved run's network or runner. A run that was unresolved stays unresolved a
 [Unresolved Live runs](../../live/README.md#unresolved-live-runs).
 
 ## A host installed before 0.10
+
+A host whose control is 0.9.11 or later stays on 0.9 and hears of 0.10 in one notice. What follows is for an older one.
 
 Its services are compose project `trade-ide`, and a control of 0.10 or later names them `atelier`
 ([`names.py`](../names.py)), so it would find neither the ledger nor its volume. Every tick of such a control is refused

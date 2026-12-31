@@ -456,7 +456,7 @@ class Notices(unittest.TestCase):
         journal.write_text(json.dumps({"phase": "started"}))  # started, yet still down: named
         self.tick(services=stopped)
         self.assertEqual(self.call.texts(), ["The market-import container is not running, and the release does not start "
-                                             "a stopped service: see docker logs trade-ide-market-import-1. Unless you "
+                                             "a stopped service: see docker logs atelier-market-import. Unless you "
                                              "stopped it on purpose, start it (docker start)."])
 
     def test_the_paper_controller_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
