@@ -466,13 +466,11 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
         elif event == "entry_denied":
-            minute = int(row["observed_ns"]) // MINUTE_NS * MINUTE_NS
-            key = f"{run['run_id']}:gate:{row['detail']}:{minute}"
+            key = f"{run['run_id']}:gate:{row['detail']}:{int(row['observed_ns']) // MINUTE_NS * MINUTE_NS}"
             noticed = noticed or row["detail"] == "entry_position_smaller"
-            if any(key == told for told, _ in result):
-                continue
-            result.append((key, f"{name}: an entry was refused: {DENIED[row['detail']]}. This neither ends the "
-                                "run nor closes a position. The strategy misses this entry, so long and short may be uneven."))
+            if all(key != told for told, _ in result):
+                result.append((key, f"{name}: an entry was refused: {DENIED[row['detail']]}. This neither ends the "
+                                    "run nor closes a position. The strategy misses this entry, so long and short may be uneven."))
         elif event == "entries_checking":
             noticed = True
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
