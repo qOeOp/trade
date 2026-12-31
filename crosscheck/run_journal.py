@@ -370,7 +370,7 @@ def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[
 def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict | None:
     """engine.audit over the native reports the runner left in ``<output>/reports/`` (engine.paper.write_native_reports),
     with its inputs from audit_inputs (on a live clock: engine.live_fill_changes): {passed, findings, scope,
-    fill_account_lag_ns_max, venue_cancels, venue_cancel_lead_ns_max (engine.audit.venue_cancel_lead)}. passed is None
+    fill_account_lag_ns_max, venue_cancels, venue_cancel_lead_ns_max (engine.audit.venue_event_lead)}. passed is None
     when a runner that wrote its summary left no reports, took no bar and stopped before any was due (_due), or
     when its inputs or the audit raised (their own defect or the writer's, never a finding). None without a summary."""
     from engine import audit as native
