@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from datetime import UTC, datetime
 from typing import Any
-from nautilus_trader.model import BarType
+from nautilus_trader.model import BarType, OrderType
 from nautilus_trader.trading import Strategy
 from engine import boundary, delisting, feed, flow, index_read, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
@@ -220,16 +220,20 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 RATE_LIMITED = "RATE_LIMIT_EXCEEDED"  # Nautilus's reason for an order its risk engine denies over the submit rate
 
 
-CLOSE_RESENDS = 3  # a close rejected this often is left: the same answer would come again
+CLOSE_RESENDS = 3  # a close rejected or expired this often is left: the same answer would come again
 
 
 def resend_close(session, cache, event) -> None:
-    """The Observer's close of a position (engine.live_lifecycle) that never reached Binance is closed again on a
-    later tick: one the native submit rate denied, and up to CLOSE_RESENDS times one Binance certainly did not take
-    (NOT_TAKEN; re-judge D-155), so a transient refusal such as a price outside PERCENT_PRICE in a fast market does
-    not leave the position open. The denial or rejection itself still fails the run, as any other."""
-    name, reason = type(event).__name__, str(event.reason)
-    rejected = name == "OrderRejected" and reason.startswith(NOT_TAKEN)
+    """The Observer's close of a position (engine.live_lifecycle) that did not close it is sent again on a later tick:
+    one the native submit rate denied, and up to CLOSE_RESENDS times one Binance certainly did not take (NOT_TAKEN;
+    re-judge D-155) or ended as expired with some of it unfilled (#6786), so a transient refusal such as a price outside
+    PERCENT_PRICE in a fast market does not leave the position open. A denial or rejection itself still fails the run, as
+    any other. Only a reduce-only MARKET order that expires is such a close: a stop or an entry of the source is not."""
+    name, reason, expired = type(event).__name__, str(getattr(event, "reason", "EXPIRED")), False
+    if name == "OrderExpired":
+        order = cache.order(event.client_order_id)
+        expired = order is not None and order.is_reduce_only and order.order_type == OrderType.MARKET
+    rejected = expired or name == "OrderRejected" and reason.startswith(NOT_TAKEN)
     if not (rejected or name == "OrderDenied" and reason == RATE_LIMITED):
         return
     position = str(cache.position_id(event.client_order_id))
@@ -239,12 +243,14 @@ def resend_close(session, cache, event) -> None:
         session.resent[position] += 1
         session.event("close_resent", strict=False, position_id=position, reason=reason)
     del session.exits[position]
+    if expired and position in session.stop_held:  # less what this close filled of what Binance held at the stop's read
+        session.stop_held[position] -= order.filled_qty.as_decimal()
 
 
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
     """Journal an instance's native order or position event. A denial the entry gate did not make, or a rejection,
     fails the run (and, with `stop`, begins its stop), but for a close with nothing left to close (nothing_to_close); a
-    close that never reached Binance is sent again."""
+    close that never reached Binance, or expired there, is sent again."""
     name = type(event).__name__
     if kind == "order" and name in {"OrderDenied", "OrderRejected"} and not (
             stop and name == "OrderDenied" and str(event.client_order_id) in session.denied) and not (
@@ -253,6 +259,8 @@ def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
         if stop:
             session.begin_stop("native_order_failure")
         resend_close(session, native_cache(owner), event)  # read only here: a dispatching cache is borrowed
+    elif kind == "order" and name == "OrderExpired":
+        resend_close(session, native_cache(owner), event)
     try:
         payload = native_event(event)
     except Exception:
