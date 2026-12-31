@@ -115,7 +115,7 @@ def query_account(session, source) -> None:
 
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
     """Whether the first `entries`, sent two ticks after another `seconds` and ENTRY_SECONDS apart, still pass
-    live_connection.require_send_time: one that does not ends the run."""
+    live_connection.expired: one that does not is denied alone (#6750)."""
     for place, pending in enumerate(session.pending_entries[:entries]):
         order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
         if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_MINIMUM_NS or \
