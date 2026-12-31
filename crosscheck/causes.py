@@ -306,25 +306,12 @@ def judged(compared: list[dict], found: Mapping[str, dict], again: Callable[[], 
             group["evidence"]["first"] = utc_text(first)
 
 
-def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
-    """Of the other contracts' differences with a known cause of their own, the latest order one seen before `group` was decided,
-    when what `group` first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can
-    differ for what that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
-    def seen(other: Mapping) -> int:
-        """When the sides first showed it: a differing order's sending, or its fill."""
-        return min((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
-                   for row in other["orders"] if row["stage"] for side in (row["run"], row["replay"])
-                   if side and (row["stage"] == "decision" or side["fill"]))
-
+def size_alone(group: Mapping) -> bool:
+    """Whether what `group` first differs in is an entry's quantity alone. Contracts share one account, so one sized from
+    equity can differ for what another contract's difference left in it."""
     entry = group["orders"][group["first"]] if group.get("first") is not None else {}
-    if entry.get("class") != "quantity" or group["stage"] != "decision" or entry["role"] != "entry" or any(
-            entry["run"].get(term) != entry["replay"].get(term)
-            for term in ("price", "trigger", *TRAIL_TERMS)):
-        return None
-    earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
-               and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]
-               and ((other.get("evidence") or {}).get("first") or "") < group["at"]]  # and so did the input its cause names
-    return max(earlier, key=seen, default=None)
+    return entry.get("class") == "quantity" and group["stage"] == "decision" and entry["role"] == "entry" and all(
+        entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *TRAIL_TERMS))
 
 
 def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> None:
@@ -333,11 +320,13 @@ def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> No
     that replay gave none). Once it agrees with the run on the late bar's own difference, the source's kept state is the
     run's too, so the first difference it leaves on that contract, before the sides agree again, is no consequence; what
     comes after that one follows from it. It says nothing, and the consequences stand, where until then it still differs on
-    the late bar's own trade or undoes a group that had agreed (bars that came together can fill an order otherwise), and
-    where that first one has a known cause or may follow another contract's (after_another)."""
+    the late bar's own trade, or undoes the group that agreed last before it (bars that came together can fill an order
+    otherwise), and where that first one has a known cause or may follow another contract's difference (size_alone)."""
     chains: list[list[dict]] = []
     open_: dict[str, list[dict]] = {}
     ends: dict[int, int] = {}  # a chain's id -> when its sides agreed again
+    since: dict[int, int] = {}  # and when they last had before it
+    agreed_at: dict[str, int] = {}
     for group in compared:
         chain = open_.get(group["instrument"])
         if group.get("cause") == "consequence" and chain is not None:
@@ -346,19 +335,26 @@ def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> No
         if chain is not None:
             ends[id(chain)] = group["at_ns"]
             del open_[group["instrument"]]
+        if group["class"] == "same":
+            agreed_at[group["instrument"]] = group["at_ns"]
         if group.get("cause") == "late_bar":
             chains.append(open_.setdefault(group["instrument"], [group]))
+            since[id(chains[-1])] = agreed_at.get(group["instrument"], 0)
     chains = [chain for chain in chains if len(chain) > 1]
     if not chains or (groups := again()) is None:
         return
     agreed = {order for group in compared if group["class"] == "same" for order in _run_orders(group)}
     for chain in chains:
         opener, *rest = chain
+        until = ends.get(id(chain))
         those = [other for other in groups if other["instrument"] == opener["instrument"] and other["class"] != "same"
-                 and other["at_ns"] <= ends.get(id(chain), other["at_ns"])]
+                 and since[id(chain)] <= other["at_ns"] and (until is None or other["at_ns"] <= until)]
         left = next((other for other in those if other["at_ns"] >= opener["at_ns"]), None)
-        if (left is None or left["cause"] != "unexplained" or after_another(groups, left)
-                or any(_same_trade(opener, other) or agreed & _run_orders(other) for other in those)):
+        if left is None or left["cause"] != "unexplained" or any(
+                _same_trade(opener, other) or other["at_ns"] <= left["at_ns"] and agreed & _run_orders(other) for other in those):
+            continue
+        if size_alone(left) and any(other["instrument"] != left["instrument"] and other["class"] != "same"
+                                    and other["at_ns"] < left["at_ns"] for other in groups):
             continue
         index = next((i for i, group in enumerate(rest) if _same_trade(group, left)), None)
         if index is None:  # that replay's alone: the first replay's trade from then on stands for it

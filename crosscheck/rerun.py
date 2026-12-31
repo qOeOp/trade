@@ -3,7 +3,7 @@ for the run's window, and the replay of the run's source on its image, compared 
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal, ROUND_HALF_EVEN
 import functools
 import gzip
@@ -313,6 +313,24 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 
 
+def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
+    """Of the other contracts' differences with a known cause of their own, the latest order one seen before `group` was decided,
+    when what `group` first differs in is an entry's quantity alone: contracts share one account, so an entry sized from equity can
+    differ for what that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
+    def seen(other: Mapping) -> int:
+        """When the sides first showed it: a differing order's sending, or its fill."""
+        return min((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
+                   for row in other["orders"] if row["stage"] for side in (row["run"], row["replay"])
+                   if side and (row["stage"] == "decision" or side["fill"]))
+
+    if not causes.size_alone(group):
+        return None
+    earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
+               and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]
+               and ((other.get("evidence") or {}).get("first") or "") < group["at"]]  # and so did the input its cause names
+    return max(earlier, key=seen, default=None)
+
+
 def lost_before(result: Mapping, group: Mapping) -> str | None:
     """The first minute `group`'s contract lost before `group`, which differs in a decision, was decided. For an
     unexplained group it is no cause: the replay on the bars the run received did not decide as the run (causes.judged). Named beside the refusal, which stands."""
@@ -341,7 +359,7 @@ def divergence(result: Mapping) -> str | None:
     if unexplained:
         lost = sorted(at for group in unexplained if (at := lost_before(result, group)))
         klines = [item for group in unexplained if (item := kline_before(result, group))]
-        follow = [other for group in unexplained if (other := causes.after_another(groups, group))]
+        follow = [other for group in unexplained if (other := after_another(groups, group))]
         return f"{len(unexplained)} order group(s) differ for no known cause" + (
             f"; {len(lost)} of them after minutes lost on the contract (the first at {lost[0]})" if lost else "") + (
             f"; {len(klines)} of them after a longer kline that had not come in time (before the first of them "
