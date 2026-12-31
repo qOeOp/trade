@@ -1,0 +1,1 @@
+- Changed — replay: `REPRODUCTION_MISMATCH` also names a cause in the source: instances that act on state they share on the bar that writes it can give another result in any two replays, on the same input and image (#6719).
