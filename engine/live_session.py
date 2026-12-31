@@ -305,7 +305,7 @@ class Session:
     def check_protection(self, cache, now: float) -> None:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
         timed by its Gaps as Paper's, on the monotonic clock `now` in seconds. A gap whose stop is known not to be at
-        Binance (`unplaced`) is late at once, unless another stop is closing the position, or another stop or a close of it
+        Binance (`unplaced`) is late at once, unless another stop is closing the position, or another stop or a market close of it
         is on its way."""
         try:
             uncovered, unplaced = {}, set()
