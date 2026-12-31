@@ -406,8 +406,8 @@ GO_ON = ("Go on in this turn with the line's next experiment, unless a gate of `
 # Said before GO_ON when research-round's change of approach is due: told only to go on with the next experiment, a
 # session registered seven candidates while the count beside it stood at 5 to 9 (#4286). It refuses nothing.
 CHANGE_DUE = ("A change of approach is due: none of the last {runs} research runs raised the recommended development Sharpe "
-              "(`review_every` {every}). Before the next registration choose another approach inside this line yourself and "
-              "record it with `judgment add --kind priority --decision approach_change`, each of those runs a --subject trial=N.")
+              "(`review_every` {every}). Before the next registration, as research-round's change of approach says, take the approach the "
+              "user stated, or else choose another inside this line yourself, and record it with `judgment add --kind priority --decision approach_change`, each of those runs a --subject trial=N.")
 MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
                "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 

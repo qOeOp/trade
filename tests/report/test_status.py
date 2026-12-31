@@ -545,8 +545,10 @@ class ComparisonTableTests(unittest.TestCase):
                 return (status.research_state(self.world.profile)["next_actions"],
                         status.line_gates(conn, lines.read_line(conn, self.world.line["line"]))[1])
 
-        due = status.CHANGE_DUE.format(runs=1, every=1)
-        self.assertEqual(steps(), ([status.GO_ON] if rose else [due, status.GO_ON],) * 2)  # #4286: named first
+        self.assertEqual(steps(), ([status.GO_ON] if rose else [status.CHANGE_DUE.format(runs=1, every=1), status.GO_ON],) * 2)
+        level = {"reference_trial": ids[0], "development_sharpe": sharpes[0], "runs_without_narrowing": 1, "null_reason": None}
+        with mock.patch.object(iteration, "gap", return_value=level):  # #4286: a due change is named first, on both routes
+            self.assertEqual(steps(), ([status.CHANGE_DUE.format(runs=1, every=1), status.GO_ON],) * 2)
         self.assertEqual(status.research_state(self.world.profile)["next_actions"], [status.GO_ON], "one run of five")
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
                                "The fixture's bottleneck, chosen by the Agent.",
