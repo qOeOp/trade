@@ -47,6 +47,31 @@ class GenerationGuardTests(unittest.TestCase):
             guard.generations("SCHEMA_VERSION = '2'\nPAPER_SCHEMA_VERSION = 1\n")
 
 
+class PreviousVersionTests(unittest.TestCase):
+    def test_a_version_is_compared_with_its_own_line_and_the_earlier_ones(self):
+        generations = {"v0.9.11": 2, "v0.10.0": 3, "v0.10.1": 3}
+        def git(*args):
+            if args[0] == "tag":
+                return "\n".join([*generations, "v0.9", "other"])
+            if args[0] == "ls-tree":
+                return ""
+            ref, path = args[1].split(":")
+            return ("RULE = 'r'\n" if path == "market/universe.py" else "# Changelog\n" if path == "CHANGELOG.md" else
+                    f"SCHEMA_VERSION = {generations.get(ref, int(ref) if ref.isdigit() else 0)}\nPAPER_SCHEMA_VERSION = 1\n")
+        with mock.patch.object(guard, "git", git), mock.patch("builtins.print"):
+            for version, schema in (("0.9.12", "2"), ("0.10.2", "3"), ("0.11.0", "4")):
+                guard.main(version, schema)
+            for version, schema, why in (("0.9.12", "3", "release 0.10.0"), ("0.9.11", "2", "not above .* 0.9.11"),
+                                         ("0.9.10", "2", "not above"), ("0.10.1", "3", "not above .* 0.10.1"),
+                                         ("0.8.7", "2", None)):
+                with self.subTest(version):
+                    if why is None:
+                        guard.main(version, schema)  # no release of its line or an earlier one here
+                    else:
+                        with self.assertRaisesRegex(SystemExit, why):
+                            guard.main(version, schema)
+
+
 class BreakingPaperTests(unittest.TestCase):
     ENTRY = "- Breaking — Paper, Live (fix): Binance's send time is journalled as one row per close (#5172).\n"
 

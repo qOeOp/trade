@@ -7,9 +7,9 @@ revision="$2"
 alias="$3"
 prefix="${4:-}"
 tags=(--tag "$image:${prefix}sha-$revision")
-if [ "$alias" = "${prefix}main" ]; then
+if [ "$alias" = "${prefix}main" ] || [[ "$alias" = release-* ]]; then
   # Main builds of different commits run at the same time, so an older one can finish last: move `main` (or
-  # `exec-main`) only to a revision equal to or ahead of the one it names now (its org.opencontainers.image.revision).
+  # `exec-main`, or a release branch's `release-0.N`) only to a revision equal to or ahead of the one it names now (its org.opencontainers.image.revision).
   inspect() { docker buildx imagetools inspect --format '{{json .Image}}' "$1" 2>/dev/null || true; }
   label() { jq -r '."linux/amd64".config.Labels."org.opencontainers.image.revision" // empty' || true; }
   order() {  # $revision against revision $1: ahead, identical, behind or diverged (no revision: ahead)
@@ -25,10 +25,10 @@ if [ "$alias" = "${prefix}main" ]; then
     # was still running, #4582) would move every run's identity for nothing, so `main` keeps its digest and label.
     # `main-built`, which replay-changed.py compares with, moves forward to every main build, and `main` moves only
     # to a build ahead of it too: a build of an older commit finishing last (a change since reverted) stays out.
-    built="$(inspect "$image:main-built" | label)"
+    built="$(inspect "$image:$alias-built" | label)"
     latest="$(order "$built")"
     if [ "$latest" = ahead ] || [ "$latest" = identical ]; then
-      tags+=(--tag "$image:main-built")
+      tags+=(--tag "$image:$alias-built")
     else
       status="$latest" reason="$revision is $latest of the last build, $built"
     fi

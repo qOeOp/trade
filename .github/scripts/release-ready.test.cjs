@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { test } = require('node:test');
 const publish = require('./release-ready.cjs');
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
+const P = 'ab'.repeat(20); // an earlier line's fix: after A, apart from B, in main (C) by a merge
 const BUILT = '2026-09-01T00:00:00Z';
 const digest = `ghcr.io/qoeop/trade-ide@sha256:${'d'.repeat(64)}`;
 const service = `ghcr.io/qoeop/trade-service@sha256:${'e'.repeat(64)}`;
@@ -19,7 +20,7 @@ const dockerfile = fs.readFileSync(path.resolve(__dirname, '../../engine/runtime
 function fixture() {
   // previous/records are main-ready; production/deployed are deploy-ready, which only version tags move.
   const f = { records: [], previous: { revision: A, image: digest, service, runtime },
-    production: { revision: A, image: digest, service, runtime }, deployed: [], tags: [], listed: [], deployments: [], parents: {},
+    production: { revision: A, image: digest, service, runtime }, deployed: [], tags: [], listed: [], deployments: [], parents: {}, branches: [], channel: [], apart: new Set(), written: [],
     runs: [run('quality', 1), run('ide-image', 2, { created_at: BUILT })], staged: [],
     checks: [{ name: 'quality', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success' }],
     artifact: { id: 7, name: 'web-image-amd64-2', expired: false, workflow_run: { head_sha: B } },
@@ -93,23 +94,25 @@ function fixture() {
       f.calls.blobs.push(file_sha);
       return { data: { sha: file_sha, encoding: 'base64', content: Buffer.from(f.blobs[file_sha]).toString('base64') } };
     },
-    async createBlob({ content }) { f.next = JSON.parse(content); return { data: { sha: 'blob' } }; },
+    async createBlob({ content }) { f.written.push(JSON.parse(content)); return { data: { sha: 'blob' } }; },
     async createTree() { return { data: { sha: 'tree' } }; },
-    async createCommit({ parents }) { f.pending = parents; return { data: { sha: 'commit' } }; },
+    async createCommit({ parents }) { if (f.written.length === 1) f.pending = parents; else assert.deepEqual(parents, ['commit']); return { data: { sha: 'commit' } }; },
     async updateRef({ ref, force }) {
       assert.equal(force, false);
-      if (f.conflict) { const conflict = f.conflict; f.conflict = null; conflict(); const e = Error('race'); e.status = 422; throw e; }
+      if (f.conflict) { const conflict = f.conflict; f.conflict = null; f.written = []; conflict(); const e = Error('race'); e.status = 422; throw e; }
       f.parents[ref.slice('heads/'.length)] = f.pending;
-      (ref === 'heads/deploy-ready' ? f.deployed : f.records).push(f.next);
+      (ref === 'heads/deploy-ready' ? f.deployed : f.records).push(...f.written.splice(0));
     },
+    listMatchingRefs() {},
     async createRef({ ref }) {
       assert.ok(['refs/heads/main-ready', 'refs/heads/deploy-ready'].includes(ref));
-      (ref === 'refs/heads/deploy-ready' ? f.deployed : f.records).push(f.next);
+      (ref === 'refs/heads/deploy-ready' ? f.deployed : f.records).push(...f.written.splice(0));
     },
   };
   const repos = {
     async compareCommitsWithBasehead({ basehead }) {
       const [before, after] = basehead.split('...');
+      if (f.apart.has(`${before[0]}${before[1]}${after[0]}${after[1]}`)) return { data: { status: 'diverged' } };
       return { data: { status: before === after ? 'identical' : before < after ? 'ahead' : 'behind' } };
     },
     async getContent({ repo, path: name, ref }) {
@@ -119,12 +122,13 @@ function fixture() {
         return { data: { content: Buffer.from(JSON.stringify({ releases: f.listed })).toString('base64') } };
       }
       if (ref.startsWith('staged-')) f.calls.staged++;
-      const record = ref.startsWith('staged-') ? f.staged[Number(ref.slice('staged-'.length))]
+      const record = ref.startsWith('channel-') ? f.channel[Number(ref.slice('channel-'.length))] : ref.startsWith('staged-') ? f.staged[Number(ref.slice('staged-'.length))]
         : { 'main-ready-tip': f.previous, 'deploy-ready-tip': f.production }[ref];
       return { data: { content: Buffer.from(JSON.stringify(record)).toString('base64') } };
     },
     listTags() {},
     async listCommits({ sha }) {
+      if (sha === 'deploy-ready') return { data: f.channel.map((_, i) => ({ sha: `channel-${i}` })) }; // newest first
       assert.equal(sha, 'main-ready');
       return { data: f.staged.map((_, i) => ({ sha: `staged-${i}` })).reverse() };
     },
@@ -136,6 +140,7 @@ function fixture() {
       f.calls.pushes.push(args.head_sha); return args.head_sha === B ? f.runs : f.history[args.head_sha];
     }
     if (method === repos.listTags) return f.tags;
+    if (method === git.listMatchingRefs) return f.branches.map((name) => ({ ref: `refs/heads/${name}` }));
     if (method === repos.listCommits) {
       // main-ready's records since the version commit's build, newest first as the API lists them.
       assert.equal(args.sha, 'main-ready'); assert.equal(args.since, BUILT);
@@ -532,4 +537,60 @@ test('a version on a commit that built no image fails the run and names the admi
   await assert.rejects(g.go(), /Release v0.2.0 on the newest commit main-ready admitted before it/);
   // Before the commit's push runs start, the run only waits.
   const early = docsOnly(); early.runs = []; await early.go(); assert.deepEqual(early.deployed, []);
+});
+
+// v0.10.0 (B) is deployed and v0.9.12 (P) was released from release/0.9 after it.
+function patched() {
+  const f = fixture();
+  f.tags = [tag('v0.9.11', A), tag('v0.10.0', B), tag('v0.9.12', P)]; f.branches = ['release/0.9', 'release/v0.9.12', 'release/0.9-x'];
+  f.previous = admitted; f.production = admitted; f.apart = new Set(['abbb', 'bbab']);
+  f.channel = [admitted, { revision: A, image: digest, service, runtime }];
+  const at = { head_sha: P, head_branch: 'release/0.9' };
+  f.history[P] = [run('quality', 31, at), run('ide-image', 32, { ...at, created_at: BUILT })];
+  f.historyChecks[P] = structuredClone(f.checks); f.trees[P] = structuredClone(f.trees[A]);
+  f.artifacts[32] = [{ id: 10, name: 'web-image-amd64-2', expired: false, workflow_run: { head_sha: P } }];
+  f.downloads[10] = { revision: P, image: digest, service };
+  return f;
+}
+const patch = { ...admitted, revision: P }, nothing = { ...withheld, revision: P };
+
+test('an earlier line\'s version is admitted behind the newest one, which stays the channel\'s head', async () => {
+  const f = patched(); await f.go();
+  assert.deepEqual(f.deployed, [patch, admitted]); assert.deepEqual(f.parents['deploy-ready'], ['deploy-ready-tip']);
+  assert.deepEqual(f.deployments.map((d) => d.ref), ['v0.9.12']);
+  const again = patched(); again.channel = [admitted, patch, ...again.channel]; await again.go();
+  assert.deepEqual([again.deployed, again.deployments], [[], []]);
+});
+
+test('an earlier line\'s version needs its branch, main\'s history and the same checks as any other', async () => {
+  for (const [why, change, expected] of [
+    ['no release branch', (f) => { f.branches = []; }, []],
+    ['main does not contain it', (f) => { f.apart.add('abcc'); }, []],
+    ['a red check', (f) => { f.historyChecks[P][0].conclusion = 'failure'; }, [nothing, admitted]],
+    ['a red workflow', (f) => { f.history[P].push(run('extra', 33, { head_sha: P, head_branch: 'release/0.9', conclusion: 'failure' })); }, [nothing, admitted]],
+    ['no quality run', (f) => { f.history[P].shift(); }, [nothing, admitted]],
+    ['no matching runtime', (f) => { f.setInput(P, 'engine/run.py', '# fixed\n'); }, [nothing, admitted]],
+    ['a build of another branch', (f) => { for (const item of f.history[P]) item.head_branch = 'feature'; }, []],
+  ]) {
+    const f = patched(); change(f); await f.go();
+    assert.deepEqual([f.deployed, f.deployments], [expected, []], why);
+  }
+  const own = patched(); own.setInput(P, 'engine/run.py', '# fixed\n'); own.addRuntime(P, 34, { head_branch: 'release/0.9' });
+  await own.go(); assert.deepEqual(own.deployed, [patch, admitted], 'a runtime its branch built');
+});
+
+test('a withdrawn version of an earlier line is withheld behind the newest, also one from before the later line', async () => {
+  for (const apart of [true, false]) {
+    const f = patched(); f.listed = [{ version: '0.9.12', withdrawn: true }]; f.channel = [admitted, patch, ...f.channel];
+    if (!apart) f.apart = new Set(['bbab']);
+    await f.go(); assert.deepEqual([f.deployed, f.deployments], [[nothing, admitted], []], `${apart}`);
+  }
+  const f = patched(); f.apart = new Set(['bbab']); await f.go();
+  assert.deepEqual(f.deployed, [], 'one the newest version contains was decided before it');
+});
+
+test('while the later line\'s version waits, the earlier line\'s is the channel\'s head, and a race is read again', async () => {
+  const f = patched(); f.production = { revision: A, image: digest, service, runtime }; f.channel = [f.production];
+  f.runs = []; await f.go(); assert.deepEqual(f.deployed, [patch]);
+  const g = patched(); g.conflict = () => {}; await g.go(); assert.deepEqual(g.deployed, [patch, admitted]);
 });
