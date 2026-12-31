@@ -35,6 +35,7 @@ FIRST = (
     "tests.live_loopback.test_waiting_entries",
     "tests.live_loopback.test_ended_contract",
     "tests.live_loopback.test_settlement_check",
+    "tests.live_loopback.test_timer_order",
     "tests.live_loopback.test_unknown_submit",
     "tests.live_loopback.test_delisting",
     "tests.live_loopback.test_external",
@@ -81,7 +82,7 @@ RATE = os.environ.get("LOOPBACK_RATE", "")
 DELAYED = "tests.live_loopback.test_delays"
 
 
-LOOPBACK_AT_ONCE = 8  # at least; on a runner with 4 CPUs each part then takes about as long as its slowest module
+LOOPBACK_AT_ONCE = 10  # at least; on a runner with 4 CPUs each part then takes about as long as its slowest module
 
 
 def loopback(module: str) -> bool:
