@@ -1,0 +1,1 @@
+- Fixed — live, paper: a start whose warm-up completes between 45 and 60 s after its start minute is no longer refused `WARMUP_TIMEOUT`: the first live bar's subscription does not wait for it, so nothing is missed. The limit is the first live bar: a start still warming when it comes is refused, also when this machine's clock runs behind Binance's (#6705)

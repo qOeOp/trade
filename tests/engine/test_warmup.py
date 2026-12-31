@@ -17,7 +17,7 @@ import urllib.parse
 from pathlib import Path
 
 import numpy as np
-from nautilus_trader.model import Bar, BarType, NautilusDataType, Price, Quantity
+from nautilus_trader.model import Bar, BarType, InstrumentId, NautilusDataType, Price, Quantity
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
@@ -752,6 +752,38 @@ class FetchTests(unittest.TestCase):
         source._warming_failed.assert_not_called()
         actor.on_bar(closing(at + 2 * minute)[0])
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
+
+    def test_the_first_live_bar_refuses_what_is_still_warming(self):
+        """#6705: the bar decides, before T + DEADLINE_NS too, as on a clock behind Binance's; one closing at T does not,
+        and an instance that has warmed is left alone. A longer kline closing with the first minute counts as well."""
+        minute = 60_000 * NS
+        at = 1_767_225_600_000 * NS + 59 * minute
+        for period in ("1-MINUTE", "1-HOUR"):
+            with self.subTest(period):
+                self.addCleanup(history.clear)
+                actor, sources = warmup_venue.WarmupActor(), {}
+                for name in ("BTC", "ETH"):
+                    sources[name] = source = warmup_venue.Warming()
+                    iid, sid = InstrumentId.from_str(f"{name}USDT-PERP.BINANCE"), f"R1-{name}"
+                    warmup_venue.Warming._warming_setup(source, sid, iid, at, (("1-MINUTE", 2),), 0, mock.Mock())
+                    source._warming_state = functools.partial(history.STATES.get, sid)  # type: ignore[method-assign]
+                    source._warming_failed = mock.Mock()  # type: ignore[method-assign]
+                    with mock.patch.object(actor, "subscribe_bars"):
+                        actor.follow(source, iid, at)
+                history.STATES["R1-BTC"]["done"] = True
+
+                def closing(end, period="1-MINUTE"):
+                    return Bar(BarType.from_str(f"BTCUSDT-PERP.BINANCE-{period}-LAST-EXTERNAL"),
+                               *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), end - NS, end - NS)
+                actor.on_bar(closing(at))
+                sources["ETH"]._warming_failed.assert_not_called()
+                actor.on_bar(closing(at + minute, period))
+                actor.on_bar(closing(at + minute))
+                sources["BTC"]._warming_failed.assert_not_called()
+                [refused] = sources["ETH"]._warming_failed.call_args_list
+                self.assertEqual(refused.args[0], "WARMUP_TIMEOUT")
+                self.assertIn("had not completed when the first live bar came after", refused.args[1])
+                history.clear()
 
     def test_longer_klines_are_subscribed_before_t_and_handed_to_the_source(self):
         """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time and held until the

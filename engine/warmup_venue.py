@@ -28,7 +28,9 @@ from engine.config import MINUTE_NS, Refusal
 from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
-DEADLINE_NS = 45 * SECOND_NS  # the first live minute closes 60 s after T; its subscription must be in place by then
+# When the first live minute closes. Its check and the declared longer klines are subscribed apart from the warm-up
+# (WarmupActor), so a source started before that bar comes misses nothing (#6705); one still warming then is refused.
+DEADLINE_NS = MINUTE_NS
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
@@ -304,15 +306,16 @@ class Warming(history.Warming):
         # history.Warming cancels it by this name once the warm-up is over
         self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + DEADLINE_NS, self._warming_late)
 
-    def _warming_late(self, _event=None) -> None:
-        """WARMUP_TIMEOUT at T + DEADLINE_NS."""
+    def _warming_late(self, _event=None, *, came: bool = False) -> None:
+        """WARMUP_TIMEOUT at T + DEADLINE_NS, or when the first live bar `came` before it (WarmupActor.on_bar)."""
         state = self._warming_state()
         if state["done"]:
             return
         found = state["result"]
         warmup_log.report(history.STATES, "timeout")
+        when = "when the first live bar came" if came else f"{DEADLINE_NS // SECOND_NS} s"
         self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
-                           f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
+                           f"{when} after {utc(state['at'])} ({warmup_log.where(state)})"
                            + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
 
     def _warming_again(self, _event=None) -> None:
@@ -421,6 +424,7 @@ class WarmupActor(history.WarmupActor):
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
         self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed until the source starts (hold)
         self.turns = Turns()
+        self.at: int | None = None  # T, until every instance's warm-up is over at a live bar
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
 
     def on_start(self) -> None:
@@ -469,7 +473,7 @@ class WarmupActor(history.WarmupActor):
 
     def follow(self, source, instrument_id, at: int) -> None:
         if str(instrument_id) not in self.following:
-            self.following[str(instrument_id)] = (at, source)
+            self.following[str(instrument_id)], self.at = (at, source), at
             self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
 
     def hold(self, instrument_id, at: int, declared) -> None:
@@ -477,7 +481,7 @@ class WarmupActor(history.WarmupActor):
         connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
         kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
-        after the warm-up's deadline. A node that starts later than T - SETTLE_NS holds none: they would keep the
+        when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
         minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams."""
         for period, _ in declared:
             free = STREAMS - 2 * len(history.STATES) - sum(map(len, self.holding.values()))  # each a minute and a mark price
@@ -491,7 +495,15 @@ class WarmupActor(history.WarmupActor):
             self.unsubscribe_bars(kind)
 
     def on_bar(self, bar) -> None:
+        """Refuse every instance still warming when the first live bar comes, whatever this machine's clock says: its
+        source would miss the bar with nothing to show it. Then check the contract's first live minute."""
         iid = str(bar.bar_type.instrument_id)
+        if self.at is not None and bar.ts_event >= self.at:
+            self.at = None
+            for state in [state for state in history.STATES.values() if not state["done"]]:
+                _, late = self.following.get(str(state["instrument_id"]), (None, None))
+                if late is not None:
+                    late._warming_late(came=True)
         if bar.bar_type != warmup.bar_type(iid, "1-MINUTE"):
             return
         at, source = self.following.get(iid, (None, None))

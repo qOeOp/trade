@@ -170,7 +170,7 @@ multiples. The warm-up waits for the settlement that the interval now (`fapi/v1/
 T, not the one the latest settlements' spacing predicts; in the stream, an estimate that names a later time before
 the named one has come is no settlement.
 Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_ADJACENT`, and a fetch or
-delivery not done by T + 45 s is `WARMUP_TIMEOUT`; no order can go out before the warm-up ends. Paper
+delivery not done by T + 1 min, or when the first live bar comes, is `WARMUP_TIMEOUT`; no order can go out before the warm-up ends. Paper
 refuses the run and Live stops it.
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
