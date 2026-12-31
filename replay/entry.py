@@ -623,10 +623,10 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     revision = {"source": source, "entry_class": strategy_class, "source_sha256": hashlib.sha256(source).hexdigest()}
     identity = registration_seams.current.resolve_runtime(runtime)
     pairing.check(identity)
+    declared = declared_warmup.declared_klines(identity, [(source, strategy_class)])  # before the export (#6810)
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, False, ledger,
-                                   lambda: declared_warmup.declared_klines(identity, [(source, strategy_class)]))
+        runner, exported = _export(market, at, runner_argv, False, ledger, lambda: declared)
         with admitted(ledger, "the exploration", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
@@ -658,10 +658,10 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
                      missing=("--end",), expected=f"at most {source_precheck.PRECHECK_MAX_DAYS} trading days")
     identity = registration_seams.current.resolve_runtime(runtime)
     pairing.check(identity)
+    declared = declared_warmup.declared_klines(identity, [(revision["source"], revision["entry_class"])])  # as in explore
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: declared_warmup.declared_klines(
-            identity, [(revision["source"], revision["entry_class"])]))
+        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: declared)
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
                             "configuration, and the one whose review failed on activity alone before it, can be "

@@ -222,6 +222,20 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             self.assertEqual(caught.code, code)
         self.assertEqual((self.count("trial"), len(self.world.commands)), (trials_before, commands))
 
+    def test_a_source_the_images_loader_refuses_is_told_before_the_export(self):
+        """#6810: it took a precheck's whole export to learn it."""
+        def refuses(identity, source, entry_class):
+            raise refuse("SOURCE_REFUSED", "the image's loader refuses the source: SOURCE_REACH")
+        published = self.world.publish("reaches out", parent=None)
+        before, exports = self.count("trial"), self.world.market.exports
+        with registration_seams.use(declared_warmup=refuses):
+            for label, call in (("explore", lambda: self.explore("reach")), ("precheck", lambda: entry.precheck(
+                    self.world.profile, self.world.market, MARKET_DAY, published["candidate"], None, WEEK,
+                    self.world.output("reach-check")))):
+                with self.subTest(label):
+                    self.assertEqual(refused(call).code, "SOURCE_REFUSED")
+        self.assertEqual((self.count("trial"), self.world.market.exports), (before, exports))
+
     def test_a_runner_without_reports_is_recorded_and_the_auditor_never_starts(self):
         self.world.scenario = {"skip_reports": True, "native_exit": 3}
         explored = self.explore("broken")
