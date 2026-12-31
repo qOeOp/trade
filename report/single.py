@@ -48,9 +48,9 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
             raise refuse("USAGE_ERROR", "give either --directory (original cache) or --reproduction (regenerated "
                                         "cache)")
         if review is not None:
-            if not precheck or directory is None:
+            if not precheck or cache_directory is None:
                 raise refuse("USAGE_ERROR", "--review writes a precheck's reviewer directory: give its --trial-id "
-                                            "and --directory")
+                                            "and --directory, or --reproduction with --reproduction-trial")
         elif not precheck:
             found = {"source": "sealed", **runs.report_of(conn, trial_id)}
             if found["headline"] is not None:
@@ -58,9 +58,10 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
             if tables or exposures or account or cache_directory or reproduction_trial is not None:
                 read = runs.table_facts(conn, trial_id)
     if review is not None:
-        assert directory is not None  # refused above
-        return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at,
-                                                            Path(first_precheck) if first_precheck is not None else None)}
+        assert cache_directory is not None  # refused above
+        return {"source": "review", **runs.review_directory(profile, trial_id, Path(cache_directory), Path(review), at,
+                                                            Path(first_precheck) if first_precheck is not None else None,
+                                                            reproduction_trial)}
     if found is None:
         return {"source": "precheck", **runs.precheck_report(
             profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
