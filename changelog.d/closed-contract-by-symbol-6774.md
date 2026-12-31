@@ -1,0 +1,1 @@
+- Fixed — Live: a contract that does not trade is shown as closed for entries by itself; before, the Live page showed the whole run as closed, and once entries reopened for another reason the page and Telegram said they were open on that contract too (#6774).

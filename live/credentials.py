@@ -132,15 +132,14 @@ def _in_use(root: Path, item: tuple[str, Path, dict, list[dict], str], active: s
     run_id, directory, manifest, rows, _ = item
     if active == run_id:
         return True
-    launches = [row for row in rows if row.get("event") == "launch_requested"]
-    if not launches:
+    if not runs.launches(rows):
         return (os.path.lexists(directory / "out" / "armed.json")
                 or any(state.journal(directory / "out" / "events.jsonl")))  # as release.idle_locked (#5455)
     recycled = runs.recycled(directory)
     if recycled and recycled.get("state") in runs.ENDED:
         return False  # Original cleanup verified all retained runners before recording this fact.
     # Recycling verified and removed the runners launched before it (live.release.idle_locked reads the same window).
-    launches = [row for row in state.since_removal(directory) if row.get("event") == "launch_requested"]
+    launches = runs.launches(state.since_removal(directory))
     for launch in launches:
         actual = runs.inspect_runner(root, run_id, directory, manifest, launch)
         if (actual is None or actual["State"].get("Status") != "exited"

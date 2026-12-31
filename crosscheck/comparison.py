@@ -531,7 +531,7 @@ def _within(closes: Sequence[int], since: int, until: int) -> Sequence[int]:
 
 
 def _gated(group: Mapping, gate: Mapping) -> bool:
-    """An entry gate, Live's (engine.live_connection) or Paper's of the pool, changed this group: its run entry was sent after a hold, withdrawn
+    """An entry gate, Live's (engine.live_connection) or Paper's (engine.paper_terms), changed this group: its run entry was sent after a hold, withdrawn
     or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
     refused after holding it or Paper did not send (gate: {released, withdrawn, denied: run client order IDs; refused: the
     decision times of those entries; unsent: (instrument ID, decision time) of Paper's})."""

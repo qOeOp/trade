@@ -74,7 +74,12 @@ no reply it offers **Send again**, which sends the same request: a published pre
 `launch_requested` row exists is not made again, and a save cut short finishes. The same ID naming another operation is
 `LIVE_REQUEST_CONFLICT`. `launch_requested` is fsynced before `docker run` under a deterministic container name; while that
 container cannot be found, no new launch of the run is made, the control's own restart included (`LIVE_DOCKER_UNAVAILABLE`),
-and STOP stays available.
+and STOP stays available. One case is settled at once: `docker run` answered an error, and Docker says there is no such
+container, or one created and never started, which is removed (`launch_never_ran`). The run is then as it was before: a first
+start gives the account and its network back and can be asked again, by the same request too, with its Paper check and
+passphrase; an interrupted run is started again,
+within the control's restarts an hour. After a timeout, or while Docker does not answer, the runner may be alive and the
+account stays held; so it does where the disk is too full to write that row.
 
 **Native settings.** The execution client and the source run native `HEDGING` with `use_position_ids=False` (virtual
 positions, one per entry order, on the account's LONG and SHORT sides) and UUID client order IDs; allocation, initialization
@@ -100,11 +105,12 @@ state and the cash budget before the native submit:
   entry (`LIVE_CONNECTION_UNVERIFIED`), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
 
-An entry refused at any of these steps, a late or incomplete account read included, ends the run: each entry not yet sent is
+An entry refused at any of these steps, a late or incomplete account read included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
 only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`), unless the read has no usable
 server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
-(`contract_status`). No order is sent again, no order event is fabricated and no dispatch queue persisted.
+(`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
+No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times) is denied natively as well, never sent, and the
@@ -140,7 +146,9 @@ limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 600 seconds
-left (`LIVE_ORDER_UNSUPPORTED`), so the other 5 are the account check's. The order can end up to a second early, or late in
+left, so the other 5 are the account check's. Entries decided together are sent one after another, about 14 a minute; one that
+has 600 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+`entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
 **A late answer of the run's own Redis** (`storage_late`, `storage_answered`) holds entries; it does not end the run. Redis keeps the native
@@ -191,8 +199,8 @@ more than 60 seconds after its close is a `late_aggregate` row.
 
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
-A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no
-contract is left the run does not start again to warm up.
+The Live page names it beside the run's own entries. A start again to warm up waits for it, unless Binance has delisted it for
+good: then the start leaves it out, and when no contract is left the run does not start again to warm up.
 
 **A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
@@ -287,7 +295,7 @@ without the 120-second bound.
 itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
 (`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry (one that
-expires too soon for the wait is refused, which ends the run) and reads the account as
+expires too soon for the wait is denied alone) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
 is, if both are not found flat within 15 seconds (counted again once a late Redis answers), or if the run is stopped, interrupted or killed before that, it fails as for any
@@ -311,7 +319,9 @@ exchange stops stay, and the runner records `interrupted` and exits 3.
 | its own refusal or failure (exit status 1 or 2) | once armed, the run is over and `unresolved`; before arming it is `not_armed`: prepare a new run. Never started again |
 | a STOP or lapsed duration before the connected start was verified | no source is built if none was yet; it ends through the STOP path, `clean_stop` when the account is flat, else `unresolved` |
 | a start again whose account read failed (`LIVE_ACCOUNT_UNAVAILABLE`), whose clock is outside the limits (`LIVE_CLOCK`), whose socket dropped before it was verified, or in which Nautilus could not connect or read the account's state | given back (exit 3) and started again within the hourly limit. **While the clock stays outside the limits nothing checks the run's positions and stops.** A first start refused at its first read never armed (`not_armed`); one whose connected read fails, whose socket drops or in which Nautilus could not connect ends `unresolved` |
+| a run that holds nothing, with no order open or unanswered, meets a Binance ban of more than five seconds | ends as an interruption (exit 3), also when the ban refuses the deletion of Nautilus's listen key; the next start waits for the ban's end. Any other error on the way out ends it `unresolved`, and so does that refusal in a start that holds, or is ending to warm up again |
 | killed after it journalled a stop that ends the run, or a `close_refused` without its `close_unneeded` | started again only to finish that stop: no source, no entries, through the STOP path to `clean_stop`, `venue_flat` or `unresolved` (`engine/live_stop.py`) |
+| an interruption (a release, a host restart, `docker stop`) or a new warm-up, in a start whose source had reported a finding of its own (`replay_integrity_findings`, not caused by the entry gate) | such a finding is judged only when its start ends, so the run is over and `unresolved`, never started again: its positions stay on their exchange stops, without a strategy, until you reconcile |
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
 A start again reads the account first and checks the clock. On a flat account it then reads every contract's commission, which
@@ -452,7 +462,8 @@ To settle an unresolved run:
    duration or a `live stop` (after any `live stop` of this run, at once), checks the account again and ends
    `unresolved`: act at Binance and reconcile again.
 
-A run that is flat but failed (exit code 1) takes step 3 alone.
+A run that did not end cleanly (exit code 1) but whose latest ending event is a flat one takes step 3 alone; `status` and
+Telegram say so instead of warning of exposure.
 
 A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved` too and
 takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first moves that line to

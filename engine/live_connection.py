@@ -10,7 +10,7 @@ missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an ent
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
 the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit or fails
 (LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28), and one its source submits while its market exit runs (the user,
-2026-11-25). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
+2026-11-25), or a GTD one that waits in the queue until Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its
 positions and the Observer can still stop.
 
@@ -263,13 +263,15 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
-def expired(pending) -> bool:
-    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
-
-
 def in_time(order) -> bool:
     """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
     return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+
+
+def expired(pending) -> bool:
+    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
+    denied alone."""
+    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns or not in_time(pending.order)
 
 
 def require_send_time(pending) -> None:

@@ -21,7 +21,7 @@ const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   settlement: "Binance settled the delisted contract", missing_bar: "a live bar was missing", late_bar: "a live bar reached the run late",
   late_aggregate: "a longer kline reached the source late", bar_mismatch: "a live bar differed from the archive",
   metrics: "the metrics received differed from the archive", premium_index: "the premium index received differed from the archive",
-  index_price: "the index price received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
+  index_price: "the index price received differed from the archive", entry_gate: "the run held, withdrew or did not send the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
   unbooked_funding: "the paper account books no funding, so an entry sized from equity differed",
   warmup: "the warm-up differed from the archive", contract_terms: "the contract terms or fee rates differed", window_end: "at the stop", unexplained: "unexplained" };

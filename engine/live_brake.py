@@ -29,6 +29,7 @@ UNREAD_SECONDS = 60  # with a position open and no equity read for this long, th
 @dataclass
 class Brake:
     budget: Decimal | None = None
+    wallet: Decimal | None = None  # the USDT wallet of the first arming, for a refusal's text
     peak: Decimal | None = None
     observation: object = None  # the account read in flight (engine.live_observation.AccountObservation)
     last_read: float | None = None  # monotonic time the latest read was asked for
@@ -74,6 +75,7 @@ def budget(snapshot: dict) -> Decimal:
 def arm(session, snapshot: dict) -> None:
     """The run's first arming: its budget and its first highest equity."""
     session.brake.budget, session.brake.peak = budget(snapshot), equity(snapshot)
+    session.brake.wallet = Decimal(usdt(snapshot)["walletBalance"])
 
 
 def resume(session, output: Path) -> None:

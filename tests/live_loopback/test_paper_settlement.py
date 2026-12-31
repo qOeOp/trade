@@ -267,6 +267,28 @@ class PaperNoticeTests(unittest.TestCase):
 
 
 @needs_redis
+class PaperBanTests(unittest.TestCase):
+    def test_an_entry_during_a_ban_is_not_sent_and_the_run_goes_on(self):
+        """#6748: a 429 with ten seconds left ended the run (TERMS_CHANGED), whatever the terms were."""
+        with PaperRun(RECOVERABLE) as run:
+            run.start()
+            run.hold()
+            run.venue.fail("GET", "/fapi/v1/exchangeInfo", 429, times=10_000, headers={"Retry-After": "10"})
+            run.venue.bar(OTHER, TERMS["price"], volume=2)
+            [unread] = run.wait(lambda: run.lines("entry_not_sent", code="PAPER_TERMS_UNREAD"), "the unsent entry")
+            run.wait(lambda: run.lines("order", type="OrderCanceled", client_order_id=unread["client_order_id"]), "its native end")
+            self.assertIn(f"probe order OrderCanceled {unread['client_order_id']}", run.said())
+            run.venue.clear_faults()
+            run.pause()
+            run.resume()  # the entry's end is in the state a resume loads
+            run.venue.bar(OTHER, TERMS["price"], volume=2)
+            run.wait(lambda: len(run.lines("position", type="PositionOpened", instrument_id=OTHER_IID)) == 2, "the next entry")
+            self.assertEqual((run.lines("refusal"), run.lines("order", type="OrderDenied")), ([], []))
+            (run.output / "STOP").touch()
+            run.end()
+
+
+@needs_redis
 class PaperSettlementTests(unittest.TestCase):
     def check_settled(self, run: PaperRun, at: int) -> None:
         """The position closed at exactly the trades' price, the stop and the entry canceled, the other contract's

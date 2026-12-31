@@ -173,10 +173,20 @@ test("a running run's entries are closed until its latest start warms up, then f
   assert.deepEqual(entries([restart("1", "warmup")]), { open: true, text: "Open" });
   assert.deepEqual(entries([restart("1", "warmup")], [gate("2", "entries_closed", ["disconnected"]), gate("3", "entries_closed", ["bars_missing"])]),
     { open: false, text: "Closed · connection lost, a bar is missing" });
-  assert.deepEqual(entries([restart("1", "warmup")], [{ ...gate("2", "entries_closed", ["contract_status"]), status: "SETTLING" }]),
-    { open: false, text: "Closed · contract not trading (SETTLING)" });
-  assert.deepEqual(entries([restart("1", "warmup")], [{ ...gate("2", "entries_closed", ["disconnected"]), status: "SETTLING" }]),
-    { open: false, text: "Closed · connection lost" }, "a status shows only beside its own reason");
+  // A contract that does not trade closes entries on itself alone, and no reopening of the run's opens it (#6774).
+  const halts = (halted, rows = [], symbols = ["BTCUSDT", "ETHUSDT"]) => liveRunPresentation({ ...run(), symbols, halted,
+    host: { ...run().host, state: "running" }, restarts: [restart("1", "warmup")],
+    gate: [{ ...gate("2", "entries_closed", ["contract_status"]), symbol: "ETHUSDT", status: "SETTLING" }, ...rows] }).entries;
+  const eth = { symbol: "ETHUSDT", status: "SETTLING" }, btc = { symbol: "BTCUSDT", status: null };
+  assert.deepEqual(halts([eth]), { open: true, text: "Open · not on ETHUSDT (SETTLING)" });
+  assert.deepEqual(halts([eth], [gate("3", "entries_closed", ["disconnected"]), gate("4", "entries_opened", ["disconnected"])]),
+    { open: true, text: "Open · not on ETHUSDT (SETTLING)" });
+  assert.deepEqual(halts([eth], [gate("3", "entries_closed", ["disconnected"])]), { open: false, text: "Closed · connection lost" });
+  assert.deepEqual(halts([btc, eth]), { open: false, text: "Closed · contract not trading: BTCUSDT, ETHUSDT (SETTLING)" });
+  assert.deepEqual(halts([eth], [], ["ETHUSDT"]), { open: false, text: "Closed · contract not trading: ETHUSDT (SETTLING)" });
+  // trading again, it waits for the account check that follows
+  assert.deepEqual(halts([], [gate("3", "entries_checking", ["unverified"])]), { open: false, text: "Closed · checking the account with Binance" });
+  assert.deepEqual(halts([], [gate("3", "entries_checking", ["unverified"]), gate("4", "entries_opened", ["unverified"])]), { open: true, text: "Open" });
   assert.deepEqual(entries([restart("1", "warmup")], [gate("2", "entries_closed", ["disconnected"]), gate("3", "entries_opened", ["disconnected"])]),
     { open: true, text: "Open" });
   // a missing bar ends the start; the next one warms up again and trades
