@@ -3,24 +3,24 @@
 // A tag created with the workflow's token starts no workflow, so release-ready is dispatched instead of woken by it.
 const { execFileSync } = require('node:child_process');
 const ready = require('./release-ready.cjs');
-const { SHA, VERSION, STAGING, compare } = ready;
+const { SHA, VERSION, LINE, STAGING, PRODUCTION, compare } = ready;
 const MINUTE = 60 * 1000;
 
-// The newest main commit at or before `merged` that built the product images. A commit that changes only documentation
+// The newest commit of `branch` at or before `merged` that built the product images. A commit that changes only documentation
 // builds none (deploy/remote/README.md, Releasing a version), so a version raised earlier is released on the newest
 // commit that did.
-async function product(github, repo, merged) {
+async function product(github, repo, merged, branch) {
   for (let page = 1; page <= 5; page++) {
-    const runs = (await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: 'ide-image.yml', branch: 'main',
+    const runs = (await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: 'ide-image.yml', branch,
       event: 'push', per_page: 100, page })).data.workflow_runs;
     for (const run of runs) {
-      if (run.event === 'push' && run.head_branch === 'main' && SHA.test(run.head_sha)
+      if (run.event === 'push' && run.head_branch === branch && SHA.test(run.head_sha)
           && run.head_repository?.full_name?.toLowerCase() === 'qoeop/trade'
           && await compare(github, repo, run.head_sha, merged)) return run.head_sha;
     }
     if (runs.length < 100) break;
   }
-  throw Error(`No main commit at or before ${merged} built the product images`);
+  throw Error(`No ${branch} commit at or before ${merged} built the product images`);
 }
 
 // Whether every push run (each workflow's latest) and every check of `sha` has ended, but this run's own (check suite
@@ -49,23 +49,36 @@ async function admitted(github, repo, sha, before) {
 const pairOf = (service) => execFileSync('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'cat', service,
   '/etc/trade/replay-runtime'], { encoding: 'utf8' }).trim();
 
-module.exports = async function release({ github, context, core, version, merged, notes,
+module.exports = async function release({ github, context, core, version, merged, notes, latest = true,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess,
   pair = pairOf }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected repository');
   if (!VERSION.test(`v${version}`) || !SHA.test(merged) || !notes.trim()) throw Error('A version, its merged commit and its notes are required');
+  const branch = context.ref.replace('refs/heads/', '');
+  if (branch !== 'main' && !LINE.test(branch)) throw Error(`${branch} is not main or a release branch`);
   const deadline = now() + minutes * MINUTE;
   const wait = async (what) => {
     if (now() > deadline) throw Error(`Gave up after ${minutes} minutes waiting for ${what}`);
     await sleep(MINUTE);
   };
-  // quality runs on every main push: once it exists, so do the commit's other push runs.
+  // quality runs on every push to these branches: once it exists, so do the commit's other push runs.
   while (!(await ready.pushRuns(github, repo, merged)).some((run) => run.name === 'quality')) await wait(`the push runs of ${merged}`);
-  const sha = await product(github, repo, merged);
+  const sha = await product(github, repo, merged, branch);
   const file = await github.rest.repos.getContent({ ...repo, path: 'pyproject.toml', ref: sha });
   const carried = /^version = "([^"]+)"$/m.exec(Buffer.from(file.data.content, 'base64').toString('utf8'))?.[1];
   if (carried !== version) throw Error(`${sha}, the newest commit that built the product, carries ${carried}, not ${version}`);
+  // deploy-ready never goes back, so a version that lacks the one it names, an earlier line's fix, could never follow it.
+  // Asked again right before the release: that fix can join main during the wait.
+  const follows = async () => {
+    if (branch !== 'main') return;
+    const { revision } = await ready.recordAt(github, repo, PRODUCTION);
+    if (!await compare(github, repo, revision, sha)) {
+      throw Error(`${sha} does not contain ${revision}, the version ${PRODUCTION} names, so it could never be admitted after it: `
+        + `once a change that builds the product merged after ${revision} joined main, start the workflow again with ${version}`);
+    }
+  };
+  await follows();
   // This run's own check lands on the commit it was started on, and release-ready admits a commit only when every
   // check of it passed: while it runs, main-ready withholds that commit. When that commit is the one to release, the
   // decision that counts is the last one made before this run started, and deciding here leaves this run's own check
@@ -75,9 +88,10 @@ module.exports = async function release({ github, context, core, version, merged
   const own = sha === context.sha ? self.check_suite_id : undefined;
   core.info(`Releasing v${version} on ${sha}, once ${STAGING} admits it`);
   // main-ready decides only when a main build or the schedule wakes it, so a late check (sbom) or a newer main commit
-  // can leave it without a decision to admit: once every check of the commit has ended, decide here as it would.
+  // can leave it without a decision to admit: once every check of the commit has ended, decide here as it would. A
+  // release branch's commit is never on it, so that one is always decided here.
   let record;
-  while (!(record = await admitted(github, repo, sha, before))) {
+  while (!(record = branch === 'main' ? await admitted(github, repo, sha, before) : null)) {
     if (await ended(github, repo, sha, own)) {
       record = await assess({ github, repo, own }, sha);
       if (record?.image) break;
@@ -93,9 +107,10 @@ module.exports = async function release({ github, context, core, version, merged
     throw Error(`${sha}'s service image pairs with no replay runtime (the warnings of its ide-image run's job pair say `
       + `why), so no research could run on it: once a change with a changelog.d entry merged, start the workflow again with ${version}`);
   }
+  await follows();
   await github.rest.repos.createRelease({ ...repo, tag_name: `v${version}`, target_commitish: sha, name: `v${version}`,
-    body: notes, make_latest: 'true' });
-  await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });
+    body: notes, make_latest: latest ? 'true' : 'false' });
+  await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });  // a branch's version is admitted once main contains it
   core.info(`Released v${version} on ${sha}; release-ready admits it to deploy-ready`);
   // The release list names the indexes of the admitted amd64 images (job atelier).
   return { revision: sha, ide: record.image, service: record.service, runtime: record.runtime };

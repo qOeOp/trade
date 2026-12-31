@@ -42,13 +42,22 @@ class ReleaseList(unittest.TestCase):
         ide, service, runtime = images()
         for argv, why in ((("0.9.1", S, ide, service, runtime), "listed with another"),
                           (("0.9.1", R, ide, images("b")[1], runtime), "listed with another"),
-                          (("0.9.0", R, ide, service, runtime), "below the newest"),
+                          (("0.9.0", R, ide, service, runtime), "below the newest listed version of its line"),
                           (("0.9.2", R, ide, "ghcr.io/qoeop/trade-service:main", runtime), "TRADE_SERVICE_IMAGE"),
                           (("0.9.2", R, service, ide, runtime), "TRADE_IDE_IMAGE"),
                           (("0.9.2", "HEAD", ide, service, runtime), "revision"),
                           (("0.9", R, ide, service, runtime), "is not X.Y.Z")):
             with self.subTest(argv=argv), self.assertRaisesRegex(ValueError, why):
                 release_list.add(text, *argv)
+
+    def test_an_earlier_lines_version_is_added_in_its_place(self):
+        text = release_list.render([entry("0.8.3"), entry("0.9.11"), entry("0.10.0", S)])
+        added = release_list.add(text, "0.9.12", S, *images("b"))
+        self.assertEqual([item["version"] for item in release_list.parse(added)], ["0.8.3", "0.9.11", "0.9.12", "0.10.0"])
+        self.assertEqual(release_list.newest(release_list.parse(added)), "0.10.0")
+        self.assertEqual(release_list.add(added, "0.9.12", S, *images("b")), added)
+        with self.assertRaisesRegex(ValueError, "of its line, 0.9.11"):
+            release_list.add(text, "0.9.10", S, *images("b"))
 
     def test_add_keeps_a_withdrawn_entry(self):
         text = release_list.render([entry("0.9.0", withdrawn=True)])
@@ -143,6 +152,15 @@ class ReleaseList(unittest.TestCase):
             listed, started, files = run("0.9.1", withdraw=True)
             self.assertEqual((listed, started, files), ([("0.9.0", False), ("0.9.1", True)], ["a"], first[2]))
             self.assertEqual(run("0.9.0", withdraw=True)[1], ["a"], "none is left: the plugin stays")
+            # An earlier line's version after a later line's: the plugin stays the later one's until that is withdrawn.
+            later = run("0.10.0", fill="c")
+            listed, started, files = run("0.9.2", fill="d")
+            self.assertEqual(([version for version, _ in listed], started, files),
+                             (["0.9.0", "0.9.1", "0.9.2", "0.10.0"], ["c"], later[2]))
+            head = git("-C", str(origin), "rev-parse", "main")
+            run("0.9.2", fill="d")
+            self.assertEqual(git("-C", str(origin), "rev-parse", "main"), head, "a rerun changes nothing")
+            self.assertEqual(run("0.10.0", withdraw=True)[1], ["d"])
 
     def test_parse_refuses_what_the_format_does_not_allow(self):
         cases = {"not JSON": "{", "releases": json.dumps([]),

@@ -35,7 +35,7 @@ on:
     # of a release.
     workflows: [quality, ide-web, ide-image, runtime-image, runtime-image-sbom, release, release-plane, CodeQL, main-red]
     types: [in_progress, completed]
-    branches: [main]
+    branches: [main, 'release/0.*']
   # Third-party checks can finish after the last workflow; check_suite has recursion suppression. GitHub runs this
   # schedule every few hours, not every 15 minutes: a fallback, never what admits a version in time.
   schedule:

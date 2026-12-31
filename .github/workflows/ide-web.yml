@@ -2,7 +2,7 @@ name: ide-web
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/0.*']
     paths:
       - .github/workflows/ide-web.yml
       - ide/web/**
@@ -10,7 +10,7 @@ on:
       - .github/actions/ci-paths/**
       - .github/scripts/ci-paths.py
   pull_request:
-    branches: [main]
+    branches: [main, 'release/0.*']
 
 permissions:
   contents: read

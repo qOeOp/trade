@@ -1,10 +1,16 @@
 """Select the replay image build: does HEAD's replay input differ from the build it would replace?
 
+Usage: python3 .github/scripts/replay-changed.py            (writes `changed` to GITHUB_OUTPUT)
+       python3 .github/scripts/replay-changed.py --current IMAGE   (prints the branch's current replay image)
+
 A pull request compares with its base, as ci-paths.py does. A push to main compares with the revision the last main
 replay build (`main-built`; `main` itself moves only to a different image, publish-platform-image.sh) was built from,
 read from its label: a replay input changed since that build, or no such build can be read, selects a build. Comparing
 with the image, not with the previous push, means a cancelled or failed run leaves the next one to build, so `main`
 never stays behind the replay inputs on main. Any other event builds.
+A line's release branch `release/0.N` has tags of its own, `release-0.N` and `release-0.N-built`. Until its first build
+it stands on the image its line's newest release runs on, so a fix that changes no replay input keeps every replay
+identity of that release.
 A difference only in what the image copies but never reads selects no build, since a new digest would leave every
 passed run behind the image: `pyproject.toml`'s `project.version`, `build-system` and `tool.uv.build-backend`, which
 an install with `--no-install-project` never reads, nor its `dependency-groups`, which `--no-dev` never installs; and in
@@ -15,6 +21,7 @@ builds: Live backs a run only with replays whose `dependency_lock_sha256` equals
 """
 
 import os
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -23,9 +30,11 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from deploy.registry import Registry  # noqa: E402  (stdlib only)
+from deploy.release_host import VERSION  # noqa: E402
 from engine.config import runtime_lock  # noqa: E402  (stdlib only; the image's own reading of uv.lock)
 
 
+RELEASE = re.compile(r"release/(0\.(?:0|[1-9][0-9]*))")  # a line's release branch
 WORKFLOW = ".github/workflows/runtime-image.yml"
 DOCKERFILE = "engine/runtime/replay.Dockerfile"
 
@@ -40,7 +49,53 @@ def replay_paths(root: str = ".") -> list[str]:
             words = [] if line.lstrip().startswith("#") else shlex.split(line)
             if words[:1] == ["COPY"] and not any(word.startswith("--from=") for word in words):
                 copied += [word for word in words[1:-1] if not word.startswith("--")]
-    return [WORKFLOW, DOCKERFILE, f"{DOCKERFILE}.dockerignore", *copied]
+    # A release branch's workflow differs from the released one in what makes it a release branch, not in the image.
+    return [*([] if branch() != "main" else [WORKFLOW]), DOCKERFILE, f"{DOCKERFILE}.dockerignore", *copied]
+
+
+def branch() -> str:
+    """The branch this run builds for: a release branch or main."""
+    name = os.environ.get("GITHUB_BASE_REF") or os.environ.get("GITHUB_REF_NAME") or "main"
+    return name if RELEASE.fullmatch(name) else "main"
+
+
+def replay_tag() -> str:
+    """The tag of the current replay image of `branch`: `main`, or `release-0.N`. Its last build is `<tag>-built`."""
+    return branch().replace("/", "-")
+
+
+def released(image: str) -> str | None:
+    """The replay image `image@sha256:...` the newest release of this release branch's line runs on, which its commits
+    keep until one changes a replay input; None on main or when it cannot be read."""
+    if (found := RELEASE.fullmatch(branch())) is None:
+        return None
+    tags = [tag for tag in subprocess.run(["git", "tag", "-l", f"v{found[1]}.*"], check=True, capture_output=True,
+                                          text=True).stdout.split() if VERSION.fullmatch(tag[1:])]
+    if not tags:
+        return None
+    newest = max(tags, key=lambda tag: int(tag.rsplit(".", 1)[1]))
+    revision = subprocess.run(["git", "rev-parse", f"{newest}^{{commit}}"], check=True, capture_output=True,
+                              text=True).stdout.strip()
+    service = f"{image.rsplit('/', 1)[0]}/trade-service:sha-{revision}"
+    done = subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat", service,
+                           "/etc/trade/replay-runtime"], check=False, capture_output=True, text=True)
+    pair = done.stdout.strip()
+    return pair if done.returncode == 0 and pair.startswith(f"{image}@sha256:") else None
+
+
+def current(image: str) -> str:
+    """The current replay image of `branch`: its tag or, before a release branch's first build, what `released` names."""
+    tag = f"{image}:{replay_tag()}"
+    return tag if branch() == "main" or built_from(f"{tag}-built") else released(image) or tag
+
+
+def last_built(image: str) -> str | None:
+    """The revision the last replay build of `branch` was made from, or, before a release branch's first, the one of
+    the image its line's newest release runs on."""
+    built = built_from(f"{image}:{replay_tag()}-built")
+    if built is None and (pair := released(image)):
+        built = built_from(pair)
+    return built
 
 
 def pathspec(path: str) -> str:
@@ -48,9 +103,9 @@ def pathspec(path: str) -> str:
 
 
 def built_from(image: str) -> str | None:
-    """The revision label of `image` (ghcr.io/name:tag; its amd64 image), read anonymously; None when it cannot be
+    """The revision label of `image` (ghcr.io/name:tag or @digest; its amd64 image), read anonymously; None when it cannot be
     read."""
-    name, tag = image.rsplit(":", 1)
+    name, tag = image.split("@", 1) if "@" in image else image.rsplit(":", 1)
     try:
         registry = Registry()
         manifest = registry.manifest(name, tag)
@@ -69,7 +124,7 @@ def changed(event: str, paths: list[str], base: str, image: str) -> bool:
         if not base:
             raise ValueError("a PR base is required")
     elif event == "push":
-        base = built_from(image) or ""
+        base = last_built(image) or ""
         if not base or subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], check=False,
                                       capture_output=True).returncode:
             return True
@@ -119,6 +174,9 @@ def _same_replay(name: str, base: str) -> bool:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--current"]:
+        print(current(sys.argv[2]))
+        return
     value = changed(os.environ["CI_EVENT_NAME"], replay_paths(), os.environ.get("CI_BASE_SHA", ""),
                     os.environ.get("CI_REPLAY_IMAGE", ""))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

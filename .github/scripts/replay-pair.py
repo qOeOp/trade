@@ -15,6 +15,8 @@ pairs with none: `main-built` names a revision with other replay inputs (a build
 this fails, so the commit is not taken for an unpaired one, its checks withhold it, and running the job again pairs it
 unless a later replay build has published.
 
+On a line's release branch `main` and `main-built` are its own tags (replay-changed.py replay_tag).
+
 Writes `replay=<image>@sha256:...` or an empty `replay=` to GITHUB_OUTPUT.
 """
 
@@ -29,6 +31,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("replay_changed", HERE / "replay-changed.py")
@@ -129,14 +132,15 @@ def building(image: str, repository: str, head: str, now: datetime | None = None
     from `main-built`'s, as runtime-image's `changes` job compares them, and its own run is not listed yet (GitHub
     creates the runs of one push a moment apart)."""
     now = now or datetime.now(UTC)
-    runs = api(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch=main&per_page=100")[
+    runs = api(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch="
+               f"{urllib.parse.quote(selector.branch(), safe='')}&per_page=100")[
         "workflow_runs"]
     if any(run["status"] != "completed" and ancestor(run["head_sha"], head) and replaying(repository, run, now)
            for run in runs):
         return True
     if any(run["head_sha"] == head for run in runs):
         return False
-    built = selector.built_from(f"{image}:main-built")
+    built = selector.last_built(image)
     return not built or not REVISION.fullmatch(built) or not same_inputs(built)
 
 
@@ -157,27 +161,30 @@ def settle(image: str, repository: str, head: str, sleep: Callable[[float], None
 
 def paired(image: str, sleep: Callable[[float], None]) -> str | None:
     """The replay image reference HEAD pairs with, or None, from what `main-built` and `main` name now."""
+    tag = selector.replay_tag()
     for attempt in range(READS):  # a `main-built` just moved may be served late
-        base = selector.built_from(f"{image}:main-built")
+        base = selector.last_built(image)
         if base and REVISION.fullmatch(base) and same_inputs(base):
             break
         if attempt < READS - 1:
             sleep(3)
     else:
         if base is None:
-            raise OSError(f"{image}:main-built could not be read")
-        warn(f"{image}:main-built names no build with this commit's replay inputs")
+            raise OSError(f"{image}:{tag}-built could not be read")
+        warn(f"{image}:{tag}-built names no build with this commit's replay inputs")
         return None
+    if "@" in (current := selector.current(image)):  # a release branch that built none yet: its line's newest release's
+        return current
     _, label, content = index(image, f"sha-{base}")
     if label != base:
         raise ValueError(f"{image}:sha-{base} was built from {label}")
     for attempt in range(READS):  # the build of `base` moves `main` with `main-built`, and ghcr may serve it late
-        digest, _, now = index(image, "main")
+        digest, _, now = index(image, tag)
         if now == content:
             return f"{image}@{digest}"
         if attempt < READS - 1:
             sleep(3)
-    warn(f"{image}:main holds another content than sha-{base}")
+    warn(f"{image}:{tag} holds another content than sha-{base}")
     return None
 
 

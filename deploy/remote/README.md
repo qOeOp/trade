@@ -18,7 +18,9 @@ released by its own control code ([Release control code](#release-control-code))
 - **Admission.** `release-ready` in GitHub Actions checks the source's push workflows (except `docs-pages`) and third-party
   checks and appends `{revision,image,service,runtime}`, the exact tested digests, to two branches: `main-ready` for every
   `main` build (no host reads it), and `deploy-ready`, which this host reads, only for the commit of the highest version tag
-  that `main` contains. `deploy-ready` never moves back to an older version. A runtime carries forward only when its complete
+  that `main` contains and, for hosts that stay on an earlier line, of that line's highest while it has a branch
+  `release/0.N` ([Fixing an earlier line](#fixing-an-earlier-line)). Such a record goes in behind the highest version's,
+  which is repeated after it, so the branch's newest record never goes back to an older version. A runtime carries forward only when its complete
   build inputs match; without a match a null image withholds admission
   ([runtime pairing](../../docs/plans/runtime-release-pairing.zh.md)).
 - **Tick.** `trade-release.timer` polls that public channel every two minutes, with no key or token. One version moves Web,
@@ -66,10 +68,8 @@ it again.
 - A host already running it keeps running it, and Paper and Live go on. While the record is empty a tick no longer recreates
   compose services. The next admitted version replaces it; to leave it sooner, [return to the previous version by
   hand](#returning-to-the-previous-version-by-hand).
-- Withdrawing a version older than the newest one changes nothing here: `release-ready` records nothing for it. One case
-  needs a step by hand: a version of a later line is out, and this host, which stays on its line (below), still has the
-  withdrawn patch waiting for Live. Before Live next becomes idle, run
-  `sudo install -D /dev/null /var/lib/trade-release/failed/<the withdrawn version's commit>`; the host then never installs it.
+- Withdrawing the newest version of an earlier line that has a branch `release/0.N` does the same for the hosts that stay on
+  that line. Withdrawing any other older version changes nothing here: `release-ready` records nothing for it.
 
 When the release list cannot be read, `release-ready` fails and `deploy-ready` stays as it is; its next run decides.
 
@@ -81,7 +81,7 @@ with a ledger and an open Paper run (about 13 minutes; [`rehearse-setup.py`](../
 publishes nothing.
 
 To release, start the `release` workflow (Actions, release, Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`)
-with a version above the newest released one. Starting it is the owner's release decision, and everything after is automatic:
+with a version above the released ones of its line and of earlier lines. Starting it is the owner's release decision, and everything after is automatic:
 
 1. It opens the bump pull request (the version in `pyproject.toml` and `uv.lock`; `changelog-release.py` moves every
    `changelog.d/` entry under the version) and sets it to merge once its checks pass.
@@ -104,12 +104,31 @@ schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`)
 `market/universe.py`), or whose entries hold a breaking Paper change (a `- Breaking` entry that names Paper), since a version
 of the same line keeps open Paper runs going (`.github/scripts/release-generation.py`).
 
+### Fixing an earlier line
+
+Once `main` carries a change that only a later line may release, fixes of the released line come from its branch
+`release/0.N`. Every line can have one; `release` then refuses that line's versions on `main`.
+
+1. Cut it from the line's newest tag with a first commit of its own (an empty one will do), pushed together: pushed at the
+   tag itself, the version's commit would be checked again and withheld meanwhile. v0.9.11 has none of this, so `release/0.9`
+   starts with the change that added it. The owner extends the repository's two rulesets for `main` to the branch, so that its
+   pull requests need the same checks.
+2. Merge the fix to `main` first, then cherry-pick it in a pull request based on `release/0.N`. What only that line needs goes
+   there alone. The fix's `changelog.d/` entry goes with it.
+3. Start `release` on it: `gh workflow run release.yml --ref release/0.N -f version=0.N.P`. It does what it does on `main`,
+   then opens a pull request that takes the version's commit into `main`'s history without changing a file, merged as a merge
+   commit. Only then do `release-ready` and the hosts admit the version. When that job failed, rerun the failed jobs.
+
+A commit there passes the same checks as one on `main`; a failed one opens no issue (`main-red`), the release just stops on
+it. The branch starts on the replay image its line's newest release runs
+on and keeps it until a fix changes a replay input. The version gets its GitHub release, its place in the release list
+and its record on `deploy-ready`; "latest", the plugin and what a new host installs stay the newest line's.
+
 ### A version that starts a new data generation
 
 **From 0.9.11 a host stays on its line.** Its control neither hands over to a version of a later line nor releases it, and
-says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line
-admitted before that version is installed once Live is idle. No patch of its line is admitted after it, so where the
-line's last version was withdrawn the compose services stay as they are. 0.10 is reached by
+says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line,
+admitted before that version or [after it](#fixing-an-earlier-line), is installed once Live is idle. 0.10 is reached by
 installing the host again. The rest of this section therefore applies only to a control already of the new line.
 
 `TRADE_RESEARCH_ORIGIN` names one DoltHub repository whose `main` is always the ledger in use; an earlier line's ledger is
