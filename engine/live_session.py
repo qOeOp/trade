@@ -305,7 +305,8 @@ class Session:
     def check_protection(self, cache, now: float) -> None:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
         timed by its Gaps as Paper's, on the monotonic clock `now` in seconds. A gap whose stop is known not to be at
-        Binance (`unplaced`) is late at once, unless another stop is closing the position."""
+        Binance (`unplaced`) is late at once, unless another stop is closing the position, or another stop or a close of it
+        is on its way."""
         try:
             uncovered, unplaced = {}, set()
             for position in owned(cache.positions_open, self.manifest):
@@ -322,10 +323,12 @@ class Session:
                     if gone else orders
                 if not protection.covered(held, listed):
                     _, closing = uncovered[str(position.id)] = protection.filling(held, orders)
-                    if self.unplaced and not closing and any(
-                            str(order.client_order_id) in self.unplaced and order.status == OrderStatus.SUBMITTED
-                            for order in protection.orders_of(cache, position.id)):
-                        unplaced.add(str(position.id))
+                    if self.unplaced and not closing:
+                        sent = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
+                                if order.status == OrderStatus.SUBMITTED and order.is_reduce_only
+                                and order.order_type.name in (*protection.STOP_TYPES, "MARKET")}
+                        if sent and sent <= self.unplaced:
+                            unplaced.add(str(position.id))
         except Exception as exc:
             self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)

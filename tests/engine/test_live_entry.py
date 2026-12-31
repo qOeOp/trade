@@ -1544,9 +1544,10 @@ class NativeEntryTests(unittest.TestCase):
         def observe(now):
             self.session.marks["BTCUSDT"] = (now, Price.from_str("99.00"))
             with patch.object(live.time, "monotonic", return_value=now), patch.object(live_brake, "tick"), \
-                    patch.object(live_session.protection, "orders_of", side_effect=lambda cache, name: [*real(cache, name), sent]):
+                    patch.object(live_session.protection, "orders_of", side_effect=lambda cache, name: [*real(cache, name), sent, *more]):
                 live_lifecycle.Observer.observe(observer)
 
+        more = []
         observe(1000.0)
         self.session.unplaced = {"another"}
         observe(1001.0)
@@ -1556,6 +1557,12 @@ class NativeEntryTests(unittest.TestCase):
         observe(1002.0)
         self.assertFalse(self.session.stopping)
         sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.SUBMITTED, None, []
+        for number, change in enumerate(({}, {"order_type": OrderType.MARKET},  # a newer stop or a close on its way, a stop closing it
+                                         {"status": OrderStatus.PARTIALLY_FILLED})):
+            more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-newer"} | change)]
+            observe(1002.1 + number / 10)
+            self.assertFalse(self.session.stopping, change)
+        more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
         observe(1003.0)
         self.assertTrue(self.session.stopping and self.session.failed)
         [row] = self.read_events("protection_missing")

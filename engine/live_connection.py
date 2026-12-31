@@ -663,7 +663,7 @@ def unlisted_stops(session, cache, snapshot: dict, found: dict) -> None:
     """The run's stops still SUBMITTED that two complete reads in a row, both begun after the submission, did not list
     (#6736): Binance answered it with a 429 or 5xx, which rc7 takes as unknown, and holds none. Session.check_protection
     then does not wait the allowance out. A read that is slow or failed says nothing. Nor does one of a contract on which
-    Binance holds another quantity than the cache, an order the cache does not know so, or one of the run's in flight:
+    Binance holds another quantity than the cache, an order the cache does not know so, or a stop of the run's in flight:
     the stop may have filled, or an earlier one may still protect the position."""
     if "response" in found or "observation" in found:
         return
@@ -675,14 +675,14 @@ def unlisted_stops(session, cache, snapshot: dict, found: dict) -> None:
     listed = venue_orders(snapshot, flying) if flying else {}
     for symbol in flying:
         sent = {str(order.client_order_id): order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
-                if str(order.client_order_id) in found["in_flight"][symbol]}
+                if str(order.client_order_id) in found["in_flight"][symbol]
+                and order.is_reduce_only and order.order_type.name in protection.STOP_TYPES}
         ids = {str(order.venue_order_id) for order in sent.values() if order.venue_order_id is not None}
         if any(client in sent or row & ids for row, client in listed[symbol]):
             continue
         for cid, order in sent.items():
-            if order.status == OrderStatus.SUBMITTED and order.is_reduce_only \
-                    and order.order_type.name in protection.STOP_TYPES \
-                    and cid in session.submitted and read_ns > session.submitted[cid][0] * 10**9:
+            if order.status == OrderStatus.SUBMITTED and cid in session.submitted \
+                    and read_ns > session.submitted[cid][0] * 10**9:
                 state.unlisted[cid] = before.get(cid, read_ns)
     # A refused close is compared every second (tick): two reads that close together are one.
     session.unplaced = {cid for cid, first in state.unlisted.items()

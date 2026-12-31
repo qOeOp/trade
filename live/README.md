@@ -238,8 +238,8 @@ than the run's other stops cover, and the run asks Binance for the order. The an
 filled (without its commission, which that answer does not carry). A stop whose submission Binance answered with a 429 or
 5xx is not sent again. Once two complete comparisons in a row, begun after it was sent and at least 9 seconds apart, do not
 list it while Binance holds the position in full and no other stop covers it, the run takes the STOP path at once instead of
-after 90 seconds (`protection_missing`); such a run can end `unresolved` on a flat account. While comparisons fail, a
-socket is down or a missing bar keeps entries closed, the 90 seconds decide.
+after 90 seconds (`protection_missing`); such a run can end `unresolved` on a flat account. While another stop or a close
+of the position is on its way, comparisons fail, a socket is down or a missing bar keeps entries closed, the 90 seconds decide.
 
 **Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)

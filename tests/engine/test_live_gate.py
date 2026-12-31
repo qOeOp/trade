@@ -57,7 +57,7 @@ ENCODED = "x-aHRE4BCj-U3H8pGALtjy3FZcL6z1EWU4"
 def order(venue_id, status=OrderStatus.ACCEPTED, strategy=None, closed=False, former=()):
     ids = [*former, *([] if venue_id is None else [venue_id])]
     return SimpleNamespace(venue_order_id=venue_id, venue_order_ids=ids, status=status, is_closed=closed, client_order_id="O-" + str(venue_id),
-                           strategy_id=strategy)
+                           strategy_id=strategy, is_reduce_only=False)
 
 
 class GateTests(unittest.TestCase):
@@ -188,6 +188,8 @@ class GateTests(unittest.TestCase):
         stop.client_order_id = native
         for one in (stop, old):
             one.order_type, one.is_reduce_only = OrderType.STOP_MARKET, True
+        target = order("72", OrderStatus.PENDING_CANCEL, self.strategy)
+        target.order_type, target.is_reduce_only = OrderType.LIMIT, True
         sent = 1000  # when the run first saw it SUBMITTED, in seconds of the monotonic clock
         listed = {"algo_orders": [{"symbol": SYMBOL, "algoId": 71, "clientAlgoId": ENCODED}]}
         with_old = {"algo_orders": [{"symbol": SYMBOL, "algoId": 70, "clientAlgoId": "web_1"}]}
@@ -208,6 +210,8 @@ class GateTests(unittest.TestCase):
                 {"symbol": SYMBOL, "native": {"LONG": "0.002", "SHORT": "0"}, "venue": {"LONG": "0.001", "SHORT": "0"}}]}, {})], False),
             ("an order Binance knows by another ID", [(1, flying, {}), (12, flying | {"stale_orders": {SYMBOL: [["9"]]}}, {})], False),
             ("an earlier stop's cancel is in flight", [(at, {"in_flight": {SYMBOL: [native, "O-70"]}}, with_old) for at in (1, 12)], False),
+            ("a target's cancel is in flight", [(at, {"in_flight": {SYMBOL: [native, "O-72"]}}, {"orders": [
+                {"symbol": SYMBOL, "orderId": 72, "clientOrderId": "web_2"}]}) for at in (1, 12)], True),
             ("an earlier stop's cancel is in flight, it is gone", [(at, {"in_flight": {SYMBOL: [native, "O-70"]}}, {}) for at in (1, 12)], True),
         )
         for name, reads, unplaced in cases:
@@ -217,7 +221,7 @@ class GateTests(unittest.TestCase):
                 for at, found, rows in reads:
                     with mock.patch.object(live_connection, "compare", return_value=dict(found)), \
                             mock.patch.object(live_connection.Strategy, "cancel_all_orders"):
-                        live_connection.judge(self.session, Cache([], [stop, old]), dict(
+                        live_connection.judge(self.session, Cache([], [stop, old, target]), dict(
                             self.snapshot, orders=[], algo_orders=[], monotonic_ns=(sent + at) * 10**9) | rows)
                 self.assertEqual(self.session.unplaced, {native} if unplaced else set())
         for name, change in (("an entry", {"is_reduce_only": False}), ("a target", {"order_type": OrderType.LIMIT}),
