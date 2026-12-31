@@ -106,7 +106,7 @@ class UnreadEntryTests(unittest.TestCase):
         self.outage(20, 6)
 
     def test_entries_of_one_close_that_meet_an_outage_lose_only_those_whose_own_read_met_it(self):
-        """#6815: eight share a read. It fails for the first of them; the others share the next that succeeds."""
+        """#6815: eight wait. A read that fails loses the first of them; the others share the next ones that succeed."""
         with self.entering(BOTH_SIDES, first=5) as run:
             stops = {algo.algo_id for algo in run.venue.open_algos()}
             for symbol in [*SIDES][5:]:

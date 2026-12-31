@@ -1584,7 +1584,7 @@ class NativeEntryTests(unittest.TestCase):
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(group=[], pending_entries=queue), 0, entries), fits)
-            for closes, fits in (((1,) * 6, True), ((1,) * 7, False), ((None,) * 4, False), ((1, 1, 2, 2), False)):  # 20 seconds to spare
+            for closes, fits in (((1,) * 4, True), ((1,) * 5, False), ((None,) * 4, False), ((1, 1, 2, 2), False)):  # 20 seconds to spare
                 waiting = [SimpleNamespace(bar=close and SimpleNamespace(ts_event=close), deadline_ns=now + 20 * 10**9,
                                            order=SimpleNamespace(time_in_force=TimeInForce.GTC)) for close in closes]
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(group=[], pending_entries=waiting), 5, 101), fits)

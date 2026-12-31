@@ -17,7 +17,7 @@ is in `live/README.md`.
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
   `(self.clock.timestamp_ns() + 661 * 10**9 - 1) // 10**9 * 10**9` for 660 s: Live sends an entry
   only with more than 601 s still left after its account check, else denies it. Entries decided at one
-  bar's close leave 5 about every 2.5 s if each fill's stop is submitted in the fill's callback; those
+  bar's close leave 3 about every 2.5 s if each fill's stop is submitted in the fill's callback; those
   decided on no bar, or behind a fill whose stop is not submitted yet, leave one by one, about
   14 a minute. Many entries need a longer life. Binance may end the order early or late and report
   `CANCELED`: handle the end as a cancel.

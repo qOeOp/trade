@@ -107,11 +107,11 @@ state and the cash budget before the native submit:
 
 Entries decided at one bar's close share a read and go out together, so the account is not read again between them; the first to be
 submitted starts a read at once and usually goes alone, the others about a second later. A fill or a cancel that the read does not
-show makes all of them wait for a new one. One read releases at most 5 entries (`GROUP`), and whether one of them was refused is
+show makes all of them wait for a new one. One read releases at most 3 entries (`GROUP`), and whether one of them was refused is
 known only once those have left. Where entries fill at once and the strategy submits each stop in the fill's callback, a connection
-lost while the stops are on the way leaves at most those 5 without one; entries that rest can fill together, however they left. The next read begins:
+lost while the stops are on the way leaves at most those 3 without one; entries that rest can fill together, however they left. The next read begins:
 
-- for up to 5 more, once each entry sent is answered and what filled has its stop confirmed by Binance; an entry that rests holds nothing back;
+- for up to 3 more, once each entry sent is answered and what filled has its stop confirmed by Binance; an entry that rests holds nothing back;
 - for one, while a fill waits for its strategy to submit the stop (it has a minute): a strategy that submits it in the fill's callback gets the faster pace, no other loses an entry by waiting;
 - not at all while Binance has not answered an entry or a stop. An order without an answer for 10 seconds closes the gate, as before (below).
 
@@ -177,7 +177,7 @@ limit entry's price still bounds it.
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
 left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided on no bar are sent one
-after another, about 14 a minute, and those of one close 5 about every 2.5 seconds; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+after another, about 14 a minute, and those of one close 3 about every 2.5 seconds; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
