@@ -462,7 +462,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                               "instead; a metrics import with no day published has nothing to import yet, so rerun it "
                               "after the exchange publishes the day.",),
     "CHECKSUM_MISMATCH": ("Rerun the import (the archive is downloaded again); report the archive if it persists.",),
-    "SOURCE_CONFLICT": ("Report the contract, price type and time named; the import stops rather than choose.",),
+    "SOURCE_CONFLICT": ("Report the contract, price type and time named; the import does not choose between sources.",),
     "SOURCE_SHAPE": ("Rerun the import after the cache is refreshed; report the archive if it persists.",),
     "SOURCE_UNREACHABLE": ("Rerun the same import later; nothing was committed.",),
     "NOTICE_PENDING": ("Run the same command again in a minute: market-import fetches what is named, "

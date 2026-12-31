@@ -204,7 +204,7 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                  first: Mapping[str, date] | date | None = None, refused: Callable[[str, Exception], bool] | None = None) -> dict:
     """market.import_metrics: add each contract's days of `month` (from `first`) not yet held, through the last closed
     UTC day, all in one write (default: every contract due in the month; importers.import_contracts), none before the
-    contract's first day due (`due`). A contract refused for its own data (importers.RECURRING) leaves the others
+    contract's first day due (`due`). A contract refused with a code of importers.RECURRING leaves the others
     imported, any other failure ends it once those gathered are written; the refusal names them. With `refused(contract, failure)` that takes it instead, and whether the others go on: all but one failure of
     the whole call."""
     def bounds(month: date) -> tuple[int, int]:
@@ -242,6 +242,7 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                     elif getattr(exc, "code", None) == "ARCHIVE_NOT_PUBLISHED":
                         found[symbol] = Gathered(schema.METRICS.schema.empty_table(), {}, files.Basis(market), exc)  # type: ignore[arg-type]
                     else:
+                        log(f"{symbol} {month:%Y-%m} refused: {exc}")  # said even if the write then fails
                         ended = getattr(exc, "code", None) not in importers.RECURRING
                         stopped.insert(0 if ended else len(stopped), (symbol, exc))
                         if ended:

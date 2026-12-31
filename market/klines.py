@@ -159,7 +159,7 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                  log=print) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its
     month file (default: every contract holding LAST minutes that month; importers.import_contracts). A contract
-    refused for its own data (importers.RECURRING) leaves the others imported, any other failure ends it once those gathered
+    refused with a code of importers.RECURRING leaves the others imported, any other refusal ends it once those gathered
     are written; the refusal names them. Then what Binance gives with them
     (market.kline_flow)."""
     wanted = check_intervals(intervals)
@@ -178,6 +178,7 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                 try:
                     found[symbol] = [gather(market, month, cache, symbol, wanted, log)]
                 except Refusal as exc:
+                    log(f"{symbol} {month:%Y-%m} refused: {exc.code}: {exc.message}")  # said even if the write then fails
                     ended = exc.code not in importers.RECURRING
                     refused.insert(0 if ended else len(refused), (symbol, exc))
                     if ended:
