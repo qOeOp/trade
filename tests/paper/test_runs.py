@@ -883,6 +883,8 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
 
 
 class RecoveryNamesTests(unittest.TestCase):
+    """paper start's check never refuses a source the runner would find declaring recovery."""
+
     def test_the_page_knows_a_refusal_that_passes_by_words_a_resume_says(self):
         """ide/web/src/model/recovery.ts: reworded here alone, a passing refusal would take the page's Resume away."""
         page = (Path(__file__).parents[2] / "ide/web/src/model/recovery.ts").read_text()
@@ -890,8 +892,6 @@ class RecoveryNamesTests(unittest.TestCase):
         said = inspect.getsource(runs.resume)
         self.assertEqual([phrase for phrase in phrases if phrase not in said], [])
         self.assertEqual(len(phrases), 2)
-
-    """paper start's check never refuses a source the runner would find declaring recovery."""
 
     def test_a_source_the_runner_finds_declaring_recovery_names_all_three(self):
         from engine.paper_session import declares_recovery

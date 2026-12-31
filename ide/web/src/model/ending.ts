@@ -35,15 +35,16 @@ export function ending(run: { status: PaperRun["status"]; seal?: Seal | null }):
   if (has("OUT_OF_MEMORY")) return offline("out-of-memory", "Out of memory");
   const refused = reasons.filter((r) => r.startsWith("REFUSED:")).map((r) => r.slice(8)).join(", ");
   if (refused) return offline("refused", "Refused", refused);
+  const journal = stop === "PAPER_JOURNAL_WRITE_FAILED" || has("PAPER_JOURNAL_WRITE_FAILED") ? "its journal could not be written" : null;
   const bars = seal?.bars ?? (has("STOPPED_BEFORE_START") ? 0 : null);
-  if (has("START_FAILED") || (bars === 0 && stop !== "STOP_FILE")) return offline("unstarted", "Didn't start");
+  if (has("START_FAILED") || (bars === 0 && stop !== "STOP_FILE")) return offline("unstarted", "Didn't start", journal);
   if (stop === "STOP_FILE") return paused("stopped", "Stopped", "by you", (span) => `Continued after you paused it for ${span}`);
   if (stop === "DURATION") return paused("finished", "Finished", "at its set duration", (span) => `Continued ${span} after its set duration`);
   // A source without Paper recovery, interrupted while it held a position: only its stops and targets worked on
   // afterwards, and the run ended once they had closed every position (engine/paper.py, HELD_FLAT).
   if (stop === "HELD_FLAT") return offline("ended", "Held until flat", null, "held after a restart until its positions closed");
   if (RESTART.has(stop) || seal?.runner_exit_code === KILLED_EXIT) return offline("interrupted", "Interrupted", null, "Docker or host restart");
-  if (stop === "PAPER_JOURNAL_WRITE_FAILED" || has("PAPER_JOURNAL_WRITE_FAILED")) return offline("crashed", "Crashed", "its journal could not be written");
+  if (journal) return offline("crashed", "Crashed", journal);
   if (reasons.some((r) => /^(RUNNER_EXIT_|SUMMARY_MISSING|STOPPED:)/.test(r))) return offline("crashed", "Crashed");
   return offline("ended", "Ended");
 }
