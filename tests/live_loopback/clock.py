@@ -75,18 +75,23 @@ def hold(given: dict[str, str]) -> dict[str, str]:
     speed, mono, _ = given[CLOCK].split()
     with tempfile.NamedTemporaryFile(prefix="loopback-clock-", delete=False) as file:
         file.write(struct.pack("=7Q", 0, int(mono), 0, int(mono), 0, 0, 0))
-    subprocess.Popen([sys.executable, "-c", "import ctypes, sys; ctypes.CDLL(None).loopback_clock_beat("
-                      "sys.argv[1].encode(), ctypes.c_double(float(sys.argv[2])), int(sys.argv[3]))", file.name, speed, str(os.getpid())],
+    subprocess.Popen([sys.executable, "-c", "import ctypes, os, sys; ctypes.CDLL(None).loopback_clock_beat("
+                      "sys.argv[1].encode(), ctypes.c_double(float(sys.argv[2])), int(sys.argv[3])); os.unlink(sys.argv[1])", file.name, speed, str(os.getpid())],
                      env={**{key: value for key, value in os.environ.items() if key != CLOCK}, PRELOAD: given[PRELOAD]})
     return {**given, HELD: file.name}
 
 
 def held() -> dict[str, float] | None:
-    """How long a clock of `hold` stopped so far, in real seconds: `all` and the `longest` time; None on another clock."""
+    """How long a clock of `hold` stopped so far, in real seconds: `all` and the `longest` time; None on another clock.
+
+    `throttled`: how long the container was kept from the CPU by its own limit. The clock stops then too, which hides
+    a program that needs more CPU than it is given: a run whose clock may only stop for the machine has none."""
     if HELD not in os.environ:
         return None
     *_, lost, longest = struct.unpack("=7Q", Path(os.environ[HELD]).read_bytes())
-    return {"all": round(lost / 1e9, 3), "longest": round(longest / 1e9, 3)}
+    stat = Path("/sys/fs/cgroup/cpu.stat")
+    usage = dict(line.split() for line in stat.read_text().splitlines()) if stat.exists() else {}
+    return {"all": round(lost / 1e9, 3), "longest": round(longest / 1e9, 3), "throttled": round(int(usage.get("throttled_usec", 0)) / 1e6, 3)}
 
 
 def rate() -> float:

@@ -5,6 +5,7 @@ import contextlib
 from datetime import UTC, datetime
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -63,6 +64,34 @@ class ClockTests(unittest.TestCase):
                 self.assertGreaterEqual(wall, WAIT - 0.1)
                 self.assertLess(wall, 5 * WAIT)  # one the library missed takes WAIT real seconds: RATE * WAIT here
                 self.assertAlmostEqual(wall, mono, delta=RATE / 2)  # half a real second between two reads of the clock
+
+    @unittest.skipUnless(sys.platform == "linux", "a clock that stops is Linux's")
+    def test_a_clock_that_stops_with_the_machine_loses_none_of_a_wait_and_says_how_long_it_stopped(self):
+        # The process that keeps the clock stops for 2 real seconds, as it does with the machine: 60 of the test's.
+        script = """
+import json, os, sys, threading, time
+from tests.live_loopback import clock
+keeper = int(open(f"/proc/self/task/{os.getpid()}/children").read().split()[0])
+stop = threading.Thread(target=os.system, args=(f"kill -STOP {keeper}; env -u LD_PRELOAD sleep 2; kill -CONT {keeper}",))
+began = time.monotonic()
+stop.start(); time.sleep(30); waited = time.monotonic() - began; stop.join()
+time.sleep(3)
+print(json.dumps([waited, clock.held(), os.environ[clock.HELD], keeper]))
+"""
+        done = subprocess.run([sys.executable, "-m", "tests.live_loopback.clock", "--rate", str(RATE), "--hold", "--", "python", "-c", script],
+                              capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        waited, held, path, keeper = json.loads(done.stdout)
+        self.assertGreaterEqual(waited, WAIT)
+        self.assertLess(waited, 1.5 * WAIT)
+        self.assertGreater(held["longest"], 1.5)
+        for _ in range(100):  # the keeper and its file end with the process whose clock it keeps
+            if not os.path.exists(path):
+                break
+            time.sleep(0.05)
+        else:
+            os.kill(keeper, signal.SIGKILL)
+            self.fail("the clock's keeper outlived its process")
 
     def test_a_process_on_another_clock_than_its_tests_is_refused(self):
         clock.check("")

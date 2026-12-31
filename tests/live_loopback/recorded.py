@@ -2,7 +2,7 @@
 another version (docs/plans/recorded-paper-feed-20261230.zh.md, #6743).
 
     python -m tests.live_loopback.recorded take --run DIR --market PROFILE --start UTC --end UTC --to FILE   # on the host
-    python -m tests.live_loopback.clock --rate 10 --start UTC -- python -m tests.live_loopback.recorded feed ...  # in the execution image
+    python -m tests.live_loopback.clock --rate 10 --start UTC --hold -- python -m tests.live_loopback.recorded feed ...  # in the execution image
     python -m tests.live_loopback.recorded judge --output DIR --market PROFILE --image REF                   # on the host
 
 `take` reads the run (a directory with row.json, strategy.py, entry_class and its sealed `files/`) and what its journal lacks from
@@ -15,6 +15,8 @@ what Live's start asks of it (live.reconcile.unreconciled). The recorded run is 
 history, and a comparison excuses a difference beside a late bar, so the judged feed has none (`--as-received`: when the
 run received it). `--longer` puts every longer kline before its contract's minute or after it and the settlement: the journal does not hold when
 one came, and a defect may need either order. `--watch` runs the source made to notice (tests.live_loopback.watch_source).
+With the clock's `--hold` a machine that stops makes nothing late; `held.throttled` in feed.json must stay near 0, or the
+container's CPU limit stopped the clock and hid a program too slow for the rate.
 """
 
 from __future__ import annotations
