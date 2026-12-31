@@ -90,6 +90,12 @@ class MarksTests(unittest.TestCase):
         with patch("urllib.request.OpenerDirector.open", return_value=Answer(rows, used=12)):
             self.assertEqual(marks.not_trading(["MOVRUSDT"]), {"MOVRUSDT": "SETTLING"})
 
+    def test_a_read_whose_connection_drops_is_sent_again_and_then_refused(self):
+        """Any other error would end the thread that keeps the pages' marks (live.serve)."""
+        with patch("urllib.request.OpenerDirector.open", side_effect=ConnectionResetError) as sent, patch("time.sleep"):
+            self.assertRaises(LiveRefusal, marks.premium_index, "live")
+        self.assertEqual(sent.call_count, 3)
+
     def test_a_contract_binance_is_delisting_is_not_trading_and_no_answer_says_nothing(self):
         rows = {"symbols": [{"symbol": "BTCUSDT", "status": "TRADING"}, {"symbol": "MOVRUSDT", "status": "SETTLING"}]}
         with patch("live.prices._PublicRead._get_once", side_effect=[rows, marks._Passing("failed"), []]) as asked:

@@ -101,16 +101,15 @@ class BinanceReadOnly:
                          "/fapi/v1/commissionRate", "/fapi/v1/allOrders",
                          "/fapi/v1/userTrades"})
 
-    # Of the class: the Live page's reader (live.prices) has its own constructor.
     used, reported, resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
     alone = False  # whether no other run was seen on the IP; until it is known, one may be there
+    failures = 0  # attempts that failed for a passing reason; of the class, as these: live.prices' reader has its own constructor
 
     def __init__(self, credentials: Credentials, *, origin: str | None = None, proxy_url: str | None = None):
         self.credentials = credentials
         self.origin = origin or self.ORIGIN
         proxy = {"https": proxy_url} if proxy_url else {}
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
-        self.failures = 0  # attempts that failed for a passing reason
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
     def get(self, path: str, **params):
