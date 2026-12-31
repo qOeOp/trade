@@ -503,8 +503,8 @@ class Attribution(unittest.TestCase):
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("window_end", False))
 
     def test_the_last_bars_row_a_kill_took_changes_no_verdict(self):
-        """#6874: a bar that came and is not in the record can only be of the last closes, and no order was sent on it: one
-        side's difference there is the window's end with its row or without."""
+        """#6874: a bar that came and is not in the record can only be of the last closes, whose first
+        row did not wait and ends the window: one side's difference there is the window's end with its own row or without."""
         entry = bracket("x", close_of(10), close_of(10), "X")
         stopped = [*entry, fill("x-S", close_of(39), "95.0", "1", "SELL", "X")]
         for case, run, replay, cause in (

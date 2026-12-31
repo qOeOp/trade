@@ -465,6 +465,8 @@ class JournalFailureTests(unittest.TestCase):
         """#6874: a row a write held the node's thread on a slow disk, and with it every later bar and order."""
         journal = self.journal([])
         path = journal.output / "events.jsonl"
+        self.minute(7)
+        journal.market("bar")  # a minute's first row does not wait
         kinds = lambda: [json.loads(line)["kind"] for line in path.read_text().splitlines()]  # noqa: E731
         for ends in (lambda: journal.write("order"), journal.flush, journal.sync, journal.close):
             before = kinds()
@@ -474,11 +476,29 @@ class JournalFailureTests(unittest.TestCase):
             with mock.patch.object(journal, "_stream", wraps=journal._stream) as stream:
                 ends()
             self.assertEqual(stream.write.call_count, 1)
-            self.assertEqual(kinds()[len(before):], ["bar", "metrics", *(["order"] if not before else [])])
+            self.assertEqual(kinds()[len(before):], ["bar", "metrics", *(["order"] if len(before) == 1 else [])])
+
+    def test_a_minutes_first_row_does_not_wait_so_a_kill_shortens_no_compared_window(self):
+        """The last line's minute ends the window a killed run is compared in (paper.compare.window), and what differs in
+        the window's last minute is its end's: one minute less excused a difference of the minute before."""
+        journal, minutes = self.journal([]), []
+        for minute in (7, 8):
+            self.minute(minute)
+            for _ in range(3):
+                journal.market("bar")
+            minutes.append([json.loads(line)["wall_ns"] // MINUTE_NS for line in (journal.output / "events.jsonl").read_text().splitlines()])
+        self.assertEqual(minutes, [[7], [7, 7, 7, 8]])
+
+    def minute(self, at: int):
+        clock = mock.patch.object(paper_journal.time, "time_ns", return_value=at * MINUTE_NS)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def test_a_refused_market_row_stops_the_run_and_no_recovery_point_follows_it(self):
         stops: list = []
         journal = self.journal(stops)
+        self.minute(7)
+        journal.market("bar")
         self.refusing(journal, write=self.FULL)
         journal.market("bar")
         self.assertEqual(stops, [])

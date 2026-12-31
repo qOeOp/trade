@@ -7,9 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from engine import paper_checkpoint as checkpoint
+from engine import paper_checkpoint as checkpoint, paper_journal
 from engine.config import Refusal
-from engine.paper_journal import Journal
 from engine.paper_session import Session
 from tests.helpers import refused
 
@@ -38,11 +37,14 @@ class CheckpointTests(unittest.TestCase):
 
     def test_a_kill_with_market_rows_not_written_yet_is_refused_as_one_with_them(self):
         """#6874: the marker of the callback that brought a row is on the disk before the row waits."""
-        journal = Journal(self.output)
+        journal = paper_journal.Journal(self.output)
         self.addCleanup(journal.close)
-        with Session.callback(SimpleNamespace(backend=SimpleNamespace(output=self.output), journal=journal, depth=0)):
-            journal.market("bar")
-        self.assertEqual((self.output / "events.jsonl").read_bytes(), b'{"kind":"started"}\n')
+        with mock.patch.object(paper_journal.time, "time_ns", return_value=1):
+            journal.write("started")
+            self.point = checkpoint.publish(self.output, self.identity, self.rdb)
+            with Session.callback(SimpleNamespace(backend=SimpleNamespace(output=self.output), journal=journal, depth=0)):
+                journal.market("bar")
+        self.assertEqual((self.output / "events.jsonl").stat().st_size, self.point["journal_bytes"])
         self.refuses()
 
     def test_a_callback_after_the_cut_is_not_silently_discarded(self):

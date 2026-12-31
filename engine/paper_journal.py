@@ -16,7 +16,7 @@ from typing import cast
 from engine.kline_events import KlineEvents
 from engine.paper_session import Session
 from engine.realtime import MarketRows
-from engine.config import atomic
+from engine.config import MINUTE_NS, atomic
 
 
 class Journal:
@@ -26,7 +26,9 @@ class Journal:
     recovery point or the end, and goes in one write with the others: a pool's 513 bars were 513 writes on the node's
     thread, seconds on a slow shared folder (Docker Desktop), and each later bar and its orders waited for them (#6874).
     The order of the lines is that of the calls, so nothing a bar caused is on the disk without it, and the timer writes
-    before it sends an entry. A killed runner loses the market rows since the last of these writes.
+    before it sends an entry. A killed runner loses the market rows since the last of these writes. The first row of a
+    wall-clock minute does not wait: the last line's minute ends the window a killed run is compared in, and one minute
+    less would take a difference of the minute before for the window's end.
 
     The first write the disk refuses (a full disk: Errno 28) latches `failure` and stops the run
     (``on_failure``, finding 20261114-43): a journal with a gap is not a record, so nothing is written after it, and
@@ -38,6 +40,7 @@ class Journal:
         self._stream = (output / "events.jsonl").open("a", encoding="utf-8", buffering=1)
         self._lock = threading.Lock()
         self._rows: list[str] = []  # not written yet
+        self._minute = 0  # of the last row
         self._on_failure = on_failure
         self.failure: str | None = None
 
@@ -55,9 +58,13 @@ class Journal:
                 self._on_failure()
 
     def market(self, kind: str, **fields) -> None:
-        line = json.dumps({"wall_ns": time.time_ns(), "kind": kind, **fields}, default=str, sort_keys=True)
+        now = time.time_ns()
+        line = json.dumps({"wall_ns": now, "kind": kind, **fields}, default=str, sort_keys=True)
         with self._lock:
             self._rows.append(line + "\n")
+            if now // MINUTE_NS > self._minute:
+                self._minute = now // MINUTE_NS
+                self._flush()
 
     def write(self, kind: str, **fields) -> None:
         self.market(kind, **fields)

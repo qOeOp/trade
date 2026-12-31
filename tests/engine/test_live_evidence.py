@@ -339,13 +339,14 @@ class LiveEvidenceTests(unittest.TestCase):
 
     def test_market_rows_are_on_the_disk_before_the_runs_next_journal_line(self):
         """#6874: they wait for the observer's tick, so a slow disk holds no bar or order; a crash after an order's line
-        still leaves the bar that caused it."""
+        still leaves the bar that caused it. A close's first bar does not wait: it ends the window a killed run is compared
+        in (live.compare.window), and what differs in the window's last minute is its end's."""
         session, _ = self.session()
-        session.evidence.market("bar", bar(MINUTE_NS))
-        session.evidence.market("bar", bar(2 * MINUTE_NS))
-        self.assertEqual(rows(self.output), [])
+        for close, there in ((MINUTE_NS, 1), (MINUTE_NS, 1), (2 * MINUTE_NS, 3), (2 * MINUTE_NS, 3)):
+            session.evidence.market("bar", bar(close))
+            self.assertEqual(len(rows(self.output)), there)
         session.event("order_intent")
-        self.assertEqual([row["ts_event"] for row in rows(self.output)], [MINUTE_NS, 2 * MINUTE_NS])
+        self.assertEqual([row["ts_event"] for row in rows(self.output)], [MINUTE_NS] * 2 + [2 * MINUTE_NS] * 2)
 
     def test_a_row_a_killed_process_cut_short_takes_no_other_with_it(self):
         session, _ = self.session()
