@@ -1,1 +1,0 @@
-- Changed — Live: an entry whose own account read has not ended within its 30 seconds is denied alone (`entry_account_unavailable`), and the run and its positions go on. It used to end the run and close every position (#6787).

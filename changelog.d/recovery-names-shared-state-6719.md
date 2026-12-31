@@ -1,1 +1,0 @@
-- Changed — engine: the refusal `RECOVERY_DIVERGES` says that instances acting on state they share on the bar that writes it can cause it too, not only an incomplete `on_save` or `on_load`: Nautilus calls one bar's subscribers in random order (#6719).

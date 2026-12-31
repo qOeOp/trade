@@ -1,1 +1,0 @@
-- Fixed — Authoring rules: a trailing stop's first trigger price is set one offset from the latest price. Binance is never sent that price, so a nearer one stopped the replay and Paper out where Live stayed open (#6594).

@@ -1,1 +1,0 @@
-- Fixed — Live: a run that did not end cleanly but whose account was flat when it ended is told so by Telegram and `live status`, which point to Reconcile account; they warned of open exposure that nothing would close (#6784).
