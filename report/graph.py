@@ -268,19 +268,22 @@ def _comparisons(profile, jobs: list[tuple[int, int]], at: str, checker: Mapping
 
 
 def research_graph(profile, line: str | None = None, at: str | None = None, *, since: str | None = None,
-                   workers: int = 1, comparisons: bool = True, counts: bool = True) -> dict:
+                   workers: int = 1, comparisons: bool = True, counts: bool = True, holdout: bool = False) -> dict:
     """The research-graph@4 document of a line at a ledger version; `since` marks where the scope under study starts. When the
     ledger or market service cannot be read as this code expects it refuses rather than drawing a graph
     whose missing comparisons and measures would look like research facts. With `workers` above one the
     comparisons run in that many processes (the seams in force must pickle); the document is the same.
     Without `comparisons` every version's comparison is null and the rest of the document is the same:
     version_comparison gives one version's. Without `counts` the line's trial counts are null and nothing else changes:
-    line_counts gives them, with the refusals their reading has, and a caller that leaves them out must read them. A market read that failed otherwise empties only measures read from it, and
+    line_counts gives them, with the refusals their reading has, and a caller that leaves them out must read them. Without
+    `holdout` the runs of the line's closing history test are left out, as history.without_holdout withholds them (#5454), and
+    a gap says so: every line opened in the same quarter holds the same years out, and which runs a version has tells whether
+    its holdout failed. A market read that failed otherwise empties only measures read from it, and
     `scope.market_unread` says so: a graph drawn that way is not reused once the market answers again."""
     failures: list[Refusal] = []
     base = seams.current
     with seams.use(market_returns=_reusing(base.market_returns, failures)), db.reusing_pinned_reads():
-        document = _document(profile, line, at, since, comparisons, counts, workers, base, failures)
+        document = _document(profile, line, at, since, comparisons, counts, holdout, workers, base, failures)
     _refuse_environment(failures)
     if failures:
         document["scope"]["market_unread"] = f"{failures[0].code}: {failures[0].message}"
@@ -405,8 +408,8 @@ def _changed(conn, line: str, since: str, commit: str) -> str | None:
     return None
 
 
-def _document(profile, line_name: str | None, at: str | None, since: str | None, bootstrap: bool, counts: bool, workers: int,
-              base: seams.Seams, failures: list[Refusal]) -> dict:
+def _document(profile, line_name: str | None, at: str | None, since: str | None, bootstrap: bool, counts: bool, holdout: bool,
+              workers: int, base: seams.Seams, failures: list[Refusal]) -> dict:
     profile = db.profile(profile)
     checker = availability.check_identity()
     with db.read_as_of(profile, at) as conn:
@@ -441,7 +444,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         trials_of: dict[str, list[dict]] = {key: [] for key in source_of}
         source_checks: dict[int, dict] = {}  # a research run's availability source_check, by trial
         owner = {sha: key for key, sha in source_of.items()}
-        drawn = []
+        drawn, withheld = [], False
         for row in conn.dicts("SELECT t.trial_id, t.purpose, t.line_id, t.source_sha256, t.created_at, r.status, c.outcome_kind, "
                               "c.outcome_detail FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
                               "LEFT JOIN trial_capture c ON c.trial_id = t.trial_id ORDER BY t.trial_id"):
@@ -449,6 +452,9 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             if key is None or (row["purpose"] == "research" and row["trial_id"] not in on_line) or (
                     row["purpose"] == "history" and row["line_id"] != record["line_id"]):
                 continue  # another line's run, or its closing history test, which tells the holdout this line may share
+            if row["purpose"] == "history" and not holdout:
+                withheld = True
+                continue
             drawn.append((key, row))
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
         readings = {}  # availability and the measures, one batch's series held at a time
@@ -590,5 +596,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "Times are the ledger's UTC times without a zone.",
             "No run carries the closing rule's development gate: its deflated Sharpe moves with every overlapping "
             "trial of the ledger until the line closes, so `research multiple-testing` reads it apart.",
+            *(["The closing history test's runs are withheld unless `holdout` is asked for: they tell the holdout, which every line "
+               "opened in the same quarter shares; `research history` gives what may be read of them."] if withheld else []),
         ],
     }

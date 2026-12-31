@@ -521,7 +521,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         def terminate(command, stdout, stderr, timeout):
             signal.raise_signal(signal.SIGTERM)
             return 0
-        with patch.object(entry, "_export", return_value=({}, None)), \
+        with patch.object(replays.Unrecorded, "export", return_value=None), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
@@ -544,7 +544,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             if len(limits) == 1:
                 raise seams.MemoryLimit(137)
             return 0
-        with patch.object(entry, "_export", return_value=({}, None)), \
+        with patch.object(replays.Unrecorded, "export", return_value=None), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry, "_reports_complete", return_value=False), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()) as probe, \
