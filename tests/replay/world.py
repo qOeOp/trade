@@ -22,6 +22,7 @@ from unittest.mock import patch
 from engine import config as engine_config
 from registration import seams as registration_seams
 from replay import entry, room, seams
+from replay.unrecorded import Unrecorded
 from tests.registration.world import FakeMarket, World, config, inspect_stand_in, months_rows
 from tests.ledger.dolt import IDENTITY, MARKET_DAY
 
@@ -156,7 +157,7 @@ class Market(FakeMarket):
     """The fake market with the one exported piece in each receipt, as market.export_episode writes it."""
 
     def export_catalogs(self, commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, root=None, tracks=(),
-                        split_halts=True, terms_day=None, settlements=None, notices=None):
+                        split_halts=True, terms_day=None, settlements=None, notices=None, bars=None):
         done = super().export_catalogs(commit, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, root=root)
         counts = dict.fromkeys((name for name in tracks if name != "quote"), 1)
         for symbol, receipt in done["receipts"].items():
@@ -252,9 +253,9 @@ class ReplayWorld(World):
         return path
 
 
-def unrecorded(**given) -> entry.Unrecorded:
+def unrecorded(**given) -> Unrecorded:
     """A replay that is no trial, of nothing but what `given` names."""
-    return entry.Unrecorded(**{"market": {}, "at": None, "source": b"", "entry_class": "S", "runtime": "image", "argv": [],
+    return Unrecorded(**{"market": {}, "at": None, "source": b"", "entry_class": "S", "runtime": "image", "argv": [],
                                "name": "compare", **given})
 
 

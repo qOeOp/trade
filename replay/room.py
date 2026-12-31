@@ -14,7 +14,7 @@ places. What a container holds over its room counts too, wherever it runs. A SIG
 container, so this place's rooms count as its files or as its containers say, whichever is more (#6352): one so left is
 hidden only by a reservation that runs no container then.
 
-Paper and Live never stall behind research: their replays (replay.entry.replay_unrecorded) and Live's comparison
+Paper and Live never stall behind research: their replays (replay.unrecorded.replay_unrecorded) and Live's comparison
 children take no reservation and wait for none, but say a room no place has, so every place counts them. A held
 replay's container (replay.held), which lives for days, counts at what it holds and what a day's cut may add.
 

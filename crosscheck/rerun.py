@@ -10,12 +10,15 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
-from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, TRAIL_TERMS, compare
+from crosscheck.causes import TRAIL_TERMS
+from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
 from shared import locks, paths
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -218,7 +221,8 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
            timeout: float | None, received: Mapping[str, Mapping[str, Mapping]],
            memory: int | None = None, terms_day: str | None = None,
            held: Path | None = None, settlements: Mapping[str, tuple[int, str]] | None = None,
-           notices: Mapping[str, int] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
+           notices: Mapping[str, int] | None = None,
+           bars: Mapping[str, Mapping[int, Mapping | None]] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
@@ -228,16 +232,18 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held). `settlements`: the
     contracts a Paper run settled at a delisting, at this time and price (engine.settlement), which the replay closes them at. `notices`:
     when the run gave its source each contract's PRE_CLOSE (engine.delisting) or, never given, ended its membership, which the replay gives it too, its
-    membership ending there from then on (engine.load.KnownMembership)."""
+    membership ending there from then on (engine.load.KnownMembership). `bars`: each contract's one-minute
+    bars that were not the archive's to the run, by close (causes.received): the replay goes without those it never got (None) and
+    reads the others with its values (market.export_catalogs)."""
     from engine.membership import month_end_ns
-    from replay import entry, held as holding
+    from replay import entry, held as holding, unrecorded
 
     def replayed(argv: list[str], path: Path, kept: Path | None) -> dict:
-        given = entry.Unrecorded(market=market, at=market_day, source=source, entry_class=entry_class,
+        given = unrecorded.Unrecorded(market=market, at=market_day, source=source, entry_class=entry_class,
                                  runtime=image_ref, argv=argv, name=name, timeout=timeout,
                                  membership_end=month_end_ns(end - 1), memory=memory, terms_day=terms_day,
-                                 settlements=settlements, notices=notices)
-        return entry.replay_unrecorded(given, path) if kept is None else holding.replay(given, path, kept)
+                                 settlements=settlements, notices=notices, bars=bars)
+        return unrecorded.replay_unrecorded(given, path) if kept is None else holding.replay(given, path, kept)
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
@@ -263,7 +269,9 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, the run's fills
     and the kline `periods` over a minute its source declares, when the caller read them (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
     `terms_day` (the run's own, which the replay trades on), the warm-up
-    and the custom data (crosscheck.fed) the archive gives and the fees the market assumes. `held`: as `replay`'s."""
+    and the custom data (crosscheck.fed) the archive gives and the fees the market assumes. `held`: as `replay`'s. A difference that
+    bars the run missed or received with other values may explain is judged by one more replay on its own bars, into
+    `output`/received, from the window's start (crosscheck.causes.judged); one that is refused or fails its audit explains nothing."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, terms_day, symbol) for symbol in symbols}
@@ -281,14 +289,26 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
         output.mkdir(mode=0o700, parents=True)
     memory = stage_memory(len(symbols), sum(event.get("type") == "OrderFilled" for event in run.get("events") or []),
                           periods)
+    settlements = {symbol: (at, price) for symbol, (at, price) in (run.get("ended") or {}).items()
+                   if price is not None} or None
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
-                                       terms_day, held=held, settlements={
-                                           symbol: (at, price) for symbol, (at, price) in (run.get("ended") or {}).items()
-                                           if price is not None} or None, notices=run.get("noticed") or None)
+                                       terms_day, held=held, settlements=settlements, notices=run.get("noticed") or None)
+
+    def on(bars: dict[str, dict[int, dict | None]]) -> tuple[list[dict] | None, Path | None]:
+        try:
+            status, made, theirs = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
+                                          leverage, starting_balance, output / "received", f"{name}-received", timeout,
+                                          received, memory, terms_day, settlements=settlements,
+                                          notices=run.get("noticed") or None, bars=bars)
+        except Refusal as exc:  # the comparison stands without it
+            print(f"the replay on the bars the run received gave no verdict: {exc.code}: {exc.message}",
+                  file=sys.stderr, flush=True)
+            return None, None
+        return (made, theirs) if status["status"] == "passed" else (None, None)
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
-                                     archived_rows=archived_rows, archived_marks=marks,
+                                     archived_rows=archived_rows, archived_marks=marks, on=on,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 
@@ -316,8 +336,7 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
 
 def lost_before(result: Mapping, group: Mapping) -> str | None:
     """The first minute `group`'s contract lost before `group`, which differs in a decision, was decided. For an
-    unexplained group it lies before an agreeing one, so it is no cause: that group shows the loss had done no harm
-    yet, not that a longer indicator had forgotten it (#6622). Named beside the refusal, which stands."""
+    unexplained group it is no cause: the replay on the bars the run received did not decide as the run (causes.judged). Named beside the refusal, which stands."""
     bars = ((result.get("inputs") or {}).get(symbol_of(group.get("instrument") or "")) or {}).get("bars") or {}
     return next((at for at in bars.get("missing", ())[:1] if at < group["at"] and group["stage"] == "decision"), None)
 

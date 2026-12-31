@@ -100,14 +100,14 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
                       symbols: list[str], leverage: str, declared: Mapping[str, int]) -> None:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
     `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP (`declared`) declares, then
-    recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
+    recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.unrecorded.replay_unrecorded).
     PAPER_RECOVERY_UNSUPPORTED for a source no checkpoint of Paper's could ever hold; PAPER_RECOVERY_DIVERGES when the
     recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
     import tempfile
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
     from crosscheck import rerun
-    from replay import entry
+    from replay import entry, unrecorded
     from shared import clock
     start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
     end, image_ref = start + 25 * 3600 * 10**9, identity["image_ref"]
@@ -119,7 +119,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     def replayed(path: Path) -> dict:
         # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
         # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
-        return entry.replay_unrecorded(entry.Unrecorded(
+        return unrecorded.replay_unrecorded(unrecorded.Unrecorded(
             market=market, at=market_day, source=source, entry_class=entry_class, runtime=image_ref, argv=argv,
             name=f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
             memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared))), path)

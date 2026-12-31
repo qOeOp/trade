@@ -92,7 +92,7 @@ class WalletReplayTests(unittest.TestCase):
         from contextlib import nullcontext
         from ledger import db, sealed_runs, strategies
         from live import daily, state
-        from replay import entry, seams
+        from replay import seams, unrecorded
         profile = object()
 
         def replayed(given, output):
@@ -111,7 +111,7 @@ class WalletReplayTests(unittest.TestCase):
                              lambda *_: ["--symbols", "AUSDT", "BUSDT"]), \
                 patch("market.files.open_market"), patch("market.files.resolve_day", return_value="2026-12-26"), \
                 patch.object(seams, "current", stops), \
-                patch.object(entry, "replay_unrecorded", side_effect=replayed) as replay:
+                patch.object(unrecorded, "replay_unrecorded", side_effect=replayed) as replay:
             with self.assertRaises((RuntimeError, LiveRefusal)):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, ["AUSDT", "BUSDT"], "1000", "image")
         return profile, replay
@@ -148,7 +148,7 @@ class WalletReplayTests(unittest.TestCase):
         from live import daily, state
         from dataclasses import replace
         from crosscheck import rerun
-        from replay import entry, seams as replay_seams
+        from replay import seams as replay_seams, unrecorded
         root = Path(tempfile.mkdtemp())
         window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
         stored = {"trial": {"source_sha256": "a", **window}, "run": {"fingerprints": {"fills": {"rows": 40}}}}
@@ -162,7 +162,7 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(wallet_replay, "runner_argv", lambda *_: ["--symbols", "AUSDT", "BUSDT", "--leverage", "3"]), \
                 patch("market.files.open_market"), patch("market.files.resolve_day", return_value="2026-12-26"), \
                 patch.object(replay_seams, "current", replace(replay_seams.DEFAULT, stop=lambda name: None)), \
-                patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
+                patch.object(unrecorded, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, ["AUSDT", "BUSDT"], "1000", "image")
         # Live's two contracts with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).

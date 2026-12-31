@@ -189,7 +189,7 @@ OWNER = "trade.temporary"
 # docs/plans/replay-room-one-engine-20261223.zh.md): whose room it runs in, and how many bytes that is when not its limit.
 ROOM = "trade.replay.room"
 RESERVED = "trade.replay.reserved"
-# The room of the replays that are no trial (replay.entry.replay_unrecorded: Paper's and Live's, which wait for no
+# The room of the replays that are no trial (replay.unrecorded.replay_unrecorded: Paper's and Live's, which wait for no
 # research replay): no place's own (replay.room.label is a digest), so every place counts them.
 UNRECORDED = "0" * 16
 # A held replay's container (replay.held) lives for days and runs in no room: it says what a day's cut may add at once,

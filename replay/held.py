@@ -2,7 +2,7 @@
 segment that stays at each day's cut (`engine.run --held`), so its daily comparison replays one new day, not the run
 from its warm-up.
 
-`replay` gives what replay.entry.replay_unrecorded gives: a new working directory with the native reports of the
+`replay` gives what replay.unrecorded.replay_unrecorded gives: a new working directory with the native reports of the
 window, audited by the stage that audits a replay from the start, against the coverage receipt of that window's own
 export and inspection. `directory` keeps the held container's state between calls:
 
@@ -35,7 +35,7 @@ import subprocess
 import time
 
 from registration import inputs as registration_inputs, seams as registration_seams
-from replay import entry, seams
+from replay import entry, seams, unrecorded
 from runtime import container
 from runtime.identity import LAYOUT
 from shared import paths
@@ -87,7 +87,7 @@ def _value(argv: list[str], option: str) -> str:
     return argv[argv.index(option) + 1]
 
 
-def key(identity: Mapping, given: entry.Unrecorded) -> str:
+def key(identity: Mapping, given: unrecorded.Unrecorded) -> str:
     """What a held replay replays: everything of a call but its window's end."""
     at = given.argv.index("--end")
     return hashlib.sha256(json.dumps([identity["image_ref"], hashlib.sha256(given.source).hexdigest(), given.entry_class,
@@ -156,7 +156,7 @@ def _wait(directory: Path, base: Path, cut: int, name: str, deadline: float | No
         status, killed = seams.state(name)
         if status != "running" and not path.is_file():
             stop(directory)
-            if killed:  # replay.entry.replay_unrecorded replays it again from the start at the whole limit
+            if killed:  # replay.unrecorded.replay_unrecorded replays it again from the start at the whole limit
                 raise refuse("STAGE_MEMORY_LIMIT", f"the held replay {name} exceeded its memory limit at cut {cut}",
                              write_status="not_written")
             return {"ended": f"the run ended before cut {cut}"}
@@ -231,18 +231,18 @@ def checked(cut: int) -> bool:
     return cut >= 2 and cut & (cut - 1) == 0
 
 
-def replay(given: entry.Unrecorded, output: Path, directory: Path) -> dict:
-    """replay.entry.replay_unrecorded of a window, continuing the replay held in `directory` (above)."""
+def replay(given: unrecorded.Unrecorded, output: Path, directory: Path) -> dict:
+    """replay.unrecorded.replay_unrecorded of a window, continuing the replay held in `directory` (above)."""
     try:
         return _replay(given, output, directory)
     except Refusal as exc:
         if exc.code != "STAGE_MEMORY_LIMIT":
             raise
     stop(directory)  # a held container or its audit killed at its limit: replayed from the start, as one is again
-    return entry.replay_unrecorded(given, output.with_name(output.name + "-start"))
+    return unrecorded.replay_unrecorded(given, output.with_name(output.name + "-start"))
 
 
-def _replay(given: entry.Unrecorded, output: Path, directory: Path) -> dict:
+def _replay(given: unrecorded.Unrecorded, output: Path, directory: Path) -> dict:
     from engine.compare_reports import compare_reports
     directory.mkdir(parents=True, exist_ok=True)
     identity = registration_seams.current.resolve_runtime(given.runtime)
@@ -252,7 +252,7 @@ def _replay(given: entry.Unrecorded, output: Path, directory: Path) -> dict:
     result: dict = {}
     cut = 0
     if state.get("from_start") == wanted:
-        return entry.replay_unrecorded(given, output)
+        return unrecorded.replay_unrecorded(given, output)
     output = paths.temporary_path(output)
     deadline = given.deadline()
     with seams.stopping():
@@ -298,21 +298,21 @@ def _replay(given: entry.Unrecorded, output: Path, directory: Path) -> dict:
                     shutil.rmtree(reports)
                     shutil.copytree(base / OUT / f"cut-{cut}", reports)
                     (reports / "status.json").unlink()
-                    result = entry.audited(given, output, identity, status["exit"], deadline)
+                    result = unrecorded.audited(given, output, identity, status["exit"], deadline)
         finally:
             registration_inputs.cleanup(exported)
     if "ended" in status:  # what a replay from the start gives, refusals included (crosscheck.rerun reads them)
         _write_state(directory, {"from_start": wanted, "why": status["ended"]})
     if read_state(directory).get("from_start") == wanted:
         shutil.rmtree(output, ignore_errors=True)
-        return entry.replay_unrecorded(given, output)
+        return unrecorded.replay_unrecorded(given, output)
     if "rebuild" in status:  # the engine holds other terms than the export gives (engine.held.holding)
         stop(directory)
         _write_state(directory, {"why": f"the engine holds otherwise: {status['rebuild']}"})
         shutil.rmtree(output, ignore_errors=True)
         return _replay(given, output, directory)
     if checked(cut) and state.get("checked") != cut:
-        fresh = entry.replay_unrecorded(replace(given, name=f"{given.name}-full"), output.with_name(output.name + "-full"))
+        fresh = unrecorded.replay_unrecorded(replace(given, name=f"{given.name}-full"), output.with_name(output.name + "-full"))
         verdict = compare_reports(Path(fresh["path"]) / entry.REPORTS, output / entry.REPORTS)
         if not verdict["passed"]:
             stop(directory)

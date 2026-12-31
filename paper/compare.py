@@ -216,7 +216,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     key = f"remote-{remote.key}-" if remote else ""
     with operation(profile, f"paper-compare-{key}{paper_id}"), ExitStack() as copied:
         name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
-        for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
+        for stage in ("native", "audit", "received-native", "received-audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
         if remote is None:
             with db.connect(profile, "reader") as conn:

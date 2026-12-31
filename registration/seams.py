@@ -188,14 +188,14 @@ class Market:
 
     def export_catalogs(self, market_day: str, symbols: list[str], start_ns: int, end_ns: int, episodes, lifecycle_files,
                         fresh: bool, *, root: Path | None = None, tracks: tuple[str, ...] = (), split_halts: bool = True,
-                        terms_day: str | None = None, settlements=None, notices=None) -> dict:
+                        terms_day: str | None = None, settlements=None, notices=None, bars=None) -> dict:
         """{root, receipts}; under `root` a cached export lies in the cache's own directory, as under the temporary one."""
         from market import export
         if root is not None and not fresh:
             root = root / export.default_cache().name
         done = export.export_catalogs(self.profile, market_day, symbols, start_ns, end_ns, episodes, lifecycle_files,
                                       fresh, root, tracks=tracks, split_halts=split_halts, terms_day=terms_day,
-                                      settlements=settlements, notices=notices)
+                                      settlements=settlements, notices=notices, bars=bars)
         return {"root": Path(done["root"]), "receipts": done["receipts"]}
 
     def trade_halts(self, market_day: str) -> dict[str, list[tuple[int, int | None]]]:

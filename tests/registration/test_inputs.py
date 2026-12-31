@@ -147,13 +147,14 @@ class MarketInputTests(unittest.TestCase):
         export = self.market.export_catalogs
 
         def recorded(*args, **kwargs):
-            given.append(kwargs["split_halts"])
+            given.append((kwargs["split_halts"], kwargs["bars"]))
             return export(*args, **kwargs)
         with patch.object(self.market, "export_catalogs", recorded), seams.use(market=lambda profile: profile):
             inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple)
-            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple,
-                                 membership_end=LINE_WINDOW["end"])
-        self.assertEqual(given, [True, False])
+            found = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple,
+                                         membership_end=LINE_WINDOW["end"], bars={"AAAUSDT": {7: None}})
+        self.assertEqual(given, [(True, None), (False, {"AAAUSDT": {7: None}})])
+        self.assertEqual(found["identity"]["run_bars"], {"AAAUSDT": {"7": None}})  # #6622: not a replay of the whole inputs
 
     def test_cleanup_removes_a_fresh_export_root_and_keeps_a_shared_one(self):
         for fresh in (True, False):

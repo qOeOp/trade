@@ -566,6 +566,30 @@ class ImportTests(unittest.TestCase):
         rows = read_market(split, ["BTCUSDT"], self.market_days[MAR], start, end)
         self.assertEqual([repr(event) for event in run.market_events(rows, start, end)],
                          [repr(event) for event in streamed])
+        # A run's lost minutes (#6622): its replay's bars go without them; its marks and its klines do not.
+        def bars_of(events):
+            return {event.ts_event: event for event in events if type(event).__name__ == "Bar"}
+        closes = list(bars_of(streamed))
+        first, second = closes[5], closes[-1]
+        without = export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, fresh=True, split_halts=False,
+                                         bars={"BTCUSDT": {first: None, second: None}})
+        self.addCleanup(shutil.rmtree, without["root"], True)
+        piece, = without["receipts"]["BTCUSDT"]["pieces"]
+        self.assertEqual((piece["missing_minutes"], piece["last_bar_ns"]), (2, second))  # the audit's end of the data
+        rows = read_market(Path(without["root"]), ["BTCUSDT"], self.market_days[MAR], start, end)
+        self.assertEqual([repr(event) for event in run.market_events(rows, start, end)],
+                         [repr(event) for event in streamed
+                          if type(event).__name__ != "Bar" or event.ts_event not in (first, second)])
+        # A minute it received with other values (#6813) takes those of its fields alone.
+        other = export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, fresh=True, split_halts=False,
+                                       bars={"BTCUSDT": {first: {"close": str(bars_of(streamed)[first].close.as_decimal()), "volume": "7"}}})
+        self.addCleanup(shutil.rmtree, other["root"], True)
+        rows = read_market(Path(other["root"]), ["BTCUSDT"], self.market_days[MAR], start, end)
+        theirs, ours = bars_of(run.market_events(rows, start, end)), bars_of(streamed)
+        self.assertEqual({at for at in ours if repr(theirs[at]) != repr(ours[at])}, {first})
+        self.assertEqual((theirs[first].close, theirs[first].open, theirs[first].volume.as_decimal()), (ours[first].close, ours[first].open, 7))
+        assert_refused(self, "EPISODE_SHAPE", export.export_catalogs, self.profile, None, ["BTCUSDT"], start, end,
+                       split_halts=False, root=root, bars={"BTCUSDT": {first: None}})  # never a cached export
         self.assertRaises(Refusal, export.export_catalogs, self.profile, None, ["BTCUSDT"], start + 1, end)
         for code, args in (("INTERVAL_INVALID", (["BTCUSDT"], end, start)), ("EMPTY_SYMBOLS", (["BTCUSDT", "BTCUSDT"], start,
                                                                                                 end))):
