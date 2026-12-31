@@ -248,7 +248,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                    "with no candidate subject), "
                    "and a `priority` judgment for the next steps; the recommendation clears the stop."),
     # Comparability (registration/comparability.py)
-    "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),
+    "RUN_NOT_PASSED": ("Choose a passed research run as the control; for a reproduction, the trial it reproduced.",),
     "COMPARABILITY_MISMATCH": ("Choose a comparable control. One with the same contracts, window, market day and "
                                "configuration moves to a new image with `replay reproduce --trial-id TRIAL_ID --image "
                                "IMAGE --output DIR` (exactly the command the message gives, when it gives one); replay any "

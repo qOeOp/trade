@@ -21,8 +21,8 @@ define `key`, never hold a value.
 ```bash
 key() { for n; do printenv "$n" || { echo "$n unset" >&2; return 1; }; done; }
 curl -sS -H "${OPENALEX_API_KEY:+Authorization: Bearer $(key OPENALEX_API_KEY)}" \
-  "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year&per-page=20" \
-  | jq -c '.meta.count, (.results[] | [.publication_year, .display_name, .doi])'
+  "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year,authorships&per-page=20" \
+  | jq -c '.meta.count, (.results[] | [.publication_year, .authorships[0].author.display_name, .display_name, .doi])'
 ```
 
 Without a key (its variable unset), call each source keyless where it allows that, as above (the

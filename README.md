@@ -19,8 +19,8 @@ The pictures are of the author's own research. Their figures are past replays or
 A *line* is one research idea with all its versions. When you end a line, every version that produced evidence is
 replayed (the picture above) on a two-year holdout after the period it was developed on, and those the holdout does not rule out also on the
 years before that period (the *veto years*). A version passes only if its development result, every whole veto year and the
-holdout all pass. Development and holdout are judged by the deflated Sharpe ratio (DSR), which falls as more versions are
-tried; the holdout's also counts earlier looks at the same period. The page keeps every failed version beside the ones that
+holdout all pass. Development and holdout are judged by the deflated Sharpe ratio (DSR), which discounts a result for the
+versions tried; the holdout's also counts earlier looks at the same period. The page keeps every failed version beside the ones that
 passed, and names any version left out.
 
 ### Research graph: what was expected, and what happened
@@ -84,6 +84,8 @@ The [documentation site](https://qoeop.github.io/trade/) (in Chinese) explains t
   trade [Binance Demo Trading](live/README.md#demo) instead, with its own keys and no real funds; a `live` run means a
   real account. Do not connect one. Live trading places real orders with real money, a loss can exceed the
   limits you set, and nothing in this repository is investment advice.
+- **Keep the computer awake while it works.** In sleep, a closed laptop lid included, research, replays and Paper all
+  stop, and a research session may go on only once you write to it again.
 - **You run it yourself.** It has no accounts and no hosted multi-user mode.
 
 ## Install

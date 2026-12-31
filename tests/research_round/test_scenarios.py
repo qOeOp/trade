@@ -139,6 +139,7 @@ class ScenarioTests(unittest.TestCase):
     def test_a_signal_that_never_triggers_is_not_a_pass(self):
         report, _ = scan(self.root, "quiet", reading(handling(), "1"), ["gap-k3", "denied"], tracks=tuple(FLAGS))
         self.assertEqual(statuses(report), dict.fromkeys(("calm", "gap-k3", "denied"), "not_exercised"), report)
+        self.assertIn("--window-days", report["calm"]["reason"])
 
     def test_signal_data_not_asked_for_names_its_flag(self):
         report, _ = scan(self.root, "unserved", reading(handling(), "0.5"), [],
