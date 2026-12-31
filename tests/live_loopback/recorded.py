@@ -2,7 +2,7 @@
 another version (docs/plans/recorded-paper-feed-20261230.zh.md, #6743).
 
     python -m tests.live_loopback.recorded take --run DIR --market PROFILE --start UTC --end UTC --to FILE   # on the host
-    python -m tests.live_loopback.clock --rate 10 --start UTC -- python -m tests.live_loopback.recorded feed ...  # in the execution image
+    python -m tests.live_loopback.clock --rate 10 --start UTC --hold -- python -m tests.live_loopback.recorded feed ...  # in the execution image
     python -m tests.live_loopback.recorded judge --output DIR --market PROFILE --image REF                   # on the host
 
 `take` reads the run (a directory with row.json, strategy.py, entry_class and its sealed `files/`) and what its journal lacks from
@@ -15,18 +15,22 @@ what Live's start asks of it (live.reconcile.unreconciled). The recorded run is 
 history, and a comparison excuses a difference beside a late bar, so the judged feed has none (`--as-received`: when the
 run received it). `--longer` puts every longer kline before its contract's minute or after it and the settlement: the journal does not hold when
 one came, and a defect may need either order. `--watch` runs the source made to notice (tests.live_loopback.watch_source).
+With the clock's `--hold` (`docker run --cap-add SYS_NICE`) a machine that stops makes nothing late; a slow program still does.
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+import gc
 import hashlib
+import heapq
 import itertools
 import json
 import os
@@ -39,7 +43,7 @@ import sys
 import tempfile
 import time
 
-from tests.live_loopback.clock import CLOCK, PRELOAD, limit, rate
+from tests.live_loopback.clock import CLOCK, PRELOAD, held, limit, rate
 from tests.live_loopback.venue import MINUTE_MS, UNIT_MS, Venue, now_ms
 from tests.live_loopback.watch_source import source as watching
 
@@ -216,27 +220,29 @@ class Recorded(Venue):
 
     def _plan(self) -> Iterator[tuple[int, int, str, str, int]]:
         """(when in ns, order, symbol, interval or "mark", the kline's open or the MARK's minute), of [now, end)."""
-        now, count, plan = time.time_ns(), 0, []
+        now, klines = time.time_ns(), []
 
         def due(symbol: str, opens: int) -> int:  # when a minute's kline leaves
             if self.as_received:
                 return self.recording.came[symbol, opens]
             return (opens + MINUTE_MS + self._stamp(symbol, opens)) * MS
         for symbol, opens in self.recording.came:
-            if (at := due(symbol, opens)) >= now:
-                plan.append((at, 1, symbol, "1m", opens))
+            klines.append((due(symbol, opens), 1, symbol, "1m", opens))
         for (symbol, interval), rows in self.recording.klines.items():
             step = step_ms(interval)
             later = AFTER_MS + step // UNIT_MS["h"] * 50
-            plan += [((opens + step + later) * MS if self.longer == "after" else due(symbol, last), -step, symbol, interval, opens) for opens in rows
-                     if interval != "1m" and (symbol, last := opens + step - MINUTE_MS) in self.recording.came]
-        for symbol, marks in self.recording.marks.items():
-            plan += [((minute + offset) * MS, 1, symbol, f"mark{offset}", minute) for minute in marks
-                     for offset in MARKS_MS]
-        for at, _, symbol, what, opens in sorted(plan):
-            if at >= now:
-                count += 1
-                yield at, count, symbol, what, opens
+            klines += [((opens + step + later) * MS if self.longer == "after" else due(symbol, last), -step, symbol, interval, opens) for opens in rows
+                       if interval != "1m" and (symbol, last := opens + step - MINUTE_MS) in self.recording.came]
+        yield from (item for item in heapq.merge(sorted(klines), self._marks(now)) if item[0] >= now)
+
+    def _marks(self, now: int) -> Iterator[tuple[int, int, str, str, int]]:
+        """The MARKs from the minute of `now` on, made as they are asked for: two days of a pool have seven million."""
+        marks = self.recording.marks
+        for minute in sorted({minute for rows in marks.values() for minute in rows if (minute + MINUTE_MS) * MS > now}):
+            names = sorted(symbol for symbol, rows in marks.items() if minute in rows)
+            for offset in MARKS_MS:
+                for symbol in names:
+                    yield (minute + offset) * MS, 1, symbol, f"mark{offset}", minute
 
     def _stamp(self, symbol: str, opens: int) -> int:
         """The time of a minute's kline event, ms after its close, and of the longer kline that closes with it."""
@@ -302,8 +308,8 @@ class Recorded(Venue):
 
     def next_settlement(self, symbol: str, at: int) -> tuple[int, str]:
         rows = self.recording.funding[symbol]
-        if following := next((row for row in rows if row[0] > at), None):
-            return following
+        if (after := bisect.bisect_right(rows, at, key=lambda row: row[0])) < len(rows):
+            return rows[after]
         last = rows[-1][0] if rows else at
         return last + 8 * 3_600_000 * ((at - last) // (8 * 3_600_000) + 1), "0"
 
@@ -382,7 +388,10 @@ def feed(recording: Recording, run: Path, output: Path, pause: int | None = None
     out.mkdir(parents=True)
     arguments, row = inputs(run, recording, output / "inputs", watch)
     (output / "row.json").write_text(json.dumps(row, default=str))
-    exchange = Recorded(recording, **venue).start()
+    exchange = Recorded(recording, **venue)
+    gc.collect()
+    gc.freeze()  # a collection that walks the whole recording would hold the feed for a second of this machine's
+    exchange.start()
     command = [sys.executable, "-m", "tests.live_loopback.paper_runner", "--own-pace", "--http", exchange.http_origin,
                "--ws", exchange.ws_origin, "--clock", os.environ.get(CLOCK, ""), "--", *arguments, "--output", str(out)]
     clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG", "PYTHONPATH",
@@ -410,7 +419,7 @@ def feed(recording: Recording, run: Path, output: Path, pause: int | None = None
                 process.wait()
             exchange.close()
     late = sorted(exchange.behind) or [0]
-    report = {"exits": exits, "seconds": round((time.monotonic() - began) / rate(), 1), "rate": rate(), "sent": dict(exchange.sent),
+    report = {"exits": exits, "seconds": round((time.monotonic() - began) / rate(), 1), "rate": rate(), "held": held(), "sent": dict(exchange.sent),
               "late_ms": {str(q): late[int(q * (len(late) - 1))] // MS for q in (0.5, 0.99, 1)}, "venue_errors": exchange.errors[:20],
               "sources": {f"{name}: {origin}": count for (name, origin), count in recording.sources.items()},
               "problems": recording.problems, **distortion(recording, out / "events.jsonl")}

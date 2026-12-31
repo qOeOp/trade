@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,11 @@ import time
 SOURCE = Path(__file__).with_name("clock.c")
 CLOCK = "LOOPBACK_CLOCK"
 PRELOAD = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+KEEPER = """import ctypes, os, sys
+path, rate, parent, priority = sys.argv[1:]
+failed = ctypes.CDLL(None).loopback_clock_beat(path.encode(), ctypes.c_double(float(rate)), int(parent), int(priority))
+if failed: sys.exit(os.strerror(failed))
+os.unlink(path)"""
 
 
 def utc(text: str) -> datetime:
@@ -66,6 +72,33 @@ def environment(rate: float, start: datetime | None = None) -> dict[str, str]:
     return {CLOCK: f"{rate} {mono} {wall}", PRELOAD: str(library())}
 
 
+def hold(given: dict[str, str], priority: int = 1) -> dict[str, str]:
+    """`given` (environment) with a clock that stops while the machine does, kept by a process that ends with this one.
+
+    `priority` 0 is for this module's own test: any program that wants the CPU then stops the clock."""
+    if sys.platform != "linux":
+        raise RuntimeError("--hold needs Linux: run it in the execution image")
+    speed, mono, _ = given[CLOCK].split()
+    with tempfile.NamedTemporaryFile(prefix="loopback-clock-", delete=False) as file:
+        file.write(struct.pack("=7Q", 0, int(mono), 0, int(mono), 0, 0, 0))
+    keeper = subprocess.Popen([sys.executable, "-c", KEEPER, file.name, speed, str(os.getpid()), str(priority)],
+                              env={**{key: value for key, value in os.environ.items() if key != CLOCK}, PRELOAD: given[PRELOAD]})
+    while not struct.unpack("=7Q", Path(file.name).read_bytes())[0]:
+        if keeper.poll() is not None:
+            Path(file.name).unlink(missing_ok=True)
+            raise PermissionError("--hold needs a real-time priority for the clock's keeper: docker run --cap-add SYS_NICE")
+        time.sleep(0.01)
+    return {**given, CLOCK: f"{given[CLOCK]} {file.name}"}
+
+
+def held() -> dict[str, float] | None:
+    """How long a clock of `hold` stopped so far, in real seconds: `all` and the `longest` time; None on another clock."""
+    if len(words := os.environ.get(CLOCK, "").split()) < 4:
+        return None
+    *_, lost, longest = struct.unpack("=7Q", Path(words[3]).read_bytes())
+    return {"all": round(lost / 1e9, 3), "longest": round(longest / 1e9, 3)}
+
+
 def rate() -> float:
     """How many of its seconds pass in a real one."""
     return float(os.environ[CLOCK].split()[0]) if CLOCK in os.environ else 1.0
@@ -94,11 +127,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rate", type=float, required=True)
     parser.add_argument("--start", type=utc, help="UTC unless it names an offset")
+    parser.add_argument("--hold", action="store_true", help="stop the clock while the machine stops (Linux)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     command[0] = sys.executable if command[0] == "python" else command[0]
-    os.execvpe(command[0], command, {**os.environ, **environment(args.rate, args.start)})
+    given = environment(args.rate, args.start)
+    os.execvpe(command[0], command, {**os.environ, **(hold(given) if args.hold else given)})
 
 
 if __name__ == "__main__":
