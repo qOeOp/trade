@@ -41,7 +41,7 @@ def verify_connected_account(session: Session, snapshot: dict) -> None:
     elif session.mode == "run":
         # A contract not TRADING closes entries on it alone (engine.live_connection.contract); the others are admitted.
         live_connection.contract(session, snapshot)
-        require_admission(snapshot, session.manifest, session.brake.budget,
+        require_admission(snapshot, session.manifest, session.brake.budget, first=session.brake.wallet,
                           symbols=[symbol for symbol in session.manifest["symbols"]
                                    if symbol not in session.connection.halted])
     else:
