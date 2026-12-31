@@ -119,7 +119,9 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
-  target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
+  target or partial exit as its own reduce-only order. Look a position's stop up with `position_orders`
+  ([passed_stop.py](../templates/passed_stop.py)): `orders_open` and `orders_inflight` both miss one just
+  sent, and the entry's next part fill would send a second, a breach that ends a Live run. A stop holds what Binance holds of it, its
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
   `leaves_qty` then show, so a check reading them replaces nothing there that Live must. Replace a stop

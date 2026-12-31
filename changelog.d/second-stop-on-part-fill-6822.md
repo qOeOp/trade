@@ -1,0 +1,1 @@
+- Fixed — research-round: the authoring rules say to look a position's stop up with `position_orders` of `passed_stop.py`. A source that looked in `cache.orders_open` missed a stop it had just sent, and an entry's next part fill made it send a second, which ends a Live run; replay fills most entries whole and did not show it (#6822).
