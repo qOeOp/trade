@@ -21,8 +21,8 @@ from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES, venue_legs
 from engine.order_rules import over_cap
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
-# trims and reads whole at each start: every 10 s that is about 2.6 GB a year, every 60 s about 0.45 GB. Each entry's
-# own account read refreshes it too (engine.live_observation.start_observation), so the native risk engine checks an entry's
+# trims and reads whole at each start: every 10 s that is about 2.6 GB a year, every 60 s about 0.45 GB. Each account
+# read for entries refreshes it too (engine.live_observation.start_observation), so the native risk engine checks an entry's
 # margin against a fresh free balance; the run's own checks read Binance over REST.
 ACCOUNT_QUERY_SECONDS = 60
 # The closes the STOP path submits on one tick. Pacing keeps a stop's closes, beside the instances' own orders, well

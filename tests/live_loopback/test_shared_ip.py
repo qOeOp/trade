@@ -4,14 +4,15 @@ import time
 import unittest
 
 from tests.live_loopback.harness import TERMS, Loopback
+from tests.live_loopback.probe_source import SOURCE, one_by_one
 
 SYMBOLS = tuple(f"C{number:02}USDT" for number in range(10))
 
 
 class SharedIpTests(unittest.TestCase):
     def test_two_runs_that_enter_in_one_minute_are_refused_nothing(self):
-        """Each keeps to its own 1,800; together ten entries each are more than the IP has, so some wait for a later minute."""
-        runs = [self.enterContext(Loopback(wallet="1000", symbols=SYMBOLS)) for _ in range(2)]
+        """Each keeps to its own 1,800; together ten entries each, every one with a read of its own, are more than the IP has, so some wait for a later minute."""
+        runs = [self.enterContext(Loopback(wallet="1000", symbols=SYMBOLS, source=one_by_one(SOURCE))) for _ in range(2)]
         shared = runs[1].venue.weight = runs[0].venue.weight
         for run in runs:
             run.start()

@@ -7,7 +7,7 @@ import unittest
 
 from engine import rest_pace
 from tests.live_loopback.harness import TERMS, Loopback
-from tests.live_loopback.probe_source import SOURCE
+from tests.live_loopback.probe_source import SOURCE, one_by_one
 
 # Command 2 as an IOC limit, on the contracts named S… a short with its stop 1% above.
 BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide.SELL", "self.sides[1]").replace(
@@ -17,6 +17,7 @@ BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide
 """, 1).replace('Decimal("1.001")', 'Decimal("0.999" if self.short else "1.001")').replace(
     "expire = {}", "expire = dict(time_in_force=TimeInForce.IOC)").replace(
     "position.avg_px_open * 0.99)", "position.avg_px_open * (1.01 if self.short else 0.99))")
+ONE_BY_ONE = one_by_one(BOTH_SIDES)
 SIDES = {f"L{number:02d}USDT": "LONG" for number in range(3)} | {f"S{number:02d}USDT": "SHORT" for number in range(10)}
 
 
@@ -51,11 +52,11 @@ def hanging(venue):
 
 class UnreadEntryTests(unittest.TestCase):
     @contextmanager
-    def entering(self):
-        """A run whose 13 contracts enter on one bar, once five are held with their stops; it must end flat, and every
+    def entering(self, source=ONE_BY_ONE, first=13):
+        """A run whose `first` of 13 contracts enter on one bar, once five are held with their stops; it must end flat, and every
         request it sent, a failed one too, must fit Binance's minute, past which stops and closes are refused (#6677)."""
         asked: list[tuple[float, int]] = []  # (when, Binance's weight)
-        with Loopback(wallet="5000", symbols=tuple(SIDES), source=BOTH_SIDES) as run:
+        with Loopback(wallet="5000", symbols=tuple(SIDES), source=source) as run:
             fault = run.venue._fault
 
             def weighed(method, path):
@@ -67,7 +68,7 @@ class UnreadEntryTests(unittest.TestCase):
             run.venue._fault = weighed
             run.start()
             run.ready()
-            for symbol in SIDES:
+            for symbol in [*SIDES][:first]:
                 run.venue.bar(symbol, TERMS["price"], volume=2)
             run.wait(lambda: len(run.venue.open_algos()) == 5, timeout=120, what="five entries with their stops")
             yield run
@@ -103,6 +104,22 @@ class UnreadEntryTests(unittest.TestCase):
 
     def test_twenty_seconds_without_an_account_read_deny_only_the_entries_that_met_them(self):
         self.outage(20, 6)
+
+    def test_entries_of_one_close_that_meet_an_outage_lose_only_those_whose_own_read_met_it(self):
+        """#6815: eight wait. A read that fails loses the first of them; the others share the next ones that succeed."""
+        with self.entering(BOTH_SIDES, first=5) as run:
+            stops = {algo.algo_id for algo in run.venue.open_algos()}
+            for symbol in [*SIDES][5:]:
+                run.venue.bar(symbol, TERMS["price"], volume=2)
+            time.sleep(max(0, 59 - time.time() % 60))
+            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE"):
+                time.sleep(7)
+            self.decided(run)
+            self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
+            self.assertEqual({algo.symbol for algo in run.venue.open_algos()}, set(self.held(run)))
+            self.assertIn(len(run.named("entry_denied")), range(1, 3))
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
 
     def test_a_read_that_never_ends_denies_only_its_entry_and_the_ones_behind_it_are_sent(self):
         """#6787."""

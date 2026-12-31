@@ -4,18 +4,22 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 import threading
 import time
-from nautilus_trader.model import AccountId, TimeInForce
+from nautilus_trader.model import AccountId, PositionSide, TimeInForce
 from nautilus_trader.trading import Strategy
-from engine import binance_ban, live_settlement, rest_pace
+from engine import binance_ban, live_settlement, protection, rest_pace
+from engine.config import symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
-from engine.order_rules import GTD_MINIMUM_NS
+from engine.order_rules import GTD_MINIMUM_NS, native_cache
 
 
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
-ENTRY_SECONDS = 9  # an entry that reads twice takes 250 of the 1,800 a minute a run gives its account reads
+# The most entries one account read releases (may_leave), so the most positions whose stops a lost connection can catch on their way,
+# where entries fill at once and their source submits the stop in the fill's callback.
+GROUP = 3
+ENTRY_SECONDS = 9  # a group that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
 GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
@@ -83,6 +87,9 @@ def observe_account(session, purpose: str) -> AccountObservation:
 def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
+    if purpose == "entry" and not may_leave(session):
+        session.connection.unsent_since = None
+        return  # begun by a later tick
     origin = VENUES[session.manifest["config"]["environment"]]["rest"]
     banned = binance_ban.left(origin) if purpose == "entry" else 0.0
     if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
@@ -116,10 +123,54 @@ def query_account(session, source) -> None:
         session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
+def answered(order) -> bool:
+    return order.is_closed or order.is_open and order.venue_order_id is not None  # a cancel may be asked for before the answer
+
+
+def allows(session, cache, identity) -> int:
+    """How many entries one that was sent lets leave next: may_leave."""
+    order = cache.order(identity)
+    if order is None or not answered(order):
+        return 0
+    if not order.filled_qty.as_decimal() or symbol_of(order.instrument_id) in session.settlement.unbooked:
+        return GROUP
+    position = None if (owned := cache.position_id(identity)) is None else cache.position(owned)
+    if position is None:
+        return 0  # its fill is known before its position
+    held = position.quantity.as_decimal() * (1 if position.side == PositionSide.LONG else -1)
+    orders = protection.of_position(cache, position, session.matching)
+    if str(position.id) in session.closed_at_venue or protection.covered(held, orders) or protection.filling(held, orders)[1]:
+        return GROUP
+    return int(all(answered(one) for one in protection.orders_of(cache, position.id) if one.is_reduce_only))
+
+
+def may_leave(session) -> int:
+    """How many entries the next account read may release: GROUP once each entry sent is answered and what has filled of it has its stop
+    confirmed by Binance (engine.protection) or is closed; one while a fill waits for its source to submit a stop, for which it has a
+    minute; none while Binance has not answered an entry or a stop. One that rests holds nothing back. An entry that ended and holds
+    nothing back is forgotten."""
+    if not session.group:
+        return GROUP
+    cache = native_cache(session.any_source())
+    found = {identity: allows(session, cache, identity) for identity in session.group}
+    session.group[:] = [identity for identity, room in found.items() if room < GROUP or not cache.order(identity).is_closed]
+    return min(found.values())
+
+
+def together(one, other) -> bool:
+    """Whether two entries were decided at one bar's close: they may share an account read (engine.live_commands.shares)."""
+    return one.bar is not None and other.bar is not None and one.bar.ts_event == other.bar.ts_event
+
+
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
-    """Whether the first `entries`, sent two ticks after another `seconds` and ENTRY_SECONDS apart, still pass
-    live_connection.expired: one that does not is denied alone (#6750)."""
-    for place, pending in enumerate(session.pending_entries[:entries]):
+    """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
+    is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
+    share the next ones, as many to each as may leave now."""
+    waiting, place, size, room = session.pending_entries[:entries], 0, 0, max(may_leave(session), 1)
+    for number, pending in enumerate(waiting):
+        if number and (place == 0 or size == room or not together(waiting[number - 1], pending)):
+            place, size = place + 1, 0
+        size += 1
         order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
         if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
                 pending.deadline_ns is not None and sent > pending.deadline_ns:
