@@ -214,7 +214,7 @@ class NativeAuditTests(unittest.TestCase):
     def test_a_live_clock_accepts_a_venue_cancel_crossing_the_strategys_request_within_a_second(self):
         """The Sandbox cancels a reduce-only stop itself when a fill closes its position, and the strategy, called on
         that fill first, asks to cancel it too (user 2026-11-13, option A): on a live clock the request then precedes the
-        earlier-stamped cancel. Within a second that crossing is no finding, an entry's too (#6817)."""
+        earlier-stamped cancel. Within a second and after the closing fill that crossing is no finding."""
         close = pd.Timestamp(EXIT).value
 
         def crossed(request_ns=close + 5_000_000, cancel_ns=close + 60_000, clock="live", reduce_only=True,
@@ -240,6 +240,7 @@ class NativeAuditTests(unittest.TestCase):
         self.assertEqual(codes(replay), {"EVENT_OUT_OF_ORDER"})  # the replay audit is unchanged
         self.assertNotIn("venue_cancels", replay)
         for name, changed in (
+                ("cancel before the closing fill", dict(cancel_ns=close - 1)),
                 ("lead over a second", dict(request_ns=close + 1_000_060_001)),
                 ("another step back", dict(extra=lambda stop: stop[2].update(ts_event=stop[1]["ts_event"] - 1)))):
             with self.subTest(name):
@@ -248,8 +249,7 @@ class NativeAuditTests(unittest.TestCase):
                 self.assertEqual(found["venue_cancels"], 0)
         # Exactly a second is accepted.
         self.assertTrue(crossed(request_ns=close + 1_000_060_000)["passed"])
-        self.assertTrue(crossed(cancel_ns=close - 1)["passed"])  # the order's own events say nothing of another order's fill
-        self.assertNotIn("EVENT_OUT_OF_ORDER", codes(crossed(reduce_only=False)))
+        self.assertNotIn("EVENT_OUT_OF_ORDER", codes(crossed(reduce_only=False)))  # an entry's (#6817)
 
     def test_audit_refuses_warmup_submissions_despite_passing_strategy_self_check(self):
         values = reports()
@@ -1048,6 +1048,9 @@ class PaperFillBurstTests(unittest.TestCase):
             events.remove(update)
             events.append(update)
 
+        def not_canceled(events):
+            events.remove(next(event for event in events if event["client_order_id"] == crossed[0] and event["type"] == "OrderCanceled"))
+
         def outside_the_burst(events):
             own = [event for event in events if event["client_order_id"] == crossed[0]]
             accepted = next(event["ts_event"] for event in own if event["type"] == "OrderAccepted")
@@ -1055,6 +1058,7 @@ class PaperFillBurstTests(unittest.TestCase):
                 if event["type"] == "OrderUpdated":
                     event["ts_event"] = accepted  # in time order, but its last fill is a minute before the request
         for name, change in (("an update after the cancel", update_after_cancel),
+                             ("never canceled", not_canceled),
                              ("an update outside the burst", outside_the_burst)):
             with self.subTest(name):
                 events = copy.deepcopy(self.data["events"])
@@ -1064,10 +1068,10 @@ class PaperFillBurstTests(unittest.TestCase):
 
     def test_an_entry_canceled_at_its_first_partial_fill_and_every_other_step_back(self):
         """#6817, as a rc7 LiveNode records it: the burst's later fills are stamped before the request and recorded after it."""
-        def found(*events, live=True):
+        def found(*events, live=True, reduce_only=False):
             history = [{**event(kind, "entry", at), **({"event_id": f"f{at}", "trade_id": f"t{at}", "last_qty": "1"} if kind == "OrderFilled" else {})}
                        for kind, at in events]
-            history[0].update(quantity="9", order_side="BUY", order_type="LIMIT", reduce_only=False)
+            history[0].update(quantity="9", order_side="BUY", order_type="LIMIT", reduce_only=reduce_only)
             return any(item.startswith("EVENT_OUT_OF_ORDER") for item in event_report_findings(history, [], [], [] if live else None))
         head = (("OrderInitialized", 0), ("OrderSubmitted", 1), ("OrderAccepted", 2))
         burst = (*head, ("OrderFilled", 700_452_000), ("OrderPendingCancel", 700_592_000), ("OrderFilled", 700_468_000),
@@ -1078,6 +1082,8 @@ class PaperFillBurstTests(unittest.TestCase):
         for name, events in (
                 ("two fills of the burst", (*burst[:5], burst[6], burst[5], burst[7])),
                 ("a fill after the cancel", (*burst[:6], burst[7], burst[6])),
+                ("a fill after a late cancel", (*head, ("OrderPendingCancel", 9), ("OrderCanceled", 7), ("OrderFilled", 8))),
+                ("a request after a late cancel", (*head, ("OrderPendingCancel", 9), ("OrderCanceled", 7), ("OrderPendingCancel", 10))),
                 ("a fill before the acceptance", (*head[:2], ("OrderFilled", 5), ("OrderAccepted", 2))),
                 ("two requests", (*head, ("OrderPendingCancel", 9), ("OrderUpdated", 8), ("OrderPendingCancel", 7))),
                 ("a request after a later venue event", (*head, ("OrderFilled", 9), ("OrderPendingCancel", 8))),
@@ -1086,7 +1092,10 @@ class PaperFillBurstTests(unittest.TestCase):
                 ("over a second late", (*head, ("OrderPendingCancel", 9 + second), ("OrderFilled", 8)))):
             with self.subTest(name):
                 self.assertTrue(found(*events))
-        self.assertFalse(found(*head, ("OrderPendingCancel", 9 + second), ("OrderFilled", 9)))
+        for kind in ("OrderPendingCancel", "OrderPendingUpdate"):
+            self.assertFalse(found(*head, (kind, 9 + second), ("OrderFilled", 9)))
+        late = (*head, ("OrderFilled", 7), ("OrderPendingCancel", 9), ("OrderFilled", 8), ("OrderCanceled", 10))
+        self.assertEqual([found(*late, reduce_only=value) for value in (False, True)], [False, True])  # an exit's late fill stays one
 
     def test_a_bursts_account_changes_match_its_fills_in_order(self):
         data = self.data

@@ -229,24 +229,48 @@ VENUE_EVENT_LEAD_MAX_NS = 10**9
 VENUE_EVENTS = {"OrderAccepted", "OrderRejected", "OrderTriggered", "OrderUpdated", "OrderFilled", "OrderCanceled", "OrderExpired"}
 
 
-def venue_event_lead(order_events: list[dict]) -> tuple[int, int] | None:
+def venue_event_lead(order_events: list[dict], fills_ns: list[int]) -> int | None:
     """engine.venue_event_lead: on a live clock (Paper's Sandbox) the venue fills, resizes or cancels an order in one burst, and the strategy, called
     on its first event, asks to cancel or change the order before the rest are recorded. Returns how far such a request's stamp exceeds that
-    of a venue event recorded after it, at most, and the same for the venue's cancel alone (0: none); None when another event goes back in time or
-    the bound is passed. The venue's events stay in order among themselves, and so do the requests; no request, nor an answer to one, is ever late."""
-    latest = requested = lead = cancel = 0
+    of the venue's cancel recorded after it (0: not crossed); None when another event goes back in time or the bound is passed. The venue's
+    events stay in order among themselves, and so do the requests; no request, nor an answer to one, is ever late, and nothing follows a late end. A reduce-only order's late
+    events must follow from its position's fills (_reduced)."""
+    latest = requested = lead = 0
+    late = []
     for event in order_events:
         at = int(event["ts_event"])
         if at < latest or at < requested and (event["type"] not in VENUE_EVENTS or requested - at > VENUE_EVENT_LEAD_MAX_NS):
             return None
-        lead = max(lead, requested - at)
-        if event["type"] == "OrderCanceled":
-            cancel = max(cancel, requested - at)
+        if at < requested:
+            if event["type"] in ENDING_EVENTS and event is not order_events[-1]:
+                return None
+            late.append(event)
+            if event["type"] == "OrderCanceled":
+                lead = max(lead, requested - at)
         if event["type"] in PENDING_EVENTS:
             requested = at
         else:
             latest = at
-    return lead, cancel
+    return None if late and order_events[0].get("reduce_only") is True and not _reduced(order_events, late, fills_ns, requested) else lead
+
+
+def _reduced(order_events: list[dict], late: list[dict], fills_ns: list[int], requested: int) -> bool:
+    """A canceled reduce-only order whose `late` event is the cancel, asked for just before and stamped no earlier than the latest fill on its
+    contract (`fills_ns`, sorted) before the last request (`requested`), so its position was not left without it; or are resizes. Then only cancel
+    requests and resizes lie between its first request and its cancel, the order is in time once those requests follow the resizes, and
+    each resize follows a fill at most VENUE_EVENT_LEAD_MAX_NS before the last request."""
+    kinds = [event["type"] for event in order_events]
+    if kinds[-1] != "OrderCanceled" or "OrderPendingCancel" not in kinds:
+        return False
+    if late == order_events[-1:]:
+        at = bisect.bisect_left(fills_ns, requested)
+        return kinds[-2] == "OrderPendingCancel" and at > 0 and int(late[0]["ts_event"]) >= fills_ns[at - 1]
+    first = kinds.index("OrderPendingCancel")
+    resized, requests = ([event for event in order_events[first:-1] if event["type"] == kind] for kind in ("OrderUpdated", "OrderPendingCancel"))
+    stamps = [int(event["ts_event"]) for event in (*order_events[:first], *resized, *requests, order_events[-1])]
+    return len(resized) + len(requests) == len(order_events) - 1 - first and stamps == sorted(stamps) and all(
+        (at := bisect.bisect_right(fills_ns, int(event["ts_event"]))) > 0 and requested - fills_ns[at - 1] <= VENUE_EVENT_LEAD_MAX_NS
+        for event in resized)
 
 
 def event_report_findings(events: list[dict], orders: list[dict], fills: list[dict],
@@ -255,8 +279,13 @@ def event_report_findings(events: list[dict], orders: list[dict], fills: list[di
     `venue_cancels` (a live clock) a request may cross the venue's events (venue_event_lead); a venue's cancel that one
     crossed appends its lead there."""
     history: defaultdict[str, list] = defaultdict(list)
+    fills_ns: defaultdict[str, list[int]] = defaultdict(list)  # each contract's fill times
     for event in events:
         history[event["client_order_id"]].append(event)
+        if event["type"] == "OrderFilled":
+            fills_ns[event["instrument_id"]].append(int(event["ts_event"]))
+    for times in fills_ns.values():
+        times.sort()
     reported = {row["client_order_id"]: row for row in orders}
     findings = [finding("EVENT_ORDER_SET_MISMATCH", f"{identity} is in only one of the event history and the orders "
                                                     "report") for identity in sorted(set(history) ^ set(reported))]
@@ -267,11 +296,11 @@ def event_report_findings(events: list[dict], orders: list[dict], fills: list[di
             findings.append(finding("EVENT_NOT_INITIALIZED", f"{identity} does not start with one initialization"))
             continue
         if any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(order_events)):
-            crossed = None if venue_cancels is None else venue_event_lead(order_events)
+            crossed = None if venue_cancels is None else venue_event_lead(order_events, fills_ns[first["instrument_id"]])
             if venue_cancels is None or crossed is None:
                 findings.append(finding("EVENT_OUT_OF_ORDER", f"{identity} events go back in time"))
-            elif crossed[1]:
-                venue_cancels.append(crossed[1])
+            elif crossed:
+                venue_cancels.append(crossed)
         accounts = {event.get("account_id") for event in order_events if event.get("account_id")}
         if any((event["strategy_id"], event["instrument_id"]) != (first["strategy_id"], first["instrument_id"])
                for event in order_events) or len(accounts) > 1:
