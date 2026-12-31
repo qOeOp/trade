@@ -21,7 +21,7 @@ import mcp
 from cli.candidate_commands import TEMPLATES, WORKDIR_TEMPLATE
 from cli.main import COMMANDS, build_parser
 from mcp_service import ledgers, server, tasks, tools, viewers, wording
-from report.runs import FIRST_BRIEF, REVIEW_BRIEF
+from report.runs import FIRST_BRIEF, REVIEW_BRIEF, UNSEEN_BRIEF
 from shared.refusals import CATALOGUE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,8 +68,8 @@ class GuardTests(unittest.TestCase):
     def test_no_note_a_tool_writes_names_a_flag_or_a_command_line(self) -> None:
         rewrite = words()
         brief = dict(trial_id=1, candidate="s@1", source_sha256="ab", image_ref="i@sha256:1")
-        for note in (REVIEW_BRIEF.format(**brief, ledger="", first=""),
-                     REVIEW_BRIEF.format(**brief, ledger=" --ledger t.json", first=FIRST_BRIEF.format(first=1)),
+        for note in (REVIEW_BRIEF.format(**brief, ledger="", first="", unseen=UNSEEN_BRIEF.format(trial=1)),
+                     REVIEW_BRIEF.format(**brief, ledger=" --ledger t.json", first=FIRST_BRIEF.format(first=1), unseen=""),
                      TEMPLATES.joinpath(WORKDIR_TEMPLATE).read_text(encoding="utf-8")):
             self.assertEqual(cli_wording(rewrite.text(note)), [], note)
 
