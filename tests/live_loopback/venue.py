@@ -64,6 +64,9 @@ class Bar:
     volume: Decimal
 
 
+ENTRIES = (("BUY", "LONG"), ("SELL", "SHORT"))  # an order's side and position side
+
+
 @dataclass
 class Order:
     order_id: int
@@ -162,7 +165,7 @@ class Venue:
         self.last = {symbol: Decimal(spec["price"]) for symbol, spec in symbols.items()}
         self.wallet = Decimal(wallet)
         self.leverage = leverage
-        self.margin_checked = False  # whether an entry past the available balance is refused, as Binance does
+        self.margin_checked = False  # whether an entry past the available balance is refused and an open one takes from it, as on Binance
         self.lock = threading.RLock()
         self.ids = itertools.count(1_000_001)
         self.orders: dict[int, Order] = {}
@@ -628,10 +631,13 @@ class Venue:
 
     def _balance(self) -> dict:
         used = sum((abs(position.amount) * position.entry for position in self.positions.values()), Decimal(0)) / self.leverage
-        available = self.wallet - used
+        waiting = sum(((order.quantity - order.filled) * (order.price or self.last[order.symbol]) for order in self.orders.values()
+                       if order.status in ("NEW", "PARTIALLY_FILLED") and (order.side, order.position_side) in ENTRIES),
+                      Decimal(0)) / self.leverage if self.margin_checked else Decimal(0)
+        available = self.wallet - used - waiting
         return {"accountAlias": "fake", "asset": "USDT", "walletBalance": text(self.wallet), "unrealizedProfit": "0",
                 "marginBalance": text(self.wallet), "maintMargin": "0", "initialMargin": text(used),
-                "positionInitialMargin": text(used), "openOrderInitialMargin": "0",
+                "positionInitialMargin": text(used), "openOrderInitialMargin": text(waiting),
                 "crossWalletBalance": text(self.wallet), "crossUnPnl": "0", "availableBalance": text(available),
                 "maxWithdrawAmount": text(available), "marginAvailable": True, "updateTime": now_ms()}
 
@@ -820,7 +826,7 @@ class Venue:
         if any(found.client_id == params.get("newClientOrderId") for found in self.orders.values()):
             return 400, {"code": -4116, "msg": "ClientOrderId is duplicated."}
         price = Decimal(params.get("price") or self.last[symbol])
-        if self.margin_checked and params["side"] == {"LONG": "BUY", "SHORT": "SELL"}.get(params.get("positionSide", "")) \
+        if self.margin_checked and (params["side"], params.get("positionSide")) in ENTRIES \
                 and Decimal(params["quantity"]) * price / self.leverage > Decimal(self._balance()["availableBalance"]):
             return 400, {"code": -2019, "msg": "Margin is insufficient."}
         order = Order(next(self.ids), params.get("newClientOrderId") or f"fake-{next(self.ids)}", symbol,
