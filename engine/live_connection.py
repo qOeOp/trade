@@ -259,8 +259,10 @@ def hold(session, pending) -> None:
 
 
 def hold_queued(session) -> None:
-    """The gate closed while entries waited for their account check: drop the check, hold the entries."""
-    live_observation.drop_observation(session)
+    """The gate closed while entries waited for their account check: drop the check, hold the entries. A stop's own
+    account read goes on (#6818)."""
+    if not session.stopping:
+        live_observation.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
 

@@ -183,7 +183,7 @@ Each is denied natively and never sent, its source is told (`OrderDenied`), and 
 | `entry_while_contract_not_trading` | its contract is not `TRADING` |
 | `contract_status` | the same, for an entry that already waited when the contract stopped trading |
 | `entry_while_bars_missing` | a bar is missing and the run holds a position |
-| `bars_missing` | the same, for an entry that already waited when the bar was missed |
+| `bars_missing` | it already waited when a bar was missed, with a position or without |
 
 ## Lost connections and missing bars
 
@@ -334,7 +334,8 @@ told by Telegram; the run goes on.
 
 ### Why a run stops
 
-`stopping` names the reason. A failed run ends with a failure whatever the stop then achieves.
+`stopping` names the reason. A failed run ends with a failure whatever the stop then achieves. A journal that cannot be written
+stops and fails the run too, without such a row.
 
 | Reason | Failed | When |
 |---|---|---|
@@ -343,8 +344,8 @@ told by Telegram; the run goes on.
 | `drawdown` | no | the drawdown brake |
 | `source_shutdown` | no | the source asked for the shutdown |
 | `venue_flat` | no | Binance holds none of the run's positions any more |
-| `held_flat` | no | the same, found by a held start |
-| `interrupted` | no | a release, a host restart or `docker stop`; the run starts again |
+| `held_flat` | no | a held start found the account flat; the run starts again and trades |
+| `interrupted` | no | a release, a host restart, `docker stop`, a long Binance ban while the run holds nothing, a settlement it cannot book, or a start again that could not verify the account; the run starts again |
 | `rewarming` | no | the run starts again to warm up on complete bars |
 | `source_failure` | yes | the source raised |
 | `source_not_running` | yes | the source stopped, faulted or degraded by itself |
