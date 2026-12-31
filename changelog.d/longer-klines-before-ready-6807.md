@@ -1,0 +1,1 @@
+- Fixed — Live and Paper: a run of several hundred contracts that started about a minute before a longer kline closed missed that kline for many of them, and Live closed entries (`bars_missing`). The declared longer klines are now subscribed before the start's minute, with the one-minute ones (#6807).
