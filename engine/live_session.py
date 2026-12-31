@@ -146,6 +146,7 @@ class Session:
     # protect that Binance no longer holds (engine.live_connection.missing_orders).
     missing: dict[str, set[str]] = field(default_factory=dict)
     closed_at_venue: set[str] = field(default_factory=set)
+    unplaced: set[str] = field(default_factory=set)  # the SUBMITTED stops Binance does not hold (engine.live_connection.unlisted_stops)
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
@@ -303,9 +304,10 @@ class Session:
 
     def check_protection(self, cache, now: float) -> None:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
-        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds."""
+        timed by its Gaps as Paper's, on the monotonic clock `now` in seconds. A gap whose stop is known not to be at
+        Binance (`unplaced`) is late at once, unless another stop is closing the position."""
         try:
-            uncovered = {}
+            uncovered, unplaced = {}, set()
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
@@ -319,13 +321,17 @@ class Session:
                           if order.instrument_id == position.instrument_id and str(order.venue_order_id) not in gone] \
                     if gone else orders
                 if not protection.covered(held, listed):
-                    uncovered[str(position.id)] = protection.filling(held, orders)
+                    _, closing = uncovered[str(position.id)] = protection.filling(held, orders)
+                    if self.unplaced and not closing and any(
+                            str(order.client_order_id) in self.unplaced and order.status == OrderStatus.SUBMITTED
+                            for order in protection.orders_of(cache, position.id)):
+                        unplaced.add(str(position.id))
         except Exception as exc:
             self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("protection_unverified")
             return
-        late = self.gaps.update(round(now * 1_000_000_000), uncovered)
+        late = sorted(unplaced.union(self.gaps.update(round(now * 1_000_000_000), uncovered)))
         if late:
             self.failed = True
             self.event("protection_missing", strict=False, positions=late)
