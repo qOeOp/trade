@@ -69,8 +69,8 @@ def render(entries: list[dict]) -> str:
 
 
 def add(text: str | None, version: str, revision: str, ide: str, service: str, runtime: str) -> str:
-    """The list `text` (None: none yet) with `version` appended; the same list when it already lists `version` with
-    this commit and these images (a rerun). Refuses a version not above every listed one, or listed otherwise."""
+    """The list `text` (None: none yet) with `version` added in its place; the same list when it already lists `version` with
+    this commit and these images (a rerun). Refuses a version not above every listed one of its line, or listed otherwise."""
     entries = parse(text) if text is not None else []
     entry = {"version": version, "revision": revision, "line": line(version), "TRADE_IDE_IMAGE": ide,
              "TRADE_SERVICE_IMAGE": service, "TRADE_RUNTIME_IMAGE": runtime, "withdrawn": False}
@@ -80,9 +80,10 @@ def add(text: str | None, version: str, revision: str, ide: str, service: str, r
             if {**listed, "withdrawn": False} != entry:
                 raise ValueError(f"{version} is listed with another commit or other images: {listed}")
             return render(entries)
-    if entries and generation.parse(version) < generation.parse(entries[-1]["version"]):
-        raise ValueError(f"{version} is below the newest listed version, {entries[-1]['version']}")
-    return render([*entries, entry])
+    same = [listed["version"] for listed in entries if listed["line"] == entry["line"]]
+    if same and generation.parse(version) < generation.parse(same[-1]):
+        raise ValueError(f"{version} is below the newest listed version of its line, {same[-1]}")
+    return render(sorted([*entries, entry], key=lambda listed: generation.parse(listed["version"])))
 
 
 def withdraw(text: str | None, version: str) -> str:

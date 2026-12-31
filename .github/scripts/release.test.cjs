@@ -11,10 +11,11 @@ function fixture() {
   const f = { runs: { [A]: [run('quality', A), run('ide-image', A)], [B]: [run('quality', B), run('ide-image', B)] },
     images: [run('ide-image', B), run('ide-image', A)], versions: { [A]: '0.4.4', [B]: '0.5.0' },
     staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {},
-    assessed: [], admits: false, checks: {}, pair: 'runtime' };
+    ref: 'refs/heads/main', deployed: A, latest: undefined, assessed: [], admits: false, checks: {}, pair: 'runtime' };
   const actions = {
     listWorkflowRunsForRepo() {},
-    async listWorkflowRuns({ workflow_id, page }) {
+    async listWorkflowRuns({ workflow_id, page, branch }) {
+      assert.equal(`refs/heads/${branch}`, f.ref);
       assert.equal(workflow_id, 'ide-image.yml');
       return { data: { workflow_runs: page === 1 ? f.images : [] } };
     },
@@ -32,6 +33,7 @@ function fixture() {
       return { data: f.staged.map((record, i) => ({ sha: `staged-${i}`, commit: { committer: { date: record.at ?? '2026-11-22T09:00:00Z' } } })) };
     },
     async getContent({ path, ref }) {
+      if (ref === 'deploy-ready') return encode(JSON.stringify({ revision: f.deployed }));
       if (path === 'pyproject.toml') return encode(`[project]\nname = "x"\nversion = "${f.versions[ref]}"\n`);
       return encode(JSON.stringify(f.staged[Number(ref.slice('staged-'.length))]));
     },
@@ -43,9 +45,9 @@ function fixture() {
   } };
   let clock = Date.parse('2026-12-12T08:00:00Z');
   f.go = (merged = B, started = A) => release({ github: f.github,
-    context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77 },
+    context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77, ref: f.ref },
     core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', now: () => clock,
-    pair: () => f.pair,
+    pair: () => f.pair, latest: f.latest,
     sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); },
     assess: async (job, sha) => { f.assessed.push([sha, job.own]); return { revision: sha, image: f.admits ? 'ide' : null, service: 'assessed', runtime: 'r' }; } });
   return f;
@@ -136,3 +138,18 @@ test('a commit main-ready withheld and then moved past is decided here, once its
   assert.deepEqual([g.releases, k.assessed, k.sleeps, k.releases[0].target_commitish], [[], [[B, undefined]], 2, B]);
 });
 
+
+test('a release branch releases its own newest build, decided here, and leaves "latest" with the newest version', async () => {
+  const f = fixture(); f.ref = 'refs/heads/release/0.5'; f.latest = false; f.admits = true;
+  for (const item of [...f.images, ...f.runs[A], ...f.runs[B]]) item.head_branch = 'release/0.5';
+  await f.go();  // main-ready's record of B is no decision about this branch
+  assert.deepEqual([f.assessed, f.releases[0].target_commitish, f.releases[0].make_latest], [[[B, undefined]], B, 'false']);
+  const main = fixture(); await main.go(); assert.equal(main.releases[0].make_latest, 'true');
+  const late = fixture(); late.deployed = C; // an earlier line's fix the version to release does not contain
+  await assert.rejects(late.go(), /does not contain c{40}/); assert.deepEqual(late.releases, []);
+  const during = fixture(); during.staged = []; during.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
+  during.onSleep = (g) => { g.deployed = C; g.staged = [{ revision: B, image: 'ide' }]; };
+  await assert.rejects(during.go(), /does not contain c{40}/); assert.deepEqual([during.sleeps, during.releases], [1, []]);
+  const other = fixture(); other.ref = 'refs/heads/feature';
+  await assert.rejects(other.go(), /not main or a release branch/); assert.deepEqual(other.releases, []);
+});
