@@ -611,12 +611,11 @@ PREPARE = types.Tool(name="prepare", description=(
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
-    "What `prepare` would do here: the setup container's check, with `prepare`'s arguments and "
-    "release. It installs and moves nothing; it pulls the release's service image. Its outcome's `message` is the plan "
-    "(first, update or same), or a refusal says what to do "
-    "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
-    "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
-    "refuses SETUP_BUSY."),
+    "What `prepare` would do here: the setup container's check, with `prepare`'s arguments and release. It installs and "
+    "moves nothing; it pulls the release's service image. Its outcome's `message` is the plan (first, update or same), or "
+    "a refusal says what to do first; show it to the owner before asking for `prepare`. Answered as `prepare` is: "
+    "`starting`, `running`, then the outcome once, or a new check when it was left unread for ten minutes. One setup "
+    "container runs at a time: while `prepare`'s runs or its outcome is unread, this refuses SETUP_BUSY."),
     input_schema=PREPARE.input_schema,
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
@@ -662,6 +661,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
                                      {"message": "the services' own upgrade runs"})}, False
         if held and held.kind == action:
             await run(lambda: entry.remove(held.id))
+        if held and held.kind == action and not held.old:
             going = held.state.get("line") if held.state["state"] == "refused" else None
             if going and entry._starting and entry._starting[2] and not await _answering(entry):
                 entry._line = entry._starting[2], going
