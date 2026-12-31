@@ -4,6 +4,7 @@ verdict. Nothing is written here; paper.runs declares the run and starts its con
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 import shutil
 import time
@@ -18,9 +19,24 @@ from shared.refusals import refuse
 
 # The runner takes its input start T itself, the first whole minute at least 30 s after it boots
 # (engine.warmup_venue.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
-# and the runner's boot included, and up to a minute's wait for the request budget (engine.warmup_read.start).
+# and the runner's boot included, and up to a minute's wait for the request budget (engine.warmup_read.start), besides
+# what the warm-up's history takes to read first (input_start_within).
 # A start judges the universe from its reading to this bound, as the runner judges T.
 INPUT_START_WITHIN_NS = 210 * 10**9
+
+
+def input_start_within(contracts: int, declared: Mapping[str, int]) -> int:
+    """INPUT_START_WITHIN_NS and the minutes the runner's reads of `contracts` contracts' `declared` WARMUP wait for
+    Binance's request budgets (engine.warmup_read.preread, engine.rest_pace) before it takes T. The funding table holds
+    every contract's settlements: two pages for each 8 hours (engine.klines.all_settlements)."""
+    from engine import klines, rest_pace  # loads Nautilus, as _stopped
+    pages = [min(klines.LIMIT, count - at) for period, count in declared.items() if period != "FUNDING"
+             for at in range(0, count, klines.LIMIT)]
+    weight = contracts * sum(map(rest_pace.kline_weight, pages))
+    minutes = weight // rest_pace.WEIGHT_PER_MINUTE + \
+        2 * (declared.get("FUNDING", 0) + 1) // rest_pace.FUNDING_PER_5_MINUTES * 5
+    return INPUT_START_WITHIN_NS + minutes * 60 * 10**9
+
 
 def leverage_given(value) -> str:
     try:
@@ -81,7 +97,7 @@ def _stopped(symbols: list[str]) -> dict[str, str] | None:
 
 
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
-                      symbols: list[str], leverage: str, declared: dict[str, int]) -> None:
+                      symbols: list[str], leverage: str, declared: Mapping[str, int]) -> None:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
     `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP (`declared`) declares, then
     recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
@@ -135,9 +151,9 @@ def require_recovery(candidate: str, source: bytes) -> None:
                      missing=tuple(unnamed))
 
 
-def require_members(membership: dict, symbols: list[str], now: int) -> None:
-    """Every contract is in the universe from now to the run's latest input start."""
-    if absent := outside(membership["membership"], symbols, now, now + INPUT_START_WITHIN_NS):
+def require_members(membership: dict, symbols: list[str], now: int, within: int) -> None:
+    """Every contract is in the universe from now to the run's latest input start, `within` ns later."""
+    if absent := outside(membership["membership"], symbols, now, now + within):
         raise refuse("PAPER_NOT_IN_UNIVERSE",
                      f"{len(absent)} of the {len(symbols)} contracts are not in the universe from now to the run's "
                      f"input start: {', '.join(absent)}", missing=tuple(absent))
@@ -164,19 +180,23 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
     identity = image.resolve(runtime or image.EXECUTION, execution=True)
     room.source(runnable["source_sha256"])
     now = time.time_ns()
-    latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
-    market_day, membership, chosen = selection(market, at, chosen_from, now, latest)
-    require_members(membership, chosen, now)
+    members = selection(market, at, chosen_from, now)[2]
+    declared = declared_warmup(identity, runnable["source"], runnable["entry_class"])
+    within = input_start_within(len(members), declared)
+    market_day, membership, chosen = selection(market, at, chosen_from, now, now + within)  # the runner's input start is in it (#4115)
+    require_members(membership, chosen, now, within)
     stopped = _stopped(chosen)
     if stopped and (symbols is not None or len(stopped) == len(chosen)):
         raise refuse("PAPER_INSTRUMENT", "not trading on Binance now: " + ", ".join(
             f"{symbol} is {status}" for symbol, status in stopped.items()), missing=tuple(stopped))
     chosen = [symbol for symbol in chosen if symbol not in (stopped or {})]
     terms = terms_of(market, market_day, chosen)
-    warmup = declared_warmup(identity, runnable["source"], runnable["entry_class"])
-    room.memory(reservation({"symbols": chosen, "warmup": warmup}))
-    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage, warmup)
-    return identity, {"warmup": warmup, "candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
+    room.memory(reservation({"symbols": chosen, "warmup": declared}))
+    recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage,
+                      declared)
+    now = time.time_ns()  # the check took minutes
+    require_members(selection(market, market_day, chosen, now, now + within)[1], chosen, now, within)
+    return identity, {"warmup": declared, "candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
                       "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
                       "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,
-                      "scope": scope_of(symbols, pool)}
+                      "scope": scope_of(symbols, pool), "input_start_within_ns": within}

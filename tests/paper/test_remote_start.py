@@ -26,7 +26,8 @@ FOREVER = [[0, 2 ** 63 - 1]]
 GIVEN = {"candidate": "a@1", "source": RECOVERING, "source_sha256": hashlib.sha256(RECOVERING).hexdigest(),
          "entry_class": "Fixture", "symbols": ["BTCUSDT"], "not_trading": {}, "market_day": "2026-12-25",
          "membership": {"universe_rule": "fixed", "membership": {"BTCUSDT": FOREVER}},
-         "terms": {"BTCUSDT": {"price_increment": "0.1"}}, "leverage": "3", "scope": "symbols"}
+         "terms": {"BTCUSDT": {"price_increment": "0.1"}}, "leverage": "3", "scope": "symbols",
+         "input_start_within_ns": preparation.INPUT_START_WITHIN_NS}
 LISTED = {"start": {"format": remote_start.FORMAT, "runtime": IMAGE, "version": "0.9.7"}, "runs": [],
           "memory": {"free": 4096}}
 
@@ -158,17 +159,19 @@ class ReceiveTests(unittest.TestCase):
         plain = b"class Fixture: pass\n"
         running = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": GIVEN["source_sha256"], "running": True}]
         for value, options, code in (
-                (None, {}, "EXEC_MACHINE_VERSION"), (but(format="paper-start-v2"), {}, "EXEC_MACHINE_VERSION"),
+                (None, {}, "EXEC_MACHINE_VERSION"), (but(format="paper-start-v1"), {}, "EXEC_MACHINE_VERSION"),
                 (self.sent, {"runtime": IMAGE[:-1] + "b"}, "EXEC_MACHINE_VERSION"),
                 (but(extra=1), {}, "USAGE_ERROR"), (but(source="?"), {}, "USAGE_ERROR"),
                 (but(source=base64.b64encode(plain).decode()), {}, "USAGE_ERROR"),
                 (but(symbols=["../x"]), {}, "USAGE_ERROR"), (but(symbols=["BTCUSDT", "BTCUSDT"]), {}, "USAGE_ERROR"),
                 (but(symbols=[]), {}, "USAGE_ERROR"), (but(terms={}), {}, "USAGE_ERROR"),
                 (but(market_day="soon"), {}, "USAGE_ERROR"), (but(scope="all"), {}, "USAGE_ERROR"),
+                (but(input_start_within_ns=0), {}, "USAGE_ERROR"), (but(input_start_within_ns=True), {}, "USAGE_ERROR"),
                 (but(leverage="0"), {}, "USAGE_ERROR"), (but(membership={}), {}, "USAGE_ERROR"),
                 (but(months={"../../x": {}}), {}, "USAGE_ERROR"),
                 (but(months={"2027-01": {"market_day": "2026-12-25", "members": ["ETHUSDT"]}}), {}, "USAGE_ERROR"),
                 (but(membership=ended), {}, "PAPER_NOT_IN_UNIVERSE"),
+                (but(input_start_within_ns=2**63), {}, "PAPER_NOT_IN_UNIVERSE"),  # its own warm-up's wait, not the least one
                 (but(source=base64.b64encode(plain).decode(), source_sha256=hashlib.sha256(plain).hexdigest()), {},
                  "PAPER_RECOVERY_UNDECLARED"),
                 (self.sent, {"present": running}, "PAPER_RUN_ACTIVE")):

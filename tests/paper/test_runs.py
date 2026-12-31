@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -728,23 +729,23 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
-              symbols=None, checked=None, rows=()):
+              symbols=None, checked=None, rows=(), warmup=None):
         """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
         `checked`: what the recovery check raises (preparation.recovery_diverges), nothing by default.
         `rows`: Binance's contract rows, or what reading them raises."""
         membership = membership or MEMBER
         chosen = mock.patch.object(preparation, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
-            if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
+            if universe is None else mock.patch("market.universe.membership_path", **{"side_effect" if callable(universe) else "return_value": universe})
         with mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=list(present)), chosen, \
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(preparation, "terms_of", return_value={}), \
                 mock.patch.object(preparation, "recovery_diverges", side_effect=checked), \
-                mock.patch.object(preparation, "declared_warmup", return_value={}), \
+                mock.patch.object(preparation, "declared_warmup", return_value=warmup or {}), \
                 mock.patch("engine.klines.contracts", side_effect=[rows]), \
                 mock.patch.object(runs, "memory_state", return_value={
-                    "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
-                    "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
+                    "budget": 8192, "reserved": 8192 if admit == "full" else 0, "host_available": None,
+                    "free": 0 if admit == "full" else 8192, "room": 8192, "smallest": 640}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
             runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
                                    pool=symbols is None)
@@ -814,6 +815,42 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 self.assertEqual(found if found else declare.call_args.args[3], expected)
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
+
+    def test_a_start_is_judged_at_the_input_start_its_warmup_and_its_recovery_check_leave(self):
+        """#6605 item 6: the bound was taken before the recovery check and left out the warm-up's paced read, so a start
+        some minutes before a month's end was declared and refused by its runner."""
+        minute, dec = 60 * 10**9, clock.moment_ns(datetime(2026, 12, 1, tzinfo=UTC))
+        names = [f"C{index}USDT" for index in range(50)]
+        members = {name: [[0, dec]] for name in names}
+
+        def unimported(_market, _day, until, *_):  # membership_path without the next month
+            if until > dec:
+                raise refuse("UNIVERSE_NOT_COVERING_WINDOW", "the universe ends with 2026-11")
+            return {"universe_rule": "fixed", "membership": members}
+        days = {"1-MINUTE": 20_160}  # 50 contracts' 41 pages of weight 2: 3 minutes of the budget more
+        self.assertEqual(preparation.input_start_within(50, days), preparation.INPUT_START_WITHIN_NS + 3 * minute)
+        short = {"1-HOUR": 48, "4-HOUR": 48, "1-DAY": 48, "FUNDING": 30}  # 500 contracts' three pages of weight 1
+        self.assertEqual(preparation.input_start_within(500, short), preparation.INPUT_START_WITHIN_NS + minute)
+        self.assertEqual(preparation.input_start_within(1, {"FUNDING": 150}), preparation.INPUT_START_WITHIN_NS + 5 * minute)
+        for (before, checking, warmup, refuses), (universe, code) in itertools.product(
+                ((6, 0, {}, False), (6, 0, days, True), (6, 4, {}, True), (12, 4, days, False)),
+                (({"universe_rule": "fixed", "membership": members}, "PAPER_NOT_IN_UNIVERSE"),
+                 (unimported, "UNIVERSE_NOT_COVERING_WINDOW"))):
+            now = [dec - before * minute]
+            with self.subTest(before=before, checking=checking, warmup=warmup, code=code), \
+                    mock.patch.object(preparation.time, "time_ns", side_effect=lambda now=now: now[0]):
+                def check(*_, now=now, checking=checking):
+                    now[0] += checking * minute
+                caught = None
+                try:
+                    self.start(universe=universe, symbols=names, checked=check, warmup=warmup,
+                               declared=RuntimeError("declared"))
+                except Refusal as exc:
+                    caught = exc
+                except RuntimeError:
+                    pass
+                self.assertEqual(caught and (caught.code, caught.write_status),
+                                 (code, "not_written") if refuses else None)
 
     def test_a_contract_binance_no_longer_trades_is_left_out_of_the_pool_and_refused_when_named(self):
         """#6322: a pool run with one ended TERMS_CHANGED at once. Only Binance's own status leaves one out: one it
