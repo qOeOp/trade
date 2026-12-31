@@ -287,6 +287,42 @@ class Resting(Strategy):
 '''
 
 
+TOLD = '''
+from nautilus_trader.model import BarType
+from nautilus_trader.trading import Strategy
+
+
+class Told(Strategy):
+    """Notes each change of the ends of its membership, on its bars and its contract's status."""
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.membership, self.seen = instrument_id, kw["universe_membership"], []
+
+    def on_start(self):
+        self.subscribe_bars(BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL"))
+        self.subscribe_instrument_status(self.iid)
+        self.look()
+
+    def look(self):
+        ends = [high for _, high in self.membership]
+        if not self.seen or self.seen[-1][1] != ends:
+            self.seen.append([self.clock.timestamp_ns(), ends])
+
+    def on_bar(self, bar):
+        self.look()
+
+    def on_instrument_status(self, status):
+        self.look()
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+
+
 @dataclass
 class NoConfig:
     """The streaming node loads an actor from a config path; the warm-up actor takes none."""
@@ -361,6 +397,8 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
     receipt = {"format": "market-coverage-v1", "symbol": symbol, "market_day": "c" * 32, "timeframe": "1m",
                "start_ns": START * 10**6, "end_ns": END * 10**6,
                "historical_terms": "CURRENT_SNAPSHOT_APPROXIMATION", "terms_observed_at": observed_at,
+               "coverage": {"member_months": [], "listing_delisting": {"data_bounds_proxy": {"last": {
+                   "first_open_ms": int(bars["ts_open"][0]), "last_open_ms": int(bars["ts_open"][-1])} if len(minutes) else None}}},
                "assumed": dict(instrument.ASSUMED), "pieces": [piece]}
     (path / "export.json").write_text(json.dumps(receipt))
 
@@ -1145,6 +1183,33 @@ class StreamTests(unittest.TestCase):
         self.assertTrue(all("created at" in item for item in late))
         self.assertTrue(summary["integrity_findings"][0].startswith("ORDERS_DENIED_OR_REJECTED"))
         self.assertIn("(rejected Market CCCUSDT-E1-PERP.BINANCE is CLOSED, cannot accept order … x", summary["integrity_findings"][0])
+
+    def test_a_source_learns_of_a_contracts_end_when_it_is_known_and_of_its_months_as_they_come(self):
+        """#6590: as in Paper and Live. A window's end inside a month is no end of the membership either."""
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw)
+            symbols = market(work / "market")
+            window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
+            source = work / "told.py"
+            source.write_text(TOLD)
+            universe = {symbol: ((START * 10**6, END * 10**6),) for symbol in symbols}
+            _, by_coin, _ = run.replay(
+                read_market(work / "market", symbols, "c" * 32, window.start_ns, window.end_ns), window,
+                load_strategy(source, "Told", hashlib.sha256(TOLD.encode()).hexdigest()), universe, work)
+        february = (START + 31 * DAY) * 10**6
+        notice = (START + DAY + 10 * MIN - 1) * 10**6
+        self.assertEqual(by_coin["AAA"].seen, [[START * 10**6, [february]]])
+        first, *later = by_coin["CCC_E1"].seen
+        self.assertEqual((first[1], later), ([february], [[notice, [notice]]]))
+        march, april = february + 28 * DAY * 10**6, february + 59 * DAY * 10**6
+        given = load.KnownMembership([[START * 10**6, march], [march + 1, april]], START * 10**6 + 5, march - 2_000_009)
+        for at, known in ((0, [february]), (february - 1_000_001, [february]), (february - 1_000_000, [march]), (march - 2_000_010, [march]),
+                          (march - 2_000_009, [march - 2_000_009]), (april, [march - 2_000_009])):
+            given.now = lambda at=at: at
+            self.assertEqual([high for _, high in given], known, at)
+        halted = {"start_ns": START * 10**6 + 1, "sources": [], "events": []}
+        self.assertEqual(load.source_membership([(START * 10**6, march)], halted, START * 10**6 + 1, march),
+                         ([[february, march]], None), "after a halt of no notice, from the next month on")
 
     def test_a_settlement_between_two_ticks_closes_the_position_at_exactly_its_price(self):
         """As a Paper run's inferred price may lie (#6390): on the contract's own terms Nautilus leaves it open."""

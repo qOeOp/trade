@@ -123,9 +123,11 @@ class Compare(unittest.TestCase):
         ended = [initialized("P1", "ENTRY"), canceled]
         again = [*ended, initialized("P1", "ENTRY"),
                  {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(3)}, filled("P1", close_of(3), "107.0", "1")]
+        paused = {**{key: value for key, value in unread.items() if key != "code"}, "reason": "the run is stopping"}  # #6839
         halted = {**unread, "code": "PAPER_INSTRUMENT"}  # #6814: the contract's own state, also when Paper alone decided
         for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([unread], again, replay, "entry_gate"),
                                              ([halted], ended, replay, "entry_gate"), ([halted], ended, [], "entry_gate"),
+                                             ([paused], ended, replay, "entry_gate"), ([paused], ended, [], "unexplained"),
                                              ([unread], ended, [], "unexplained"), ([], ended, replay, "unexplained")):
             with self.subTest(noted=noted, events=len(events), replayed=bool(theirs)):
                 lines = [*noted, *journal(events, 5)]  # the runner's order (engine.paper_terms.release)
@@ -429,7 +431,7 @@ class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
     def compared_run(self, events_written: bool, preliminary: bool = False,
-                     until: int | None = None, stage=None, remote: bool = False) -> tuple[list[str], dict]:
+                     until: int | None = None, stage=None, remote: bool = False, source: bytes = b"") -> tuple[list[str], dict]:
         import json
         from unittest import mock
         from market import export, sources
@@ -464,7 +466,7 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(compare.db, "connect"), \
                 mock.patch.object(compare.records, "read_paper_run", return_value=row), \
                 mock.patch.object(compare.records, "seal_of", return_value=None if until else {}), \
-                mock.patch.object(compare.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
+                mock.patch.object(compare.records, "read_source", return_value={"source": source, "entry_class": "E"}), \
                 mock.patch.object(compare, "_journal", return_value=lines), \
                 mock.patch.object(compare.records, "paper_files", return_value={}) as sealed_files, \
                 contextlib.ExitStack() as cut, \
@@ -505,6 +507,12 @@ class InputTests(unittest.TestCase):
                              [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
+
+    def test_a_preliminary_comparison_reads_the_kinds_its_source_names(self):
+        """#6605 item 8: it read every kind for every contract, whatever the source follows."""
+        for source, kinds in ((b"", []), (b"DataType(PremiumIndex)", ["premium_index"])):
+            self.compared_run(True, preliminary=True, source=source)
+            self.assertEqual(self.overlaid.args[4], kinds)
 
     def test_an_archive_that_does_not_cover_the_run_refuses_before_any_binance_read(self):
         """#5890: a rate-limited Binance kept COMPARE_UNCOVERED waiting 22 minutes on the published settlements."""

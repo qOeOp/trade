@@ -41,13 +41,8 @@ class Delayed(unittest.TestCase):
             run.stop()
             code = run.wait_exit(600)
             context = f"seed {seed}\n{run.log()[-3000:]}\n{stopping}\n{run.events()[-6:]}"
-            if stopping:  # a late account read ends the run (live/README.md): still flat
-                refused = run.named("entry_refused")[0]
-                self.assertEqual((stopping[0]["reason"], code), ("entry_admission_failed", 1), context)
-                self.assertEqual(refused["code"], "LIVE_OBSERVATION_STALE", context)
-            else:
-                self.assertEqual((run.events()[-1]["event"], code), ("clean_stop", 0), context)
-                self.assertGreater(len(run.venue.trades), 3, context)
+            self.assertEqual((stopping, run.events()[-1]["event"], code), ([], "clean_stop", 0), context)
+            self.assertGreater(len(run.venue.trades), 3, context)
             self.assertEqual(run.named("unresolved"), [], context)
             self.assertEqual((run.venue.open_orders(), run.venue.open_algos()), ([], []), context)
             self.assertEqual({key: found.amount for key, found in run.venue.positions.items() if found.amount}, {}, context)

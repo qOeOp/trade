@@ -53,6 +53,23 @@ REMEMBERING = RECOVERABLE.replace("        return {}\n\n    def on_load(self, st
         print("probe seen", self.iid, *self.seen, flush=True)
 ''', 1)
 
+# The same with one: the entry it waits for the end of, and while it does it enters no more.
+WAITING = RECOVERABLE.replace("        return {}\n\n    def on_load(self, state):\n        pass\n", '''        return {"pending": str(self.pending or "").encode()}
+
+    def on_load(self, state):
+        self.pending = state["pending"].decode() or None
+        print("probe loaded", self.iid, self.pending, flush=True)
+''', 1).replace("        self.limited = False\n", "        self.limited = False\n        self.pending = None\n", 1).replace(
+    "            self.submit_order(order)\n            if code == 6:", '''            print("probe refuses" if self.pending else "probe enters", self.iid, flush=True)
+            if self.pending:
+                return
+            self.pending = str(order.client_order_id)
+            self.submit_order(order)
+            if code == 6:''', 1).replace("    def on_order_event(self, event):\n", '''    def on_order_event(self, event):
+        if type(event).__name__ in ("OrderFilled", "OrderCanceled") and str(event.client_order_id) == self.pending:
+            self.pending = None
+''', 1)
+
 
 class Exchange(Venue):
     """The venue with the public reads a settlement's price comes from; `priced` once it answered the last of them."""
@@ -190,6 +207,25 @@ class PaperPauseTests(unittest.TestCase):
             events = gzip.decompress((run.output / "reports/order_events.jsonl.gz").read_bytes()).splitlines()
             self.assertEqual(sum(json.loads(event)["type"] == "OrderFilled" for event in events),
                              len(run.lines("order", type="OrderFilled")))
+
+    def test_an_entry_waiting_as_a_pause_comes_ends_for_its_source(self):
+        """#6839: dropped untold, it stayed pending in the source's saved state and the source never entered again."""
+        with PaperRun(WAITING) as run:
+            run.start()
+            run.hold()
+            run.venue.hang("GET", "/fapi/v1/exchangeInfo", 4.0, times=50)
+            entered = run.said().count(f"probe enters {OTHER_IID}")
+            run.venue.bar(OTHER, TERMS["price"], volume=2)
+            run.wait(lambda: run.said().count(f"probe enters {OTHER_IID}") > entered, "the entry")
+            run.pause()
+            run.venue.clear_faults()
+            [unsent] = run.lines("entry_not_sent", instrument_id=OTHER_IID)
+            self.assertEqual((unsent["reason"], [event["type"] for event in run.lines("order", client_order_id=unsent["client_order_id"])]),
+                             ("the run is stopping", ["OrderInitialized", "OrderCanceled"]))
+            run.resume()
+            run.wait(lambda: f"probe loaded {OTHER_IID} None" in run.said(), "the source's state")
+            run.venue.bar(OTHER, TERMS["price"], volume=2)
+            run.wait(lambda: run.said().count(f"probe enters {OTHER_IID}") > entered + 1, "the next entry")
 
     def paused_at(self, offset_ms: int, late: bool = False) -> None:
         """A pause asked `offset_ms` from a minute's close leaves a checkpoint, and over the resume the source has every

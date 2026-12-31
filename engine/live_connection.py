@@ -8,9 +8,10 @@ type it decided on; otherwise it alone is denied natively and the run goes on (t
 cannot clear refuses at once and ends the run (rc7's Python Strategy has no native deny_order), except a
 missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an entry staged then, and a new one (after a
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
-the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit or fails
-(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28), and one its source submits while its market exit runs (the user,
-2026-11-25), or a GTD one that waits in the queue until Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
+the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit, fails
+(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28) or does not end in time (the owner, 2026-12-31; #6787), and one its source submits while its market exit runs (the user,
+2026-11-25) or while the run is being interrupted (the owner, 2026-12-30; #6752), or a GTD one that waits in the queue until
+Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its
 positions and the Observer can still stop.
 
@@ -21,7 +22,7 @@ positions every 20 s) repairs what a reconnect's replay misses; two agreeing rea
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
 after the read and is not unknown: one in flight only disagrees until it settles, and one known only as closed, or by a
-former ID, is judged unknown when the next read shows it again. No data is patched, and only a restart's
+former ID, is judged unknown when the next read shows it again. A kline is only ever Binance's own (engine.live_refetch), and only a restart's
 warm-up (design §3.3, §3.4) rebuilds the source's input. The same comparison runs every PERIODIC_SECONDS while entries are
 open, so a feed that looks connected but is dead is found too. While the account is flat, a connection near Binance's
 24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary.

@@ -1,6 +1,6 @@
 """Run-local lifecycle state and evidence; orders and positions stay in native cache."""
 from __future__ import annotations
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
 import json
@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any
 from collections.abc import Callable
-from nautilus_trader.model import OrderStatus, PositionSide
+from nautilus_trader.model import OrderSide, OrderStatus, PositionSide
 from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
@@ -23,6 +23,7 @@ from engine.live_evidence import Evidence
 from engine.live_settlement import Settlement
 from engine.live_observation import AccountObservation
 from engine.config import symbol_of
+from engine.live_refetch import Refetch
 from engine.live_records import owned, pending_orders, strategy_ids
 from engine.order_rules import native_cache
 
@@ -138,8 +139,9 @@ class Session:
     stop_held: dict = field(default_factory=dict)
     phantoms: dict[str, Decimal] = field(default_factory=dict)
     priced: dict[str, float] = field(default_factory=dict)  # contract -> when a finishing start last asked for its bars
-    resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection
+    resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection or an expiry
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
+    excess: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # as gaps (check_excess)
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
     matching: frozenset[str] = frozenset()
     # Contract -> its working orders that the last two comparisons did not list, and the positions such an order was to
@@ -148,10 +150,12 @@ class Session:
     closed_at_venue: set[str] = field(default_factory=set)
     unplaced: set[str] = field(default_factory=set)  # the SUBMITTED stops Binance does not hold (engine.live_refused.unlisted_stops)
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
-    submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
+    # Order Binance has not answered -> [since, last query]; None before this start first looks (follow_submissions).
+    submitted: dict[str, list[float]] | None = None
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)
+    refetch: Refetch = field(default_factory=Refetch)  # a run's reads of klines Binance did not push
     delisting: Any = None  # a run's read of the contracts Binance schedules for delisting (engine.delisting.Poll)
     kline_events: Any = None  # a run's closed-kline event times (engine.kline_events.KlineEvents)
     evidence: Evidence = field(init=False)
@@ -340,14 +344,39 @@ class Session:
             self.event("protection_missing", strict=False, positions=late)
             self.begin_stop("protection_missing")
 
+    def check_excess(self, cache, now: float) -> None:
+        """Journal once each position whose resting stops hold more than it (none of it left included) while another
+        position of the run is open on that side of its contract: Binance would fill the rest out of that one (#6593),
+        where the replay's and Paper's venue shrinks the stop with its position. Timed as check_protection; the run
+        goes on. A position Binance closed without the run hearing of it (closed_at_venue) is left out with its stops
+        until a comparison settles it, after which an excess already journalled may be journalled again."""
+        held: dict[tuple, dict] = {}
+        for position in owned(cache.positions_open, self.manifest):
+            if str(position.id) not in self.closed_at_venue:
+                held.setdefault((position.instrument_id, position.side), {})[position.id] = position.quantity.as_decimal()
+        stops: dict[tuple, Decimal] = defaultdict(Decimal)
+        for order in owned(cache.orders_open, self.manifest) if held else ():
+            stop = protection.native(order, self.matching)
+            if stop.reduce_only and stop.order_type in protection.STOP_TYPES and stop.status == "ACCEPTED" and \
+                    str(order.venue_order_id) not in self.missing.get(symbol_of(order.instrument_id), ()):
+                side = PositionSide.LONG if order.side == OrderSide.SELL else PositionSide.SHORT
+                stops[order.instrument_id, side, cache.position_id(order.client_order_id)] += stop.leaves
+        symbols = {str(position): symbol_of(contract) for (contract, side, position), quantity in stops.items()
+                   if str(position) not in self.closed_at_venue and held.get((contract, side), {}).keys() - {position}
+                   and quantity > held[contract, side].get(position, 0)}
+        for position in self.excess.update(round(now * 1_000_000_000), dict.fromkeys(symbols, (Decimal(0), False))):
+            self.event("stops_exceed_position", strict=False, symbol=symbols[position], position=position)
+
     def follow_submissions(self, cache, now: float) -> None:
-        """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
+        """The run's orders Binance has not answered, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
         in-flight index, which holds every SUBMITTED order: Cache.orders would build each order the run ever sent,
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.status == OrderStatus.SUBMITTED or self.stopping and order.venue_order_id is None}  # a stop asked its cancel
-        self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
+                 if order.venue_order_id is None}  # SUBMITTED, or its cancel was asked for since
+        # One this start inherited is asked for, and closes entries, at once: what became of it comes first (#6605).
+        asked = now if self.submitted is not None else now - SUBMISSION_QUERY_SECONDS
+        self.submitted = {cid: (self.submitted or {}).get(cid, [now, asked]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
             if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:

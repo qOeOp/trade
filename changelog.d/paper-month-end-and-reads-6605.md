@@ -1,0 +1,2 @@
+- Fixed — Paper: a start some minutes before a month's end, with a contract that leaves the universe then, is refused before it is declared also when the recovery check or a long warm-up takes it over the month's end. It was declared and then refused by its runner (#6605).
+- Fixed — Paper: a preliminary comparison no longer reads from Binance the open interest and index klines of every contract when the run's source names neither (#6605).

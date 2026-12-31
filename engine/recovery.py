@@ -119,6 +119,7 @@ class Recovery(Cuts):
         ids = {str(inputs.strategy_id) for inputs, _ in started}
         runner, loaded = self.fresh(), list[Any]()
         instance: Any
+        runner._runner_built_ns = at  # type: ignore[attr-defined]  # it is given the membership known then
         # The new process builds every instance on its one module in listing order, those not started yet too; they
         # keep their warm-up (the started ones warm again below).
         for instance in list[Any](strategy_runtime.STRATEGIES.values()):

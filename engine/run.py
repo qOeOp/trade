@@ -72,11 +72,10 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
-    catalog_files, declared_text, file_bounds, given_membership,
-    months_missing, noticed, rows_absent, source_membership,
+    KnownMembership, catalog_files, declared_text, file_bounds,
+    months_missing, rows_absent, source_membership,
     fee_model, listed, load_strategy, read_market, require_flow,
-    strategy_metadata, termination,
-    terms_approximations,
+    strategy_metadata, termination, terms_approximations,
     trading_end, volume_short,
     with_margins,
 )
@@ -98,9 +97,9 @@ class StrategyInputs:
     instrument_id: str
     trade_start_ns: int  # T: the instance's warm-up and first decision (engine.plan_instances)
     strategy_id: str
-    universe_membership: list
+    universe_membership: list  # its whole intervals, which the source reads as engine.load.KnownMembership gives them
     funding_history: list = field(default_factory=list)  # [settled_ns, rate text]: the declared settlements by T
-    noticed_ns: int | None = None  # a comparison's: when its run gave the source the PRE_CLOSE (engine.load.Noticed)
+    stop_ns: int | None = None  # when they stop: the PRE_CLOSE of its delisting, else the end of its trading
 
 
 class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
@@ -110,6 +109,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
     _source_constructor_args: tuple[tuple, dict]
     _runner_warmup: tuple[tuple[str, int], ...]
     _runner_funding: int
+    _runner_built_ns = 0  # when a recovered process builds it (engine.recovery); else at its own start
 
     def __new__(cls, config: StrategyInputs):
         instrument_id = InstrumentId.from_str(config.instrument_id)
@@ -119,7 +119,8 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
             trade_start_ns=config.trade_start_ns,
             execution_bar_minutes=EXECUTION_BAR_MINUTES,
             strategy_id=strategy_id,
-            universe_membership=given_membership(config.universe_membership, config.noticed_ns),
+            universe_membership=KnownMembership(
+                config.universe_membership, max(config.trade_start_ns, cls._runner_built_ns), config.stop_ns),
         )
         return strategy_runtime.allocate_strategy(cls, strategy_id, args, kwargs)
 
@@ -132,8 +133,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
                             vars(type(self))["_runner_funding"], settlements=[
                                 warmup.funding_update(args[0], int(at), rate) for at, rate in config.funding_history])
         super().__init__(*args, **kwargs)
-        if config.noticed_ns is not None:
-            kwargs["universe_membership"].now = lambda: strategy_ns(strategy_runtime.STRATEGIES[config.instrument_id])
+        kwargs["universe_membership"].now = lambda: strategy_ns(strategy_runtime.STRATEGIES[config.instrument_id])
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = config.trade_start_ns
         # self is a combined Strategy subclass
@@ -611,17 +611,17 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
          tracks: tuple[str, ...]) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
-    of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
-    quotes (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else
-    its <code>_MISSING (engine.tracks); the days of an imported month without rows are a limitation. Of kline_flow, the
-    klines of the declared periods it reads hold their row or are listed as a limitation; a month not imported to its
-    end is KLINE_FLOW_MISSING. volume_short's are listed too."""
+    of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported quotes
+    (quote environment), trade ticks (when exported) and each of `tracks` (the runner's flags) it streams, else its
+    <code>_MISSING (engine.tracks), but metrics only as warmup.metrics_due says; days without rows are a limitation. The
+    klines of the declared periods hold their kline_flow row or are listed; a month not imported to its end is KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
     limitations += terms_approximations(rows, window.end_ns) + [
         text for name in sorted(tracks, key=lambda name: name != "metrics") if TRACKS[name].filed  # metrics first
         for text in rows_absent(planned, window.end_ns, TRACKS[name].type_name, TRACKS[name].words)]
+    early: list[str] = []
     for name, track in TRACKS.items():
         if name == "kline_flow":  # its klines are read, not its months (require_flow)
             continue
@@ -632,23 +632,23 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
             if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
             months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
-            if months:
-                missing.append(f"{row['symbol']} {', '.join(months)}")
+            months = warmup.metrics_due(row, months, early) if months and name == "metrics" else months
+            missing += [f"{row['symbol']} {', '.join(months)}"] if months else []
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
                                                    f"trading window: {'; '.join(missing)}")
-    limitations += volume_short(planned, strategy.warmup, window) + (
+    limitations += ([f"{warmup.EARLY}: {'; '.join(early)}"] if early else []) + volume_short(planned, strategy.warmup, window) + (
         require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
         strategy_id=row["strategy_id"],
-        universe_membership=[[max(low, trade_start), high] for low, high in
-                             source_membership(pool[row["symbol"]], row["episode"]) if high > trade_start],
-        noticed_ns=noticed(row["episode"]),
+        universe_membership=members,
+        stop_ns=stop,
         funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
             settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
-    )) for row, trade_start in planned]
+    )) for row, trade_start in planned
+        for members, stop in [source_membership(pool[row["symbol"]], row["episode"], trade_start, window.end_ns)]]
     return inputs, limitations, settled, stamps
 
 

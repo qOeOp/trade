@@ -47,7 +47,7 @@ jobs:
         shard: [1, 2]
     name: tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # each part takes about 21 minutes (December 2026)
+    timeout-minutes: 35 # each part takes 20 to 25 minutes, its slowest module alone 21 (2026-12-31)
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

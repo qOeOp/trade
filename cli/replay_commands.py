@@ -70,7 +70,7 @@ def replay_report(args):
 def replay_reproduce(args):
     from replay import reproduce
     return reproduce.reproduce(args.trial_id, Path(args.output), ledger=db.profile(args.ledger),
-                               market=profiles.market(args.market), image=args.image)
+                               market=profiles.market(args.market), image=args.image, klines=args.klines)
 
 
 COMMANDS = [
@@ -221,6 +221,8 @@ COMMANDS = [
          option("--image", help="replay on this CI image of main instead (a run after a product update; not for a "
                                 "precheck; in the service image only the paired replay runtime); default: the newest "
                                 "image the run reached, else its own (in the service image: its own)"),
+         option("--klines", nargs="+", default=[], choices=("3m", "5m"), help="count these klines in the recorded input identity too: "
+                "for a control run whose source does not declare an interval imported on demand that a new grid candidate does"),
          epilog="Records an explore trial in the ledger. Hands over the directory only when its results equal the "
                 "recorded ones: every table on the run's own image; on another image fills, positions, exposures and "
                 "returns_series, with the other tables listed in tables_differing. A match lets the run count that "

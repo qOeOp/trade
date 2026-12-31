@@ -165,6 +165,33 @@ class LedgerBaseTests(unittest.TestCase):
         with db.connect(profile, "reader") as conn:
             self.assertEqual(conn.rows("SELECT COUNT(*) FROM dolt_status"), [(0,)])
 
+    def test_the_writer_may_insert_everywhere_but_where_the_administrator_records_earlier_looks(self):
+        """What earlier lines' ledgers counted sets the holdout gate: written with the schema, by nothing after it."""
+        profile = self.service.ledger("granted")
+        grants = " ".join(grant for (grant,) in self.service.sql(
+            profile, f"SHOW GRANTS FOR '{db.account_name(profile.database, 'writer')}'@'%'"))
+        with db.connect(profile, "writer") as conn:
+            tables = {name for name, kind in conn.rows("SHOW FULL TABLES") if kind == "BASE TABLE"} - {"earlier_look"}
+            for table in tables:
+                self.assertRegex(grants, f"INSERT[^`]* ON `{profile.database}`.`{table}`")
+            columns = "(line, trade_start, trade_end, symbols, trials) VALUES ('v0.1', '2024-01-01', '2025-01-01', 'A', 1)"
+            for statement in (f"INSERT INTO earlier_look {columns}", f"REPLACE INTO earlier_look {columns}",
+                              "UPDATE earlier_look SET trials = 1", "DELETE FROM earlier_look"):
+                with self.subTest(statement):
+                    self.assertEqual(refused(conn.rows, statement).code, "LEDGER_PERMISSION")
+            self.assertEqual(conn.rows("SELECT COUNT(*) FROM earlier_look"), [(0,)])
+
+    def test_earlier_looks_are_one_row_a_line_window_and_contracts(self):
+        profile = self.service.ledger("looked")
+        insert = "INSERT INTO earlier_look (line, trade_start, trade_end, symbols, trials) VALUES "
+        self.service.sql(profile, insert + "('v0.1', '2024-01-01', '2025-01-01', 'A,B', 2), "
+                                           "('v0.1', '2024-01-01', '2025-01-01', 'A', 2)")
+        for row, why in (("('v0.1', '2024-01-01', '2025-01-01', 'A,B', 3)", "counted twice"),
+                         ("('v0.2', '2024-01-01', '2025-01-01', 'A', 0)", "no look"),
+                         ("('v0.2', '2025-01-01', '2025-01-01', 'A', 1)", "an empty window")):
+            with self.subTest(why), self.assertRaises(pymysql.MySQLError):
+                self.service.sql(profile, insert + row)
+
     def test_init_result_holds_no_password(self):
         result = db.init("nopass", "test_nopass", self.profile.service_root, "isolated", dolt_binary=BINARY)
         config = server.service_config(self.profile.service_root)

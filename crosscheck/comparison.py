@@ -8,7 +8,7 @@ with its own refusal) and passes them with that record to crosscheck.rerun.repla
 with its own keys. The replay runs the run's source on its image over the same window, with the same instruments, leverage and starting balance and the same warm-up (the source's WARMUP, requested at the
 window's start), and the membership the run had: to the end of the window's last month, as Paper and Live read it
 month by month (engine.membership), not cut at the window's end, and from the moment the run's source heard of a contract's
-delisting only to there (engine.load.Noticed), so a source that checks an entry's expiry against
+delisting only to there (engine.load.KnownMembership), so a source that checks an entry's expiry against
 it sends the entries of the window's last order lifetime as the run did; it is no trial and writes nothing to a
 ledger.
 
@@ -44,7 +44,8 @@ time: it counts as the side connection's gap, with the reason, when that connect
 lines), else as unknown.
 
 A kline longer than a minute is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its
-close (the run's late_aggregate rows, engine.realtime.MarketRows), or decided without it (its kline_missing rows).
+close (the run's late_aggregate rows, engine.realtime.MarketRows), or decided without it (its kline_missing rows). A
+kline of any period that never came or that Live read from REST counts as one (live.compare.never_came).
 
 A first difference also carries, over the same span, the early bars of its contract with the largest lead (a live bar
 the run's clock stamped before its close: that clock was behind the venue's), its unknown bars and those in a gap of the side connection with the reasons, and the bars Binance

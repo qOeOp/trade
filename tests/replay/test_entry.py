@@ -992,7 +992,7 @@ class SealedReplayTests(unittest.TestCase):
         """Ceremony audit A5: a seal does not hash its export again before it runs; one held a while (a history
         test's shared export) is still compared with the bytes as exported."""
         exported = registration_inputs.market_inputs(self.world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
-                                                     None, True)
+                                                     None, True, klines=tuple)
         with Path(exported["membership_file"]).open("ab") as file:
             file.write(b"\n")
         try:

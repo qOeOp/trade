@@ -43,11 +43,13 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   identity, so a baseline that later comparisons build on declares and starts early enough for a
   variant with a longer indicator.
 - `universe_membership` is a sequence of `(start_ns, end_ns)` UTC intervals in which the instrument is
-  in the monthly universe (empty when the replay names contracts the universe never held), cut at
-  its listing and at its first PRE_CLOSE or termination when a lifecycle bundle is given. In Paper
-  and Live it grows by each month the instrument stays a member and ends when Binance schedules the
-  instrument's delisting, so read it when deciding: a copy keeps only what it held. A
-  contract outside these intervals takes no new positions. Use native `reduce_only=True` for every
+  in the monthly universe (empty when the replay names contracts the universe never held). In a
+  replay as in Paper and Live it holds what is known at that time: it reaches the end of the
+  current month, grows by each month the instrument stays a member, and ends at the instrument's
+  PRE_CLOSE only from then on. Read it when deciding: a copy taken at construction stops trading
+  after its first month. End resting entries on PRE_CLOSE itself; nothing tells of it earlier. A stop
+  of trading that no lifecycle bundle announces comes without warning, and an order or position it
+  meets makes the run invalid: record the bundle. A contract outside these intervals takes no new positions. Use native `reduce_only=True` for every
   exit and protective order there, including an order intended only to close. End all non-reduce-only
   entry orders and their partially filled remainders by the cutoff. The
   independent audit checks the trusted intervals, native flags, submissions, fills and old residuals;
@@ -81,8 +83,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing
   stop not yet activated: its activation price), which ends it; it is held as above only if the interruption
   crossed a funding settlement; an activated trailing stop (one without an activation price activates at once)
-  or a trigger on another price than the last or the mark makes every interruption end the run. A
-  trailing stop needs an initial trigger price, or replay and Paper deny it (Nautilus's own `OrderDenied` reason `MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
+  or a trigger on another price than the last or the mark makes every interruption end the run. The
+  restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
   do not submit its stop again, which breaches the stop rule below. A resume past a bucket end of a
   declared period hands the klines it missed (also those of another contract of the run it
@@ -109,15 +111,20 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
   `close_position`, `market_exit`) holds at most the contract's `max_market_quantity`
   (`market_coverage`, `terms`) where that is known: keep the position within it, or enter with a LIMIT
-  and stop with a STOP_LIMIT. A
+  and stop with a STOP_LIMIT. A trailing stop needs a
+  first `trigger_price`, or replay and Paper deny it (Nautilus's own `OrderDenied` reason
+  `MARKET_PRICE_UNAVAILABLE`): one offset from the latest price. Binance is never sent it, so Live's
+  stop starts one offset away, and a nearer trigger would stop only the replay and Paper out. A
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
   target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
-  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. When the stop
-  holds less than its position (check on its `OrderAccepted` and on later fills), replace it at most
+  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. Replace a stop
+  that holds less than its position (check on its `OrderAccepted` and on later fills), and, while
+  another position is open on its side, one that holds more, as after a partial exit: Binance would
+  fill the rest out of that other position. Replace it at most
   once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in

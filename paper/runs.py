@@ -449,7 +449,7 @@ def start_prepared(profile: db.LedgerProfile, given: dict, image_ref: str, runti
     if prior := _declared(profile, op_id, asked, given["symbols"] if given["scope"] == "symbols" else None):
         return prior
     preparation.require_recovery(given["candidate"], given["source"])
-    preparation.require_members(given["membership"], given["symbols"], time.time_ns())
+    preparation.require_members(given["membership"], given["symbols"], time.time_ns(), given["input_start_within_ns"])
     identity = image.resolve(runtime or image.EXECUTION, execution=True)
     if identity["image_ref"] != image_ref:
         raise refuse("EXEC_MACHINE_VERSION", "this machine's runtime image changed while the start was prepared")

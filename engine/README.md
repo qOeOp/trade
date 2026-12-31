@@ -49,11 +49,12 @@ The runner takes the strategy reference, the inputs, the window and the account,
   `--universe` (the membership file it wrote) and the symbols; the runner checks each Catalog's
   `export.json` against the market day, the window and the one-minute timeframe. Every strategy instance
   receives its contract's membership as `universe_membership` ([UTC start, end) nanosecond
-  intervals, cut at the listing and at the first PRE_CLOSE or termination of its lifecycle
-  episode); the source manages exits, and the independent audit requires only-reduce orders
+  intervals), as known at its clock (`engine.load.KnownMembership`): from the listing to the end of the current UTC month,
+  and cut at the first PRE_CLOSE of its lifecycle episode only from that time on. A termination without a PRE_CLOSE cuts it at
+  the termination itself; the audit then refuses an order or position still open there. The source manages exits, and the independent audit requires only-reduce orders
   outside those intervals and checks that old entry residuals have ended. A contract whose episode does not intersect the window gets no instance.
-  In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
-  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and ends at the first read of Binance's contract list that
+  In Paper and Live the months come from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
+  (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and a membership ends at the first read of Binance's contract list that
   shows the contract's delisting scheduled, until a read shows it withdrawn (`delisting_scheduled`): an entry outside it is not sent in
   Paper, ending `CANCELED`, and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
 - **Window.** `--start`, `--trade-start` and `--end` need an explicit `Z` or UTC offset (whole
@@ -180,8 +181,9 @@ entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run g
 `TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
-goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again. Two
-are only journalled: one past its contract's delisting time, where the audit takes no order event, and one whose order the
+goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still
+waiting as the run pauses does too, before the source's state is saved for the resume. Three
+are only journalled: one a source submits in answer to that end at a pause, which could go on without end; one past its contract's delisting time, where the audit takes no order event, and one whose order the
 source had submitted before. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
@@ -244,7 +246,9 @@ the research-round skill's [trades and metrics](../.agents/skills/research-round
 
 - **Refusals.** A UTC month of a planned contract's trading window without a quote or trade is `QUOTES_MISSING` or
   `TRADES_MISSING`; one the market has not imported, `METRICS_MISSING`, `PREMIUM_INDEX_MISSING` or `INDEX_PRICE_MISSING`,
-  while days without a row in an imported one are a limitation. `KLINE_FLOW_MISSING` goes by the klines read, the warm-up's included; up to
+  while days without a row in an imported one are a limitation. A month in which the stored minutes show that a contract, no
+  member, did not trade needs no metrics (`engine.warmup.metrics_due`). Nor does one before its first stored minute, unless it is a
+  member there; the result lists those months, since earlier bars that were never imported look the same. `KLINE_FLOW_MISSING` goes by the klines read, the warm-up's included; up to
   200 single klines without a row are listed as a limitation. Subscribing to any other kind the run does not stream, or for a
   contract outside it, is the kind's `_NOT_SERVED`: a replay is refused after the chunk, Paper at the tick, Live at once. So is native
   `subscribe_trades`, in every mode.

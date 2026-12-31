@@ -730,6 +730,26 @@ class PauseTests(unittest.TestCase):
         handle.stop.assert_called_once()
         self.cancel.assert_not_called()
 
+    def test_only_a_pause_that_saves_its_sources_state_ends_a_waiting_entry(self):
+        """#6839: a refused recovery and a held run without the protocol save none."""
+        for supported, ready, reason, ends in ((True, True, "SIGTERM", True), (True, False, "SIGTERM", False),
+                                               (False, True, "SIGTERM", False), (True, True, "STOP_FILE", False)):
+            with self.subTest(supported=supported, ready=ready, reason=reason):
+                session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=ready, refused=None, held=False, holding=not supported,
+                                          supported=supported, saved=None, callback=nullcontext, restore_deadline=float("inf"),
+                                          before_stop=mock.Mock(), try_cut=mock.Mock(), due=mock.Mock(return_value=None))
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                self.recorder.stopping_since = None
+                item = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send=mock.Mock(), end=mock.Mock())
+                item.reading.changed = []
+                item.reading.done.set()
+                with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"), \
+                        mock.patch.object(paper.paper_terms, "QUEUE", [item]):
+                    paper_journal.request_stop(reason)
+                    self.recorder.on_stop_timer(None)
+                self.assertEqual((item.end.call_count, item.send.call_count), (int(ends), 0))
+
     def test_a_pause_waits_for_a_bar_or_event_held_for_its_close(self):
         """Session.cut refuses while engine.boundary holds something, so the pause waits for it."""
         self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
@@ -1817,6 +1837,27 @@ class EntryTermsTests(unittest.TestCase):
         self.sent.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")
+
+    def test_a_pause_ends_each_waiting_entry_for_its_source_but_none_submitted_in_answer(self):
+        """#6839: the source's state is saved for the resume, after which no order could end the entry it waits for."""
+        for value in (paper_journal.STOP, paper_journal.STOP_REASON, paper.paper_terms.QUEUE):
+            self.addCleanup(value.clear)
+        source, release = self.source(), functools.partial(paper.paper_terms.release, paper_journal.journal, paper_journal.request_stop, pausing=True)
+        orders = [SimpleNamespace(is_reduce_only=False, client_order_id=f"O-{n}", ts_init=7) for n in range(5)]
+        answers = iter(orders[2:4])
+        self.ended.side_effect = lambda *_: [paper_source._PaperConfigured.submit_order(source, order) for order in [next(answers, None)] if order]
+        with mock.patch.object(klines, "get_json", return_value=self.exchange("0.10")):
+            for waiting in (orders[:2], orders[2:4], orders[4:]):  # two at the pause, one each answers with, one of a later bar
+                if waiting != orders[2:4]:
+                    for order in waiting:
+                        paper_source._PaperConfigured.submit_order(source, order)  # type: ignore[arg-type]
+                    for item in paper.paper_terms.QUEUE:
+                        item.reading.done.wait(5)
+                self.assertTrue(all(item.reading.done.is_set() for item in paper.paper_terms.QUEUE))  # the pause waits for no answer's read
+                release(stopping=True)
+        self.assertEqual([call.args[1] for call in self.ended.call_args_list], [*orders[:2], orders[4]])
+        self.assertEqual([call.kwargs["client_order_id"] for call in self.journal.call_args_list], [f"O-{n}" for n in range(5)])
+        self.assertEqual((paper.paper_terms.QUEUE, self.sent.call_args_list), ([], []))
 
     def test_a_cancelled_waiting_entry_is_never_sent_and_is_ended_natively(self):
         for sent_on, both, command in ((0, False, lambda source, name: source.cancel_order(name)),

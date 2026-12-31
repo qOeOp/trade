@@ -135,11 +135,12 @@ class Order(Strategy):
     WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
     WARMUP_FUNDING
     PAPER_RECOVERY = 1
-    EVENTS = []
+    EVENTS, ENDS = [], {}
 
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
         self.iid = str(instrument_id)[:3]
+        Order.ENDS[self.iid] = [high for _, high in kw["universe_membership"]]
 
     def on_historical_bars(self, bars):
         Order.EVENTS.append(("hist", self.iid, len(bars)))
@@ -226,8 +227,8 @@ class RecoveryCheckTests(unittest.TestCase):
             self.check("bad")
         self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
 
-    def recover_order(self, warmup: str, rows: list[dict]) -> list[tuple]:
-        """The ORDER source's warm-up events after the one cut of a recovered replay of `rows`."""
+    def recover_order(self, warmup: str, rows: list[dict]):
+        """The ORDER source's class, with its warm-up events after the one cut of a recovered replay of `rows`."""
         path = self.root / "order.py"
         path.write_text(ORDER.replace("WARMUP_FUNDING", warmup))
         loaded = load_strategy(path, "Order", hashlib.sha256(path.read_bytes()).hexdigest())
@@ -246,12 +247,12 @@ class RecoveryCheckTests(unittest.TestCase):
                                  ACCOUNT_CONTRACT, cuts=cuts)
         again.engine.dispose()
         self.assertEqual(cuts.count, 1)
-        return sys.modules[f"_strategy_{loaded.content_hash}"].Order.EVENTS
+        return sys.modules[f"_strategy_{loaded.content_hash}"].Order
 
     def test_every_recovered_instance_gets_its_history_before_any_loads_and_all_load_before_any_starts(self):
         """#5359, #5361: as Paper recovers a pool (engine.history.begin), each instance's declared history arrives,
         then every on_load, then every on_start."""
-        self.assertEqual(self.recover_order("", self.rows[:3]),
+        self.assertEqual(self.recover_order("", self.rows[:3]).EVENTS,
                          [*(("hist", name, 2) for name in ("AAA", "BBB", "CCC")),
                           *(("load", name) for name in ("AAA", "BBB", "CCC")),
                           *(("start", name) for name in ("AAA", "BBB", "CCC"))])
@@ -263,9 +264,16 @@ class RecoveryCheckTests(unittest.TestCase):
             contract(self.root / "funded", symbol, np.arange(DAYS * 1440), [0, 8 * 60, 16 * 60, 24 * 60],
                      seed=seed + 1)
         rows = read_market(self.root / "funded", self.symbols[:3], "c" * 32, START * NS, END * NS)
-        events = self.recover_order('WARMUP["FUNDING"] = 1', rows)
+        events = self.recover_order('WARMUP["FUNDING"] = 1', rows).EVENTS
         self.assertEqual([event for event in events if event[0] == "funding"],
                          [("funding", name, 1) for name in ("AAA", "BBB", "CCC")])
+
+    def test_a_recovered_source_is_built_on_the_membership_known_at_the_cut(self):
+        """#6590: a month that began since the start is known to the process that recovers. Days stand for months."""
+        day = DAY * NS
+        with mock.patch("engine.load.month_end_ns", lambda at: at // day * day + day):
+            self.assertEqual(set(map(tuple, self.recover_order("", self.rows[:3]).ENDS.values())),
+                             {(START * NS + 2 * day,)})
 
     def test_a_cut_with_no_started_instance_recovers_nothing(self):
         """#5360: a cut before which no instance has started (a gap in the market) counts no recovery, so the check

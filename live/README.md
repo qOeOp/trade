@@ -105,7 +105,8 @@ state and the cash budget before the native submit:
   entry (`LIVE_CONNECTION_UNVERIFIED`), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
 
-An entry refused at any of these steps, a late or incomplete account read included, ends the run, but for the cases below: each entry not yet sent is
+An entry refused at any of these steps, an incomplete account read or one over 30 seconds old when judged (the host slept)
+included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
 only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`), unless the read has no usable
 server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
@@ -113,7 +114,8 @@ server time; one whose read finds its contract not `TRADING` is denied natively 
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
-refuses the connection; a 5xx, a 429 or a lost connection is tried three times) is denied natively as well, never sent, and the
+refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
+(`LIVE_OBSERVATION_STALE`: Binance answers late or not at all), is denied natively as well, never sent, and the
 run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it
 each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
 takes, every one. During a ban with more than five seconds left they are denied without a request; one with less left is
@@ -186,7 +188,13 @@ reads in a row close them, or three when the first two are about different contr
 followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
 order on their contract, and entries then stay closed for the run, as after changed account modes.
 
-**A missing external bar** on any contract is not patched. A longer kline that has not come a minute after its close is
+**A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,
+`klines_fetched` with the bar types read and those `unread`) and reaches the source in the same order as a pushed one, with its
+trades and taker buys if the source follows them. All that are missing at a close are read or, when they do not fit the
+request budget, during a ban or while entries are closed, as after a dropped connection, none; never two closes of a kline in a
+row. A run whose source has registered a Nautilus indicator reads none: a push that still came would count in it twice. `live compare` counts one as received late. What is not read within the minute is missing:
+
+**A missing external bar** on any contract is not made up. A longer kline that has not come a minute after its close is
 missing before the source decides on that close (`kline_missing`, a row each), and the first kline after a start is checked
 against the warm-up's end; a contract Binance does not list as trading, or whose minutes stopped too, has none to miss. Entries on every contract close and working ones are withdrawn; a
 position keeps its instance and exits, and entries meanwhile are denied natively. While the run holds no position no instance
@@ -250,7 +258,10 @@ closes a position, are not known.
 **Stop coverage.** Every second each open position needs stop coverage (`engine.protection`, the audit's rule), read from the
 native cache. A gap that outlasts 90 seconds from when it opened (or from the last fill of a triggered stop that is closing
 the whole position), or a check that cannot run, marks the run failed and takes the STOP path. A STOP_MARKET left larger than
-its leg still covers it: Binance closes what the leg holds. A stop that ended while the user stream was down still counts
+its leg still covers it: Binance closes what the leg holds. While the run holds another position on that side, the stop
+would fill the rest out of that one: after 90 seconds the run journals `stops_exceed_position` once and Telegram names the contract; the
+run goes on. It does not look at a position Binance closed without the run hearing its fill, nor in a start that only holds
+positions. A stop that ended while the user stream was down still counts
 until two comparisons in a row miss it at Binance: that opens the gap if Binance holds more there
 than the run's other stops cover, and the run asks Binance for the order. The answer also books what the stop
 filled (without its commission, which that answer does not carry). A stop whose submission Binance answered with a 429 or
@@ -275,7 +286,7 @@ protective orders until flat.
   `venue_flat`. If that read fails, or after 10 seconds without its answer, closes go from the cache; an answer that comes
   later still counts.
 - It submits at most five closes a second (`engine.config.MAX_ORDER_SUBMIT_RATE`) and waits up to 30 seconds after the last position's first one. A close that rate denies was never sent and
-  is submitted again; one Binance certainly did not take is sent again at most three times (`close_resent`). A close rejected
+  is submitted again; one Binance certainly did not take, or ended as `EXPIRED` with some of it unfilled, is sent again for what is left at most three times (`close_resent`). A close that ends so
   more often, or one whose outcome could not be learned (`INFLIGHT_TIMEOUT`: Binance may have filled it), is not retried: the
   node stops **with the position open and possibly no stop on the venue**, and `status` says `unresolved`
   ([Unresolved Live runs](#unresolved-live-runs)).
@@ -290,8 +301,8 @@ protective orders until flat.
 - A clean stop requires the completed native state and a fresh exchange observation to agree. Unknown outcomes retain the
   account slot and private originals.
 
-**An order whose submission stays unanswered** (SUBMITTED) is asked for every 10 seconds from 10 seconds on, with entries
-closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
+**An order whose submission stays unanswered**, its cancel asked for since or not, is asked for every 10 seconds from 10 seconds on
+(at once, when a start inherits it), with entries closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
 (`submission_unresolved`), which closes the positions it knows ("The STOP path"). A held start asks for those it inherited,
 without the 120-second bound.
 
@@ -315,7 +326,11 @@ told by Telegram; the run goes on.
 
 A run has an optional duration (none: it runs until stopped), counted from its first arming. A host restart, a release or
 `docker stop` interrupts it instead of stopping it (design §3.4): working entries get their cancels, positions and their
-exchange stops stay, and the runner records `interrupted` and exits 3.
+exchange stops stay, and the runner records `interrupted` and exits 3. An entry the source sends meanwhile, in answer to such a
+cancel or to a fill, is denied natively (`entry_denied`, `entry_while_interrupted`) and is no failure of the source; an order that
+breaks a rule, one sent from within that denial, or any other failure of the source still ends the run. An order whose submission Binance has not answered by then
+does not fail that start: the interruption waits 30 seconds for the cancel of an entry, and the start again first learns what became of it. Only a
+Binance ban that also refuses the deletion of the listen key still ends the run `unresolved` then.
 
 | How the latest start ended | What follows |
 |---|---|
@@ -334,6 +349,12 @@ warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
 during a hold ends it as `reconcile` does.
+
+A start again also holds on a flat account while the journal leaves an order submitted and nothing heard of it (an interruption or a
+kill came before Binance's answer). It cancels that order if it is an entry, and asks for it by its client order ID, never sending it again. The start
+ends (`held_flat`) once the order has its end and the account is flat, or once ten reads (about five minutes) found nothing at Binance,
+and the next one trades. If Binance never knew the order, that one opens nothing and still ends the run after 120 seconds (`submission_unresolved`), as
+does one Binance rejected; a STOP before the outcome is known ends it `unresolved`.
 
 A held start checks what protects the positions it inherited (`engine/live_held.py`): on each side of each contract the stops
 at Binance that close it must hold at least the position's quantity. It journals `held_covered`, or `held_uncovered` with the

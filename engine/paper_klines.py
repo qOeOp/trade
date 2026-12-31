@@ -8,8 +8,9 @@ ranking another one computes from it. Whether one is missing is read by the cloc
 submitted and again when it would be sent, so it does not matter which instance came first.
 
 Entries reopen once the kline or a later one of its type was handed to the source, or its contract no longer trades. When a
-later one came first the source goes on without the lost one, as after a missing minute; Live instead starts again on complete
-bars (engine.live_bars), and shares what counts as lost (engine.boundary.lost)."""
+later one came first the source goes on without the lost one, as after a missing minute; Live instead reads it from Binance's
+REST (engine.live_refetch) and, if that fails, starts again on complete bars (engine.live_bars), and shares what counts as lost
+(engine.boundary.lost)."""
 from __future__ import annotations
 
 from engine import boundary, paper_journal, strategy as strategy_runtime

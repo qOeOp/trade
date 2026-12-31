@@ -57,9 +57,9 @@ item, direction `unchanged` with slice and measure null and a reason saying why 
 cannot change, with the parent's passed research run as control. It holds only when the version's
 position cycles equal the control's; never predict a direction the change cannot move.
 
-Before execution, specify the response to improved, not_significant, loss, zero_activity and
-invalid in prediction.outcomes. Conditions and outcomes are frozen with the registration; later
-interpretation belongs in judgments.
+Before execution, specify the response to improved, not_significant and loss in
+prediction.outcomes; a run without activity or an invalid one is diagnosed and repaired. Outcomes
+are frozen with the registration; later interpretation belongs in judgments.
 
 ## Retunes
 

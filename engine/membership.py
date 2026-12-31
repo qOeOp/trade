@@ -11,12 +11,12 @@ its delisting scheduled it is no member either, as in a replay from the notice o
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
 
-from engine.config import Refusal
+from engine.config import Refusal, month_end_ns
 
 MONTHS = "membership"  # beside the universe file
 # How long before a month its file is first tried: a contract that has traded on that day already meets the rule's last
@@ -49,13 +49,6 @@ def month_due(inputs: Path, first: str, now_ns: int) -> str | None:
     last = max([first, *(path.stem for path in (inputs / MONTHS).glob("*.json"))])
     begins = month_end_ns(int(datetime.fromisoformat(f"{last}-01T00:00:00+00:00").timestamp()) * 10**9)
     return f"{datetime.fromtimestamp(begins // 10**9, UTC):%Y-%m}" if now_ns >= begins - AHEAD_NS else None
-
-
-def month_end_ns(at_ns: int) -> int:
-    """The first instant of the UTC month after the one holding `at_ns`."""
-    moment = datetime.fromtimestamp(at_ns // 10**9, UTC)
-    following = date(moment.year + moment.month // 12, moment.month % 12 + 1, 1)
-    return int(datetime(following.year, following.month, 1, tzinfo=UTC).timestamp()) * 10**9
 
 
 def opening(intervals, start_ns: int, end_ns: int) -> list[tuple[int, int]]:

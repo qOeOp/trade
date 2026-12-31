@@ -38,7 +38,7 @@ from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
 from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, flat, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
-from engine.live_records import contract, journal, keep, pending_orders, write_json
+from engine.live_records import contract, journal, keep, pending_orders, unanswered, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
 from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
@@ -67,6 +67,8 @@ RECONCILING, STORAGE = "startup reconciliation failed: ", "failed while finalizi
 # All that rc7's run() says when its shutdown failed in the Binance execution client's disconnect alone: any other error
 # of that shutdown is joined to it.
 UNDISCONNECTED = "Failed to disconnect execution clients: BINANCE"
+# How rc7 ends a run in which Binance has not answered an order's submission.
+UNANSWERED = "Submission recovery incomplete at shutdown: unresolved client order IDs "
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -256,7 +258,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             snapshot["clock"] = clock
         if resuming:
             require_clock(snapshot)
-            if session.begun_stop is None and flat(snapshot):
+            unsettled_order = unanswered(journal(args.output))
+            if session.begun_stop is None and flat(snapshot) and not unsettled_order:
                 snapshot = {**observer.snapshot(manifest["symbols"], fees=True), "clock": clock}
         answered = moment()
     except Refusal as exc:
@@ -278,8 +281,9 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         require_account_mode(snapshot, manifest, answered=answered)
         if session.begun_stop is not None:
             session.mode = "finish"  # no source, on a flat account too: the run is over once the stop is finished
-        elif not flat(snapshot):
-            session.mode = "held"  # observe only until the account is flat; the user is told
+        elif not flat(snapshot) or unsettled_order:
+            # Observe only until the account is flat and no order's outcome is unknown; the user is told.
+            session.mode = "held"
         session.armed_ns = json.loads(read_regular_file(args.output / "armed.json"))["observed_ns"]
         live_brake.resume(session, args.output)  # the first arming's cash floor and the highest equity since
         session.event("resuming", held=session.mode != "run", observation=observation)
@@ -351,6 +355,10 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 found = next((text for text in NOT_CONNECTED if said.startswith(text)), None)
                 if ban_refused_disconnect(session, node.cache, str(exc), observer):
                     print("Binance's ban refused the deletion of the listen key", file=sys.stderr)
+                elif UNANSWERED in said and STORAGE not in said and UNDISCONNECTED not in said and (
+                        session.interrupting or session.held_flat or session.rewarming):
+                    # `live logs` shows the line; the next start asks for them (#6605). Of the text only this: it may hold a signed URL.
+                    print(UNANSWERED + said.partition(UNANSWERED)[2].partition("]")[0] + "]", file=sys.stderr)
                 elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
                     raise
                 else:

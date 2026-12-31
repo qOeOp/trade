@@ -111,7 +111,7 @@ class MarketInputTests(unittest.TestCase):
         with seams.use(market=lambda profile: profile), patch.object(
                 self.market, "export_catalogs", wraps=self.market.export_catalogs) as exported:
             identity = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"symbols": ["BBBUSDT"]}, None, False, None,
-                                            notices={"BBBUSDT": 7})["identity"]
+                                            klines=tuple, notices={"BBBUSDT": 7})["identity"]
         self.assertEqual((identity.pop("run_notices"), exported.call_args.kwargs["notices"]), ({"BBBUSDT": 7}, {"BBBUSDT": 7}))
         self.assertEqual(identity, self.call(selection={"symbols": ["BBBUSDT"]})["identity"])
 
@@ -119,7 +119,7 @@ class MarketInputTests(unittest.TestCase):
         with seams.use(market=lambda profile: profile):
             return inputs.market_inputs(market or self.market, at, window,
                                         {"universe": True} if selection is None else selection,
-                                        lifecycle_bundle, True, None)
+                                        lifecycle_bundle, True, None, klines=tuple)
 
     def code(self, **kwargs) -> str:
         return refused(lambda: self.call(**kwargs)).code
@@ -150,8 +150,8 @@ class MarketInputTests(unittest.TestCase):
             given.append(kwargs["split_halts"])
             return export(*args, **kwargs)
         with patch.object(self.market, "export_catalogs", recorded), seams.use(market=lambda profile: profile):
-            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None)
-            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None,
+            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple)
+            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple,
                                  membership_end=LINE_WINDOW["end"])
         self.assertEqual(given, [True, False])
 
@@ -172,7 +172,7 @@ class MarketInputTests(unittest.TestCase):
                                       (False, False, False)):
             with self.subTest(desktop=desktop, fresh=fresh), patch.dict(os.environ, TRADE_EXPORTS=str(own)), \
                     seams.use(market=lambda profile: profile), patch.object(inputs.runtime_inputs, "wanted", return_value=desktop):
-                found = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, fresh, None)
+                found = inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, fresh, None, klines=tuple)
                 self.assertEqual(found["root"].parent == own, there)
                 self.assertNotEqual(found["membership_file"].parent.parent, own)  # the stages read it by its path
                 inputs.cleanup({**found, "fresh": True})
@@ -216,10 +216,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(episodes, {"AAAUSDT": [{"symbol": "AAAUSDT"}]})
         self.assertEqual(files["sources/delisting.html"], b"<p>delisted</p>")
         exported = inputs.market_inputs(world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
-                                        "lifecycle-" + MARKET_DAY, True, world.profile)
+                                        "lifecycle-" + MARKET_DAY, True, world.profile, klines=tuple)
         self.assertEqual(exported["identity"]["lifecycle_bundle"], "lifecycle-" + MARKET_DAY)
         self.assertTrue((Path(exported["root"]) / "lifecycle-evidence" / "sources" / "delisting.html").is_file())
-        plain = inputs.market_inputs(world.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None)
+        plain = inputs.market_inputs(world.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None, klines=tuple)
         self.assertNotEqual(plain["identity"]["export_content_sha256"], exported["identity"]["export_content_sha256"])
 
     def test_missing_unbound_or_damaged_lifecycle_evidence_is_refused(self):
@@ -241,7 +241,7 @@ class LifecycleTests(unittest.TestCase):
                              market=world.market)
         self.assertEqual(caught.code, "LIFECYCLE_INPUT")
         self.assertEqual(refused(inputs.market_inputs, world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
-                                 "lifecycle-" + "n" * 32, True, world.profile).code, "LIFECYCLE_INPUT")
+                                 "lifecycle-" + "n" * 32, True, world.profile, klines=tuple).code, "LIFECYCLE_INPUT")
 
     def test_an_export_names_the_intervals_imported_on_demand_it_holds(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -228,7 +228,7 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held). `settlements`: the
     contracts a Paper run settled at a delisting, at this time and price (engine.settlement), which the replay closes them at. `notices`:
     when the run gave its source each contract's PRE_CLOSE (engine.delisting) or, never given, ended its membership, which the replay gives it too, its
-    membership ending there from then on (engine.load.Noticed)."""
+    membership ending there from then on (engine.load.KnownMembership)."""
     from engine.membership import month_end_ns
     from replay import entry, held as holding
 

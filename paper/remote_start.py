@@ -26,13 +26,13 @@ from shared.exec_ssh import RemoteRefusal
 from shared.errors import Refusal, WriteStatus
 from shared.refusals import CATALOGUE, refuse
 
-FORMAT = "paper-start-v1"  # what a machine's listing says it takes (`start`), and what the request says it is
+FORMAT = "paper-start-v2"  # what a machine's listing says it takes (`start`), and what the request says it is
 RUNS = "/api/paper/runs"
 Send = Callable[[str, str, dict | None], tuple[int, dict]]  # shared.exec_ssh.send to one machine
 # A prepared start's fields and their JSON types (paper.preparation.prepare).
 FIELDS: dict[str, Any] = {"candidate": str, "source_sha256": str, "entry_class": str, "symbols": list,
                           "not_trading": (dict, type(None)), "market_day": str, "membership": dict, "terms": dict,
-                          "leverage": str, "scope": str}
+                          "leverage": str, "scope": str, "input_start_within_ns": int}
 
 
 def written(given: dict, image_ref: str) -> dict:
@@ -61,6 +61,8 @@ def read(value: Any) -> tuple[dict, str]:
     if not symbols or not all(isinstance(symbol, str) and SYMBOL.fullmatch(symbol) for symbol in symbols) \
             or len(set(symbols)) != len(symbols) or set(value["terms"]) != set(symbols):
         raise malformed("its contracts or their terms")
+    if value["input_start_within_ns"] < preparation.INPUT_START_WITHIN_NS:
+        raise malformed("its latest input start is sooner than any runner's")
     if value["scope"] not in ("symbols", "pool", "last") or not isinstance(value["membership"].get("membership"), dict) \
             or not isinstance(value["membership"].get("universe_rule"), str) \
             or not all(isinstance(both, str) for pair in (value["not_trading"] or {}).items() for both in pair):

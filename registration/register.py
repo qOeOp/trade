@@ -3,7 +3,7 @@
 `registration.retryable`, `registration.control_trial`).
 
 A registration locks one hypothesis before any replay of it: the pre-registered text (prediction, changed
-duties, rationale, sources, conditions), the control run and comparison design, the registration it retries,
+duties, rationale, sources), the control run and comparison design, the registration it retries,
 the grid of candidates with the source review of each one's precheck, and the execution identity the product
 probed (runtime image, market day, universe rule, lifecycle bundle, export content, comparable
 configuration): one research_registration row on its open line, its grid points and its design. Its parent
@@ -16,7 +16,7 @@ no more.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import contextlib
 from contextlib import AbstractContextManager
 import copy
@@ -35,11 +35,11 @@ from registration import (availability, comparability, duties, exposure, inputs 
                           reproduction, runner, seams, warmup)
 
 
-METHOD = "paired-circular-log-mean-v1"
-DESIGN_KEYS = ("method", "block_days", "resamples", "inner_resamples", "seed", "alpha", "minimum_effect",
-               "design_reason")
-DESIGN_MINIMA = {"block_days": 1, "resamples": 999, "inner_resamples": 99, "seed": 0}  # uncalibrated example values
-ALPHA_UPPER = 0.5  # uncalibrated example value
+# The comparison methods with their constants, which a registration names and does not store: a stored p-value stands for
+# the constants of its method, so another value is another method's name, and no entry is changed or removed (#6455).
+METHODS: dict[str, dict] = {"paired-circular-log-mean-v1": {
+    "block_days": 7, "resamples": 999, "inner_resamples": 99, "seed": 1, "alpha": 0.05}}  # uncalibrated example values
+DESIGN_KEYS = ("method", "minimum_effect", "design_reason")
 TEXT_LIMIT = 8000  # uncalibrated example value
 GRID_LIMIT = 5
 # A registration's execution identity as research_registration stores it (image_digest is image_ref's).
@@ -48,10 +48,10 @@ EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bund
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
-REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks", "conditions")
+REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks")
 # research_registration.body; changed_duties is not written but derived from the grid headers (duties.changed_duties)
-BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")
-OUTCOMES = ("improved", "not_significant", "loss", "zero_activity", "invalid")
+BODY_KEYS = ("prediction", "changed_duties", "rationale", "sources")
+OUTCOMES = ("improved", "not_significant", "loss")
 
 _TEXT = {"type": "string", "pattern": r"\S", "maxLength": TEXT_LIMIT}
 _PROSE = {"type": "string", "maxLength": TEXT_LIMIT}
@@ -78,8 +78,8 @@ def plan_schema() -> dict:
                                "duty); or, for a derived change meant to preserve behavior, which may change no "
                                "duty header line, every item direction unchanged with slice and measure null and "
                                "duty null or named, held only when the candidate's position cycles equal the "
-                               "control's; outcomes gives one next step for each of improved, not_significant, loss, "
-                               "zero_activity and invalid.",
+                               "control's; outcomes gives one next step for each of improved, not_significant and "
+                               "loss.",
                 "type": "object", "required": ["mechanism", "outcomes"], "additionalProperties": False,
                 "properties": {
                     "mechanism": {"type": "array", "items": {
@@ -108,9 +108,9 @@ def plan_schema() -> dict:
                                        "cites; each must already be in the ledger.",
                         "type": "array", "items": _BUNDLE},
             "comparison": {"description": "The declared paired test of the annual return against the control: "
-                                          "method, block_days, resamples, inner_resamples, seed, alpha, "
-                                          "minimum_effect and design_reason (values are uncalibrated examples, "
-                                          "locked with the registration); null exactly when control_trial_id is null.",
+                                          "method (which sets the block, the resamples, the seed and alpha), "
+                                          "minimum_effect and design_reason, locked with the registration; null "
+                                          "exactly when control_trial_id is null.",
                            "type": ["object", "null"]},
             "grid": {"description": "One to five published candidates (strategy_id@revision) with one parent and one "
                                     "published difference: the change this registration tests.",
@@ -118,8 +118,6 @@ def plan_schema() -> dict:
             "prechecks": {"description": "For each grid candidate (strategy_id@revision), the review_id of the source "
                                          "review of its native precheck on the registered runtime.",
                           "type": "object", "additionalProperties": _ID},
-            "conditions": {"description": "Where the conclusion of this trial applies (universe, window, costs).",
-                           **_TEXT},
             "retry_of": {"description": "The earlier registration_id that actually consumed a grid source being "
                                         "tried again, or whose failed trial of the same change (parent and "
                                         "difference; for a root, strategy_id) this grid repairs.", **_ID},
@@ -159,7 +157,7 @@ def _check_shape(body) -> None:
 
 
 def validate_design(value) -> None:
-    """Refuse unless the comparison design has exactly its eight fields of the right type and range."""
+    """Refuse unless the comparison design has exactly its three fields of the right type and range."""
     def invalid(why: str, field: str):
         return _invalid(f"comparison.{field}: {why}", f"comparison.{field}")
     if not isinstance(value, Mapping):
@@ -168,16 +166,8 @@ def validate_design(value) -> None:
         lacking, extra = sorted(set(DESIGN_KEYS) - set(value)), sorted(map(str, set(value) - set(DESIGN_KEYS)))
         raise _invalid("comparison must hold exactly " + ", ".join(DESIGN_KEYS),
                        *[f"comparison.{key}" for key in lacking + extra])
-    if value["method"] != METHOD:
-        raise invalid(f"must be {METHOD}", "method")
-    for field, minimum in DESIGN_MINIMA.items():
-        item = value[field]
-        if not isinstance(item, int) or isinstance(item, bool) or item < minimum:
-            raise invalid(f"must be an integer >= {minimum}", field)
-    alpha = value["alpha"]
-    if (not isinstance(alpha, (int, float)) or isinstance(alpha, bool) or not math.isfinite(alpha)
-            or not 0 < alpha < ALPHA_UPPER):
-        raise invalid(f"must be a finite number in (0, {ALPHA_UPPER})", "alpha")
+    if value["method"] not in list(METHODS):  # it may be no text
+        raise invalid(f"must be {' or '.join(METHODS)}", "method")
     effect = value["minimum_effect"]
     if not isinstance(effect, (int, float)) or isinstance(effect, bool) or not math.isfinite(effect) or effect < 0:
         raise invalid("must be a finite number >= 0", "minimum_effect")
@@ -554,6 +544,17 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
+def registered_klines(conn: db.LedgerConnection, image_ref: str, grid: Iterable[Mapping],
+                      control: int | None) -> frozenset[str]:
+    """warmup.declared_klines of a registration's grid sources and its control run's, read on its image: every grid
+    point's trial and the registration have one export identity."""
+    shas = {point["source_sha256"] for point in grid}
+    if control is not None:
+        shas.add(control_trial(conn, control)["source_sha256"])
+    found = [strategies.candidate_by_sha(conn, sha) for sha in sorted(shas)]
+    return warmup.declared_klines(seams.current.resolve_runtime(image_ref), [(item["source"], item["entry_class"]) for item in found])
+
+
 def _require_planned(identity: dict, runner_argv: list[str], exported: Mapping, sources: Mapping[str, tuple[bytes, str]],
                      held) -> None:
     """RUNNER_REFUSED when the image's runner would refuse the replay of a grid candidate (`sources`: ref -> (source, entry
@@ -604,9 +605,14 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
                                   "trade_end": trials.utc(parsed["window"]["end"])}, False, held,
                      given=frozenset(name for name, _ in sources))
+        declared = set[str]()  # registered_klines, once the export asks for them: a refused control is reproduced with them
+
+        def klines() -> set[str]:
+            declared.update(registered_klines(conn, identity["image_ref"], points, plan["control_trial_id"]))
+            return declared
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     tracks=parsed["tracks"])
+                                                     tracks=parsed["tracks"], klines=klines)
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
@@ -619,7 +625,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                              "input_start": trials.utc(parsed["window"]["start"]),
                              "trade_start": trials.utc(parsed["window"]["trade_start"]),
                              "trade_end": trials.utc(parsed["window"]["end"]),
-                             "symbols": sorted(set(inputs.get("symbols") or ()))}
+                             "symbols": sorted(set(inputs.get("symbols") or ())), "klines": sorted(declared)}
                 stored = {key: execution[key] for key in EXECUTION_COLUMNS}
                 payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
                 # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
@@ -667,6 +673,12 @@ REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial
 def design_of(row: Mapping) -> dict | None:
     """The DESIGN_KEYS of a research_registration row, None for one that declares no design."""
     return None if row["method"] is None else {key: row[key] for key in DESIGN_KEYS}
+
+
+def with_constants(design: Mapping) -> dict:
+    """A declared design with its method's constants, as the comparison computes with it."""
+    validate_design(design)
+    return {**design, **METHODS[design["method"]]}
 
 
 def load_registration(conn: db.LedgerConnection, registration_id) -> dict:
@@ -745,10 +757,8 @@ def bind(conn: db.LedgerConnection, registration_id: int, source_sha256: str, ro
     if conflicts:
         raise refuse("EXECUTION_MISMATCH", "the trial's execution differs from the registration in "
                      + ", ".join(conflicts) + (comparability.export_changed(
-                         ("" if registration["control_trial_id"] is None else
-                          f"`replay reproduce --trial-id {registration['control_trial_id']} --image "
-                          f"{registered['image_ref']} --output DIR`, then ")
-                         + "a new registration of the grid points not run yet")
+                         "a new registration of the grid points not run yet; where its control needs a reproduction first, the "
+                         "refusal of that registration gives the command")
                          if "input_identity" in conflicts else ""), missing=tuple(conflicts))
     plan = {"body": registration["body"], "control_trial_id": registration["control_trial_id"],
             "comparison": registration["comparison"], "retry_of": registration["retry_of"],

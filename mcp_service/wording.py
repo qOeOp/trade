@@ -102,7 +102,14 @@ class Wording:
                 found.append(f"{positionals.pop(0) if positionals else 'value'}={_value(word)}")
                 continue
             option, given, value = word.partition("=")
-            flag = isinstance(actions.get(option), argparse._StoreTrueAction)
+            action = actions.get(option)
+            if action is not None and action.nargs == "+" and option not in registry_tools.WITHHELD:  # every value, as the tool's list
+                values = [value] if given else []
+                while words and not words[0].startswith("--"):
+                    values.append(words.pop(0))
+                found.append(f"{self._named(option)}={json.dumps(values) if values else '...'}")
+                continue
+            flag = isinstance(action, argparse._StoreTrueAction)
             if not given and not flag and words and not words[0].startswith("--"):
                 given, value = "=", words.pop(0)
             if option == "--ledger":  # only a temporary ledger is an argument; any other is the service's own

@@ -35,10 +35,9 @@ SYMBOLS = ["AAAUSDT", "BBBUSDT"]
 MONTHS = ["2025-11", "2025-12", "2026-01", "2026-02"]
 ACCOUNT = {"starting_balance_usdt": "100000", "execution": "bars", "default_leverage": "3", "oms_type": "HEDGING",
            "fees": "assumed-v1"}
-DESIGN = {"method": "paired-circular-log-mean-v1", "block_days": 5, "resamples": 999, "inner_resamples": 99,
-          "seed": 7, "alpha": 0.05, "minimum_effect": 0.01, "design_reason": "five-day blocks for weekly cycles"}
+DESIGN = {"method": "paired-circular-log-mean-v1", "minimum_effect": 0.01, "design_reason": "one point a year pays for a rule"}
 OUTCOMES = {"improved": "refine further", "not_significant": "keep priority, change control",
-            "loss": "lower priority", "zero_activity": "check the volume cap", "invalid": "fix and retry"}
+            "loss": "lower priority"}
 
 
 def config(symbols=SYMBOLS, start="2025-12-31T00:00:00Z", trade_start="2026-01-01T00:00:00Z",
@@ -300,7 +299,7 @@ class World:
                 "rationale": {"external": "", "local": "the parent fills large orders late",
                               "conjecture": "capacity limits the edge"},
                 "sources": [], "comparison": dict(DESIGN),
-                "grid": list(grid), "conditions": "the full pool in the development window",
+                "grid": list(grid),
                 "prechecks": dict(reviews)}
         body.update(overrides)
         if "comparison" not in overrides and body["control_trial_id"] is None:

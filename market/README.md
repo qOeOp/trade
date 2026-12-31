@@ -88,7 +88,8 @@ writer, and read-only into paper and ide. It has no copy: its code fetches and r
   give; an archive kline that does not is replaced by public REST's, which warm-up reads in Paper and Live
   (`SOURCE_CONFLICT` when REST holds none). On incident days REST's own kline may differ from its minutes
   (`unlike_minutes`) or hold less volume than they do (`volume_short`, #6231): it is stored as given, coverage lists its day,
-  and a replay names those it reads in its limitations.
+  and a replay names those it reads in its limitations. Those of 3m and 5m, imported on demand, are in an export's input
+  identity only when a replayed source declares them (`registration.inputs.market_inputs`).
 - **Trades and taker buys of each kline** (`kline_flow.py`, [plan](../docs/plans/kline-taker-flow-20261224.zh.md)): the trade
   count, quote volume, and base and quote volume of the taker buys, taken only from a source row that is the stored kline. A
   kline no source gives so stays without (`flow.refused`). A minute's are not stored. They move no market day.
@@ -268,7 +269,8 @@ Each round, in this order:
 After each import and round the archive cache drops what the market holds and no later import reads (`market/archives.py`). A
 due contract's metrics month without a usable archive, while another contract holds rows of it, is stored as asked for and
 absent (`none` in the month file's footer, as for the index series): a replay runs through it and counts those days in its
-limitations, while a month not imported refuses it (`METRICS_MISSING`). A day no
+limitations, while a month not imported refuses it (`METRICS_MISSING`), unless the contract, no
+member, did not trade in it or has no stored minute before its end (#6601). A day no
 contract has a usable archive of, or of any later day, stays missing (`lagging`) and the newest market day stays before it:
 the cause is then Binance's format or this import.
 

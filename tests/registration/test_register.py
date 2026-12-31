@@ -145,7 +145,7 @@ class RegisterTests(unittest.TestCase):
         def rows():
             return self.world.conn.rows("SELECT COUNT(*) FROM research_registration")
 
-        body, before, head = self.derived(conditions="the runner refuses its replay"), rows(), db.head_commit(self.world.conn)
+        body, before, head = self.derived(rationale={"external": "", "local": "the runner refuses its replay", "conjecture": ""}), rows(), db.head_commit(self.world.conn)
         [candidate] = body["grid"]
         with seams.use(planned=planned):
             caught = refused(self.world.register, body, room=room)
@@ -170,7 +170,7 @@ class RegisterTests(unittest.TestCase):
 
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []
-        body = self.derived(conditions="the full pool, registered without a runtime")
+        body = self.derived(rationale={"external": "", "local": "registered without a runtime", "conjecture": ""})
         @contextlib.contextmanager
         def room(need):
             held.append(need)
@@ -248,7 +248,7 @@ class RegisterTests(unittest.TestCase):
 
     def test_shapes_window_duties_and_predictions_are_checked_before_writing(self):
         body = self.derived()
-        del body["conditions"]
+        del body["rationale"]
         self.assertEqual(self.code(body), "REGISTRATION_INVALID")
         self.assertEqual(self.code(self.derived(control_trial_id=1, comparison=None)), "REGISTRATION_INVALID",
                          "a control needs the comparison design")
@@ -872,7 +872,7 @@ class LineRecordTests(unittest.TestCase):
         exc = refused(world.research_trial, registered["registration_id"], self.child["source"], receipt=world.receipt(
             registered["registration_id"], None, export_content_sha256="d" * 64))
         self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("input_identity",)))
-        self.assertIn(f"`replay reproduce --trial-id {trial_id} --image {stored['execution']['image_ref']} ", exc.message)
+        self.assertIn("a new registration of the grid points not run yet", exc.message)
         kept = world.publish("recovery retrofit", changed=())  # behavior-preserving: no duty line (#5668)
         body = world.body([kept["candidate"]], {kept["candidate"]: world.prechecked(kept["source"])},
                           control_trial_id=trial_id)
@@ -943,7 +943,7 @@ class RetryTests(unittest.TestCase):
         """Condition (1): the trials of the retry chain do not count; without the link they do."""
         first, _ = self.attempt(None, "invalid")
         self.assertTrue(self.world.register(self.body)["replayed"], "the same registration again is a replay")
-        exc = refused(self.world.register, {**self.body, "conditions": "the pool, once more"})
+        exc = refused(self.world.register, {**self.body, "rationale": {"external": "", "local": "once more", "conjecture": ""}})
         self.assertEqual((exc.code, exc.missing), ("SOURCE_ALREADY_EXPOSED", ("rsi@1",)))
         retry = self.world.register({**self.body, "retry_of": first})["registration_id"]
         self.world.research_trial(retry, source("root"))

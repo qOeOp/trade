@@ -25,8 +25,8 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 
 | Code | What to do |
 |---|---|
-| `BOOTSTRAP_REFUSED` | The ledger found files but no `service.json`. Check that `TRADE_DATA` names the right directory before removing anything; [First start](../../deploy/README.md#first-start) says how to start over. |
-| `BOOTSTRAP_FAILED` | The repository could not be cloned or holds no ledger. A repository that does not exist shows as "permission denied". Fix the name on the page and press again. |
+| `BOOTSTRAP_REFUSED` | The ledger found files but no `service.json`, or an `earlier-looks.json` made for another line (the log names it). Check that `TRADE_DATA` names the right directory before removing anything; [First start](../../deploy/README.md#first-start) says what to do in each case. |
+| `BOOTSTRAP_FAILED` | The repository could not be cloned or holds no ledger. A repository that does not exist shows as "permission denied". Fix the name on the page and press again. When it says that nothing here says how often the earlier line's ledger looked at the market, the name is right: that ledger moves to a new line by an update on the computer that runs it. Update there first, then start here again. If that computer is gone, take down what started here (`docker compose -p trade-ide down`), install the last version of the earlier line, let it fetch the ledger, and update from it. |
 | `DOLTHUB_CREDENTIALS` | `$TRADE_DATA/dolthub` holds something other than a key, or `TRADE_UID` cannot write it. Empty it, or make it as `TRADE_UID`. |
 | `up -d` never finishes | The ledger waits for the page for up to 6 hours. Finish on the page; if `up` gave up meanwhile, run it again to start paper. |
 

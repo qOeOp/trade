@@ -28,6 +28,7 @@ class LostKlineTests(unittest.TestCase):
         close = (int(time.time() + 5) // STEP + 1) * STEP
         run.venue.withhold(SYMBOL, "5m")
         run.wait(lambda: time.time() > close - 50, STEP + 10, "the last minute before the close")
+        run.venue.fail("GET", "/fapi/v1/klines", 503)  # nor does Binance's REST give it (engine.live_refetch)
         for symbol in (SYMBOL, OTHER):  # each instance would enter on the close's minute; both follow SYMBOL's kline
             run.venue.bar(symbol, TERMS["price"], volume=2)
         run.ban_the_way_out("rewarming")

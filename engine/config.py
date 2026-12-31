@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import hashlib
 from decimal import Decimal, InvalidOperation
 import importlib.metadata
@@ -263,7 +263,8 @@ REFUSALS: dict[str, str] = {
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
     "METRICS_MISSING": "--metrics is given but some UTC month of an active contract's trading window is not imported. Days "
-                       "without rows in an imported month are a limitation of the result.",
+                       "without rows in an imported month are a limitation of the result. So are those of a month in which the contract, "
+                       "no member, did not trade by its stored minutes, or that ends before its first stored minute.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
     "PREMIUM_INDEX_MISSING": "--premium-index is given but some UTC month of an active contract's trading window is not "
@@ -585,6 +586,13 @@ def read_regular_file(path: Path) -> bytes:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise Refusal("SOURCE_UNREADABLE", f"not a regular file: {path}")
         return stream.read()
+
+
+def month_end_ns(at_ns: int) -> int:
+    """The first instant of the UTC month after the one holding `at_ns`."""
+    moment = datetime.fromtimestamp(at_ns // 10**9, UTC)
+    following = date(moment.year + moment.month // 12, moment.month % 12 + 1, 1)
+    return int(datetime(following.year, following.month, 1, tzinfo=UTC).timestamp()) * 10**9
 
 
 def read_universe(universe_path: Path | None, symbols: list[str]) -> dict[str, tuple[tuple[int, int], ...]]:
