@@ -13,7 +13,7 @@ from .control import NOTICED
 from .generation import JOURNAL
 from .live_configuration import ROOT
 from .durable import durable_json
-from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT
+from .release_host import LEDGER, NOTICE_TEXT, SERVICES
 from .telegram import RETRIED, Failure, settings, telegram
 
 
@@ -36,7 +36,7 @@ LOW_BYTES, CLEAR_BYTES = 10 * 2**30, 15 * 2**30
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
 # Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
 WEB_HEALTH = (("/api/live", "The Live control"), ("/api/paper/health", "The Paper controller"))
-# What an unhealthy compose service's own health check says (deploy/compose.yaml).
+# What an unhealthy compose service's own health check says (deploy/compose.yaml), where it has words of its own.
 UNHEALTHY = {"ledger": "its check cannot read the research ledger",
              "market-import": "an import is stopped or lagging, or its status is a day old"}
 
@@ -44,9 +44,9 @@ UNHEALTHY = {"ledger": "its check cannot read the research ledger",
 class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
-    answer, or whose Live control or Paper controller is not healthy behind it; a ledger or market-import
-    container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
-    stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
+    answer, or whose Live control or Paper controller is not healthy behind it; a long-lived compose service
+    (release_host.SERVICES) that exists and does not run, is unhealthy, was killed out of memory or restarted (not while
+    a cutover's archive steps have some stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
     held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a due UTC day
     boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
     runner exit, a stop the user did not ask for); a research ledger whose publish has failed
@@ -123,33 +123,14 @@ class Notices:
                                           "health probes all fail, so the IDE is unavailable. See docker ps "
                                           "and the active Web container's log."}
         self.observe("web", failing)
-        try:
-            if archiving:
-                raise LookupError  # unknown this tick, as an unreadable Docker
-            services = {}
-            for service, container, _ in FOLLOWERS:
-                found = condition(container)
-                if found is None:
-                    continue  # not deployed on this host
-                if found["health"] == "unhealthy":
-                    output = found.get("output")
-                    said = output.strip() if service in QUOTED_HEALTH and isinstance(output, str) else ""
-                    services[f"service:{service}:unhealthy"] = (
-                        f"The {service} service reports unhealthy: {UNHEALTHY[service]}"
-                        + (f" (its check: {said})." if HEALTH_TEXT.fullmatch(said) else "."))
-                if found["oom"] is True:
-                    services[f"service:{service}:oom"] = (
-                        f"The {service} container was killed out of memory at its last exit.")
-                restarts = found["restarts"]
-                if type(restarts) is int and restarts > 0:
-                    step = 1 << (restarts.bit_length() - 1)  # 1, 2, 4, ...: a restart loop is not sent every tick
-                    services[f"service:{service}:restarted:{step}"] = (
-                        f"The {service} container has restarted {restarts} times since it was created; the next "
-                        f"notice comes at {2 * step}.")
-            self.observe("services", services)
-            self.observe("backup", self.backup(condition(LEDGER)))
-        except Exception:
-            pass  # unknown this tick: what was sent stays sent
+        for service, container, _ in () if archiving else SERVICES:
+            # Each on its own: one that Docker cannot show is unknown this tick (what was sent of it stays sent) and
+            # hides no other.
+            with contextlib.suppress(Exception):
+                self.observe(f"service:{service}", self.service(service, container, condition(container)))
+        if not archiving:
+            with contextlib.suppress(Exception):
+                self.observe("backup", self.backup(condition(LEDGER)))
         try:
             paper = {}
             for run in probe("/api/paper/runs")["runs"]:
@@ -222,6 +203,32 @@ class Notices:
                 self.observe("ledger", facts)
         except Exception:
             pass
+
+    def service(self, service: str, container: str, found: dict | None) -> dict[str, str]:
+        """What is wrong with one compose service's container (`found`: DockerHost.condition)."""
+        if found is None:
+            return {}  # not deployed on this host
+        services = {}
+        if not found["running"]:
+            services[f"service:{service}:stopped"] = (
+                f"The {service} container is not running, and the release does not start a stopped service: see "
+                f"docker logs {container}. Unless you stopped it on purpose, start it (docker start).")
+        elif found["health"] == "unhealthy":
+            output = found.get("output")
+            said = output.strip() if service in QUOTED_HEALTH and isinstance(output, str) else ""
+            services[f"service:{service}:unhealthy"] = (
+                f"The {service} service reports unhealthy: {UNHEALTHY.get(service, 'its own health check fails')}"
+                + (f" (its check: {said})." if HEALTH_TEXT.fullmatch(said) else "."))
+        if found["oom"] is True:
+            services[f"service:{service}:oom"] = (
+                f"The {service} container was killed out of memory at its last exit.")
+        restarts = found["restarts"]
+        if type(restarts) is int and restarts > 0:
+            step = 1 << (restarts.bit_length() - 1)  # 1, 2, 4, ...: a restart loop is not sent every tick
+            services[f"service:{service}:restarted:{step}"] = (
+                f"The {service} container has restarted {restarts} times since it was created; the next "
+                f"notice comes at {2 * step}.")
+        return services
 
     def backup(self, ledger: dict | None) -> dict[str, str]:
         """The Paper backup's delay, which the ledger service's health check prints (ledger/service.py check). Raises

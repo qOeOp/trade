@@ -12,7 +12,7 @@ docs/plans/live-telegram-notify-20261110.zh.md records the decision.
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import copy
 from datetime import date, timedelta
 import os
@@ -218,10 +218,14 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     for run_id in state.listed(config.root):
         if run_id in skip:
             continue
+        launched_ns = None  # read before the state: an ending is never told under a later launch's key
+        with suppress(Exception):  # damaged records hide no run's notices
+            launched_ns = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         try:
             run, reason = views.observed(config.root, run_id)
         except Exception:
             continue  # unknown this tick; never a reason to stop the others
+        run["launched_ns"] = launched_ns
         run["source_name"] = _source_name(run)
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
@@ -397,15 +401,19 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
             attention.append(f"exit code {host['exit_code']}")
-        if terminal.get("source_failed") is True:
-            attention.append("the strategy source failed")
         value = _result(run)
         text = f"{name} ended: {NAMES[current]}.{reason}" + (f" Result: {value} USDT." if value is not None else "")
         if attention:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
+    # A run may be reconciled again, so each reconciliation's ending is told: one with something open also after a flat one.
+    ending = f"{run_id}:unresolved:{mode}" + (f":{run.get('launched_ns')}" if mode == "reconcile" else "")
+    if current == "unresolved" and terminal.get("event") in runs.FLAT:
+        result.append((f"{ending}:flat",
+                       f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
+                       f"Live page frees the account.{reason}"))
     elif current == "unresolved":
-        result.append((f"{run_id}:unresolved:{mode}",
+        result.append((ending,
                        f"{name} is UNRESOLVED and needs attention now: exposure may remain at Binance and nothing "
                        f"will close it. Follow 'Unresolved Live runs' in live/README.md.{reason}"))
     return result
@@ -415,10 +423,21 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
         "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
 
 
+def _open(run: dict) -> str:
+    """What a reopening opens: every contract but those that do not trade."""
+    halted = run.get("halted") or []
+    named = ", ".join(row["symbol"] + (f" ({row['status']})" if row["status"] else "") for row in halted)
+    if not halted:
+        return "entries are open"
+    if {row["symbol"] for row in halted} >= set(run.get("symbols") or [None]):
+        return f"entries stay closed, since no contract trades: {named}"
+    return f"entries are open except on {named}"
+
+
 def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
-    passed for ten minutes, a reason that holds them closed for the run, the contract not trading, and the reopening
-    after a notice."""
+    passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
+    after a notice or once such a contract trades again."""
     result, noticed = [], False
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
@@ -436,8 +455,9 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
-        elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
+        elif event == "entries_checking":
             noticed = True
+        elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             symbol = row.get("symbol") or "a contract"
             why = (f"Binance lists {symbol} as {row['status']}" if row.get("status")
                    else f"the delisting time of {symbol} has come")
@@ -466,7 +486,7 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "gone; cancel them at Binance if nothing needs them."))
         elif event == "entries_opened" and noticed:
             noticed = False
-            result.append((key, f"{name}: Binance and the run agree again; entries are open."))
+            result.append((key, f"{name}: Binance and the run agree again; {_open(run)}."))
     return result
 
 
@@ -571,7 +591,7 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
         text: str | None
         if event == "warmup":
             # Design §3.2 item 3: entries reopen once a start after a missing bar has warmed up again.
-            text, rewarming = "warmed up again after the missing bar; entries are open." if rewarming else None, False
+            text, rewarming = f"warmed up again after the missing bar; {_open(run)}." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
         elif event == "venue_flat_while_held" and row.get("settled"):

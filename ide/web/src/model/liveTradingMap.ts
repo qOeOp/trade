@@ -41,36 +41,36 @@ const GATE_TEXT: Record<string, string> = {
 // A process of the run ends at these, and the next one starts closed until it warms up (engine.live).
 const PROCESS_ENDS = new Set(["interrupted", "rewarming", "resuming", "finishing"]);
 
-type Moment = { ns: bigint; kind: "gate" | "restart"; event: string; reasons: readonly string[]; held: boolean | null; status: string | null };
+type Moment = { ns: bigint; kind: "gate" | "restart"; event: string; reasons: readonly string[]; held: boolean | null };
 
 function moments(run: LiveRunDto): Moment[] {
-  return [...(run.gate ?? []).map((row) => ({ ns: BigInt(row.observed_ns), kind: "gate" as const, event: row.event, reasons: row.reasons, held: null, status: row.status })),
-    ...(run.restarts ?? []).map((row) => ({ ns: BigInt(row.observed_ns), kind: "restart" as const, event: row.event, reasons: [], held: row.held, status: null }))]
+  return [...(run.gate ?? []).map((row) => ({ ns: BigInt(row.observed_ns), kind: "gate" as const, event: row.event, reasons: row.reasons, held: null })),
+    ...(run.restarts ?? []).map((row) => ({ ns: BigInt(row.observed_ns), kind: "restart" as const, event: row.event, reasons: [], held: row.held }))]
     .sort((a, b) => (a.ns < b.ns ? -1 : a.ns > b.ns ? 1 : 0));
 }
 
 /** A running run's entry gate now: closed until its latest start warms up (or while it holds an inherited position),
- *  then closed for each reason the gate gave since, until it reopened. */
+ *  then closed for each reason the gate gave since, until it reopened. A contract that does not trade closes entries on
+ *  itself alone. */
 function entriesOf(run: LiveRunDto): LiveRun["entries"] {
   if (run.host.state !== "running" || run.host.mode !== "run" || !run.restarts) return null;
-  let warmed = false, held = false, finishing = false, status: string | null = null;
+  let warmed = false, held = false, finishing = false;
   const closed = new Set<string>();
   for (const moment of moments(run)) {
     if (moment.kind === "restart" && PROCESS_ENDS.has(moment.event)) { warmed = false; held = moment.event === "resuming" && moment.held === true; finishing = moment.event === "finishing"; closed.clear(); }
     else if (moment.kind === "restart" && moment.event === "warmup") { warmed = true; held = false; }
-    else if (moment.event === "entries_closed" || moment.event === "connection_lost") {
-      moment.reasons.forEach((reason) => closed.add(reason));
-      if (moment.reasons.includes("contract_status")) status = moment.status;
-    }
+    else if (["entries_closed", "connection_lost", "entries_checking"].includes(moment.event)) moment.reasons.forEach((reason) => closed.add(reason));
     else if (moment.event === "entries_opened") closed.clear();
   }
   if (finishing) return { open: false, text: "Closed · finishing its stop" };
   if (held) return { open: false, text: "Closed · inherited position" };
   if (!warmed) return { open: false, text: "Closed · warming up" };
-  if (closed.size === 0) return { open: true, text: "Open" };
+  closed.delete("contract_status");
   // Binance's own status (SETTLING, DELIVERED, ...) tells a pause from a contract that will not trade again.
-  const reasonText = (reason: string) => reason === "contract_status" && status ? `${GATE_TEXT[reason]} (${status})`
-    : GATE_TEXT[reason] ?? reason.replaceAll("_", " ");
+  const halted = run.halted ?? [], named = halted.map((row) => row.status ? `${row.symbol} (${row.status})` : row.symbol).join(", ");
+  if (halted.length > 0 && run.symbols?.every((symbol) => halted.some((row) => row.symbol === symbol))) closed.add("contract_status");
+  if (closed.size === 0) return { open: true, text: halted.length > 0 ? `Open · not on ${named}` : "Open" };
+  const reasonText = (reason: string) => reason === "contract_status" ? `${GATE_TEXT[reason]}: ${named}` : GATE_TEXT[reason] ?? reason.replaceAll("_", " ");
   return { open: false, text: `Closed · ${[...closed].map(reasonText).join(", ")}` };
 }
 

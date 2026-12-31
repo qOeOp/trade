@@ -126,11 +126,11 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     processes' starts, the contracts Binance delisted (`ended`) and the orders that settled them (`delisted`: order ID ->
     delisting time), order events and equity path with the funding `settled` (which its account did not book), when each
     minute's snapshot was taken, when its source heard of a contract's delisting or, never told, the contract left the pool
-    for it (`noticed`), the entries not sent outside the pool (`gate`), when it was `held`, the interruptions it was held over and when it was paused
+    for it (`noticed`), the entries not sent outside the pool or, new to the run, without their terms read (`gate`), when it was `held`, the interruptions it was held over and when it was paused
     (every pause and resume, held or not: a run receives no mark while it is down, #5886).
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
-    starts, events, taken, held, unsent = [], [], {}, read.held_since, []
+    starts, events, taken, held, unsent, unread, begun = [], [], {}, read.held_since, [], [], set()
     for line in lines:
         kind = line["kind"]
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
@@ -140,8 +140,14 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
             name = line.get("client_order_id")
             known = (trailing or {}).get(name) if line.get("type") == "OrderInitialized" and isinstance(name, str) else None
             events.append({**line, **known} if known else line)
+            begun.add(name)
         elif kind == "entry_not_sent" and line.get("code") == "PAPER_NOT_A_MEMBER":
             unsent.append((line["instrument_id"], line["ts_ns"]))
+        elif kind == "entry_not_sent" and line.get("code") == "PAPER_TERMS_UNREAD":
+            # Written before the entry's own events (engine.paper_terms.release). An order with earlier ones was submitted
+            # again: the failed read explains nothing of its first submission.
+            if line["client_order_id"] not in begun:
+                unread.append(line["client_order_id"])
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
             taken[line["minute_ns"]] = line["wall_ns"]
     every, symbols = _resumes(lines)
@@ -149,7 +155,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
-            "ended": delistings.of(read), "gate": {"unsent": unsent},
+            "ended": delistings.of(read), "gate": {"unsent": unsent, "withdrawn": unread},
             "noticed": {**read.scheduled, **{symbol_of(iid): at for iid, at in read.noticed.items()}},
             "delisted": {order: line["termination_ns"] for line in read.settlements.values()
                          for order in line.get("orders") or ()},

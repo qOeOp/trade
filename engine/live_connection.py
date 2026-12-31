@@ -10,7 +10,7 @@ missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an ent
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
 the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit or fails
 (LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28), and one its source submits while its market exit runs (the user,
-2026-11-25). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
+2026-11-25), or a GTD one that waits in the queue until Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its
 positions and the Observer can still stop.
 
@@ -46,14 +46,13 @@ from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
+from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
 HELD_SECONDS = 600  # entries held closed this long by a failing check is a notice (design §3.2.4)
-RENEW_AFTER_SECONDS = 23 * 3600  # Binance closes a connection after 24 h (design §1)
-RENEW_SECONDS = range(20, 41)  # seconds of the minute, away from the bar boundary
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
@@ -264,13 +263,15 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
-def expired(pending) -> bool:
-    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
-
-
 def in_time(order) -> bool:
     """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
     return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+
+
+def expired(pending) -> bool:
+    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
+    denied alone."""
+    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns or not in_time(pending.order)
 
 
 def require_send_time(pending) -> None:

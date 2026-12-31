@@ -2,6 +2,7 @@
 data callbacks held until the next data dispatch, when the fills their data caused are applied, the instances a run plans and the event fields
 the live view draws from."""
 
+import email.message
 import functools
 import hashlib
 import io
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,6 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from nautilus_trader.adapters.binance import BinanceBar
+from nautilus_trader.common import SocketState
 from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 from nautilus_trader.trading import Strategy
@@ -581,6 +584,57 @@ class CacheLivenessTests(unittest.TestCase):
         health.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["STOP_FILE"])
         self.assertEqual([call.args[0] for call in journal.call_args_list], ["stop_requested"])
+
+
+class RenewalTests(unittest.TestCase):
+    """#6605: Binance's cut after 24 h could fall over a minute's last MARK, and a sound run's comparison diverged."""
+
+    def setUp(self):
+        self.now, self.second, self.old = 1000.0, 30, paper_recorder.RENEW_AFTER_SECONDS
+        session = mock.MagicMock(ready=True, held=False)
+        self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        for target, name, value in (
+                (paper_journal, "SESSION", session), (paper_recorder.time, "monotonic", lambda: self.now),
+                (paper_recorder.time, "gmtime", lambda: SimpleNamespace(tm_sec=self.second)),
+                (self.recorder, "_protection", mock.Mock()), (self.recorder, "_check_terms", mock.Mock()),
+                (paper_recorder.Recorder, "clock", mock.Mock()), (paper_recorder.Recorder, "cache", mock.Mock()),
+                (paper_recorder.Recorder, "subscribe_socket_state", mock.Mock()),
+                (paper_recorder.Recorder, "reconnect_socket", mock.Mock())):
+            self.enterContext(mock.patch.object(target, name, value))
+        self.renewed = paper_recorder.Recorder.reconnect_socket
+
+    def socket(self, state, endpoint="market"):
+        self.recorder.on_socket_state(SimpleNamespace(client_id="BINANCE", endpoint=endpoint, state=state, ts_event=1))
+
+    def renewals(self, now: float, second: int = 30) -> list[str]:
+        self.now, self.second = now, second
+        self.recorder.on_stop_timer(None)
+        found = [call.args[1] for call in self.renewed.call_args_list]
+        self.renewed.reset_mock()
+        return found
+
+    def test_the_first_connections_are_heard_of(self):
+        """rc7 hands on the events of the startup only to who subscribes at once."""
+        paper_journal.SESSION.start.side_effect = lambda *_: self.recorder.subscribe_socket_state.assert_called_once_with()
+        self.recorder.on_start()
+        paper_journal.SESSION.start.assert_called_once()
+
+    def test_an_old_connection_is_renewed_in_the_middle_of_a_minute(self):
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual([self.renewals(999 + self.old), self.renewals(1000 + self.old, 19), self.renewals(1000 + self.old, 41)],
+                         [[], [], []])
+        self.assertEqual(self.renewals(1000 + self.old, 20), ["market"])
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual([self.renewals(1001 + self.old), self.renewals(1000 + 2 * self.old, 40)], [[], ["market"]])
+
+    def test_none_is_renewed_while_another_is_down(self):
+        self.socket(SocketState.CONNECTED)
+        self.socket(SocketState.CONNECTED, "public")
+        self.assertEqual([self.renewals(1000 + self.old), self.renewals(1001 + self.old)], [["market"], []])
+        self.socket(SocketState.DISCONNECTED)
+        self.assertEqual(self.renewals(1060 + self.old), [])
+        self.socket(SocketState.CONNECTED)
+        self.assertEqual(self.renewals(1120 + self.old), ["public"])
 
 
 class PauseTests(unittest.TestCase):
@@ -1630,9 +1684,10 @@ class EntryTermsTests(unittest.TestCase):
         self.journal.reset_mock()
         left = SimpleNamespace(_runner_membership=SimpleNamespace(scheduled=True))
         with mock.patch.dict(paper_source.strategy_runtime.STRATEGIES, {str(IID): left}):
-            self.submit(self.exchange("0.10"))
+            for answer in (self.exchange("0.10"), OSError("connection reset")):
+                self.submit(answer)
         self.sent.assert_not_called()
-        self.assertEqual(self.journal.call_args.kwargs["code"], "PAPER_NOT_A_MEMBER")
+        self.assertEqual([call.kwargs["code"] for call in self.journal.call_args_list], ["PAPER_NOT_A_MEMBER"] * 2)
         order, get = self.submit(self.exchange("0.10", status="SETTLING"), reduce_only=True)
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)
@@ -1658,14 +1713,46 @@ class EntryTermsTests(unittest.TestCase):
         self.sent.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
 
-    def test_terms_binance_does_not_give_refuse_the_entry(self):
-        for answer in ({"symbols": [{"symbol": "ETHUSDT", "filters": []}]}, OSError("connection reset")):
-            with self.subTest(answer=answer):
-                self.submit(answer)
+    def test_an_answer_without_the_contract_refuses_the_entry(self):
+        self.submit({"symbols": [{"symbol": "ETHUSDT", "filters": []}]})
+        self.sent.assert_not_called()
+        self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
+
+    def test_a_failed_read_ends_only_its_entry_and_the_run_goes_on(self):
+        """#6748: a ban of some seconds says nothing of the contract's terms."""
+        def banned(status: int) -> urllib.error.HTTPError:
+            headers = email.message.Message()
+            headers["Retry-After"] = "10"
+            return urllib.error.HTTPError("https://fapi.binance.com/fapi/v1/exchangeInfo", status, "banned", headers, io.BytesIO())
+        for failure in (OSError("connection reset"), banned(429), banned(418), {"code": -1003}):
+            if isinstance(failure, urllib.error.HTTPError):
+                self.addCleanup(failure.close)
+            with self.subTest(failure=failure), \
+                    mock.patch.object(paper.paper_terms, "native_cache", lambda _: SimpleNamespace(order=lambda _: None)), \
+                    mock.patch.object(order_rules.OrderRules, "_runner_orders_allowed", return_value=True), \
+                    mock.patch.object(paper.paper_terms, "CANCELLER", mock.sentinel.canceller), \
+                    mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
+                self.journal.reset_mock()
+                self.sent.reset_mock()
+                order, _ = self.submit(failure)
                 self.sent.assert_not_called()
-                self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
-                paper_journal.STOP.clear()
-                paper_journal.STOP_REASON.clear()
+                ended.assert_called_once_with(mock.sentinel.canceller, order, paper.paper_terms.ENTRY_GATE)
+                self.assertFalse(paper_journal.STOP.is_set())
+                [call] = self.journal.call_args_list
+                self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
+                                 (("entry_not_sent",), "PAPER_TERMS_UNREAD", "O-1"))
+                self.assertIn("were not read", call.kwargs["reason"])
+                later, _ = self.submit(self.exchange("0.10"), name="O-2")
+                self.assertEqual([sent.args[0] for sent in self.sent.call_args_list], [later])
+
+    def test_a_failed_read_at_the_stop_ends_no_entry(self):
+        """Its source could answer the cancel with another entry while the last ones are released."""
+        paper_journal.STOP.set()
+        with mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
+            self.submit(OSError("connection reset"))
+        ended.assert_not_called()
+        self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
+                                             client_order_id="O-1")
 
     def test_a_slow_read_holds_only_its_entry_and_later_ones_not_the_node(self):
         """While Binance is slow to answer, the entry waits unsent and the node goes on: its submit returns at once, a

@@ -29,6 +29,15 @@ def egress_argv(manifest: dict) -> list[str]:
     return [*EGRESS_ARGV, "--environment", manifest["config"]["environment"]]
 
 
+class DockerFailed(LiveRefusal):
+    """Docker's client ended with a status of its own, so the call is over; one that timed out may still act."""
+
+    def __init__(self, verb: str, status: int):
+        # Docker output can include deployment paths; logs are read by a separate bounded command.
+        super().__init__("LIVE_DOCKER_UNAVAILABLE", f"Docker {verb} failed; retained execution needs inspection")
+        self.status = status
+
+
 def docker(*argv: str, timeout: float = 60) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["docker", *argv], capture_output=True, text=True, check=False, timeout=timeout,
@@ -43,8 +52,7 @@ def docker(*argv: str, timeout: float = 60) -> subprocess.CompletedProcess:
 def checked(*argv: str) -> str:
     result = docker(*argv)
     if result.returncode:
-        # Docker output can include deployment paths; logs are read by a separate bounded command.
-        raise state.fail("LIVE_DOCKER_UNAVAILABLE", f"Docker {argv[0]} failed; retained execution needs inspection")
+        raise DockerFailed(argv[0], result.returncode)
     return result.stdout.strip()
 
 
@@ -119,6 +127,28 @@ def inspect(kind: str, name: str) -> dict | None:
     except (ValueError, TypeError) as exc:
         raise state.fail("LIVE_DOCKER_UNAVAILABLE", "Docker returned no unique resource identity") from exc
 
+
+
+def never_ran(name: str, run_id: str, failure: Exception) -> bool:
+    """Whether the runner `name`, whose `docker run` just ended in `failure`, is proven never to have run: the client
+    gave its own answer (125 to 127) and Docker answers that no such container exists, or that it is the run's own,
+    created and never started, which is then removed. The client asks for the start itself, after the creation, so none
+    can follow its end; one still on its way makes the removal fail. Anything else is False: it may be alive."""
+    if not isinstance(failure, DockerFailed) or failure.status not in (125, 126, 127):
+        return False
+    try:
+        found = inspect("container", name)
+        if found is None:
+            return True
+        labels, status = (found.get("Config") or {}).get("Labels") or {}, found.get("State") or {}
+        if (labels.get(f"{LABEL}.run") != run_id or labels.get(f"{LABEL}.role") != "runner"
+                or status.get("Status") != "created" or status.get("Running") is not False
+                or not str(status.get("StartedAt")).startswith("0001-01-01T00:00:00")):
+            return False
+        checked("rm", found["Id"])  # without force: Docker refuses it for a container that runs
+        return True
+    except LiveRefusal:
+        return False
 
 
 def network_identity(name: str, run_id: str | None, expected_id: str | None = None) -> dict | None:
@@ -196,7 +226,8 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
             or actual_env != expected_env or len(actual_env) != len(config.get("Env", []))
             or binds != expected_mounts or len(binds) != sum(item.get("Type") == "bind" for item in mounts)
             or extra_mounts or set(networks) != set(expected_networks)
-            or any(expected is None or networks[key].get("NetworkID") != expected["Id"]
+            # Docker gives its own bridge another ID each time its daemon starts, which a stopped egress names only once started
+            or any(expected is None or key != "bridge" and networks[key].get("NetworkID") != expected["Id"]
                    for key, expected in expected_networks.items())
             or host.get("NetworkMode") != names["network"] or host.get("Privileged") is not False
             or host.get("ReadonlyRootfs") is not True or host.get("CapDrop") != ["ALL"]

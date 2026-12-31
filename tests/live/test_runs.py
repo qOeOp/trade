@@ -318,6 +318,36 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(state.events(self.root / "account.jsonl")[-1]["reason"], "venue_flat")
         self.assertEqual(runs.settled_state(self.root, self.run_id, runs.latest_launch(self.directory)), "venue_flat")
 
+    def test_status_of_a_failed_run_whose_latest_end_was_flat_does_not_warn_of_exposure(self):
+        journal = self.directory / "out" / "events.jsonl"
+        for mode, earlier, since, flat in (
+                ("run", [], ["clean_stop"], True), ("run", [], ["venue_flat"], True),
+                ("reconcile", [], ["reconcile_stopped", "reconciled_flat"], True),
+                ("run", [], [], False), ("run", [], ["venue_flat", "unresolved"], False),
+                ("reconcile", ["clean_stop"], [], False)):
+            with self.subTest(mode=mode, earlier=earlier, since=since), docker_shows(1):
+                journal.unlink(missing_ok=True)
+                for event in ("connecting", *earlier):
+                    state.append(journal, event, self.run_id)
+                self.reset_slot(mode)
+                for event in since:
+                    state.append(journal, event, self.run_id)
+                found = runs.status(self.root, self.run_id)
+                self.assertEqual((found["state"], found["account_owned"]), ("unresolved", True))
+                self.assertEqual(found["note"], runs.FLAT_NOTE if flat else runs.UNRESOLVED_NOTE)
+        journal.unlink()
+        state.append(journal, "clean_stop", self.run_id, observed_ns=None)
+        with docker_shows(1):
+            self.assertEqual(runs.status(self.root, self.run_id)["note"], runs.UNRESOLVED_NOTE)
+        journal.unlink()
+        self.reset_slot("run")
+        state.append(journal, "clean_stop", self.run_id)
+        for damage in (b'{"event":"unres', b"\n"):  # a line cut short, which may have been its end; then a damaged one
+            with journal.open("ab") as stream:
+                stream.write(damage)
+            with docker_shows(1):
+                self.assertEqual(runs.status(self.root, self.run_id)["note"], runs.UNRESOLVED_NOTE)
+
     def released(self):
         return [row["reason"] for row in state.events(self.root / "account.jsonl") if row["event"] == "released"]
 
@@ -1055,7 +1085,7 @@ class LiveCustodyTests(LiveFixture):
         names = host_runtime.resource_names(self.root, self.run_id)
         base = self.inspected("egress", running=False)
         state.append(self.directory / "lifecycle.jsonl", "egress_created", self.run_id, container_id="c" * 64)
-        for changed in ("label", "mount", "bridge", "image", "container-id"):
+        for changed in ("label", "mount", "bridge", "network", "image", "container-id"):
             resources = copy.deepcopy(base)
             found = resources[("container", names["egress"])]
             if changed == "label":
@@ -1065,6 +1095,8 @@ class LiveCustodyTests(LiveFixture):
                                          "Destination": "/run/secrets/binance.json", "RW": False})
             elif changed == "bridge":
                 found["NetworkSettings"]["Networks"].pop("bridge")
+            elif changed == "network":
+                found["NetworkSettings"]["Networks"][names["network"]]["NetworkID"] = "f" * 64
             elif changed == "image":
                 found["Image"] = "sha256:" + "f" * 64
             else:
@@ -1073,9 +1105,16 @@ class LiveCustodyTests(LiveFixture):
                     patch.object(host_runtime, "checked", side_effect=AssertionError("unrelated container must not start")):
                 self.assertEqual(refused(runs._network, self.root, self.run_id, self.directory, self.manifest,
                                          error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
-        with patch.object(host_runtime, "docker", side_effect=self.docker_view(base, [])), patch.object(host_runtime, "checked") as action:
-            runs._network(self.root, self.run_id, self.directory, self.manifest)
-        action.assert_called_once_with("start", "c" * 64)
+        rebooted = copy.deepcopy(base)  # Docker's bridge has another ID since its daemon started again (#6749)
+        rebooted[("network", "bridge")]["Id"] = "9" * 64
+        for resources in (base, rebooted):
+            with self.subTest(bridge=resources[("network", "bridge")]["Id"]), \
+                    patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])), patch.object(host_runtime, "checked") as action:
+                try:
+                    runs._network(self.root, self.run_id, self.directory, self.manifest)
+                except LiveRefusal as exc:
+                    self.fail(exc.code)
+                action.assert_called_once_with("start", "c" * 64)
 
     def test_changed_network_labels_and_missing_retained_resources_are_not_recreated(self):
         names = host_runtime.resource_names(self.root, self.run_id)

@@ -75,16 +75,31 @@ def _lines(path: Path) -> list[dict]:
     return list(_rows(path))
 
 
+def ended_ns(rows: Iterable[dict]) -> int | None:
+    """The latest time of a run's own starts; not of its reconciliations, which begin at their `preflight`."""
+    return max((row["observed_ns"] for row, own in _owned(rows) if own and isinstance(row.get("observed_ns"), int)), default=None)
+
+
+def _owned(rows: Iterable[dict]) -> Iterator[tuple[dict, bool]]:
+    """Each journal row, and whether a start of the run wrote it rather than a reconciliation."""
+    own = True
+    for row in rows:
+        if row.get("event") in ("preflight", "connecting"):
+            own = row.get("mode") != "reconcile"
+        yield row, own
+
+
 def starts(path: Path) -> list[dict]:
-    """The journal rows that tell a run's trading starts (segments) and its latest time (live.daily._target), read row by
+    """The journal rows that tell a run's trading starts (segments) and its latest time (ended_ns), read row by
     row for a control whose memory a long run's whole journal passes (#6711)."""
-    kept, latest = [], None
-    for row in _rows(path):
+    kept: list[dict] = []
+    latest, at = None, 0  # its place among the kept rows: before a reconciliation's
+    for row, own in _owned(_rows(path)):
         if row.get("event") in ("connecting", "warmup"):
             kept.append(row)
-        elif isinstance(row.get("observed_ns"), int) and (latest is None or row["observed_ns"] > latest["observed_ns"]):
-            latest = row
-    return kept if latest is None else [*kept, latest]
+        elif own and isinstance(row.get("observed_ns"), int) and (latest is None or row["observed_ns"] > latest["observed_ns"]):
+            latest, at = row, len(kept)
+    return kept if latest is None else [*kept[:at], latest, *kept[at:]]
 
 
 class Market(Iterable[dict]):

@@ -231,6 +231,8 @@ def declared(identity: dict, source: bytes, entry_class: str, held: Path | None 
         value = _in_image(container.declared_warmup_command(identity, Path(directory), entry_class,
                                                             hashlib.sha256(source).hexdigest(), name=name),
                           name, identity["image_ref"])
+    if isinstance(value, dict) and isinstance(value.get("REFUSED"), str):
+        raise refuse("SOURCE_REFUSED", f"the image's loader refuses the source: {value['REFUSED'][:2000]}")
     metrics = value.pop("METRICS", "5-MINUTE") if isinstance(value, dict) else None
     if not isinstance(metrics, str) or not all(isinstance(key, str) and type(count) is int and count >= 0
                                               for key, count in value.items()):
