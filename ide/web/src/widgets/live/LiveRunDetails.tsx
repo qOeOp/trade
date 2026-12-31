@@ -94,7 +94,7 @@ function LiveReview({ run, inspect }: { run: LiveRun; inspect: LiveTradingAction
   const action = useLiveAction(), review = run.review;
   return <Section title="Research review">
     <div className="space-y-3">
-      {run.reviewError ? <p className="text-dense text-fail-fg">Review could not be read · {run.reviewError}.</p> : review ? <>
+      {run.reviewError ? <p className="text-dense text-fail-fg">Review could not be read · {refusalText(run.reviewError)}</p> : review ? <>
         <KeyValues items={[["Research commit", <span className="break-all">{review.research_at}</span>],
           ["Replay evidence", review.evidence.map((row) => `trial ${row.trial_id} · ${row.starting_balance_usdt} USDT`).join(", ")]]} />
       </> : <p className="text-dense text-fg-faint">Review has not been read.</p>}

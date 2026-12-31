@@ -62,7 +62,7 @@ SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
 CLI_SECONDS = 900
 REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
-DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
+DEFAULTS_SECONDS = 180  # an uncalibrated example value: a page's start form waits on it, a minute for a pool as a month begins (market.universe.begun)
 MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.

@@ -629,8 +629,9 @@ class ReadRetryTest(unittest.TestCase):
     def test_no_read_is_sent_before_the_end_a_ban_gave(self):
         """#3995: Binance lengthens a ban for an IP that keeps sending; the public reads of the host wait too."""
         for answer in (60418, 418, 30429):  # a ban; a ban without Retry-After; a Retry-After over the limit
-            with self.subTest(answer=answer), patch.dict(binance_ban._ends, clear=True):
+            with self.subTest(answer=answer), patch.dict(binance_ban._ends, clear=True), patch.dict(binance_ban._bans, clear=True):
                 self.assertEqual(self.read(answer), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
+                self.assertEqual(binance_ban.left(BinanceReadOnly.ORIGIN, banned=True) > 0, answer % 1000 == 418)
                 self.assertEqual(self.read({"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 0, []))
                 with patch("engine.klines._opener") as opener:
                     self.assertRaises(urllib.error.URLError, klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time",

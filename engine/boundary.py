@@ -226,9 +226,8 @@ def callbacks(found: dict) -> dict:
     """Live's bar, funding and fed (engine.feed) callbacks of `found` (engine.strategy.guarded_callbacks) in the replay's order
     (`bar`, `event`); a fed row is due at its ts_init, a funding settlement at its ts_event."""
     ordered = dict(found)
-    on_bar = found.get("on_bar") or (found.get("on_data") and (lambda self, value: None))  # what follows a bar needs it
-    if on_bar:
-        ordered["on_bar"] = lambda self, value: bar(self, value, on_bar)
+    on_bar = found.get("on_bar") or (lambda self, value: None)  # what is due after a bar waits for it, handled or not
+    ordered["on_bar"] = lambda self, value: bar(self, value, on_bar)
     if found.get("on_funding_rate"):
         ordered["on_funding_rate"] = (lambda method: lambda self, update: event(
             self, update.ts_event, lambda: method(self, update)))(found["on_funding_rate"])

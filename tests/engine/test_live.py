@@ -2,10 +2,13 @@
 
 from argparse import Namespace
 from decimal import Decimal
+import contextlib
+import copy
 import fcntl
 import hashlib
 import itertools
 import gc
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -872,6 +875,28 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(session.failed)
         self.assertFalse(live.resumable(self.output))  # venue_flat ends the run
 
+    def test_a_start_again_below_the_cash_floor_says_the_loss_and_the_floor(self):
+        """#6736: the stop filled far below its trigger while the runner was down; nothing told the user why the run ended."""
+        from tests.engine.test_live_venue import fixture
+        first, _ = fixture()
+        first["account"]["assets"][0].update(walletBalance="100", availableBalance="100")
+        snapshot = copy.deepcopy(first)
+        snapshot["account"]["assets"][0].update(walletBalance="78.5", availableBalance="78.5")
+        snapshot["credential_binding"] = self.credentials.binding
+        session = live.Session(self.manifest, self.output, "run")
+        live_lifecycle.live_brake.arm(session, first)
+        session.account_reader = mock.Mock()
+        session.account_reader.snapshot.return_value = snapshot
+        session.node = mock.Mock()
+        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
+        live_observation.start_observation(session, "connected")
+        session.account_observation.result.result(timeout=1)
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            live_lifecycle.Observer.observe(observer)
+        self.assertEqual(said.getvalue(), "LIVE_FUNDS: the run's cash floor, 85.00 USDT, exceeds the USDT wallet, 78.5, or its "
+                         "available balance, 78.5; the wallet is down 21.5 USDT since the run's first arming with 100\n")
+        self.assertEqual([(row["event"], row.get("code")) for row in self.events()], [("unresolved", "LIVE_FUNDS"), ("stopping", None)])
+
     def finishing(self, args, reads, *, orders=(), venue_flat=False, **stopping):
         """A start again after a start that traded was killed with `stopping` journalled: (status, session, built)."""
         session = live.Session(self.manifest, self.output, "run")
@@ -1383,15 +1408,24 @@ class LiveTests(unittest.TestCase):
                 start_again(self.held_snapshot(), says=says)
             self.assertFalse(live.resumable(self.output))
 
-    def test_only_a_ban_that_refuses_the_disconnect_of_an_interrupted_flat_start_hands_it_back(self):
+    def test_only_a_ban_that_refuses_the_disconnect_of_a_start_that_starts_again_hands_it_back(self):
         """#6769: rc7's run raises when Binance refuses the deletion of its listen key, as a ban does."""
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
-        order, position = mock.Mock(), mock.Mock()
+        order, position = mock.Mock(is_reduce_only=False), mock.Mock()
+        holding = {"snapshot": self.held_snapshot(), "positions": [position]}
 
         def ends(*, says=live.UNDISCONNECTED, ban=60.0, orders=(), positions=(), before=lambda session: None,
-                 interrupted=True, snapshot=None, storage=True):
-            (self.output / "events.jsonl").write_text(journal)
+                 ending="interrupting", snapshot=None, storage=True, answers=None, limited=False, begun=""):
+            """`ending`: how the start ends, None for a stop. `answers`: the ban the read of the venue's time meets.
+            `limited`: that ban is a 429's, a limit reached. `begun`: the start finishes an earlier one's stop."""
+            (self.output / "events.jsonl").write_text(journal + begun)
+
+            def left(url, *, banned=False):
+                self.assertEqual(url, live.BinanceReadOnly.ORIGIN)
+                if limited and not banned:
+                    return ban  # the limit runs on
+                return (answers or 0.0) if read.called else 0.0 if limited else ban
 
             def builds(session, *_, **__):
                 node = session.node = mock.Mock(cache=native_cache_mock())
@@ -1400,8 +1434,9 @@ class LiveTests(unittest.TestCase):
 
                 def run():
                     session.started = 1.0
-                    session.interrupting = interrupted
-                    session.begin_stop("interrupted" if interrupted else "requested")
+                    if ending:
+                        setattr(session, ending, True)
+                    session.begin_stop(ending or "requested")
                     before(session)
                     raise RuntimeError(says)
                 node.run.side_effect = run
@@ -1410,7 +1445,9 @@ class LiveTests(unittest.TestCase):
             with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=snapshot or self.flat_snapshot()), \
                     mock.patch.object(live, "LiveCache") as cache, mock.patch.object(live, "KlineEvents"), \
                     mock.patch.object(live, "pending_orders", return_value=list(orders)), \
-                    mock.patch.object(live.binance_ban, "left", return_value=ban), \
+                    mock.patch.object(live.binance_ban, "left", side_effect=left), \
+                    mock.patch.object(live.BinanceReadOnly, "server_time",
+                                      side_effect=live.Refusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 418") if answers else None) as read, \
                     mock.patch.object(live, "build_node", side_effect=builds):
                 cache.return_value.health.return_value = True
                 if not storage:
@@ -1420,6 +1457,20 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(ends(), live.INTERRUPTED)
         self.assertEqual(self.events()[-1]["event"], "interrupted")
         self.assertTrue(live.resumable(self.output))
+        self.assertEqual(ends(ban=0.0, answers=60.0), live.INTERRUPTED)  # no product read had met the ban
+        self.assertEqual(ends(ending="rewarming"), live.INTERRUPTED)
+        self.assertEqual(self.events()[-1]["event"], "rewarming")
+        # A hold is over once Binance's account is flat, also where the native cache missed the close (#6679).
+        self.assertEqual(ends(ending="held_flat", snapshot=self.held_snapshot(), positions=[position]), live.INTERRUPTED)
+        self.assertEqual(self.events()[-1]["event"], "held_flat")
+        self.assertTrue(live.resumable(self.output))
+        # An interrupted hold keeps its positions and their stops, as when the key is deleted (#6798).
+        self.assertEqual(ends(**holding, orders=[mock.Mock(is_reduce_only=True)]), live.INTERRUPTED)
+        self.assertEqual((self.events()[-1]["event"], self.events()[-1]["mode"]), ("interrupted", "held"))
+        self.assertTrue(live.resumable(self.output))
+        self.assertEqual(ends(**holding, limited=True, answers=60.0), live.INTERRUPTED)  # the limit had become a ban
+        self.assertEqual(ends(limited=True), live.INTERRUPTED)  # a flat start's rule takes a limit too
+        finishing = {"begun": json.dumps({"event": "stopping", "reason": "drawdown"}) + "\n"}
         # As the installed Nautilus says it.
         self.assertIn(live.UNDISCONNECTED.removesuffix("BINANCE").encode(),
                       Path(nautilus_trader._libnautilus.__file__).read_bytes())
@@ -1427,9 +1478,17 @@ class LiveTests(unittest.TestCase):
                 "no ban is known": {"ban": 0.0},
                 "an order is open or unanswered": {"orders": [order]},
                 "a position is open": {"positions": [position]},
-                "it was not stopping as an interruption": {"interrupted": False},
+                "it was not starting again": {"ending": None},
+                "a rewarming that holds": {"ending": "rewarming", "positions": [position]},
                 "the run had failed": {"before": lambda session: setattr(session, "failed", True)},
-                "a held start": {"snapshot": self.held_snapshot()},
+                "a hold that was not interrupted": {**holding, "ending": None},
+                "a hold and a limit reached": {**holding, "limited": True},
+                "a flat start that finishes a stop": finishing,
+                "a holding start that finishes a stop": {**holding, **finishing},
+                "a hold with an entry order": {**holding, "orders": [order]},
+                "a hold and no known ban": {**holding, "ban": 0.0},
+                "a hold that had failed": {**holding, "before": lambda session: setattr(session, "failed", True)},
+                "a hold and another error too": {**holding, "says": f"{live.UNDISCONNECTED}; {live.STORAGE}: a write failed"},
                 "another error too": {"says": f"{live.UNDISCONNECTED}; {live.STORAGE}: a write failed"},
                 "an unresolved submission": {"says": "Submission recovery incomplete at shutdown: unresolved client "
                                                      f"order IDs [x]; {live.UNDISCONNECTED}"},
@@ -1439,8 +1498,9 @@ class LiveTests(unittest.TestCase):
             self.assertIn("unresolved", [row["event"] for row in self.events()], name)
             self.assertFalse(live.resumable(self.output), name)
         # The one error is forgiven, but storage that keeps nothing still ends the run.
-        self.assertEqual(ends(storage=False), 1)
-        self.assertFalse(live.resumable(self.output))
+        for case in ({}, holding):
+            self.assertEqual(ends(**case, storage=False), 1)
+            self.assertFalse(live.resumable(self.output))
 
     def test_a_start_again_whose_socket_disconnects_before_verification_is_interrupted(self):
         args = self.armed_run()

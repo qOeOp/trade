@@ -2,7 +2,7 @@
 // the closing history test, the Paper reconciliation and the replay at the wallet.
 import { placedText, placeOf } from "../lib/place";
 import type { LaunchRow, LiveEnvironment, LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveTradingView, LiveWalletReplay } from "./liveTrading";
-import { percent } from "./liveLaunchText";
+import { percent, refusalText } from "./liveLaunchText";
 
 // The launch page's closing history test row (live/admission.py): preparing a run is refused LIVE_CANDIDATE_FALSIFIED or
 // LIVE_HISTORY_UNDECIDED unless the candidate's line judged it passing the closing rule. The page asks the
@@ -81,11 +81,6 @@ export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing:
 // research balance, a pool's on contracts since delisted, so the serving Live control replays one on these contracts from
 // the wallet when asked (live/wallet_replay.py): the row compares, offers that replay, and says how it went.
 
-const REFUSED: Record<string, string> = {
-  LIVE_REPLAY_BUSY: "Live is replaying another candidate or balance; ask again once it ends.",
-  LIVE_REPLAY_BASE_MISSING: "No passed sealed run of this candidate at this leverage to replay: choose the leverage of its research runs.",
-};
-
 /** The replay found nearest `wallet` and whether it is within the tolerance, or null without one. */
 function nearestReplay(evidence: LiveEvidenceRead | null, wallet: string | null) {
   const found = evidence?.state === "found" ? evidence : null;
@@ -115,7 +110,7 @@ export const walletAction = (evidence: LiveEvidenceRead | null, wallet: string |
 export function walletRow(evidence: LiveEvidenceRead | null, wallet: string | null, closed: string | null): LaunchRow {
   const found = evidence?.state === "found" ? evidence : null, tolerance = Number(found?.tolerance ?? evidence?.tolerance ?? 0);
   const nearest = nearestReplay(evidence, wallet), attempts = evidence?.wallet ?? [], last = attempts.at(-1);
-  const refused = evidence?.walletRefusal ? REFUSED[evidence.walletRefusal] ?? `Live refused the replay (${evidence.walletRefusal}).` : null;
+  const refused = evidence?.walletRefusal ? refusalText(evidence.walletRefusal) : null;
   const said = [last && !nearest?.near ? attempt(last) : null, refused].filter(Boolean).join(" ");
   return { id: "near", label: "Replay at wallet", source: "Replay evidence and the wallet", editable: false, required: Boolean(found) || attempts.length > 0,
     value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null,

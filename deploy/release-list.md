@@ -34,7 +34,7 @@ for the release host: `release-ready` withholds a withdrawn version on `deploy-r
 }
 ```
 
-- The object has only `releases`. One entry per released version, oldest first, each version once. An entry has
+- The object has only `releases`. One entry per released version, in version order, each version once. An entry has
   exactly these seven fields, in this order: `version`, `revision` and `line`, the env keys of a deployment's
   images (`deploy/images.py`), then `withdrawn`.
 - `version`: the version, `X.Y.Z`, as its tag `vX.Y.Z` in `qOeOp/trade` names it.
@@ -54,9 +54,9 @@ The newest release of a line is its last entry that is not withdrawn.
 ## Who writes it
 
 The release workflow (`.github/workflows/release.yml`, job `atelier`), right after it creates a version's GitHub
-release: it resolves each admitted image's index, appends the version's entry with `withdrawn: false` and pushes
+release: it resolves each admitted image's index, adds the version's entry in its place with `withdrawn: false` and pushes
 `main` of `qOeOp/atelier`, never forced (`deploy/release_list.py`). It refuses a list it cannot parse whole, keeps
-every listed entry as it is and refuses a version below the newest listed one. Rerunning the job for a listed version
+every listed entry as it is and refuses a version below the newest listed one of its line. Rerunning the job for a listed version
 with the same commit and images changes nothing. It pushes with the deploy key the secret `ATELIER_DEPLOY_KEY` holds (a
 write key of `qOeOp/atelier` only), and a release does not start without it.
 
@@ -73,6 +73,7 @@ The same push writes the Claude Code plugin beside the list, from [`deploy/ateli
 `docker run -i --rm` of the released commit's entry image by index digest, with the Docker connection the user
 configures (default `/var/run/docker.sock`). Its one skill calls the status tool before work, and checks Docker
 and the entry image when that tool is missing or does not answer; the rules (plan §8) are in the entry's server instructions (`entry/rules.py`). Research skills are
-not in it: the services serve them. Every file but `releases.json` is that of the newest listed version that is not
-withdrawn: a rerun of an older release's job leaves the plugin as it is, a withdrawal puts back that version's (with none left, it stays). Install it with
+not in it: the services serve them. One plugin serves every line: its entry moves services by the list within their own
+line, and to a later one only when the user confirms. Every file but `releases.json` is that of the newest listed version that is not
+withdrawn: a release of an earlier line leaves the plugin as it is (its own is one commit in the history), a withdrawal puts back that version's (with none left, it stays). Install it with
 `/plugin marketplace add qOeOp/atelier` and `/plugin install atelier@atelier`.

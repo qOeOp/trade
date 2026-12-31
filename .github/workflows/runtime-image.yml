@@ -4,7 +4,8 @@ name: runtime-image
 # - the replay image (engine/runtime/replay.Dockerfile): only the replay closure. Research identifies runs by its
 #   digest, so a main build runs only when a replay input changed since the last main build, `main-built`
 #   (.github/scripts/replay-changed.py); tags `main` (moved only forward, and only to a different image:
-#   publish-platform-image.sh), `main-built` (moved only forward), `pr-N`, `sha-REV`.
+#   publish-platform-image.sh), `main-built` (moved only forward), `pr-N`, `sha-REV`. A release branch
+#   `release/0.N` has `release-0.N` and `release-0.N-built` in their place.
 # - the execution image (engine/runtime/Dockerfile) for Paper and Live: the replay image's steps, then Redis and the
 #   rest of engine/; tags `exec-main` (moved only forward), `exec-pr-N`,
 #   `exec-sha-REV`. Its tested digest is the release's runtime.
@@ -12,7 +13,7 @@ name: runtime-image
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/0.*']
     # Rebuild when image inputs, or the harness or tests which qualify the tested artifact (check-native-runtime.py;
     # quality skips those that need the image's Redis) change. Keep this aligned with the runtime input projection,
     # which leaves out the tests; the execution build's changes job selects these same paths, and the replay inputs
@@ -36,7 +37,7 @@ on:
       - tests/engine/**
       - tests/live_loopback/**
   pull_request:
-    branches: [main]
+    branches: [main, 'release/0.*']
   workflow_dispatch:
 
 permissions:
@@ -66,7 +67,7 @@ jobs:
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_REPLAY_IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime:main-built
+          CI_REPLAY_IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
         run: |
           CI_REPLAY_IMAGE="${CI_REPLAY_IMAGE,,}" python3 .github/scripts/replay-changed.py
       - uses: ./.github/actions/ci-paths
@@ -211,7 +212,8 @@ jobs:
           REVISION="$(git rev-parse HEAD)"
           alias=''
           if [ "$EVENT" = pull_request ]; then alias="pr-$PR_NUMBER";
-          elif [ "$REF" = refs/heads/main ]; then alias=main; fi
+          elif [ "$REF" = refs/heads/main ]; then alias=main;
+          elif [[ "$REF" = refs/heads/release/* ]]; then alias="release-${REF##*/}"; fi
           bash .github/scripts/publish-platform-image.sh "ghcr.io/${OWNER,,}/trade-runtime" "$REVISION" "$alias"
 
   image:
@@ -312,7 +314,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record the tested immutable native runtime
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         env:
           IMAGE: ${{ steps.names.outputs.image }}@${{ steps.build.outputs.digest }}
           REVISION: ${{ steps.names.outputs.revision }}
@@ -325,7 +327,7 @@ jobs:
           }) + '\n')
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         with:
           name: runtime-image-${{ matrix.arch }}-${{ github.run_attempt }}
           path: release.json

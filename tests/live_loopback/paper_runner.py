@@ -1,9 +1,9 @@
 """The product's Paper runner (engine.paper.main) with Binance's public origins pointed at the loopback fake venue.
 
-`python -m tests.live_loopback.paper_runner --http ORIGIN --ws ORIGIN [--clock CLOCK] -- <engine.paper arguments>`
+`python -m tests.live_loopback.paper_runner --http ORIGIN --ws ORIGIN [--clock CLOCK] [--own-pace] -- <engine.paper arguments>`
 
 Only destinations change, as in tests.live_loopback.runner, and the pace of the settlement's reads (engine.settlement,
-engine.delisting), minutes apart on Binance: seconds here. `--clock`: as there.
+engine.delisting), minutes apart on Binance: seconds here, unless `--own-pace`. `--clock`: as there.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--http", required=True)
     parser.add_argument("--ws", required=True)
     parser.add_argument("--clock", default="")
+    parser.add_argument("--own-pace", action="store_true")
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     clock.check(args.clock)
@@ -39,8 +40,8 @@ def main(argv: list[str]) -> int:
             mock.patch.object(kline_events, "HOST", urlsplit(args.http).hostname),
             mock.patch.object(kline_events, "PORT", urlsplit(args.http).port),
             mock.patch.object(kline_events.ssl, "create_default_context", _PlainContext),
-            mock.patch.object(delisting, "POLL_SECONDS", 3), mock.patch.object(settlement, "QUIET_MS", 2_000),
-            mock.patch.object(settlement, "RETRY_NS", 3 * 10**9), *redis_clock.patches()):
+            *(() if args.own_pace else (mock.patch.object(delisting, "POLL_SECONDS", 3), mock.patch.object(settlement, "QUIET_MS", 2_000),
+                                        mock.patch.object(settlement, "RETRY_NS", 3 * 10**9))), *redis_clock.patches()):
         patch.start()
     try:
         paper.main(args.rest[1:])

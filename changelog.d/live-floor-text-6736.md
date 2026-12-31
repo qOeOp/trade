@@ -1,0 +1,1 @@
+- Fixed — Live: a start again that is refused after it connected prints the refusal, so `live logs` shows it. After a stop that filled while the runner was down took the wallet below the cash floor, it names the floor, the wallet and how far the wallet is down since the first arming; only `connected_account_unverified` was said (#6736).

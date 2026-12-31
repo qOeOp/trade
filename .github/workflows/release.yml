@@ -19,12 +19,16 @@ name: release
 # with `withdraw`, the workflow releases nothing: it marks the version withdrawn there and puts back the plugin of the
 # newest version that is not, and release-ready, which the end of this run wakes, withholds the version on
 # deploy-ready: the owner's decision (docs/plans/product-distribution-20261208.zh.md §4.7).
+#
+# Started on a line's release branch `release/0.N`, it releases that line's next version in the same way, from that
+# branch, also once a later line is released (deploy/remote/README.md, Fixing an earlier line). Job history then takes
+# the version's commit into main's history without its content: deploy-ready and every host admit only what main contains.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version to release, X.Y.Z, above the newest released version (or to withdraw)
+        description: The version to release, X.Y.Z, above the newest released version of its line (or to withdraw)
         required: true
         type: string
       withdraw:
@@ -32,11 +36,12 @@ on:
         type: boolean
         default: false
   pull_request:
-    branches: [main]
+    branches: [main, 'release/0.*']
     paths:
       - .github/workflows/release.yml
       - .github/scripts/release.cjs
       - .github/scripts/release.test.cjs
+      - .github/scripts/merge-pr.sh
       - .github/scripts/release-ready.cjs  # release.cjs decides with its assess
       - deploy/*.py  # release_list.py and what it imports, which job atelier runs with the system Python
       - deploy/atelier/**
@@ -67,7 +72,9 @@ jobs:
       - run: python3 -m unittest tests.deploy.test_release_list  # the runner's system Python, as job atelier runs it
 
   release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.withdraw
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.withdraw &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -103,12 +110,21 @@ jobs:
           if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::$VERSION is not X.Y.Z"; exit 1
           fi
+          # A line that has a release branch is released from it alone, and that branch releases nothing else.
+          line="release/${VERSION%.*}"
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            if git rev-parse -q --verify "refs/remotes/origin/$line" > /dev/null; then
+              echo "::error::$VERSION is released from the branch $line: start the workflow there"; exit 1
+            fi
+          elif [ "$GITHUB_REF_NAME" != "$line" ]; then
+            echo "::error::$GITHUB_REF_NAME releases only versions of its line, not $VERSION"; exit 1
+          fi
           above() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
           released="$(git tag -l 'v*' | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sed 's/^v//' | sort -V | tail -1)"
-          if [ -n "$released" ] && ! above "$VERSION" "$released"; then
-            echo "::error::$VERSION is not above the newest released version $released"; exit 1
-          fi
-          # A version that changes the ledger schema generation starts a new ledger on every deployment: a minor
+          # GitHub's "latest" release stays the newest version's.
+          if [ -z "$released" ] || above "$VERSION" "$released"; then latest=true; else latest=false; fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          # It must be above the released versions of its own line and earlier ones. A version that changes the ledger schema generation starts a new ledger on every deployment: a minor
           # version until 1.0, a major one from then (docs/plans/data-generation-in-release-20261123.zh.md).
           python3 .github/scripts/release-generation.py "$VERSION"
           current="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
@@ -144,26 +160,18 @@ jobs:
           gh auth setup-git
           git push origin "$branch"
           body="$(printf '%s\n' '## Summary' '' \
-            "Releases $VERSION, started from the release workflow (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID): pyproject.toml and uv.lock carry $VERSION and the pending changelog.d entries are in its CHANGELOG.md section. The workflow creates the release once main-ready admits this commit." \
+            "Releases $VERSION, started from the release workflow (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID): pyproject.toml and uv.lock carry $VERSION and the pending changelog.d entries are in its CHANGELOG.md section. The workflow creates the release once this commit's checks and tested images admit it." \
             '' '## Validation' '' 'The required checks of this pull request.')"
-          url="$(gh pr create --base main --head "$branch" --title "chore(release): v$VERSION" --body "$body")"
-          gh pr merge "$url" --auto --squash
-          for _ in $(seq 180); do
-            state="$(gh pr view "$url" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")')"
-            case "$state" in
-              MERGED\ *) echo "merged=${state#MERGED }" >> "$GITHUB_OUTPUT"; exit 0 ;;
-              CLOSED\ *) echo "::error::$url was closed without merging"; exit 1 ;;
-            esac
-            sleep 60
-          done
-          echo "::error::$url did not merge within three hours"; exit 1
+          url="$(gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "chore(release): v$VERSION" --body "$body")"
+          merged="$(bash .github/scripts/merge-pr.sh "$url" --squash)"
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
       - name: Write the release notes from the merged changelog
         env:
           VERSION: ${{ inputs.version }}
           MERGED: ${{ steps.merge.outputs.merged }}
         run: |
-          git fetch -q origin main
-          # The merged commit may carry later main commits: the version must still fit its data generation.
+          git fetch -q origin "$GITHUB_REF_NAME"
+          # The merged commit may carry later commits of the branch: the version must still fit its data generation.
           python3 .github/scripts/release-generation.py "$VERSION" "$MERGED"
           # A pull request that merged after the bump branched ships in this version, but its changelog.d entry is
           # still pending and the notes would leave it out (#5403 in 0.8.1). Starting the workflow again with the
@@ -181,22 +189,63 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           MERGED: ${{ steps.merge.outputs.merged }}
+          LATEST: ${{ steps.bump.outputs.latest }}
         with:
           retries: 3  # a transient GitHub API 5xx must not end a release that waited hours
           script: |
             const fs = require('node:fs');
             const release = require('./.github/scripts/release.cjs');
             return await release({ github, context, core, version: process.env.VERSION, merged: process.env.MERGED,
+              latest: process.env.LATEST === 'true',
               notes: fs.readFileSync(`${process.env.RUNNER_TEMP}/notes.md`, 'utf8') });
+
+  # A release branch's version joins main's history by a merge that keeps main's tree (`-s ours`): its fixes are on main
+  # already, or that line alone needs them. A job of its own, so that a failure is rerun without releasing again.
+  history:
+    needs: release
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the version's commit into main's history
+        env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ needs.release.outputs.revision }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          git fetch -q origin main
+          if git merge-base --is-ancestor "$REVISION" origin/main; then echo "main contains v$VERSION"; exit 0; fi
+          branch="release/v$VERSION-history" title="chore(release): v$VERSION in main's history"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -q -c "$branch" origin/main
+          git merge -q --no-ff -s ours -m "$title" "$REVISION"
+          gh auth setup-git
+          git push -q --force origin "$branch"
+          url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "$url" ]; then
+            body="$(printf '%s\n' '## Summary' '' \
+              "Takes the commit of v$VERSION, released from $GITHUB_REF_NAME (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID), into main's history and changes no file: release-ready and every host admit only a commit main contains. It must merge as a merge commit: a squash would leave the commit out." \
+              '' '## Validation' '' "The required checks of this pull request; its tree is main's.")"
+            url="$(gh pr create --base main --head "$branch" --title "$title" --body "$body")"
+          fi
+          bash .github/scripts/merge-pr.sh "$url" --merge
 
   # The release list in qOeOp/atelier names each image by its index digest: the index CI published for the build of
   # that image (sha-REV of the released commit for the IDE and service; exec-sha-REV of the execution runtime's own
   # build, which can be older), whose amd64 image must be the one main-ready admitted.
   atelier:
-    needs: release
+    needs: [release, history]
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      (inputs.withdraw || needs.release.result == 'success')
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.')) &&
+      (inputs.withdraw || needs.release.result == 'success' && needs.history.result != 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -267,34 +316,36 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
           git clone -q git@github.com:qOeOp/atelier.git "$RUNNER_TEMP/atelier"
           cd "$RUNNER_TEMP/atelier"
+          commit() {  # MESSAGE
+            git add -A
+            git diff --cached --quiet || git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "$1"
+          }
+          newest() { python3 "$GITHUB_WORKSPACE/deploy/release_list.py" newest releases.json; }
+          plugin_of() {  # VERSION: its files, entry image included, are those of the commit that released it here
+            local released
+            released="$(git log -1 --format=%H --grep="^release: v${1//./[.]}\$")"
+            if [ -z "$released" ]; then
+              echo "::error::no commit 'release: v$1' to take the plugin of the newest version from"; exit 1
+            fi
+            git checkout -q --no-overlay "$released" -- . ':!releases.json'
+          }
           if [ "$WITHDRAW" = true ]; then
             python3 "$GITHUB_WORKSPACE/deploy/release_list.py" withdraw releases.json "$VERSION"
-            # The plugin goes back to the newest version's that is not withdrawn: its files, entry image included, are
-            # those of the commit that released it here.
-            newest="$(python3 "$GITHUB_WORKSPACE/deploy/release_list.py" newest releases.json)"
-            if [ -n "$newest" ]; then
-              released="$(git log -1 --format=%H --grep="^release: v${newest//./[.]}\$")"
-              if [ -z "$released" ]; then
-                echo "::error::no commit 'release: v$newest' to take the plugin of the newest version from"; exit 1
-              fi
-              git checkout -q --no-overlay "$released" -- . ':!releases.json'
-            fi
-            message="withdraw: v$VERSION"
+            # The plugin goes back to the newest version's that is not withdrawn.
+            left="$(newest)"
+            if [ -n "$left" ]; then plugin_of "$left"; fi
+            commit "withdraw: v$VERSION"
           else
             python3 "$GITHUB_WORKSPACE/deploy/release_list.py" add releases.json "$VERSION" "$REVISION" "$IDE" "$SERVICE" "$RUNTIME"
-            # The plugin is the newest release's that is not withdrawn: every file but the list comes from
-            # deploy/atelier/, the rest goes. A rerun of an older release's job leaves it as it is.
-            if [ "$(python3 "$GITHUB_WORKSPACE/deploy/release_list.py" newest releases.json)" = "$VERSION" ]; then
-              git ls-files -z | grep -zvx releases.json | xargs -0 -r git rm -q --
-              python3 "$GITHUB_WORKSPACE/deploy/release_list.py" plugin . "$VERSION" "$ENTRY"
-            else
-              echo "v$VERSION is not the newest release that is not withdrawn: the plugin stays"
-            fi
-            message="release: v$VERSION"
+            # Every file but the list comes from deploy/atelier/, the rest goes. A rerun changes nothing.
+            if [ -z "$(git status --porcelain releases.json)" ]; then echo "releases.json already lists v$VERSION"; exit 0; fi
+            plugin="$(newest)"  # the plugin is the newest release's that is not withdrawn
+            git ls-files -z | grep -zvx releases.json | xargs -0 -r git rm -q --
+            python3 "$GITHUB_WORKSPACE/deploy/release_list.py" plugin . "$VERSION" "$ENTRY"
+            commit "release: v$VERSION"
+            # An earlier line's version: its plugin stays in the history, for a withdrawal, and the newest's goes on.
+            if [ "$plugin" != "$VERSION" ]; then plugin_of "$plugin"; commit "plugin: v$plugin"; fi
           fi
-          git add -A
-          if git diff --cached --quiet; then echo "releases.json already holds $message"; exit 0; fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qm "$message"
           git push -q origin HEAD:main
-          echo "$message"
+          git log -2 --format=%s
