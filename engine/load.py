@@ -27,7 +27,7 @@ from engine import source_check
 from engine.tracks import TRACKS
 from engine.warmup import FUNDING, declared as declared_warmup, declared_funding, flow_lacking, short_klines
 from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT,
-                           Refusal, Window, parse_window, read_regular_file, utc_text)
+                           Refusal, Window, month_end_ns, parse_window, read_regular_file, utc_text)
 
 
 TIMEFRAME = f"{EXECUTION_BAR_MINUTES}m"
@@ -172,26 +172,29 @@ def trading_end(episode: dict | None, end_ns: int) -> int:
     return end_ns if found is None else min(end_ns, found)
 
 
-def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | None) -> tuple[tuple[int, int], ...]:
-    """engine.episode_membership: membership cut at the listing and at the termination or an earlier
-    PRE_CLOSE; empty intervals are dropped. After a derived halt (no source) it starts with the next UTC month: the
-    month's members were fixed at its start, when the contract did not trade."""
+def episode_bounds(episode: dict | None) -> tuple[int, int | None]:
+    """When an episode's membership may begin and when it stops: at the listing and at the termination or an earlier
+    PRE_CLOSE (None: neither). After a derived halt (no source) it begins with the next UTC month: the month's members
+    were fixed at its start, when the contract did not trade."""
     if episode is None:
-        return tuple(intervals)
+        return 0, None
     low = episode.get("start_ns") or 0
     if low and episode.get("sources") == []:
-        resumed = datetime.fromtimestamp(low // 1_000_000_000, UTC)
-        low = int(datetime(resumed.year + resumed.month // 12, resumed.month % 12 + 1, 1, tzinfo=UTC).timestamp()
-                  ) * 10**9
+        low = month_end_ns(low)
     stops = [termination(episode), *(int(event["ts_event"]) for event in episode.get("events") or ()
                                      if event.get("action") == "PRE_CLOSE")]
-    high = min((stop for stop in stops if stop is not None), default=None)
-    found = []
-    for start, end in intervals:
-        start, end = max(start, low), end if high is None else min(end, high)
-        if start < end:
-            found.append((start, end))
-    return tuple(found)
+    return low, min((stop for stop in stops if stop is not None), default=None)
+
+
+def episode_membership(intervals: tuple[tuple[int, int], ...], episode: dict | None) -> tuple[tuple[int, int], ...]:
+    """engine.episode_membership: membership cut at its episode_bounds; empty intervals are dropped."""
+    low, high = episode_bounds(episode)
+    return _cut(intervals, low, high)
+
+
+def _cut(intervals, low: int, high: int | None) -> tuple[tuple[int, int], ...]:
+    cut = ((max(start, low), end if high is None else min(end, high)) for start, end in intervals)
+    return tuple((start, end) for start, end in cut if start < end)
 
 
 def noticed(episode: Mapping | None) -> int | None:
@@ -201,24 +204,36 @@ def noticed(episode: Mapping | None) -> int | None:
     return next((event["ts_event"] for event in episode["events"] if event.get("action") == "PRE_CLOSE"), None)
 
 
-def source_membership(intervals, episode) -> tuple[tuple[int, int], ...]:
-    """What a source is given of episode_membership: with a run's notice the pool's own, which Noticed cuts when it comes."""
-    return episode_membership(intervals, episode if noticed(episode) is None else None)
+def source_membership(intervals, episode, start_ns: int, end_ns: int) -> tuple[list[list[int]], int | None]:
+    """What KnownMembership reads for an instance from `start_ns`: its contract's whole intervals from there on, and when
+    they stop. A window that ends (`end_ns`) inside a month cut the file there, where the month's members stay so to its
+    end. The run of a comparison's notice knew the pool's own intervals."""
+    low, stop = (0, at) if (at := noticed(episode)) is not None else episode_bounds(episode)
+    return [[start, month_end_ns(end - 1) if end == end_ns else end]
+            for start, end in _cut(intervals, max(low, start_ns), None)], stop
 
 
-class Noticed(Sequence):
-    """A contract's `universe_membership` in the replay of a Paper or Live run that gave its source a PRE_CLOSE at `at_ns`
-    (derived_instruments): `intervals` until then, as the run knew no better, and cut there from then on. `now`:
-    the source's clock, None while the source is built. A research replay's is cut from the start."""
+class KnownMembership(Sequence):
+    """A contract's `universe_membership` in a replay, as Paper and Live give it (engine.membership): `intervals` to the
+    end of the current UTC month, and cut at `stop_ns`, the delisting's PRE_CLOSE or else the end of its trading, only
+    from then on (#6590). A month's last kline, stamped a millisecond before the next month, reaches a run in that
+    month, so the month grows then. Before `start_ns`, while the source is built and warmed, it is what holds there.
+    `now`: the source's clock, None while the source is built."""
 
-    def __init__(self, intervals, at_ns: int):
-        self._intervals, self._at_ns = tuple(tuple(interval) for interval in intervals), at_ns
+    def __init__(self, intervals, start_ns: int, stop_ns: int | None):
+        self._intervals, self._start_ns, self._stop_ns = intervals, start_ns, stop_ns
         self.now: Callable[[], int] | None = None
+        self._view: tuple[tuple[int, int], ...] = ()
+        self._until = 0  # when the view next changes
 
     def _held(self) -> tuple[tuple[int, int], ...]:
-        if self.now is None or self.now() < self._at_ns:
-            return self._intervals
-        return tuple((low, min(high, self._at_ns)) for low, high in self._intervals if low < self._at_ns)
+        at = self._start_ns if self.now is None else max(self.now(), self._start_ns)
+        if at >= self._until:
+            month, stop = month_end_ns(at + 1_000_000), self._stop_ns
+            known = stop is None or at >= stop
+            self._view = _cut(self._intervals, 0, month if stop is None or not known else min(month, stop))
+            self._until = month - 1_000_000 if stop is None or known else min(month - 1_000_000, stop)
+        return self._view
 
     def __getitem__(self, index):
         return self._held()[index]
@@ -226,10 +241,11 @@ class Noticed(Sequence):
     def __len__(self) -> int:
         return len(self._held())
 
+    def __iter__(self):
+        return iter(self._held())
 
-def given_membership(intervals, noticed_ns: int | None) -> Sequence:
-    """The `universe_membership` a source is built with."""
-    return tuple(tuple(interval) for interval in intervals) if noticed_ns is None else Noticed(intervals, noticed_ns)
+    def __repr__(self) -> str:
+        return repr(self._held())
 
 
 def run_end(coverage: Mapping, symbol: str, end: int) -> int:

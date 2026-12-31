@@ -774,7 +774,7 @@ class ImportTests(unittest.TestCase):
                     self.assertEqual([event["ts_event"] for event in events[True] if event["type"] == "OrderInitialized"
                                       and "MARKET_EXIT" in str(event["tags"])], [at])
                     # As in the run: nothing ends it before the notice, which a source that reads its end would act on.
-                    self.assertEqual(strategy.STRATEGIES[iid].seen, [((start, 10**20),), ((start, at),)])
+                    self.assertEqual(strategy.STRATEGIES[iid].seen, [((start, ns(MAR)),), ((start, at),)])
                     named = {"market_day": day, "run_notices": notices} | (
                         {"run_settlements": {name: list(value) for name, value in ended.items()}} if ended else {})
                     self.assertEqual([derived_instruments([piece], ended, given) for given in (
