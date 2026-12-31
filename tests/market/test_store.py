@@ -580,6 +580,15 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([repr(event) for event in run.market_events(rows, start, end)],
                          [repr(event) for event in streamed
                           if type(event).__name__ != "Bar" or event.ts_event not in (first, second)])
+        # One it received late (#6875) comes then, and the one behind it no sooner.
+        came = first + 90 * 10**9
+        waited = export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, fresh=True, split_halts=False,
+                                        bars={"BTCUSDT": {first: {"came": came}}})
+        self.addCleanup(shutil.rmtree, waited["root"], True)
+        rows = read_market(Path(waited["root"]), ["BTCUSDT"], self.market_days[MAR], start, end)
+        theirs = bars_of(run.market_events(rows, start, end))
+        self.assertEqual({at: bar.ts_init for at, bar in theirs.items() if bar.ts_init != at}, {first: came, closes[6]: came})
+        self.assertEqual((list(theirs), theirs[first].close), (closes, bars_of(streamed)[first].close))
         # A minute it received with other values (#6813) takes those of its fields alone.
         other = export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, fresh=True, split_halts=False,
                                        bars={"BTCUSDT": {first: {"close": str(bars_of(streamed)[first].close.as_decimal()), "volume": "7"}}})

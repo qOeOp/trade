@@ -377,16 +377,22 @@ class FillMarketTests(unittest.TestCase):
 
     def test_a_bars_fill_between_stamps_has_the_volume_of_the_bar_it_met(self):
         """A fill between two bars' stamps (an order sent from a timer) meets the earlier bar's close, so its row holds
-        that bar's open and volume beside its prices, not those of the bar of its own minute."""
+        that bar's open and volume beside its prices, not those of the bar of its own minute; nor does it one's that had
+        closed and came later (#6875)."""
         bar_type = BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-LAST-EXTERNAL")
-        bars = [(START, "100.00", "5.000"), (START + BAR_NS, "200.00", "9.000")]
+        bars = [(START, "100.00", "5.000", 0), (START + BAR_NS, "200.00", "9.000", 0)]
+        for late in (0, 90 * 10**9):
+            with self.subTest(late=late):
+                self.bar_met([*bars[:1], (*bars[1][:3], late)], bar_type, START + BAR_NS + (late and BAR_NS) + 5_000_000_000)
+
+    def bar_met(self, bars, bar_type, at) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             ParquetDataCatalog(temp).write_bars([
                 Bar(bar_type, Price.from_str(price), Price.from_str(price), Price.from_str(price), Price.from_str(price),
-                    Quantity.from_str(volume), opened + BAR_NS - 1_000_000, opened + BAR_NS - 1_000_000)
-                for opened, price, volume in bars])
-            fill = OrderFilled(ts_event=START + BAR_NS + 5_000_000_000, instrument_id=INSTRUMENT_ID, event_id="F-1")
+                    Quantity.from_str(volume), opened + BAR_NS - 1_000_000, opened + BAR_NS - 1_000_000 + late)
+                for opened, price, volume, late in bars])
+            fill = OrderFilled(ts_event=at, instrument_id=INSTRUMENT_ID, event_id="F-1")
             order = SimpleNamespace(client_order_id="O-1", events=lambda: [fill])
             write_fill_volumes([order], [{"instrument_id": INSTRUMENT_ID, "catalog_path": temp}],
                                root / "fill_volumes.csv", "bars")

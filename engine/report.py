@@ -141,7 +141,8 @@ def write_order_events(orders: Iterable, path: Path) -> None:
 
 def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, execution: str) -> None:
     """engine.write_fill_volumes: every native fill with the LAST volume and open of the one-minute execution bar it
-    met, read from the exported Catalogs: in bars execution the last execution bar stamped at or before it (a fill
+    met, read from the exported Catalogs: in bars execution the last execution bar handed over at or before it, at its close
+    but for a bar a run received late (its comparison's replay, crosscheck.causes.followed; a fill
     between two bars, from a timer or another feed, meets the earlier one's close), in quotes execution the bar of its
     minute (its time floored to the minute); empty without one. The ledger seals the fills' share of that volume from
     it. With it, the prices the market offered the fill (`price_low`, `price_high`): in bars execution the low and high
@@ -171,16 +172,19 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
         bars = bar_files(row, f"{EXECUTION_BAR_MINUTES}-MINUTE")
         quotes = execution == "quotes"
         files = catalog_files(row, "QuoteTick") if quotes else bars
-        times = [parquet.read_table(file, columns=["ts_event"])["ts_event"].cast(pa.int64()).to_numpy() for file in files]
+        stamp = "ts_event" if quotes else "ts_init"
+        times = [parquet.read_table(file, columns=[stamp])[stamp].cast(pa.int64()).to_numpy() for file in files]
         every = np.concatenate(times) if times else np.array([], dtype=np.int64)
         order = np.argsort(every, kind="stable") if np.any(np.diff(every) < 0) else np.arange(len(every))
         ordered = every[order]
+        closed = ordered if quotes else np.concatenate([parquet.read_table(file, columns=["ts_event"])["ts_event"].cast(
+            pa.int64()).to_numpy() for file in files] or [every])[order]
         # In bars execution the last bar at or before the fill; in quotes execution every state the engine may have
         # matched it on: the last quote before its nanosecond and each quote at it (a trade burst keeps several).
         last = np.searchsorted(ordered, fill_times, side="right") - 1
         first = np.searchsorted(ordered, fill_times, side="left") - 1 if quotes else last
         met = ({at: at - at % MINUTE_NS for at in fill_times.tolist()} if quotes else
-               {at: int(ordered[bar]) + 1_000_000 - bar_ns
+               {at: int(closed[bar]) + 1_000_000 - bar_ns
                 for at, bar in zip(fill_times.tolist(), last.tolist(), strict=True) if bar >= 0})
         opened_of.update(((instrument, at), opened) for at, opened in met.items())
         closes = pa.array(sorted({opened - 1_000_000 + bar_ns for opened in met.values()}), pa.int64())

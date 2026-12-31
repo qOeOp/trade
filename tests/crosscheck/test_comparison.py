@@ -73,7 +73,7 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
     events = [sent(i) for i in range(minutes) if i not in unknown]
     run = {"bars": bars, "kline_events": events, "events": run_events,
            **{key: context.pop(key) for key in ("warmup", "terms", "fees", "settlements",
-                                                                                   "gate", *fed.VALUES, "unbooked", "paused") if key in context}}
+                                                                                   "gate", *fed.VALUES, "unbooked", "paused", "matched_on_arrival") if key in context}}
     return comparison.compare(run, replay_events, {"BTCUSDT": archived(minutes)}, None, START, START + minutes * MINUTE,
                              **context)
 
@@ -712,6 +712,56 @@ class Attribution(unittest.TestCase):
                 found = compared(run, agreed, 540, **given, on=lambda bars, asked=asked: asked.append(bars) or (run, None))
                 self.assertEqual((found["groups"][1]["cause"], asked), (cause, [{"BTCUSDT": bars}]))
                 self.assertIsNone(rerun.divergence(found))
+
+    def test_what_a_late_bar_did_not_bring_about_is_no_consequence_of_it(self):
+        """#6875: the run bought five seconds late for a late bar at another price; every later difference passed as its consequence."""
+        def trade(name: str, minute: int, seconds: int = 0, px: str = "100.0") -> list[dict]:
+            at = close_of(minute) + seconds * 10**9
+            return bracket(name, at, at, name, px=px)
+        mine, theirs = trade("A", 5, 5, "100.5"), trade("R", 5)
+        lone, next_ = trade("L", 20), trade("N", 25)
+        stands = ["late_bar", "consequence", "consequence"]
+        for name, run, again, causes_ in (
+                ("the run alone makes it", [*mine, *lone, *next_], mine, ["late_bar", "unexplained", "consequence"]),
+                ("only the second comes of the bar", [*mine, *lone, *next_], [*mine, *lone], ["late_bar", "consequence", "unexplained"]),
+                ("both come of it", [*mine, *lone, *next_], [*mine, *lone, *next_], stands),
+                ("the bar's own difference stays", [*mine, *lone, *next_], theirs, stands),
+                ("the bar's own difference is another", [*mine, *lone, *next_], trade("B", 5, 5, "100.7"), stands),
+                ("that replay gave none", [*mine, *lone, *next_], None, stands)):
+            asked: list = []
+
+            def on(bars, *late, again=again, asked=asked):
+                asked.append((bars, late))
+                return again, None
+            for paper in (True, False):  # Binance fills a Live run's orders on time: no such replay stands for it
+                with self.subTest(name, paper=paper):
+                    found = compared(run, theirs, late=(5,), matched_on_arrival=paper, on=on)
+                    self.assertEqual([group["cause"] for group in found["groups"]], causes_ if paper else stands)
+                    self.assertEqual(rerun.divergence(found) is None, not paper or causes_ == stands)
+            self.assertEqual(asked, [({"BTCUSDT": {close_of(5): {"came": close_of(5) + 5 * 10**9}}}, ("late",))])
+
+    def test_a_trade_the_replay_alone_makes_after_a_late_bar_is_a_look_ahead_suspect(self):
+        """At another time than in the first replay: the sides' paths had parted there."""
+        at = close_of(5) + 5 * 10**9
+        mine = bracket("A", at, at, "A", px="100.5")
+        later = {minute: bracket("M", close_of(minute), close_of(minute), "M") for minute in (18, 20)}
+        found = compared(mine, [*bracket("R", close_of(5), close_of(5), "R"), *later[20]], late=(5,), matched_on_arrival=True,
+                         on=lambda bars, *late: ([*mine, *later[18]], None))
+        group = found["groups"][1]
+        self.assertEqual((group["cause"], group["look_ahead_suspect"], "follows" in group), ("unexplained", True, False))
+
+    def test_the_replay_with_late_bars_says_nothing_beyond_what_followed_the_bar(self):
+        at = close_of(5) + 5 * 10**9
+        mine, theirs = bracket("A", at, at, "A", px="100.5"), bracket("R", close_of(5), close_of(5), "R")
+        lone, agreed = (bracket(name, close_of(i), close_of(i), name) for name, i in (("L", 20), ("G", 30)))
+        self.assertEqual(compared([*mine, *agreed], [*theirs, *agreed], late=(5,), matched_on_arrival=True,
+                                  on=self.fail)["groups"][0]["cause"], "late_bar")  # nothing followed it: not asked
+        for name, again in (("it differs once they agree again", [*mine, *lone, *agreed, *bracket("Z", close_of(35), close_of(35), "Z")]),
+                            ("it undoes an agreement", [*mine, *lone])):
+            with self.subTest(name):
+                found = compared([*mine, *lone, *agreed], [*theirs, *agreed], late=(5,), matched_on_arrival=True,
+                                 on=lambda bars, *late, again=again: (again, None))
+                self.assertEqual([group.get("cause") for group in found["groups"]], ["late_bar", "consequence", None])
 
     def test_a_different_bar_before_the_last_agreeing_group_still_explains_nothing(self):
         """The owner allowed bars before it for lost minutes alone (#6622)."""

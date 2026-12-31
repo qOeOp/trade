@@ -271,7 +271,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     `terms_day` (the run's own, which the replay trades on), the warm-up
     and the custom data (crosscheck.fed) the archive gives and the fees the market assumes. `held`: as `replay`'s. A difference that
     bars the run missed or received with other values may explain is judged by one more replay on its own bars, into
-    `output`/received, from the window's start (crosscheck.causes.judged); one that is refused or fails its audit explains nothing."""
+    `output`/received, from the window's start (crosscheck.causes.judged), and what follows a late bar in a Paper run by one with
+    each bar when it came, into `output`/late (causes.followed); one that is refused or fails its audit explains nothing."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, terms_day, symbol) for symbol in symbols}
@@ -295,10 +296,10 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
                                        terms_day, held=held, settlements=settlements, notices=run.get("noticed") or None)
 
-    def on(bars: dict[str, dict[int, dict | None]]) -> tuple[list[dict] | None, Path | None]:
+    def on(bars: dict[str, dict[int, dict | None]], stage: str = "received") -> tuple[list[dict] | None, Path | None]:
         try:
             status, made, theirs = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
-                                          leverage, starting_balance, output / "received", f"{name}-received", timeout,
+                                          leverage, starting_balance, output / stage, f"{name}-{stage}", timeout,
                                           received, memory, terms_day, settlements=settlements,
                                           notices=run.get("noticed") or None, bars=bars)
         except Refusal as exc:  # the comparison stands without it

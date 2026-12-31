@@ -37,7 +37,8 @@ bars missing or unlike the archive's, when a second replay on the bars the run r
 (causes.judged): that one lies near the difference shows nothing. Only when none applies is it unexplained, and only an
 unexplained difference that the replay made alone (a group or an order only the replay had) is a look-ahead suspect.
 Once the paths part, the positions they trade from differ, so each later difference up to the next agreeing group is
-a consequence of that first one.
+a consequence of that first one. After a late bar in a Paper run, one more replay, which has each bar when the run did, tells
+what the bar did not bring about: that is unexplained (causes.followed, #6875).
 
 A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
 engine.kline_events): only the run's own delay (user 2026-11-18), less its clock's lead (rows.Clock). A bar with no E is neither late nor on
@@ -503,7 +504,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
             archived_rows: Mapping[str, fed.Archived] | None = None,
             archived_marks: Callable[[str], Mapping | None] = lambda symbol: None,
-            on: Callable[[dict[str, dict[int, dict | None]]], tuple[list[dict] | None, Path | None]] | None = None) -> dict:
+            on: Callable[..., tuple[list[dict] | None, Path | None]] | None = None) -> dict:
     """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), each of fed.VALUES (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
     ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
@@ -511,7 +512,9 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     order: its contract's delisting time in ns}), ended (Paper's delisted contracts: {symbol: [when (ns), price it
     settled at or None]})}.
     `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding).
-    `on`: the order events and reports of the run's replay on the bars it received, given where they are not the archive's (causes.received), asked when causes.judged needs it.
+    `on`: the order events and reports of the run's replay on the bars it received, given where they are not the archive's (causes.received), asked when causes.judged needs it; with "late" after them, of its replay
+    with each late one when it came too, asked when causes.followed needs it: only of a run whose venue matches a bar when the run receives it (`matched_on_arrival`: Paper's
+    Sandbox; Binance fills a Live run's orders on time, whatever its source still waits for).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
     run_bars = Contracts.of(run.get("bars") or [], BAR_KEYS)
     run_events = Contracts.of(run.get("kline_events") or [], EVENT_KEYS)
@@ -578,10 +581,12 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                               if item.get("size_increment") is not None}, run.get("delisted"))
         compared = against(replay_orders, reports)
         if on is not None:
-            def again() -> list[dict] | None:
-                made, theirs = on({symbol: given for symbol, item in found.items() if (given := causes.received(item))})
+            def again(*late: str) -> list[dict] | None:
+                made, theirs = on({symbol: given for symbol, item in found.items() if (given := causes.received(item, bool(late)))}, *late)
                 return None if made is None else against(orders(made), theirs)
             causes.judged(compared, found, again)
+            if run.get("matched_on_arrival"):
+                causes.followed(compared, lambda: again("late"))
         summary |= {"replay_orders": len(replay_orders),
                     "replay_fills": sum(bool(item["filled"]) for item in replay_orders),
                     "groups": len(compared),

@@ -1,6 +1,7 @@
 """Why an order group of a run differs from its replay's (crosscheck.comparison, whose module text gives the causes and
 their order): what the product knows of the group's own span (attribute), then, for a bar the run missed or received
-with other values, a second replay on the bars it received (judged)."""
+with other values, a second replay on the bars it received (judged), and, of what follows a late bar in a Paper run, one
+that has each bar when the run did (followed)."""
 
 from __future__ import annotations
 
@@ -233,10 +234,14 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     return compared
 
 
-def received(item: Mapping) -> dict[int, dict | None]:
+def received(item: Mapping, arrivals: bool = False) -> dict[int, dict | None]:
     """What a contract's bars (comparison.bars) were to the run where they were not the archive's: {close: its values of the
-    fields that differ, None for a minute it never received}; not those it was down in (awaited), which its warm-up gave it."""
+    fields that differ, None for a minute it never received}; not those it was down in (awaited), which its warm-up gave it.
+    `arrivals`: with when each late one came, on Binance's clock (`came`, ns)."""
     changed = {close: {name: live for name, (live, _) in fields.items()} for close, fields in item["differing"].items()}
+    if arrivals:
+        for close, (_, came) in item["late"].items():
+            changed[close] = {**changed.get(close, {}), "came": came}
     never = (close for close in item["missing"] if close not in item.get("down", ()))
     return dict(sorted({**dict.fromkeys(never), **changed}.items()))
 
@@ -299,3 +304,43 @@ def judged(compared: list[dict], found: Mapping[str, dict], again: Callable[[], 
         if not any(other["stage"] in stages or any(row["class"] in ("run_only", "replay_only") for row in other["orders"]) for other in those):
             group |= {"cause": "missing_bar" if any(before) else "bar_mismatch", "look_ahead_suspect": False}
             group["evidence"]["first"] = utc_text(first)
+
+
+def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> None:
+    """Leave unexplained what a late bar did not bring about among the consequences of the difference it did (#6875).
+    `again()`: the run's groups against its replay with each late bar when the run had it, attributed as these were (None:
+    that replay gave none). Once it agrees with the run on the late bar's own difference, the source's kept state is the
+    run's too, so the first difference it leaves on that contract, before the sides agree again, is no consequence; what
+    comes after that one follows from it. It says nothing, and the consequences stand, where that first one has a known
+    cause (bars that came together can fill an order otherwise), is the late bar's own, or undoes a group that had agreed."""
+    chains: list[list[dict]] = []
+    open_: dict[str, list[dict]] = {}
+    ends: dict[int, int] = {}  # a chain's id -> when its sides agreed again
+    for group in compared:
+        chain = open_.get(group["instrument"])
+        if group.get("cause") == "consequence" and chain is not None:
+            chain.append(group)
+            continue
+        if chain is not None:
+            ends[id(chain)] = group["at_ns"]
+            del open_[group["instrument"]]
+        if group.get("cause") == "late_bar":
+            chains.append(open_.setdefault(group["instrument"], [group]))
+    chains = [chain for chain in chains if len(chain) > 1]
+    if not chains or (groups := again()) is None:
+        return
+    agreed = {order for group in compared if group["class"] == "same" for order in _run_orders(group)}
+    for chain in chains:
+        opener, *rest = chain
+        left = next((other for other in groups if other["instrument"] == opener["instrument"] and other["class"] != "same"
+                     and other["at_ns"] >= opener["at_ns"]), None)
+        if (left is None or left["cause"] != "unexplained" or left["at_ns"] > ends.get(id(chain), left["at_ns"])
+                or _same_trade(opener, left) or agreed & _run_orders(left)):
+            continue
+        index = next((i for i, group in enumerate(rest) if _same_trade(group, left)),
+                     next((i for i, group in enumerate(rest) if group["at_ns"] >= left["at_ns"]), len(rest) - 1))
+        found = rest[index]
+        found |= {name: left[name] for name in ("cause", "evidence", "look_ahead_suspect")}
+        del found["follows"]
+        for later in rest[index + 1:]:
+            later["follows"] = utc_text(span(found)[0])
