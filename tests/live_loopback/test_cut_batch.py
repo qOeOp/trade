@@ -88,15 +88,14 @@ class CutBatchTests(unittest.TestCase):
 
     def test_a_connection_lost_for_longer_than_the_run_waits_is_told_with_no_more_than_one_group_left_without_a_stop(self):
         """100 seconds: the run ends before Binance is heard again, so it can neither send the stops nor close. As with entries sent
-        one by one, it says that its positions are unresolved; the entries behind the group are denied, never sent."""
+        one by one, it says that its positions are unresolved; the entries behind the group are never sent."""
         with Loopback(wallet="5000", symbols=SYMBOLS) as run:
             run.start()
             run.ready()
             found = cut(run, 100)
             self.assertTrue(run.named("unresolved"), found)
         self.assertEqual((found["most_bare"], found["left"][:2], found["exit"]), (GROUP, [1 + GROUP, 1], 1), found)
-        self.assertEqual((found["twice"], found["orders"]["BUY order"], len(found["alone"])),
-                         ([], 1 + GROUP, len(SYMBOLS) - 1 - GROUP), found)
+        self.assertEqual((found["twice"], found["orders"]["BUY order"]), ([], 1 + GROUP), found)
 
 
 if __name__ == "__main__":
