@@ -94,7 +94,7 @@ class Own(Strategy):
 
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
-        self.iid, self.last = instrument_id, None
+        self.iid, self.last, self.last_load = instrument_id, None, False
 
     def on_historical_bars(self, bars):
         if "15-MINUTE" in str(bars[0].bar_type):
@@ -120,6 +120,7 @@ class Own(Strategy):
         return {"last": repr(self.last).encode()}
 
     def on_load(self, saved):
+        self.last_load = True
         text = saved["last"].decode()
         self.last = None if text == "None" else float(text)
 
@@ -221,6 +222,7 @@ class RecoveryCheckTests(unittest.TestCase):
     def test_a_source_paper_can_never_resume_is_refused_with_what_to_change(self):
         """#6589: the checkpoint refuses these sources for as long as they run (engine.paper_session.Session.cut), though
         their recovered replay orders the same."""
+        own = 'subscribe_bars(BarType.from_str(f"{self.iid}-15-MINUTE-LAST-EXTERNAL"))'
         periods = '("1-MINUTE", "15-MINUTE")'
         other = 'self.subscribe_bars(BarType.from_str("AAAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"))'
         for name, given, said in (
@@ -233,15 +235,22 @@ class RecoveryCheckTests(unittest.TestCase):
                  "AAAUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL"),
                 ("no minutes", {"replaced": (periods, '("15-MINUTE",)')},
                  "AAAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"),
-                ("another contract's minutes", {"started": other}, "another contract's one-minute bars (AAAUSDT-PERP")):
+                ("another contract's minutes", {"started": other}, "subscribes to AAAUSDT-PERP.BINANCE-1-MINUTE"),
+                ("a contract outside the run", {"started": other.replace("AAA", "ZZZ").replace("1-MIN", "15-MIN")},
+                 "subscribes to ZZZUSDT-PERP.BINANCE-15-MINUTE"),
+                ("minutes the first start left out", {"replaced": (periods, f"{periods} if self.last_load else (\"15-MINUTE\",)")},
+                 "leaves out AAAUSDT-PERP.BINANCE-1-MINUTE"),
+                ("an unsubscribe", {"started": f"self.un{own}; self.{own}"}, "unsubscribe_bars AAAUSDT-PERP.BINANCE-15-MINUTE"),
+                ("more arguments", {"started": f"self.{own[:-1]}, None)"}, "with more arguments"),
+                ("a later subscription", {"on_bar": f"self.{own}"}, "subscribe_bars AAAUSDT-PERP.BINANCE-15-MINUTE")):
             with self.subTest(name):
                 with self.assertRaises(Refusal) as caught:
                     self.check("own", **given)
                 self.assertEqual(caught.exception.code, "RECOVERY_UNSUPPORTED", str(caught.exception))
                 self.assertIn(said, str(caught.exception))
                 self.assertIn("on_bar" if "timer" in name else "on_start", str(caught.exception))
-                # Paper holds such a run after an interruption instead of resuming it, so nothing here stops it.
-                self.check("own", **given, undeclared=True)
+        # Paper holds such a run after an interruption instead of resuming it, so nothing here stops its start.
+        self.check("own", started=f"self.{own[:-1]}, None); self.clock.set_time_alert_ns('a', 2**62, id)", undeclared=True)
 
     def test_other_contracts_declared_klines_are_no_reason_to_refuse(self):
         self.check("own", started='self.subscribe_bars(BarType.from_str("AAAUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL"))')

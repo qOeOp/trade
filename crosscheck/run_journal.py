@@ -528,7 +528,7 @@ class Reading:
     @property
     def recovery_declared(self) -> bool | None:
         """Whether the run's source declares the recovery protocol, as its runner judged it and journalled it on the
-        `started` line (engine.paper_session.declares_recovery); None before that line or when it has no verdict."""
+        `started` line (engine.recovery.declares_recovery); None before that line or when it has no verdict."""
         found = (self.started or {}).get("recovery_declared")
         return found if isinstance(found, bool) else None
 

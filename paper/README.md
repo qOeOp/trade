@@ -32,7 +32,7 @@ Before any write `paper start` checks that the source can recover:
 |---|---|
 | its text names `PAPER_RECOVERY`, `on_save` and `on_load` (`candidate publish` checks the same) | `PAPER_RECOVERY_UNDECLARED` |
 | replayed on its image over the market's last day, then again recovered at that day's close as Paper recovers it, its orders are the same (`engine.recovery`; a few minutes for the pool, under the lifecycle lock) | `PAPER_RECOVERY_DIVERGES` |
-| if it declares `PAPER_RECOVERY = 1`: recovered so, it set no timer on its clock, and its `on_start` subscribed to its contract's one-minute bars and every period `WARMUP` declares, and to no other contract's one-minute bars. A source with `PAPER_RECOVERY = 0` still starts; its run is held after an interruption | `PAPER_RECOVERY_UNSUPPORTED` |
+| if it declares `PAPER_RECOVERY = 1`: recovered so, it set no timer on its clock, and its subscriptions are those of the [Recovery](#recovery) section, made once in `on_start`. A source with `PAPER_RECOVERY = 0` still starts; its run is held after an interruption | `PAPER_RECOVERY_UNSUPPORTED` |
 | that replay ends with a verdict | `PAPER_RECOVERY_UNCHECKED` |
 
 ## What differs from a replay
@@ -133,7 +133,7 @@ after `resumed`, the listing names it (`unprotected`), the page marks the run "U
 one Telegram notice per position.
 
 Whether a source declares the protocol is the runner's own verdict on the class it loaded
-(`engine.paper_session.declares_recovery`), journalled on the `started` line as `recovery_declared`; the page and `paper compare`
+(`engine.recovery.declares_recovery`), journalled on the `started` line as `recovery_declared`; the page and `paper compare`
 read it from there. A run without that key is never marked or taken as held.
 
 ## Starting on a remote machine

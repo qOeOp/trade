@@ -26,7 +26,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.helpers import refused
 
-# A source that declares Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
+# A source that declares Paper recovery as the runner checks it (engine.recovery.declares_recovery).
 RECOVERING = source("recovering").split(b"from nautilus_trader")[0] + b"""from nautilus_trader.trading import Strategy
 
 

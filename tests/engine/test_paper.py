@@ -1100,7 +1100,7 @@ class Reassigned(Strategy):
 class StartedTests(unittest.TestCase):
     def test_a_new_run_journals_its_runners_protocol_verdict_on_the_started_line(self):
         """The page and paper compare read `recovery_declared` from the `started` line (user 2026-11-18): the runner's
-        own verdict (engine.paper_session.declares_recovery), not the source text."""
+        own verdict (engine.recovery.declares_recovery), not the source text."""
         for cls, expected in ((Reassigned, True), (Strategy, False)):
             with self.subTest(cls=cls.__name__), tempfile.TemporaryDirectory() as name:
                 root = Path(name)

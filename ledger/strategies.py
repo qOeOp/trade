@@ -29,7 +29,7 @@ DUTIES = frozenset(("A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "D1", "D2", 
 HARD_CONTRACTS = frozenset(("E1", "E4", "F5", "H2"))  # never `not applicable`
 STANCES = ("adopted", "default", "not applicable")
 _HEADER_LINE = re.compile(r"\s*([A-I][1-5])\s")
-# What a source must name to declare Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
+# What a source must name to declare Paper recovery as the runner checks it (engine.recovery.declares_recovery).
 RECOVERY_NAMES = ("PAPER_RECOVERY", "on_save", "on_load")
 
 
@@ -76,7 +76,7 @@ def stances_of(source: bytes) -> dict[str, str]:
 
 def unnamed_recovery(source: bytes) -> list[str]:
     """The names of RECOVERY_NAMES the source never writes, as an identifier or a string. The runner's verdict
-    (engine.paper_session.declares_recovery) needs the class loaded, which only the runtime image may do. A source
+    (engine.recovery.declares_recovery) needs the class loaded, which only the runtime image may do. A source
     missing any of these names fails it short of building the name from pieces: the source check refuses getattr,
     setattr, vars, exec and dunders (engine.source_check.source_findings). A source naming all three may still fail it, which
     its run's `started` line says (`recovery_declared`)."""

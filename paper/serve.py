@@ -449,7 +449,7 @@ class Daemon:
                 # How often the strategy raised so far; the runner rewrites the file at each power of two.
                 run["readings"]["exceptions"] = sum(item["count"] for item in read_failures(directory / FAILURES))
                 # Whether an interruption can resume it: the runner's own verdict on its `started` line
-                # (engine.paper_session.declares_recovery); None before that line.
+                # (engine.recovery.declares_recovery); None before that line.
                 run["recovery_declared"] = journal.reading.recovery_declared
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.

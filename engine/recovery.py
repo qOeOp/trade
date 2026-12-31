@@ -10,10 +10,9 @@ native cache, positions, orders and account stay as they were, as Paper restores
 day end after the first instance has started, after every event stamped at or before it. Every order the instances
 submit, without its IDs, must be the same in both runs, or the check refuses (RECOVERY_DIVERGES).
 
-A source that declares the protocol is refused too (RECOVERY_UNSUPPORTED) for what makes Paper refuse every checkpoint
-of it (engine.paper_session.Session.cut): a timer it set in the second run, or an on_start after the recovery that left
-out a bar type it must subscribe to or took another contract's minutes. Paper holds the run of any other source after an
-interruption instead of resuming it, so nothing is asked of that one."""
+A source that declares the protocol is refused too (RECOVERY_UNSUPPORTED) for what makes Paper refuse every later
+checkpoint of its run (engine.paper_session.Session.cut), if it did it in the second run (Watch). Paper holds the run of
+any other source after an interruption instead of resuming it, so nothing is asked of that one."""
 
 from __future__ import annotations
 
@@ -22,12 +21,12 @@ import functools
 import json
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, cast
 
 from nautilus_trader.model import InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import history, order_rules, strategy as strategy_runtime, warmup
+from engine import flow, history, index_klines, order_rules, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS, Refusal
 
 # The fields of an order's initial event that a recovery may change without changing the decision: its IDs.
@@ -88,27 +87,14 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
     import tempfile
     from engine.load import load_strategy
     source: Path = config.strategy_file
-    timers = set[str]()  # the clock's calls the recovered run's instances made that register a timer
-
-    class Clock(strategy_runtime.GuardedClock):
-        def __getattr__(self, name):
-            found = super().__getattr__(name)
-            if name not in strategy_runtime.CLOCK_CALLBACK_APIS:
-                return found
-
-            def register(*args, **kwargs):
-                timers.add(name)
-                return found(*args, **kwargs)
-            return register
+    watch = Watch({f"{row['symbol']}-PERP" for row in rows})
 
     def fresh() -> type:
         """The runner's class around the entry class of the source executed again in a fresh module, as a new
         process builds it: class attributes and module globals as the source defines them (the runner finds it by
         name from then on)."""
         sys.modules.pop(f"_strategy_{loaded.content_hash}", None)
-        made = runner_class(load_strategy(source, loaded.entry_class, loaded.content_hash), fresh=True)
-        made.clock = property(lambda self: Clock(Strategy.clock.__get__(self, type(self)), self))
-        return made
+        return watch.around(runner_class(load_strategy(source, loaded.entry_class, loaded.content_hash), fresh=True))
 
     uninterrupted = decisions(finished.cache.orders())
     finished.engine.dispose()
@@ -123,7 +109,7 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
             strategy_runtime.FAILURE_PATH = receipts
         recovered = decisions(again.cache.orders())
         again.engine.dispose()
-    if declares_recovery(loaded.strategy_class) and (found := unsupported(timers, recovery.wrong)):
+    if declares_recovery(loaded.strategy_class) and (found := watch.found()):
         raise Refusal("RECOVERY_UNSUPPORTED", found)
     if not recovery.count:
         raise Refusal("RECOVERY_UNCHECKED", "no instance had started before a cut, so nothing was recovered")
@@ -132,13 +118,96 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
           file=sys.stderr, flush=True)
 
 
+class Watch:
+    """What the instances of a run do that Paper's checkpoint refuses from then on: any timer, and any subscription but
+    the fixed ones of on_start (engine.paper_source.PaperClock, _PaperConfigured, engine.paper_session.Session.cut).
+    `contracts`: the run's, each as SYMBOL-PERP."""
+
+    FED = frozenset({flow.KIND, "Metrics", *index_klines.TYPES})
+
+    def __init__(self, contracts: set[str]):
+        self.contracts = contracts
+        self.timers, self.absent, self.extra, self.changes = set[str](), set[str](), set[str](), set[str]()
+
+    def around(self, made: type) -> type:
+        """The runner class `made` with its instances watched."""
+        watch, source = self, cast(Any, made)
+        begin, follow, leave = source._source_on_start, source.subscribe_bars, source.unsubscribe_bars
+        feed, end = source.subscribe_data, source.unsubscribe_data
+
+        class Clock(strategy_runtime.GuardedClock):
+            def __getattr__(self, name):
+                found = super().__getattr__(name)
+                if name not in strategy_runtime.CLOCK_CALLBACK_APIS:
+                    return found
+
+                def register(*args, **kwargs):
+                    watch.timers.add(name)
+                    return found(*args, **kwargs)
+                return register
+
+        def on_start(self):
+            begin(self)
+            vars(self)["_recovery_started"] = True
+            watch.started(self)
+
+        def subscribe_bars(self, bar_type, *args, **kwargs):
+            if args or kwargs or "_recovery_started" in vars(self):
+                watch.changes.add(f"subscribe_bars {bar_type}" + (" with more arguments" if args or kwargs else ""))
+            return follow(self, bar_type, *args, **kwargs)
+
+        def unsubscribe_bars(self, bar_type, *args, **kwargs):
+            watch.changes.add(f"unsubscribe_bars {bar_type}")
+            return leave(self, bar_type, *args, **kwargs)
+
+        def subscribe_data(self, data_type, *args, **kwargs):
+            if data_type.type_name in watch.FED:
+                vars(self).setdefault("_recovery_fed", set()).add(str(data_type))
+                if "_recovery_started" in vars(self):
+                    watch.changes.add(f"subscribe_data {data_type}")
+            return feed(self, data_type, *args, **kwargs)
+
+        def unsubscribe_data(self, data_type, *args, **kwargs):
+            if data_type.type_name == flow.KIND or str(data_type) in vars(self).get("_recovery_fed", ()):
+                watch.changes.add(f"unsubscribe_data {data_type}")
+            return end(self, data_type, *args, **kwargs)
+
+        source.clock = property(lambda self: Clock(Strategy.clock.__get__(self, type(self)), self))
+        source._source_on_start = on_start
+        source.subscribe_bars, source.unsubscribe_bars = subscribe_bars, unsubscribe_bars
+        source.subscribe_data, source.unsubscribe_data = subscribe_data, unsubscribe_data
+        return made
+
+    def started(self, instance) -> None:
+        """An instance's subscriptions once its on_start has run, against those a checkpoint requires and allows."""
+        periods = {"1-MINUTE", *(period for period, _ in type(instance)._runner_warmup)}
+        own = {str(warmup.bar_type(instance._runner_inputs.instrument_id, period)) for period in periods}
+        bars = strategy_runtime.klines_of(instance)["bars"]
+        self.absent |= own - bars
+        self.extra |= {bar for bar in bars - own if bar.endswith("-1-MINUTE-LAST-EXTERNAL")
+                       or bar.split(".", 1)[0] not in self.contracts}
+
+    def found(self) -> str | None:
+        """Why Paper could never resume a run of the source, and what to change, or None."""
+        said = [text.format(", ".join(sorted(what)[:3])) for what, text in (
+            (self.timers, "it sets a timer on its clock ({}), which no checkpoint can hold: end a wait or an entry's "
+                          "lifetime in on_bar instead, on the first one-minute bar whose ts_event reaches its deadline"),
+            (self.absent, "its on_start leaves out {}: subscribe each instance there to its contract's one-minute bars and "
+                          "to the klines of every period WARMUP declares, one read only as history too, or take that "
+                          "period out of WARMUP"),
+            (self.extra, "its on_start subscribes to {}: of other contracts subscribe only to klines longer than a minute "
+                         "of a period WARMUP declares, and only of the run's contracts"),
+            (self.changes, "it changes its subscriptions ({}): make each once, in on_start, with the bar type or data type "
+                           "alone, and end none; ignore in on_bar what is not needed")) if what]
+        return "Paper could never resume a run of this source: " + "; ".join(said) if said else None
+
+
 class Recovery(Cuts):
     """The cuts of the recovered run: `fresh()` builds the runner class around the entry class executed again in a
     fresh module; `catalogs` are the contracts' export Catalogs."""
 
     def __init__(self, fresh: Callable[[], type], catalogs: dict[str, str], funding: int):
         self.fresh, self.catalogs, self.funding = fresh, catalogs, funding
-        self.wrong: list[tuple[list[str], list[str]]] = []  # per instance: the bar types its on_start left out, and took wrongly
 
     def __call__(self, end: int) -> None:
         """T is the last minute whose events every contract has had."""
@@ -181,12 +250,6 @@ class Recovery(Cuts):
                                                "again in a simulated Paper recovery")
         for instance in loaded:  # every on_start once all have loaded (engine.paper_session.Session.maybe_begin)
             history.Warming._warming_begin(instance)
-        periods = {"1-MINUTE", *(period for period, _ in vars(runner)["_runner_warmup"])}
-        for inputs, instance in started:  # as Paper's checkpoint requires them (engine.paper_session.Session.cut)
-            own = {str(warmup.bar_type(inputs.instrument_id, period)) for period in periods}
-            bars = strategy_runtime.klines_of(instance)["bars"]
-            self.wrong.append((sorted(own - bars), sorted(bar for bar in bars - own
-                                                          if bar.endswith("-1-MINUTE-LAST-EXTERNAL"))))
         self.count += 1
 
     @staticmethod
@@ -209,23 +272,6 @@ class Recovery(Cuts):
             instance.on_historical_bars(sorted(bars, key=lambda bar: bar.ts_event))
         if not planned:  # otherwise the last history's on_historical_bars completed it, as in the replay (#5515)
             instance._warming_complete()
-
-
-def unsupported(timers: set[str], wrong: list[tuple[list[str], list[str]]]) -> str | None:
-    """Why Paper can never write a checkpoint of the source, and what to change, or None."""
-    found = []
-    if timers:
-        found.append(f"the source sets a timer on its clock ({', '.join(sorted(timers))}), which no checkpoint can hold: "
-                     "end a wait or an entry's lifetime in on_bar instead, on the first one-minute bar whose ts_event "
-                     "reaches its deadline")
-    if absent := next((missing for missing, _ in wrong if missing), None):
-        found.append(f"on_start leaves out {', '.join(absent)}: subscribe each instance there to its contract's "
-                     "one-minute bars and to the klines of every period WARMUP declares, one read only as history too, or "
-                     "take that period out of WARMUP")
-    if extra := next((others for _, others in wrong if others), None):
-        found.append(f"on_start subscribes to another contract's one-minute bars ({extra[0]}): of other contracts "
-                     "subscribe only to the klines of a longer period WARMUP declares")
-    return "Paper could never resume a run of this source: " + "; ".join(found) if found else None
 
 
 def compare(uninterrupted: list[str], recovered: list[str], cuts: int) -> None:

@@ -427,7 +427,7 @@ def _run(args) -> bool:
                 paper_journal.journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE",
                                       reason=f"{session.fallen}; the run is held")
         else:
-            # The runner's own protocol verdict (paper_session.declares_recovery), which the page and paper compare
+            # The runner's own protocol verdict (recovery.declares_recovery), which the page and paper compare
             # read; not in strategy_metadata, which also feeds the replay summary.
             paper_journal.journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
                                   recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
