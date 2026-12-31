@@ -29,7 +29,7 @@ from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
 DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else LIMIT_NS
-LIMIT_NS = 55 * SECOND_NS  # the sources' starts and the first mark prices fit in the rest of the minute (_warming_limit)
+LIMIT_NS = 55 * SECOND_NS  # the rest of the minute is for the sources' starts and a small Paper run's first marks (_warming_limit)
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
