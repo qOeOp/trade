@@ -198,7 +198,7 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
     return [[max(lo, start), min(hi, end)] for lo, hi in intervals if lo < end and start < hi]
 
 
-def _on_demand(root: Path) -> list[str]:
+def _exported_on_demand(root: Path) -> list[str]:
     """The intervals beyond those a market keeps unasked whose klines the export `root` holds."""
     from market import klines
     return [interval for interval, period in klines.PERIODS.items() if interval not in klines.PREPARED
@@ -273,7 +273,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         membership_file.write_bytes(_encoded({"market_day": market_day, "universe_rule": rule, "membership": {
             symbol: _clipped(intervals, window["start"], end) for symbol, intervals in membership.items()}}))
         content, raw = _fingerprints(inputs, semantic=True)
-        if held := _on_demand(Path(exported["root"])):
+        if held := _exported_on_demand(Path(exported["root"])):
             unimported |= adapter.klines_unimported(market_day, end_ms, symbols, held)
     except BaseException:
         cleanup(inputs)

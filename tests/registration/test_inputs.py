@@ -247,6 +247,6 @@ class LifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for period in ("1-MINUTE", "15-MINUTE", "1-DAY"):
                 (Path(temp) / f"BTCUSDT/data/bars/BTCUSDT-PERP.BINANCE-{period}-LAST-EXTERNAL").mkdir(parents=True)
-            self.assertEqual(inputs._on_demand(Path(temp)), [])
+            self.assertEqual(inputs._exported_on_demand(Path(temp)), [])
             (Path(temp) / "BTCUSDT/data/bars/BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL").mkdir()
-            self.assertEqual(inputs._on_demand(Path(temp)), ["5m"])
+            self.assertEqual(inputs._exported_on_demand(Path(temp)), ["5m"])

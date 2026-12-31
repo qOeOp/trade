@@ -190,11 +190,10 @@ def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T
 def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision: Mapping, identity: Mapping,
                 inspection: Mapping, inputs: Mapping, runner_argv: list[str], window: Mapping,
                 binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
-    """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial,
-    its binding and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner
-    mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
-    written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
-    is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
+    """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial, its binding
+    and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner mounts) for `execute`,
+    which may start only after this returns. A refusal before the trial is written removes the new `workdir`, so --output may
+    be given again (#4967); a stop or a lost connection during the write leaves it to be sealed (replay.watchdog.left, #6313)."""
     seams.outlive_the_reader()
     declared_warmup.require_klines(identity, revision["source"], revision["entry_class"], inputs, window)
     try:
