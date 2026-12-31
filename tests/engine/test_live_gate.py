@@ -1637,7 +1637,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(live_connection.excused_orders(later), {"O-1"})
 
     def test_flat_with_reduce_only_orders_left_after_a_missing_bar_the_user_is_told_once_after_ten_minutes(self):
-        stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)), is_reduce_only=True)
+        stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)) | {"is_reduce_only": True})
         start = 10**12
         healthy = Cache(orders=[stop])
         healthy.orders = mock.Mock(side_effect=healthy.orders)
@@ -1659,7 +1659,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.session.stopping or self.session.rewarming)  # nothing is canceled, nothing restarts
         # Negative controls: a position, an entry among the orders, or a gate open for another reason says nothing.
         for cache in (Cache(positions=[SimpleNamespace(strategy_id=self.strategy, is_open=True)], orders=[stop]),
-                      Cache(orders=[stop, SimpleNamespace(**vars(order(8, strategy=self.strategy)), is_reduce_only=False)])):
+                      Cache(orders=[stop, SimpleNamespace(**vars(order(8, strategy=self.strategy)) | {"is_reduce_only": False})])):
             self.session.connection.orphans_since, self.session.connection.notified = None, set()
             read(cache, 0)
             self.assertEqual(len(read(cache, 1200)), 1)
