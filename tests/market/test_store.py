@@ -1803,6 +1803,28 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
                          {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
 
+    def test_a_contract_refused_for_its_own_data_leaves_the_others_imported(self):
+        """One contract whose klines contradict its minutes kept every contract after it out of the month."""
+        gather, asked = klines.gather, []
+
+        def stopping(codes):
+            def one(market, month, cache, symbol, *rest):
+                asked.append(symbol)
+                if symbol in codes:
+                    raise refuse(codes[symbol], f"{symbol} is refused")
+                return gather(market, month, cache, symbol, *rest)
+            with serving(self.found), patch.object(klines, "gather", one):
+                return refused(klines.import_month, self.profile, JAN, self.cache, ["1d"], ["AAAUSDT", "BTCUSDT", "CCCUSDT"], lambda line: None)
+        caught = stopping({"AAAUSDT": "SOURCE_UNREACHABLE"})
+        self.assertEqual((caught.code, asked), ("SOURCE_UNREACHABLE", ["AAAUSDT"]), "a source that is down is not asked for the rest")
+        caught = stopping({"AAAUSDT": "SOURCE_CONFLICT", "CCCUSDT": "SOURCE_UNREACHABLE"})
+        self.assertEqual((caught.code, caught.message), ("SOURCE_UNREACHABLE", "CCCUSDT: CCCUSDT is refused; refused too: AAAUSDT: "
+                                                         "SOURCE_CONFLICT: AAAUSDT is refused; written meanwhile: BTCUSDT"))
+        self.assertEqual(len(rows(self.profile, "kline", ["BTCUSDT"])["ts_open"]), 31)
+        caught = stopping({"AAAUSDT": "SOURCE_CONFLICT", "CCCUSDT": "SOURCE_SHAPE"})
+        self.assertEqual((caught.code, caught.message), ("SOURCE_CONFLICT", "AAAUSDT: AAAUSDT is refused; refused too: CCCUSDT: "
+                                                         "SOURCE_SHAPE: CCCUSDT is refused"))
+
     def test_klines_no_source_declares_are_exported_and_stay_out_of_the_input_identity(self):
         """#6591: the first 5m of a market changed the identity of every registration and control."""
         self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", native(self.minutes, 300_000), "5m")

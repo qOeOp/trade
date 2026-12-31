@@ -158,8 +158,9 @@ def unimported(market: files.Market, market_day: str, end_ms: int, intervals: Co
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
                  log=print) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its
-    month file (default: every contract holding LAST minutes that month; importers.import_contracts). A refused contract
-    ends it once those gathered before it are written; its refusal names them. Then what Binance gives with them
+    month file (default: every contract holding LAST minutes that month; importers.import_contracts). A contract
+    refused for its own data (importers.RECURRING) leaves the others imported, any other failure ends it once those gathered
+    are written; the refusal names them. Then what Binance gives with them
     (market.kline_flow)."""
     wanted = check_intervals(intervals)
 
@@ -169,24 +170,26 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
             raise refuse("BARS_NOT_HELD", f"no contract holds LAST minutes in {month:%Y-%m}; import its bars first",
                          missing=(f"{month:%Y-%m}",))
         per_symbol: dict[str, dict] = {}
-        left, stopped = list(contracts), None
-        while left:  # again for one another import changed meanwhile
+        left, ended = list(contracts), False
+        refused: list[tuple[str, Refusal]] = []
+        while left and not ended:  # again for one another import changed meanwhile
             found: dict[str, list[Gathered]] = {}
             for symbol in left:
                 try:
                     found[symbol] = [gather(market, month, cache, symbol, wanted, log)]
                 except Refusal as exc:
-                    stopped = symbol, exc
-                    break
+                    ended = exc.code not in importers.RECURRING
+                    refused.insert(0 if ended else len(refused), (symbol, exc))
+                    if ended:
+                        break
             left = write(market, month, found)
             per_symbol.update({symbol: own.report for symbol, (own,) in found.items() if symbol not in left})
             found = {}  # not held while kline_flow gathers its own
-            if stopped:
-                break
         for symbol, flow in kline_flow.import_month(market, month, cache, dict.fromkeys(per_symbol, wanted), log).items():
             per_symbol[symbol]["flow"] = flow
-        if stopped:
-            importers.reraise_naming(stopped[1], stopped[0], [name for name, item in per_symbol.items() if item["rows"]])
+        if refused:
+            (symbol, failure), *others = refused
+            importers.reraise_naming(failure, symbol, [name for name, item in per_symbol.items() if item["rows"]], others)
         return {"intervals": wanted, "per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run, "the market holds no bars yet", locked=False)
 
