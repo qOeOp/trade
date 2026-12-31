@@ -14,7 +14,7 @@ from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
 from engine.live_errors import LiveRefusal as Refusal
-from engine import live_bars, live_commands as commands, live_connection, live_settlement
+from engine import live_bars, live_commands as commands, live_connection, live_refetch, live_settlement
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_refused import NOT_TAKEN, nothing_to_close, refused_reduction
 from engine.live_session import PendingEntry, Session
@@ -78,6 +78,9 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         if (kind.name, instrument_id) in self._runner_followed:
             self._live.evidence.market("unsubscribed", kind.name, instrument_id)
         super()._runner_unfollow(kind, instrument_id)
+
+    def on_historical_bars(self, bars):
+        return None if live_refetch.answered(self, bars) else super().on_historical_bars(bars)
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         commands.require_connection(self._live)

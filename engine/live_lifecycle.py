@@ -10,7 +10,7 @@ from nautilus_trader.core import UUID4
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
                                    PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
+from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_refetch, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, keep, owned, pending_orders
@@ -242,6 +242,7 @@ class Observer(Strategy):
         if not session.observe_stop_intent():  # its source callbacks may stop the run
             commands.dispatch_entry(session)
             if session.mode == "run":
+                live_refetch.tick(session, time.time_ns())
                 live_connection.tick(session, self, now)
                 session.check_protection(self.cache, now)
                 live_brake.tick(session, session.check_mark(self.cache, now), now)

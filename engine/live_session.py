@@ -23,6 +23,7 @@ from engine.live_evidence import Evidence
 from engine.live_settlement import Settlement
 from engine.live_observation import AccountObservation
 from engine.config import symbol_of
+from engine.live_refetch import Refetch
 from engine.live_records import owned, pending_orders, strategy_ids
 from engine.order_rules import native_cache
 
@@ -152,6 +153,7 @@ class Session:
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)
+    refetch: Refetch = field(default_factory=Refetch)  # a run's reads of klines Binance did not push
     delisting: Any = None  # a run's read of the contracts Binance schedules for delisting (engine.delisting.Poll)
     kline_events: Any = None  # a run's closed-kline event times (engine.kline_events.KlineEvents)
     evidence: Evidence = field(init=False)

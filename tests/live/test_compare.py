@@ -370,6 +370,14 @@ class Compare(unittest.TestCase):
         self.assertEqual(shared.late_aggregates(run["late_aggregates"], 0, 300 * 10**9),
                          {"BTCUSDT": [(300 * 10**9, kind, 60 * 10**9)]})
 
+    def test_a_kline_read_from_rest_is_an_input_the_comparison_names_whatever_its_period(self):
+        """#6704: with the side connection down too, nothing else says that it came late."""
+        kinds = [f"BTCUSDT-PERP.BINANCE-{period}-MINUTE-LAST-EXTERNAL" for period in (1, 5)]
+        run = shared.run_record(compare.never_came([{"event": "klines_fetched", "close_ns": 300 * 10**9, "bar_types": kinds,
+                                                     "unread": ["not this one"], "observed_ns": 316 * 10**9}]), events=[])
+        self.assertEqual(shared.late_aggregates(run["late_aggregates"], 0, 300 * 10**9),
+                         {"BTCUSDT": [(300 * 10**9, kind, 16 * 10**9) for kind in kinds]})
+
     def test_a_pack_that_agrees_with_its_replay_is_the_same_from_bars_to_equity(self):
         _, result = self.compared(Pack(self.root))
         summary = result["summary"]
