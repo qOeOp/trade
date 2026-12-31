@@ -272,6 +272,30 @@ class Workstation(Answers):
         return SimpleNamespace(returncode=1 if refused else 0, stdout="", stderr=self.refusal if refused else "")
 
 
+class EarlierWorkstation(Workstation):
+    """The same with the old deployment under the names of before 0.10. Until the look for a first start under way, the
+    first step once the archive is made, a call that uses a new name fails: there is nothing of that name yet. The calls are
+    recorded by the new names, which the tests ask for."""
+    archived = False
+    names = {**{names.container(key, names.EARLIER): names.container(key) for key in ("ledger", "paper", "docker-api")},
+             names.volume("dolt-data", names.EARLIER): generation.VOLUME,
+             f"label=com.docker.compose.project={names.EARLIER}": f"label=com.docker.compose.project={names.PROJECT}"}
+
+    def said(self, args: tuple[str, ...]) -> tuple[str, ...]:
+        self.archived = self.archived or FIRST_START in args
+        new = {*self.names.values(), names.network("default")}
+        if not self.archived and (wrong := new & {*args} or "src=" + names.volume("paper-controller") in ",".join(args)):
+            raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} before the archive")
+        return tuple(self.names.get(arg, arg) for arg in args)
+
+    def __call__(self, *args: str, check: bool = True) -> str:
+        out = super().__call__(*self.said(args), check=check)
+        return out.replace(generation.VOLUME, names.volume("dolt-data", names.EARLIER)) if args[:2] == ("volume", "ls") else out
+
+    def result(self, *args: str):
+        return super().result(*self.said(args))
+
+
 class DoltHub:
     """DoltHub's API on the research repository's main: its state, the line tag on its history, every request."""
 
@@ -293,6 +317,7 @@ class DoltHub:
 
 class CutoverTests(unittest.TestCase):
     """A version of a later line starts a new data generation on the workstation (deploy/update.py Cutover)."""
+    workstation, project = Workstation, names.PROJECT
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -301,11 +326,11 @@ class CutoverTests(unittest.TestCase):
         self.volume = fill(self.data)
         self.env = self.data / ".env"
         self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")
-        self.docker = Workstation(self.data, self.volume)
+        self.docker = self.workstation(self.data, self.volume)
         self.hub = DoltHub("data")
         self.now = 0.0
         self.cutover = Cutover(self.docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub,
-                               sleep=self.sleep, clock=lambda: self.now, agreed=lambda: self.agreed)
+                               sleep=self.sleep, clock=lambda: self.now, agreed=lambda: self.agreed, project=self.project)
         self.agreed = True
         self.running = {"ledger": {"state": "running"}}
         patcher = patch("deploy.update.lifecycle_barrier", lambda command: self.docker.barrier(command))
@@ -441,7 +466,9 @@ class CutoverTests(unittest.TestCase):
     def test_the_schema_check_is_the_release_host_s_and_any_other_failure_names_its_database(self):
         self.docker.unread = {"research"}
         self.cutover.assess(self.running)
-        checks = [call for call in self.docker.calls if "check" in call and call[0] == "run"]
+        checks = [tuple(arg.replace(names.network("default", self.project), names.network("default"))
+                        .replace(names.volume("paper-controller", self.project), names.volume("paper-controller")) for arg in call)
+                  for call in self.docker.calls if "check" in call and call[0] == "run"]
         self.assertEqual([call[-1] for call in checks], ["research", "paper"])
         host = PaperHost(Config(state=Path("/nonexistent"), data=self.data))
         host.docker = Mock(side_effect=lambda *args, **_: "1000:1000" if args[0] == "inspect" else "")
@@ -461,7 +488,7 @@ class CutoverTests(unittest.TestCase):
         for definition in (Path(__file__).resolve().parents[2] / "deploy/compose.yaml", current):
             with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
                 self.cutover.assess({"other": {"state": "running"}})
-            self.assertIn(f"docker compose -p atelier --env-file {self.env.resolve()} -f {definition.resolve()} "
+            self.assertIn(f"docker compose -p {self.project} --env-file {self.env.resolve()} -f {definition.resolve()} "
                           "--profile mcp up -d ledger", str(refused.exception))
             current.parent.mkdir(parents=True, exist_ok=True)
             current.write_text("services: {}\n")
@@ -738,7 +765,13 @@ class CutoverTests(unittest.TestCase):
         class Earlier(Workstation):
             broken = ""
 
+            def known(self, args: tuple[str, ...]) -> None:
+                """Until the old volume is archived, the new project's names find nothing."""
+                if old in self.volumes and (wrong := {*renamed.values()} & {*args}):
+                    raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} before the archive")
+
             def __call__(self, *args: str, check: bool = True) -> str:
+                self.known(args)
                 if args[:2] == ("ps", "-aq"):
                     return "c1 c2"
                 out = super().__call__(*(renamed.get(arg, arg) for arg in args), check=check)
@@ -751,6 +784,7 @@ class CutoverTests(unittest.TestCase):
                 return out
 
             def result(self, *args: str):
+                self.known(args)
                 answer = super().result(*(renamed.get(arg, arg) for arg in args))
                 self.calls[-1] = args
                 return answer
@@ -1035,6 +1069,11 @@ class CutoverTests(unittest.TestCase):
                 self.cutover.journal.write_text(json.dumps(value))
                 with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
                     self.cutover.pending()
+
+
+class EarlierNamesCutoverTests(CutoverTests):
+    """The same moves of a deployment of before 0.10: each step names the containers and volume of the right side."""
+    workstation, project = EarlierWorkstation, names.EARLIER
 
 
 def fill(data: Path) -> Path:

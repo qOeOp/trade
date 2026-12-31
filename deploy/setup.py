@@ -59,6 +59,7 @@ RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the c
 KEYS = release_list.FIELDS[:-1]  # all but whether it was withdrawn
 IMAGES = tuple(release_list.IMAGES)  # those the env file names
 LEDGER_SERVICE = "ledger"  # its compose service
+FOLLOWS = "TRADE_ENTRY_FOLLOWS"  # an entry that finds the services under any name sets it (entry/docker_api.py)
 # README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
 # dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
@@ -411,6 +412,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                        if moved else [])]
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session did not finish; "
                                                "nothing moves back: a later release moves it on")
+    if (how == "update" and not check and journal is None and project == EARLIER and stands
+            and stands["line"] != release["line"] and FOLLOWS not in os.environ):
+        # A plugin of before 0.10 starts this move once the user confirmed it, and finds the services by their old names.
+        raise Refused("PLUGIN_UPDATE", f"version {release['version']} gives the services other names, and this session's "
+                                       "plugin would not find them again. Nothing was changed. The user updates the atelier "
+                                       "plugin first (in Claude Code, `/plugin marketplace update atelier`, then `/plugin "
+                                       "update atelier@atelier`; in Antigravity, `git pull` in their clone of "
+                                       "qOeOp/atelier, then `agy plugin install plugins/atelier` there), then restarts "
+                                       "every open Agent session; the move they confirmed then goes on by itself")
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))

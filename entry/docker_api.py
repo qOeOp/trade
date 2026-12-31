@@ -35,6 +35,7 @@ IDE, IDE_PORT = "ide", "8765"  # the IDE's service and the port it publishes unl
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
+FOLLOWS = "TRADE_ENTRY_FOLLOWS=1"  # tells deploy/setup.py that this entry finds services of another name after the move
 KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
 KEPT_SECONDS = 600  # how long an entry tool's ended setup waits to be read before the services' upgrade takes the name,
 # and how long a check's outcome is told as the present one (Setup.old)
@@ -179,7 +180,7 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
     command = ["-m", "deploy.setup", action or "prepare", "--data", str(data), "--task", task, "--release",
                json.dumps(release.release)]
-    definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
+    definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp", FOLLOWS],
                   "Labels": {KIND: action or "upgrade"},
                   "HostConfig": {"GroupAdd": [str(os.stat(socket_path).st_gid)],
                                  "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": True,

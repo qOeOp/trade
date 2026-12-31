@@ -24,6 +24,7 @@ from deploy.release_host import IDENTITY
 from deploy.update import FIRST_START, HELPER, read_env
 from engine.config import RUNTIME_CONTRACT
 from engine.paper_checkpoint import FORMAT
+from entry import docker_api
 
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
@@ -86,12 +87,19 @@ class Engine:
 
     def result(self, *args: str) -> SimpleNamespace:
         """An open run's own image, asked what it writes; Docker fails while `writes` is None."""
+        self.known(args)
         if FIRST_START in args:
             return SimpleNamespace(returncode=int(self.first is None), stdout=json.dumps(self.first), stderr="")
         return SimpleNamespace(returncode=int(self.writes is None), stdout=self.writes or "", stderr="Cannot connect to the Docker daemon")
 
+    def known(self, args: tuple[str, ...]) -> None:
+        """Only the containers of the project in place are there to be named."""
+        if self.project == EARLIER and (wrong := {container(name) for name in (*setup.FIRST, "ledger")} & {*args}):
+            raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} of the new project, which has none yet")
+
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
+        self.known(args)
         if args[:1] == ("info",):
             return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": self.memory, "NCPU": 4,
                                "OperatingSystem": self.system})
@@ -411,6 +419,30 @@ class SetupTests(unittest.TestCase):
             self.prepare(release("0.9.0", NEWER), task="t4")
         _, now, before = cutover.return_value.run.call_args.args
         self.assertEqual([call[call.index("-p") + 1] for call in (now, before)], [PROJECT, EARLIER])
+
+    def test_a_plugin_that_would_lose_the_renamed_services_does_not_start_the_confirmed_move(self):
+        """A 0.9 entry starts it once the user confirmed, and would answer SERVICES_NOT_READY for good after it."""
+        self.prepare()
+        self.docker.project = EARLIER
+        (self.data / setup.CONFIRMED).parent.mkdir(exist_ok=True)
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+        self.docker.containers["ledger"]["state"] = "exited"
+        self.docker.calls.clear()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            cutover.return_value.begin.side_effect = lambda _: self.left("v0.9")
+            _, state = self.prepare(release("0.9.0", NEWER), task="t2")
+            self.assertEqual((state["code"], self.ups(every=True)), ("PLUGIN_UPDATE", []), state)
+            self.assertIn("/plugin update atelier@atelier", state["message"])
+            self.assertNotIn("pull", {call[0] for call in self.docker.calls})
+            cutover.return_value.begin.assert_not_called()
+            self.assertTrue((self.data / setup.CONFIRMED).exists(), "the updated plugin goes on with it")
+            with patch.dict(os.environ, dict([docker_api.FOLLOWS.split("=")])):
+                self.prepare(release("0.9.0", NEWER), task="t3")
+            cutover.return_value.run.assert_called_once()
+        first = self.ups()[0]
+        self.assertEqual((first[2], first[-1]), (EARLIER, "ledger"), "the old ledger starts as the old project's, to be read")
 
     def test_no_ledger_starts_beside_an_earlier_one_whose_containers_are_gone(self):
         self.docker.volumes = ["trade-ide_trade-dolt-data"]  # `docker compose down`, and another data directory
