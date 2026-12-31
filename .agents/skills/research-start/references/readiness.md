@@ -63,7 +63,8 @@ not a substitute for the disposition.
   [lifecycle.md](lifecycle.md).
 - For a source that reads open interest or long/short ratios (`--metrics`), also read
   `coverage[].metrics`: a month of the trading window with no file refuses the replay
-  (`METRICS_MISSING`) and is a missing month in the disposition above. In a listed month the replay runs
+  (`METRICS_MISSING`) and is a missing month in the disposition above, unless the contract, no pool member then, did not
+  trade in it or its first stored minute comes later: the result lists that month. In a listed month the replay runs
   through days without rows and counts them in the limitations. Missing days and rows and empty
   ratios are input facts. Report them by contract and month beside the ratio the source reads; months where that
   ratio is mostly empty are a gap on an input value the strategy reads (part 4 above).

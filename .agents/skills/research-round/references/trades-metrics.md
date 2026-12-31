@@ -10,7 +10,7 @@ A trade subscription the run does not serve (no flag, native `subscribe_trades`,
 
 Open interest and long/short ratios need the runner argument `--metrics`, in either execution
 environment, decided and passed like `--execution`; the pinned market day must hold them for every
-month of the trading window (`market_coverage`, `metrics`). The source subscribes with
+month of the trading window it needs (`market_coverage`, `metrics`; research-start's readiness.md says which). The source subscribes with
 `subscribe_data(DataType("Metrics", metadata={"instrument_id": str(instrument_id)}))` and reads
 `data.data` in `on_data`: `sum_open_interest` (base asset) and the three ratios as `Decimal`, a ratio
 the archive left empty as `None`, at the 4 decimals Binance's REST shows. Each row describes `ts_event`

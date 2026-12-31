@@ -166,6 +166,39 @@ def bar_volumes(row: dict, period: str):
     return stamps[order], volumes[order], int(tables[0].schema.metadata[b"size_precision"])
 
 
+def untraded(row: dict, month: str) -> bool:
+    """Whether the export shows that its contract did not trade in the UTC month ("YYYY-MM"), whose metrics market.metrics.due
+    then leaves out (#6601): no member month, and every minute of it the market day holds is in the window, none missing and
+    none with volume. A month with no minutes, or not all in the window, may have traded."""
+    import numpy as np
+    stored, end = row["receipt"]["coverage"], row["receipt"]["end_ns"]
+    bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
+    low, high = (int((np.datetime64(month) + np.timedelta64(step, "M")).astype("datetime64[ns]").astype(np.int64)) for step in (0, 1))
+    if f"{month}-01" in stored["member_months"] or bounds is None or high > end <= bounds["last_open_ms"] * MILLISECOND_NS:
+        return False
+    stamps, volumes, _ = bar_volumes(row, "1-MINUTE")
+    inside = (stamps >= low) & (stamps < high)
+    return int(inside.sum()) * MINUTE_NS == min(high, end) - low and not volumes[inside].any()
+
+
+EARLY = ("No open interest was required in this many UTC months before the contract's first stored minute: it listed later, or its "
+         "earlier bars were never imported")
+
+
+def metrics_due(row: dict, months: list[str], early: list[str]) -> list[str]:
+    """Of `months` ("YYYY-MM") without a metrics file, those a replay refuses (#6601): not one that ends before the first minute
+    the market stores of the contract, unless it is a member month, nor an untraded one. The former join `early`, listed in the
+    result (EARLY): the export cannot tell a later listing from bars that were never imported."""
+    import numpy as np
+    stored = row["receipt"]["coverage"]
+    bounds = stored["listing_delisting"]["data_bounds_proxy"]["last"]
+    unlisted = [month for month in months if f"{month}-01" not in stored["member_months"] and bounds is not None and
+                (np.datetime64(month) + np.timedelta64(1, "M")).astype("datetime64[ms]").astype(int) <= bounds["first_open_ms"]]
+    if unlisted:
+        early.append(f"{row['symbol']} {len(unlisted)} ({' to '.join(dict.fromkeys((unlisted[0], unlisted[-1])))})")
+    return [month for month in months if month not in unlisted and not untraded(row, month)]
+
+
 def bucket_start(at_ns: int, period: str) -> int:
     """floor(at, P): the start of the bucket holding `at` (every period divides a UTC day)."""
     step = period_ns(period)

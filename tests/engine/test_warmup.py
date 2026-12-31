@@ -29,6 +29,7 @@ from engine.load import load_strategy, read_market
 from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract
 from tests.engine.helpers import READ_WAIT_S
 from tests.helpers import refused
+from shared.clock import utc_ns
 
 NS = 10**6  # per millisecond
 WARMED = '''
@@ -147,6 +148,18 @@ class DeclarationTests(unittest.TestCase):
         self.assertIsNone(warmup.first_start(stamps, (("15-MINUTE", 3),), 4 * quarter, 10 * quarter))
         self.assertEqual(warmup.first_start(stamps, (("15-MINUTE", 0),), quarter + 1, 10 * quarter),
                          quarter + 60_000 * NS)
+
+
+class UntradedTests(unittest.TestCase):
+    def test_a_month_inside_the_window_is_untraded_by_its_own_minutes_alone(self):
+        """December 2025 without volume, in a window up to January 3 of a market day that holds more of January (#6601)."""
+        december, january, end = (utc_ns(f"{text}T00:00:00Z") for text in ("2025-12-01", "2026-01-01", "2026-01-03"))
+        stamps = np.arange(december - DAY * 10**6, end, 60 * 10**9) + 60 * 10**9 - warmup.MILLISECOND_NS
+        volumes = np.where((stamps < december) | (stamps >= january), 1.0, 0.0)
+        row = {"receipt": {"end_ns": end, "coverage": {"member_months": ["2026-01-01"], "listing_delisting": {
+            "data_bounds_proxy": {"last": {"last_open_ms": end // 10**6}}}}}}
+        with mock.patch.object(warmup, "bar_volumes", return_value=(stamps, volumes, 3)):
+            self.assertEqual([warmup.untraded(row, month) for month in ("2025-11", "2025-12", "2026-01")], [False, True, False])
 
 
 class FundingTests(unittest.TestCase):
