@@ -14,7 +14,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import flow, run, strategy as strategy_runtime
 from engine.config import Refusal, parse_window, read_universe, utc_text
-from engine.load import load_strategy, read_market
+from engine.load import klines_absent, load_strategy, read_market
 from market import kline_flow, lifecycle, writers
 from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract, quarters, series
 from tests.helpers import refused
@@ -230,6 +230,15 @@ class FlowTests(unittest.TestCase):
                 for part in listed:
                     self.assertIn(part, texts[0])
                 self.assertNotIn("AAAUSDT", "".join(texts))
+        with self.subTest("a contract closed before the trading start gets no source"):
+            shutil.rmtree(self.root / "market")
+            for symbol in ("AAAUSDT", "BBBUSDT"):
+                export(self.root / "market", symbol, absent={("1-HOUR", START + 6 * hour)})
+            rows = read_market(self.root / "market", ["AAAUSDT", "BBBUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            rows[0]["episode"] = {"start_ns": 0, "events": [{"type": "InstrumentClose", "ts_event": (START + 7 * hour) * 10**6}]}
+            [text] = klines_absent(rows, (("1-HOUR", 3),), parse_window(*(utc_text(at * 10**6) for at in (START, START + 8 * hour, END))))
+            self.assertIn("1 of 1 contracts lack", text)
+            self.assertNotIn("AAAUSDT", text)
 
     def test_the_first_kline_of_a_contract_listed_in_the_window_is_not_counted_as_before_it(self):
         contract(self.root / "market", "AAAUSDT", np.arange(100, DAYS * 1440), [START + 8 * 3_600_000], seed=1)

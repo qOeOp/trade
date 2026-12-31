@@ -151,13 +151,14 @@ def absent_klines(row: dict, declared, trade_start: int, end: int) -> list[tuple
     """Of the klines flow_lacking reads, those the export lacks though it holds every minute of them: (the period, the UTC days
     they open on, as days since 1970) of each period with any. Without a whole bucket of minutes, whether Binance has one is not known."""
     import numpy as np
-    minutes, found = np.array(bar_stamps(row, "1-MINUTE", None, end - 1), np.int64), []
+    minutes, found = bar_volumes(row, "1-MINUTE")[0], []
+    minutes = minutes[minutes < end]
     for period, count in declared:
         if period == "1-MINUTE":
             continue
         step = period_ns(period)
-        buckets, held = np.unique(minutes // step, return_counts=True)
-        whole = buckets[held == PERIODS[period]] * step + step - MILLISECOND_NS
+        edges = np.arange(minutes[0] // step, minutes[-1] // step + 2) * step if len(minutes) else np.empty(0, np.int64)
+        whole = edges[1:][np.diff(np.searchsorted(minutes, edges)) == PERIODS[period]] - MILLISECOND_NS
         absent = np.setdiff1d(whole[whole >= history_range(trade_start, period, count)[0]], bar_stamps(row, period))
         if len(absent):
             found.append((period, np.unique((absent - step + MILLISECOND_NS) // (1440 * MINUTE_NS)).tolist()))
