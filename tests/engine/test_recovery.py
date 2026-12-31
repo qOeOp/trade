@@ -221,6 +221,18 @@ class RecoveryCheckTests(unittest.TestCase):
             self.check("good", START + 25 * 3_600_000)
         self.assertEqual(caught.exception.code, "RECOVERY_UNCHECKED")
 
+    def test_a_minute_the_market_lacks_is_not_the_sources_fault(self):
+        """#6605: with a minute missing in the last hour before the cut, a source that declares that hour cannot be warmed
+        there; it was refused RECOVERY_DIVERGES, whose remedy is a new candidate."""
+        minutes = np.delete(np.arange(DAYS * 1440), 1440 - 30)
+        contract(self.root / "gap", self.symbols[0], minutes, [], seed=1)
+        self.rows[0] = read_market(self.root / "gap", self.symbols[:1], "c" * 32, START * NS, END * NS)[0]
+        self.addCleanup(lambda: run.OBSERVERS[0].abandon())  # refused inside the replay, whose process would end here
+        with self.assertRaises(Refusal) as caught:
+            self.check("own", replaced=('"1-MINUTE": 0', '"1-MINUTE": 60'))
+        self.assertEqual(caught.exception.code, "RECOVERY_UNCHECKED")
+        self.assertIn("holds 59 of the 60 1-MINUTE klines of AAAUSDT", str(caught.exception))
+
     def test_a_source_paper_can_never_resume_is_refused_with_what_to_change(self):
         """#6589: the checkpoint refuses these sources for as long as they run (engine.paper_session.Session.cut), though
         their recovered replay orders the same."""

@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 
@@ -84,6 +85,7 @@ def install(directory: Path, values: dict[str, str], retire: Callable[[], None])
     root, socket = directory / "root", directory / "socket"
     if not os.path.lexists(root):
         staged = directory / "root.new"
+        shutil.rmtree(staged, ignore_errors=True)  # an `up` killed before its rename: no control ever used it
         staged.mkdir(mode=0o700)
         os.close(os.open(staged / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
         os.rename(staged, root)

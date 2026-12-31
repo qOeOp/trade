@@ -65,6 +65,11 @@ test("Request stop is offered while the run runs or its state is unknown, not on
   }
 });
 
+test("the card says ended only of a run that ended, not of an interrupted one the control starts again", async () => {
+  for (const [hostState, ended] of [["interrupted", false], ["clean_stopped", true]])
+    assert.match(await card({ ...run([]), hostState, running: false, ended }), ended ? /· ended / : /· observed .* ago/);
+});
+
 test("Open orders keeps the entry orders beside the stop", async () => {
   const orders = openOrders(await page(run([STOP, ENTRY])));
   assert.match(orders, /limit/);

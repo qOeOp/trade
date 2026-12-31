@@ -138,16 +138,11 @@ def _built(identity: Mapping) -> dict:
                                        if identity.get("build_revision") else {})}
 
 
-def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research, klines,
-            membership_end: int | None = None, terms_day: str | None = None,
-            settlements: Mapping[str, tuple[int, str]] | None = None,
-            notices: Mapping[str, int] | None = None,
-            bars: Mapping[str, Mapping[int, Mapping | None]] | None = None) -> tuple[dict, dict]:
+def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research, klines) -> tuple[dict, dict]:
     """(runner inputs {window, selection, lifecycle_bundle}, exported inputs) of one replay."""
     runner = registration_runner.runner_inputs(list(runner_argv))
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
-                                                     membership_end=membership_end, terms_day=terms_day, settlements=settlements, notices=notices, bars=bars,
                                                      tracks=runner["tracks"], klines=klines)
 
 

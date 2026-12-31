@@ -57,6 +57,6 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   </div>;
   const note = `Binance public 1m · native fills, no equity series in Live${failed ? ` · last read failed: ${failed}` : ""}`;
   return <CandleChart remembers={`live:${run.id}:${plan.symbol}`} symbol={plan.symbol} bars={bars} lead={null} note={note} stretches={NONE}
-    places={Math.max(plan.places, decimals)} size={plan.size} fills={plan.fills} boxes={false} orders={stops} held={held} events={NONE} live={plan.running} ended={!plan.running}
+    places={Math.max(plan.places, decimals)} size={plan.size} fills={plan.fills} boxes={false} orders={stops} held={held} events={NONE} live={plan.running} ended={run.ended}
     restarts={NONE} openFrom={null} started={null} fit={0} />;
 }

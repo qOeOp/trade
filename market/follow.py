@@ -365,7 +365,14 @@ def _monthly(profile: dict, first: date, symbols: list[str], cache: Path, memory
 def _gap(symbol: str, month: date, exc: BaseException, cache: Path, memory: Memory) -> str | None:
     """A broken aggTrade sequence in `month` the raw trades archive does not fill (tradeimport.filled_month): download
     the month again once ("again"), then skip it ("skip").
-    A gap on the eve (the month before's last day) is not this month's and is left to a person (None)."""
+    A gap on the eve (the month before's last day) is not this month's and is left to a person (None). A day whose rows
+    do not parse or do not fit: the month again, once, when Binance has published another archive of it since."""
+    if isinstance(exc, Refusal) and exc.code in ("SOURCE_SHAPE", "SCALE_LOSS") and (symbol, month) not in memory.cleared:
+        with suppress(Refusal):  # Binance cannot be asked: the refusal stands
+            if any([sources.republished(cache, key) for key in tradeimport.archive_keys(symbol, month)]):
+                memory.cleared.add((symbol, month))
+                return "again"
+        return None
     if not isinstance(exc, Refusal) or exc.code != "SEQUENCE_GAP" or (tradeimport.refused_day(exc) or "") < month.isoformat():
         return None
     if (symbol, month) not in memory.cleared:
