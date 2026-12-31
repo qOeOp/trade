@@ -1,0 +1,1 @@
+- Fixed — IDE: on the phone, an interrupted Live run reads "observed … ago" and no longer "ended HH:MM"; and a Paper run that stopped because its journal could not be written says so instead of only "Crashed" or "Didn't start" (#6790).

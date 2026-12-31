@@ -94,3 +94,13 @@ class Probe(Strategy):
     def replay_integrity_findings(self, orders_denied_or_rejected=False):
         return list(self.findings)
 '''
+
+
+def one_by_one(source: str) -> str:
+    """`source` acting on each bar a millisecond later, from a timer: its entries are decided on no bar, so each has an account read of
+    its own, while those of one bar's close share one and leave together (#6815)."""
+    return source.replace("    def on_bar(self, bar):\n", '''    def on_bar(self, bar):
+        self.clock.set_time_alert_ns(f"bar-{bar.ts_event}", self.clock.timestamp_ns() + 10**6, lambda _: self.act(bar))
+
+    def act(self, bar):
+''', 1)

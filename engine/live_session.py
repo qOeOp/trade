@@ -38,6 +38,7 @@ class PendingEntry:
     # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
     differed: dict = field(default_factory=dict)
     disagreed: int = 0
+    queued: float = 0.0  # monotonic: the start of its wait for an account read
     held: bool = False  # it waited at a closed gate (engine.live_connection.hold)
     deadline_ns: int | None = None  # the latest send time of one held for more than a late answer of the native cache
 
@@ -118,6 +119,8 @@ class Session:
     journal_failed: bool = False
     account_reader: Any = None
     account_observation: AccountObservation | None = None
+    group: list = field(default_factory=list)  # the client order IDs of the entries sent that may hold the next back (engine.live_observation.may_leave)
+    group_room: int = 1  # how many more that read may release
     pending_entries: list[PendingEntry] = field(default_factory=list)  # entries not yet sent, in order
     # Entries their source cancelled while they waited, to be ended natively (engine.live_commands.end_canceled).
     source_canceled: list[PendingEntry] = field(default_factory=list)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import itertools
 import json
 import os
@@ -343,7 +344,7 @@ class AdmissionTests(unittest.TestCase):
                        {"Names": "trade-paper-x-1-runner", "Labels": "trade.paper.role=runner,trade.paper.id=1"},
                        {"Names": "trade-live-r-runner",
                         "Labels": "trade.live.run=r,trade.live.role=runner,trade.live.since=5,trade.live.created=6"},
-                       {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
+                       {"Names": "atelier-ledger", "Labels": "com.docker.compose.service=ledger"})) + "\n",
                    "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
                    "container": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
 
@@ -883,6 +884,14 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
 
 class RecoveryNamesTests(unittest.TestCase):
     """paper start's check never refuses a source the runner would find declaring recovery."""
+
+    def test_the_page_knows_a_refusal_that_passes_by_words_a_resume_says(self):
+        """ide/web/src/model/recovery.ts: reworded here alone, a passing refusal would take the page's Resume away."""
+        page = (Path(__file__).parents[2] / "ide/web/src/model/recovery.ts").read_text()
+        phrases = re.findall(r'"([^"]+)"', re.search(r"const PASSING = \[(.*)\];", page)[1])
+        said = inspect.getsource(runs.resume)
+        self.assertEqual([phrase for phrase in phrases if phrase not in said], [])
+        self.assertEqual(len(phrases), 2)
 
     def test_a_source_the_runner_finds_declaring_recovery_names_all_three(self):
         from engine.paper_session import declares_recovery

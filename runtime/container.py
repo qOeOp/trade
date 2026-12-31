@@ -47,7 +47,7 @@ STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 # FILL_BYTES is the most a fill was measured to take, at 202k fills: with fewer a replay is reserved more than it holds.
 # Metrics (about 50 MiB for 600 contracts over a year) and the index series (about 0.6 GiB each for 599 contracts over a
 # month; a year with both, metrics and every kline flow held 5.85 GiB, docs/plans/premium-index-20261224.zh.md) are left
-# to the margin (replay.room.HEADROOM).
+# to the margin (replay.room.HEADROOM); an identity probe has a smaller one and counts their rows (ROW_BYTES).
 BASE_BYTES = 1_050 * 2**20
 CONTRACT_BYTES = 5_972 * 2**10
 PERIOD_BYTES = 2_458 * 2**10
@@ -57,6 +57,14 @@ FILL_BYTES = 40 * 2**10
 # TICK_BYTES (docs/plans/replay-reservation-by-size-20261224.zh.md).
 WINDOW_TICKS = 2_000_000
 TICK_BYTES = 256
+# Metrics and the index series' closes come beside a window of market data (engine.run.market_events), one a contract, five
+# minutes and table. A window is a day or more, until its minute bars and marks are about the WINDOW_TICKS events of
+# BASE_BYTES. Those past WINDOW_ROWS, one table's over a full window, add ROW_BYTES each to an identity probe: measured at
+# 1.4 to 2.3 KiB, up to 2,104 MiB in all (docs/plans/replay-reservation-by-size-20261224.zh.md, "2026-12-31").
+SIGNAL_TABLES = ("metrics", "premium_index", "index_price")
+DAY_EVENTS, DAY_ROWS = 2 * 1440, 288  # of one contract
+WINDOW_ROWS = WINDOW_TICKS // DAY_EVENTS * DAY_ROWS
+ROW_BYTES = 2_560
 UNSIZED_TICKS = STAGE_MEMORY_BYTES  # a busiest day nothing sizes: its peak is past the stage limit, which it then gets
 # The limit of a runtime probe that reads no market (such a probe peaks at 11 to 58 MiB, #6203): the image's declared
 # layout, its engine sources, a source's declared warm-up, an identity probe without an export. One that reads an export
@@ -270,13 +278,16 @@ def _probe(name: str, memory: int | None = None, held: Held | None = None) -> li
     return [*_named(name, held), "--rm", "--network", "none", "--memory", size, "--memory-swap", size]
 
 
-def probe_memory(contracts: int, ticks: int = 0) -> int:
-    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts with `ticks` quotes
-    and trade ticks in its busiest day: it opens the market as the native stage does and stops at its first event, so
-    PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at (stage_peak), with ticks twice that peak (it holds
-    its first day's whole, and a killed probe is not run again), at most the stage limit."""
+def probe_memory(contracts: int, ticks: int = 0, days: int = 0, tables: int = 0) -> int:
+    """The memory limit in bytes of an identity probe that reads an export of `contracts` contracts over `days` days with
+    `tables` of SIGNAL_TABLES and `ticks` quotes and trade ticks in its busiest day: it opens the market as the native
+    stage does and stops at its first event, so PROBE_MEMORY_BYTES over what a stage of it with no fills peaks at
+    (stage_peak) and ROW_BYTES for each row past WINDOW_ROWS in its first window, at most twice that peak, with ticks
+    always (it holds its first day's whole, and a killed probe is not run again), and at most the stage limit."""
     peak = stage_peak(contracts, 0, 0, ticks)
-    return min(STAGE_MEMORY_BYTES, 2 * peak if ticks else PROBE_MEMORY_BYTES + peak)
+    rows = min(contracts * days, max(contracts, WINDOW_TICKS // DAY_EVENTS)) * DAY_ROWS * tables
+    needed = PROBE_MEMORY_BYTES + peak + ROW_BYTES * max(0, rows - WINDOW_ROWS)
+    return min(STAGE_MEMORY_BYTES, 2 * peak if ticks else needed, 2 * peak)
 
 
 # Prints, as a line of JSON, the source paths the image's own engine.config declares (no --describe field says them;
@@ -393,9 +404,9 @@ def compare_child_mib(days: int) -> int:
 
 # A Paper or Live runner's limit by its contracts, which Paper reserves: BASE + PER_CONTRACT per contract, rounded up
 # to STEP (user's choice, 2026-12-03; docs/plans/paper-admission-by-memory.zh.md §6). Paper pools of 209 and 518
-# contracts level at 814 and 1 645 MiB on macOS once the native cache holds its 10 000 one-second marks and funding
-# updates a contract (2.8 hours), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run peaked
-# at 596 MiB on the release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress
+# contracts leveled at 814 and 1 645 MiB on macOS, measured while the native cache still kept 10 000 marks and funding updates
+# a contract (it keeps one since #5031), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run
+# peaked at 596 MiB on the release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress
 # proxy holds about 20 MiB.
 RUNNER_BASE_MIB = 512
 RUNNER_PER_CONTRACT_MIB = 8

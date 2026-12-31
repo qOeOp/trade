@@ -4,6 +4,7 @@ process pool and placed in order (`contract_files`)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime
@@ -75,6 +76,9 @@ def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: st
 
 # Refusals of what a contract's archives hold: a cached one of them may be a copy Binance has replaced since.
 REPUBLISHED = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "SCALE_LOSS", "MONTH_EXISTS"})
+# Refusals of one contract's month that its next import would meet again (a source error, a stored row the sources now
+# contradict, no minutes): the other contracts go on (market.follow, klines.import_month, metrics.import_month).
+RECURRING = REPUBLISHED | {"BARS_NOT_HELD", "CHECK_FAILED"}
 
 
 def reread(cache: Path, month: date, run, held, symbols: list[str] | None = None):
@@ -143,11 +147,12 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
     return done
 
 
-def reraise_naming(error: BaseException, symbol: str, placed: list[str]) -> NoReturn:
-    """Raise the error of `symbol`, a refusal naming the contracts whose files the import placed before it."""
-    if placed and isinstance(error, Refusal):
-        raise refuse(error.code, f"{symbol}: {error.message}; written meanwhile: {', '.join(placed)}",
-                     missing=error.missing) from error
+def reraise_naming(error: BaseException, symbol: str, placed: list[str], others: Sequence[tuple[str, Exception]] = ()) -> NoReturn:
+    """Raise the error of `symbol`, a refusal naming the contracts the import wrote beside it and the `others` refused."""
+    if (placed or others) and isinstance(error, Refusal):
+        also = "; ".join(f"{name}: {exc.code}: {exc.message}" if isinstance(exc, Refusal) else f"{name}: {exc}" for name, exc in others)
+        raise refuse(error.code, f"{symbol}: {error.message}" + (f"; refused too: {also}" if also else "")
+                     + (f"; written meanwhile: {', '.join(placed)}" if placed else ""), missing=error.missing) from error
     raise error
 
 

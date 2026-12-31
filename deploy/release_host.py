@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from .durable import durable_copy, durable_json, sync_directory
+from .names import container, network, volume
 from .refusals import DockerFailure, HostCondition, ReleaseRefusal
 from .registry import Registry
 
@@ -21,20 +22,19 @@ REVISION = re.compile(r"[0-9a-f]{40}\Z")
 FORM = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 VERSION = re.compile(FORM + r"\Z")
 WEB = "trade-release-web-"
-# What compose (project `trade-ide`, deploy/compose.yaml and deploy/remote/) names: fixed, not settings.
-LEDGER = "trade-ide-ledger-1"
-MARKET_IMPORT = "trade-ide-market-import-1"
-ROUTER = "trade-ide-ide-router-1"
-PAPER_ROUTER = "trade-ide-paper-router-1"
-DOCKER_API = "trade-ide-docker-api-1"
-EXEC = "trade-ide-exec-1"  # the execution interface for the trade-exec SSH account (remote/compose.yaml `exec`)
+LEDGER = container("ledger")
+MARKET_IMPORT = container("market-import")
+ROUTER = container("ide-router")
+PAPER_ROUTER = container("paper-router")
+DOCKER_API = container("docker-api")
+EXEC = container("exec")  # the execution interface for the trade-exec SSH account (remote/compose.yaml `exec`)
 EXEC_SOCKET = "/run/trade-exec/api.sock"  # its socket, in its container
-OAUTH2, EDGE = "trade-ide-oauth2-1", "trade-ide-edge-1"
-DOCKER_API_NETWORK = "trade-ide_docker-api"
-BACKEND = "trade-ide_default"
-FRONTEND = "trade-ide_frontend"
-READERS = "trade-ide_trade-ledger-readers"
-MARKET_STATUS = "trade-ide_trade-market-import"  # market-import's volume, its status file for the Web status bar
+OAUTH2, EDGE = container("oauth2"), container("edge")
+DOCKER_API_NETWORK = network("docker-api")
+BACKEND = network("default")
+FRONTEND = network("frontend")
+READERS = volume("ledger-readers")
+MARKET_STATUS = volume("market-import")  # market-import's volume, its status file for the Web status bar
 WARM_SECONDS, PROBE_SECONDS = 1800, 5  # how long a candidate may take to warm, and the interval between probes
 # CD serves the author's own deployment only: the source, image names and digest patterns below are the
 # author's repository and GHCR namespace, deliberately not settings (deploy/remote/README.md, Who this is for).

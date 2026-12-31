@@ -1,1 +1,0 @@
-- Fixed — live: a position whose stop Binance answered with a 429 or 5xx and does not hold is closed about 25 seconds after the entry's fill instead of about 92: once two complete account comparisons in a row do not list the stop, the run takes the STOP path. The stop is still not sent again, and such a run can still end `unresolved` on a flat account (#6736).

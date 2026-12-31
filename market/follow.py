@@ -23,7 +23,7 @@ from pathlib import Path
 import signal
 import time
 
-from market import archives, files, health, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
+from market import archives, files, health, importers, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
 from shared import clock, pools
 from shared.errors import Refusal
@@ -186,15 +186,10 @@ def _additions(profile: dict, listing: dict, scope: Scope, cache: Path, memory: 
 
 # Binance's own klines: every contract month the bars hold, each interval due
 
-# Refusals of one contract's month that its next import would meet again (a source error, a stored kline the sources now
-# contradict, no minutes): the refused intervals of that month are skipped until the process restarts, the others go on.
-KLINE_SKIP = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "MONTH_EXISTS", "SCALE_LOSS", "BARS_NOT_HELD", "CHECK_FAILED"})
-
-
 def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kinds: dict, spend=lambda: None) -> None:
     """Every contract month the bars hold, oldest first, gets its due intervals (klines.due). A refusal of a contract's
-    month that would recur (KLINE_SKIP) is met again interval by interval and skips only those it refuses alone (an
-    hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them. A
+    month that would recur (importers.RECURRING) is met again interval by interval and skips only those it refuses alone, until
+    the process restarts (an hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them. A
     month's file is written once, with all that was gathered of it."""
     market = files.open_market(profile, "reader")
     held = {month: klines.held(market, None, month) for month in listing["bars"]}
@@ -230,7 +225,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                 try:
                     gathered.setdefault(symbol, []).append(klines.gather(market, month, cache, symbol, part, log))
                 except Exception as exc:
-                    if (code := getattr(exc, "code", None)) in KLINE_SKIP:
+                    if (code := getattr(exc, "code", None)) in importers.RECURRING:
                         if len(part) > 1 and code != "BARS_NOT_HELD":  # which interval it refuses: each alone
                             parts.extend([interval] for interval in part)
                             continue
@@ -546,11 +541,11 @@ def _round_klines(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def _backfill_failed(kind: str, memory: Memory):
-    """What a contract's failure calls for in a backfill of `kind`: "retry", "contract" (KLINE_SKIP) or, stopping it, "kind"."""
+    """What a contract's failure calls for in a backfill of `kind`: "retry", "contract" (importers.RECURRING) or, stopping it, "kind"."""
     def failed(exc: Exception) -> str:
         if (action := sort(kind, exc)) == "retry":
             return action
-        if getattr(exc, "code", None) in KLINE_SKIP:
+        if getattr(exc, "code", None) in importers.RECURRING:
             return "contract"
         memory.stopped["*" if action == "all" else (kind, "*")] = _refusal(exc)
         return "kind"

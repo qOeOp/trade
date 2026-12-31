@@ -91,9 +91,9 @@ runtime="$(derived "$upstream/trade-runtime:$execution" trade-runtime "$trusting
 oldruntime="$(derived "$(jq -r .TRADE_RUNTIME_IMAGE <<< "$old")" trade-runtime "$trusting$plainly" old)"
 later="0.$(($(cut -d. -f2 <<< "$version") + 1)).0"
 jq --argjson old "$old" --arg oldruntime "$oldruntime" --arg oldservice "$oldservice" --arg version "$version" --arg revision "$revision" \
-  --arg ide "$ide" --arg service "$service" --arg runtime "$runtime" --arg later "$later" -n '
+  --arg line "v${version%.*}" --arg ide "$ide" --arg service "$service" --arg runtime "$runtime" --arg later "$later" -n '
   {old: ($old + {TRADE_RUNTIME_IMAGE: $oldruntime, TRADE_SERVICE_IMAGE: $oldservice}),
-   new: ($old + {version: $version, revision: $revision, TRADE_IDE_IMAGE: $ide, TRADE_SERVICE_IMAGE: $service,
+   new: ($old + {version: $version, line: $line, revision: $revision, TRADE_IDE_IMAGE: $ide, TRADE_SERVICE_IMAGE: $service,
                  TRADE_RUNTIME_IMAGE: $runtime})}
   | .later = (.new + {version: $later, line: ("v" + ($later | sub("\\.0$"; ""))), revision: ("0" * 40)})' > "$dir/releases.json"
 jq . "$dir/releases.json"

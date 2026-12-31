@@ -174,6 +174,11 @@ class RunnerTests(unittest.TestCase):
         # #6203: the probe is limited to what an export of its size takes, not to the stage limit nothing reserved; a
         # quote or trade-tick export's grows with its busiest day (#6193), the stage limit when it holds none
         small = container.PROBE_MEMORY_BYTES + container.stage_peak(2, 0)
+        signals = ["--metrics", "--premium-index", "--index-price", "--kline-flow"]
+        self.assertEqual(seams.probe_memory([*window, *signals], exported), small)
+        year = ["--start", "2025-01-01T00:00:00Z", *window[2:], *signals]
+        self.assertEqual(seams.probe_memory(year, exported), container.probe_memory(2, 0, 396, 3), "#6837: by its window and tables")
+        self.assertGreater(seams.probe_memory(year, exported), small)
         for extra, limit in (([], small), (["--metrics"], small),
                              (["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"],
                               container.STAGE_MEMORY_BYTES)):

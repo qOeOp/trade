@@ -1,1 +1,0 @@
-- Changed — Live: `live/README.md` lists every reason a run stops for, with whether the run then counts as failed, and every case in which one entry is denied while the run goes on. Nothing changes in how a run behaves (#6773).

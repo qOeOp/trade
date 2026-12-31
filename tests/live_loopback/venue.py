@@ -64,6 +64,9 @@ class Bar:
     volume: Decimal
 
 
+ENTRIES = (("BUY", "LONG"), ("SELL", "SHORT"))  # an order's side and position side
+
+
 @dataclass
 class Order:
     order_id: int
@@ -162,7 +165,7 @@ class Venue:
         self.last = {symbol: Decimal(spec["price"]) for symbol, spec in symbols.items()}
         self.wallet = Decimal(wallet)
         self.leverage = leverage
-        self.margin_checked = False  # whether an entry past the available balance is refused, as Binance does
+        self.margin_checked = False  # whether an entry past the available balance is refused and an open one takes from it, as on Binance
         self.lock = threading.RLock()
         self.ids = itertools.count(1_000_001)
         self.orders: dict[int, Order] = {}
@@ -180,6 +183,7 @@ class Venue:
         self.repeat_kline = 0
         self.missed_iocs = 0
         self.weight = Weight()
+        self.unreachable = False
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
         self.unpushed: dict[tuple[str, int], Bar] = {}  # (symbol, open ms) -> the minute a silent market did not push
@@ -270,6 +274,15 @@ class Venue:
         is set (at most 60 seconds), then handle them."""
         with self.lock:
             self.faults.append({"method": method, "path": path, "hang": until, "times": times})
+
+    def cut_off(self, seconds: float) -> None:
+        """The run's connection is gone for `seconds`: every socket closes, no request arrives, and one Binance is handling gets no answer."""
+        self.unreachable = True
+        for found in [*self.user_sockets, *self.market_sockets, *self.side_sockets]:
+            found.close()
+        timer = threading.Timer(seconds, setattr, (self, "unreachable", False))
+        timer.daemon = True
+        timer.start()
 
     def drop_user_streams(self) -> None:
         for found in list(self.user_sockets):
@@ -628,10 +641,13 @@ class Venue:
 
     def _balance(self) -> dict:
         used = sum((abs(position.amount) * position.entry for position in self.positions.values()), Decimal(0)) / self.leverage
-        available = self.wallet - used
+        waiting = sum(((order.quantity - order.filled) * (order.price or self.last[order.symbol]) for order in self.orders.values()
+                       if order.status in ("NEW", "PARTIALLY_FILLED") and (order.side, order.position_side) in ENTRIES),
+                      Decimal(0)) / self.leverage if self.margin_checked else Decimal(0)
+        available = self.wallet - used - waiting
         return {"accountAlias": "fake", "asset": "USDT", "walletBalance": text(self.wallet), "unrealizedProfit": "0",
-                "marginBalance": text(self.wallet), "maintMargin": "0", "initialMargin": text(used),
-                "positionInitialMargin": text(used), "openOrderInitialMargin": "0",
+                "marginBalance": text(self.wallet), "maintMargin": "0", "initialMargin": text(used + waiting),
+                "positionInitialMargin": text(used), "openOrderInitialMargin": text(waiting),
                 "crossWalletBalance": text(self.wallet), "crossUnPnl": "0", "availableBalance": text(available),
                 "maxWithdrawAmount": text(available), "marginAvailable": True, "updateTime": now_ms()}
 
@@ -820,7 +836,7 @@ class Venue:
         if any(found.client_id == params.get("newClientOrderId") for found in self.orders.values()):
             return 400, {"code": -4116, "msg": "ClientOrderId is duplicated."}
         price = Decimal(params.get("price") or self.last[symbol])
-        if self.margin_checked and params["side"] == {"LONG": "BUY", "SHORT": "SELL"}.get(params.get("positionSide", "")) \
+        if self.margin_checked and (params["side"], params.get("positionSide")) in ENTRIES \
                 and Decimal(params["quantity"]) * price / self.leverage > Decimal(self._balance()["availableBalance"]):
             return 400, {"code": -2019, "msg": "Margin is insufficient."}
         order = Order(next(self.ids), params.get("newClientOrderId") or f"fake-{next(self.ids)}", symbol,
@@ -897,6 +913,9 @@ class Venue:
 
             def _serve(self, method: str):
                 parts = urllib.parse.urlsplit(self.path)
+                if venue.unreachable:
+                    self.close_connection = True
+                    return None
                 if self.headers.get("Upgrade", "").lower() == "websocket":
                     return venue._upgrade(self, parts)
                 length = int(self.headers.get("Content-Length") or 0)
@@ -942,6 +961,9 @@ class Venue:
                 if venue.delays is not None:
                     time.sleep(venue.delays.draw(f"from {method} {parts.path}"))
                 data = json.dumps(answer).encode()
+                if venue.unreachable:
+                    self.close_connection = True
+                    return None
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))

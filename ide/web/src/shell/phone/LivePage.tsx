@@ -41,7 +41,7 @@ export function LivePage({ id }: { id: string }) {
     <>
       <PhoneTop back={back} aside={run.environment === "demo" ? "Demo" : "Live"} />
       <PhonePage>
-        {status.word === "Unresolved" && <div className="px-3 pt-3"><UnresolvedNotice run={run} /></div>}
+        {run.hostState === "unresolved" && <div className="px-3 pt-3"><UnresolvedNotice run={run} /></div>}
         <div className="space-y-1 px-3 pt-3">
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
           {run.heldAlert?.note && <p className={`text-small ${textClass(run.heldAlert.tone)}`}>{run.heldAlert.note}</p>}
@@ -69,7 +69,7 @@ export function LivePage({ id }: { id: string }) {
       </PhonePage>
       {/* Stop is for a run going as it should, or one that holds the account while Live cannot tell its state: its
           runner may be up (#6176). An unresolved one is reconciled on the desktop or closed at Binance. */}
-      {(run.running || (run.hostState == null && run.accountOwned !== false)) && !run.stopRequested && status.word !== "Unresolved" && actions.stop && (
+      {(run.running || (run.hostState == null && run.accountOwned !== false)) && !run.stopRequested && run.hostState !== "unresolved" && actions.stop && (
         <div className="shrink-0 border-t border-line bg-island px-3 py-2">
           <FormButton icon="stop-run" className="w-full text-fail-fg" onClick={() => setStopping(true)}>Request stop…</FormButton>
         </div>

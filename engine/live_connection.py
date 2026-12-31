@@ -775,7 +775,7 @@ def renew(session, observer, now: float) -> None:
 
 
 def next_entry(session) -> None:
-    """While entries are open, the first entry still waiting takes its own account check."""
+    """While entries are open, the first entry still waiting takes an account check."""
     if session.pending_entries and session.account_observation is None and entries_open(session):
         live_observation.start_observation(session, "entry")
 

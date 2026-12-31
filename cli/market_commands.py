@@ -205,7 +205,7 @@ COMMANDS = [
          "intervals through the stored minutes", (
         "the month's kline file with each contract's klines of the intervals whose close the stored minutes reach "
         "added after its stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
-        "kline; a refused contract leaves the earlier ones written; no change to bars. Klines of "
+        "kline; a refused contract leaves the others written; no change to bars. Klines of "
         "3m or 5m are in the input identity only of a replay or registration whose sources declare them, so importing them "
         "changes no other",
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
@@ -226,13 +226,13 @@ COMMANDS = [
                 "those minutes in open, high, low and close, else public REST's is stored (without one the month refuses), "
                 "and two sources that "
                 "disagree refuse; a stored kline that differs from the sources now refuses, but for an archive kline "
-                "public REST settles when its minutes were restated. A refusal is the first refused contract's, naming "
-                "the contracts written."),
+                "public REST settles when its minutes were restated. A contract refused for its own "
+                "data leaves the others imported, any other failure ends the import; the refusal names the contracts refused and those written."),
     command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
          "held", (
         "sum_open_interest and the three long/short ratios at each create_time in metrics: the month's file with the "
-        "published days each contract lacks added, through the last closed UTC day; a refused contract leaves the earlier "
-        "ones written; no change to bars, quotes, trades or replay exports",
+        "published days each contract lacks added, through the last closed UTC day; a refused contract leaves the others "
+        "written; no change to bars, quotes, trades or replay exports",
         "month, per_symbol (each contract: from, through (exclusive end day), readings (daily rows, "
         "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
@@ -242,8 +242,8 @@ COMMANDS = [
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
                 "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
                 "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
-                "month, while others hold rows of it, is stored as an imported month without rows. A refusal is the first refused contract's, "
-                "naming the contracts written."),
+                "month, while others hold rows of it, is stored as an imported month without rows. A contract refused for its own "
+                "data leaves the others imported, any other failure ends the import; the refusal names the contracts refused and those written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
         "each round: market import of the bars' months from --bars-from through the last closed UTC day (--bar-symbols "

@@ -994,7 +994,10 @@ class RetryTests(unittest.TestCase):
         self.world.seal_run(self.world.research_trial(child, source("child", "G3")), "invalid")
         other = body(self.world.publish("another change", difference="cap volume at 6%"), duties=["G3"])
         self.assertEqual(refused(self.world.register, other).code, "INTERPRETATION_REQUIRED")
-        self.assertEqual(refused(self.world.register, {**other, "retry_of": child}).code, "RETRY_NOT_ALLOWED")
+        caught = refused(self.world.register, {**other, "retry_of": child})
+        self.assertEqual(caught.code, "RETRY_NOT_ALLOWED")
+        self.assertIn("this one has parent rsi@1 with 'cap volume at 6%'", caught.message)
+        self.assertTrue(refused(self.world.register, {**other, "retry_of": first}).message.endswith("to repair"), "a root's")
         self.assertFalse(self.world.register(body(self.world.publish("repaired child"), duties=["G3"],
                                                   retry_of=child))["replayed"])
 
