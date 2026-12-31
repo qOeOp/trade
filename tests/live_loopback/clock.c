@@ -56,8 +56,6 @@ static Ns mono(void) { if (held) return held_mono(); Ns now = raw(); return on &
 static Ns wall(void) { return base_wall + (mono() - base_mono); }
 /* A wait of n of the test's nanoseconds, in real ones: never 0 for a wait that was not. */
 static Ns shorter(Ns n) { Ns found = on ? (Ns)((double)n / rate) : n; return n && !found ? 1 : found; }
-/* A timed wait ends at the real time its length gave it; on a held clock that may be early. Then it waits for the rest. */
-static int early(Ns until) { return held && mono() < until; }
 static int milliseconds(int ms) { return ms > 0 && on ? (int)((double)ms / rate) + 1 : ms; }
 
 #ifdef __linux__
@@ -130,6 +128,8 @@ static Spec deadline(int is_wall, const Spec *t) {
     if (held) { Ns now = mono(); return spec(raw() + (at > now ? shorter(at - now) : 0)); }
     return spec(at > base_mono ? base_mono + (Ns)((double)(at - base_mono) / rate) : base_mono);
 }
+/* A timed wait ends at the real time its length gave it; on a held clock that may be early. Then it waits for the rest. */
+static int early(Ns until) { return held && mono() < until; }
 static int left_ms(Ns end) { Ns now = mono(); return now < end ? (int)((end - now + 999999) / 1000000) : 0; }
 
 int clock_gettime(clockid_t clock, Spec *t) {
