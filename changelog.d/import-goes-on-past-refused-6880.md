@@ -1,1 +1,0 @@
-- Fixed — `market import-klines` and `market import-metrics` over a month no longer stop at the first contract Binance's data refuses: the others are imported, and the refusal then names every contract refused and those written. A source that cannot be reached still ends the import (#6880).

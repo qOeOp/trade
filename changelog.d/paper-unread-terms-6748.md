@@ -1,1 +1,0 @@
-- Fixed — Paper: a failed read of Binance's contract terms, such as a rate-limit ban of some seconds, no longer ends the run. Only the entry it was for is not sent: it ends cancelled, is journalled as `PAPER_TERMS_UNREAD`, and the run goes on. Terms that changed, or that Binance's answer lacks, still stop the run (#6748).

@@ -1,1 +1,0 @@
-- Fixed — Research tools: the brief for a source reviewer says to load the `research-round` skill before reading its review requirements. In an offline trial with the old words 3 of 6 reviewers loaded it and the others made up tool names; with the new words 11 of 12 did (#6832).

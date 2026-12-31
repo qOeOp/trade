@@ -1,1 +1,0 @@
-- Fixed — Paper: an egress proxy that stops while its run goes on is started again; the Paper service looks every 15 seconds. The run used to stay `running` without data until it was paused and resumed (#6736).
