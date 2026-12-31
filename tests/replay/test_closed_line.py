@@ -184,7 +184,7 @@ class ClosedLineTests(unittest.TestCase):
         (name,), = self.w.conn.rows("SELECT CONCAT(strategy_id, '@', revision) FROM candidate WHERE source_sha256 = %s",
                                     (self.shas[0],))
         judgment = self.w.judge("recommendation", subjects=[{"role": "recommended", "candidate": name}])
-        self.assertIn("development gate, read on the first alone: not passed",
+        self.assertIn("this run's development gate, read on the first alone: not passed (its grid neighbours are not read here)",
                       testing.recommendation_line(self.w.profile, judgment))
 
     def test_reviews_of_another_line_that_fail_later_move_nothing(self):

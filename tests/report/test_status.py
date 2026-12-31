@@ -437,7 +437,8 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertIn(f"{few:.1f} effective to {many} with sweeps", said)
         self.assertIn(f"(trial {self.runs[self.refs[1]]['trial_id']}): {ends['effective_trials']:.3f} at {few:.1f} trials, "
                       f"{ends['trials_with_sweeps']:.3f} at {many}; ", said)
-        self.assertIn(f"alone: {'passed' if ends['development_passes'] else 'not passed'}; ", said)
+        self.assertIn(f"alone: {'passed' if ends['development_passes'] else 'not passed'} (its grid neighbours are not read "
+                      "here); ", said)
         self.assertIn(f"overlap: none (ledger commit {counts['ledger_commit']})", said)
         real = report_candidates.passed_research_runs
         with mock.patch.object(report_candidates, "passed_research_runs", lambda *args: (
@@ -449,7 +450,7 @@ class ComparisonTableTests(unittest.TestCase):
                 "effective_trials": None, "trials_with_sweeps": 0.25, "development_passes": None}):
             said = testing.recommendation_line(self.world.profile, judged)
         self.assertIn(f"not computable at {few:.1f} trials, 0.250 at {many}; ", said)
-        self.assertIn("alone: undecided; ", said)
+        self.assertIn("alone: undecided (its grid neighbours are not read here); ", said)
 
     def test_the_table_lists_every_available_run_with_its_report_measures_and_dominance(self):
         table = status.research_status(self.world.profile)["comparison"]

@@ -1,0 +1,1 @@
+- Fixed — Research tools: the line `tell_user` gives with a recommendation calls the development gate one run's, and says that the run's grid neighbours are not read. It said `passed` of a single run, also when a neighbour in the same grid had failed, and an Agent told its user that the development gate was passed (#6821).
