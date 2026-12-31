@@ -211,7 +211,7 @@ remain authoritative; regenerated diagnostics never replace the original executi
 REVIEW_BRIEF = """# Source review of precheck trial {trial_id}
 
 You review candidate {candidate} (source {source_sha256}) on {image_ref}; someone else wrote it. Load the
-`research-round` skill (`skill_read` where your host lists no skills), then read its review requirements
+`research-round` skill (`skill_read` where your host does not list it), then read its review requirements
 (references/source-review.md and what that names) for the meaning of the api, causal, activity and readiness items,
 and read no host or session memory: it carries earlier sessions' conclusions.
 
