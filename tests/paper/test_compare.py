@@ -384,7 +384,7 @@ class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
     def compared_run(self, events_written: bool, preliminary: bool = False,
-                     until: int | None = None, stage=None, remote: bool = False) -> tuple[list[str], dict]:
+                     until: int | None = None, stage=None, remote: bool = False, source: bytes = b"") -> tuple[list[str], dict]:
         import json
         from unittest import mock
         from market import export, sources
@@ -419,7 +419,7 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(compare.db, "connect"), \
                 mock.patch.object(compare.records, "read_paper_run", return_value=row), \
                 mock.patch.object(compare.records, "seal_of", return_value=None if until else {}), \
-                mock.patch.object(compare.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
+                mock.patch.object(compare.records, "read_source", return_value={"source": source, "entry_class": "E"}), \
                 mock.patch.object(compare, "_journal", return_value=lines), \
                 mock.patch.object(compare.records, "paper_files", return_value={}) as sealed_files, \
                 contextlib.ExitStack() as cut, \
@@ -460,6 +460,12 @@ class InputTests(unittest.TestCase):
                              [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
+
+    def test_a_preliminary_comparison_reads_the_kinds_its_source_names(self):
+        """#6605 item 8: it read every kind for every contract, whatever the source follows."""
+        for source, kinds in ((b"", []), (b"DataType(PremiumIndex)", ["premium_index"])):
+            self.compared_run(True, preliminary=True, source=source)
+            self.assertEqual(self.overlaid.args[4], kinds)
 
     def test_an_archive_that_does_not_cover_the_run_refuses_before_any_binance_read(self):
         """#5890: a rate-limited Binance kept COMPARE_UNCOVERED waiting 22 minutes on the published settlements."""

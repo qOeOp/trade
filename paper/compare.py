@@ -25,6 +25,7 @@ import sys
 import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
+from engine.tracks import TRACKS
 from ledger import db, paper as records
 from crosscheck import comparison as shared, delistings, fed, rerun, run_journal
 from shared import paths
@@ -269,7 +270,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
-                                           [table for table in fed.VALUES if run[table]],
+                                           [table for table in fed.VALUES if TRACKS[table].type_name.encode() in candidate["source"]],
                                            copied.enter_context(rest.working(output)), intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end, run["ended"])
         output, replayed, compared = rerun.replay_and_compare(
