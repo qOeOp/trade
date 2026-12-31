@@ -71,7 +71,7 @@ from ledger import native_reports
 from crosscheck import causes, fed
 from crosscheck.causes import BAR_KINDS, ON_TIME_NS, STAGES
 from crosscheck.rows import Clock, Contracts, Sent, late_aggregates
-from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences,
+from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount, equity_differences,
                            replay_equity, replay_funding, run_funding, text)
 
 
@@ -508,14 +508,15 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
             archived_rows: Mapping[str, fed.Archived] | None = None,
             archived_marks: Callable[[str], Mapping | None] = lambda symbol: None,
+            archived_ranges: Ranges = lambda symbol, minutes: {},
             on: Callable[..., tuple[list[dict] | None, Path | None]] | None = None) -> dict:
     """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), each of fed.VALUES (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
-    ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
+    ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), outages (paper.compare.outages), terms ({symbol:
     terms}), fees ({symbol: {maker, taker}}), delisted ({client order ID of a settlement
     order: its contract's delisting time in ns}), ended (Paper's delisted contracts: {symbol: [when (ns), price it
     settled at or None]})}.
-    `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding).
+    `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding). `archived_ranges`: its lows and highs at the minutes asked for (equity.stale_marks).
     `on`: the order events and reports of the run's replay on the bars it received, given where they are not the archive's (causes.received), asked when causes.judged needs it; with "late" after them, of its replay
     with each one that came late (`behind`) when it came too, asked when causes.followed needs it: only of a run whose venue matches a bar when the run receives it (`matched_on_arrival`: Paper's
     Sandbox; Binance fills a Live run's orders on time, whatever its source still waits for).
@@ -611,7 +612,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     summary["equity_max_difference"] = str(max(gaps)) if gaps else None
     explained = equity_differences(run_equity, replayed, compared, run.get("taken") or {}, run.get("paused") or (),
                                    archived_marks, {symbol: next(iter(item["places"])) for symbol, item in found.items()
-                                                    if len(item["places"]) == 1})
+                                                    if len(item["places"]) == 1}, archived_ranges, run.get("outages") or ())
     # The list stops at LISTED, those with no known cause first; the count is complete.
     equity["differences"] = sorted(explained, key=lambda item: item["cause"] != "unexplained")[:LISTED]
     summary["equity_unexplained_minutes"] = sum(item["cause"] == "unexplained" for item in explained)
