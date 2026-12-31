@@ -60,7 +60,6 @@ from typing import Any, cast
 import time
 
 from nautilus_trader.model import Price, Venue
-from nautilus_trader.trading import Strategy
 
 from engine import boundary, feed, history, index_klines, klines, paper_checkpoint as checkpoint, paper_terms, warmup
 from engine import warmup_venue
@@ -68,6 +67,7 @@ from engine import strategy as strategy_runtime
 from engine.order_rules import unclosed
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
+from engine.recovery import declares_recovery
 
 LOST_ROWS = 3  # fed rows a back-fill could not read, twice each, before it asks for no other: Binance is out of reach
 # An order the venue has not yet answered: a checkpoint could restore neither its command nor its answer.
@@ -226,16 +226,6 @@ def touched(orders, downtime: dict[str, list], last_bar: dict[str, int], at: int
                 return (f"{name} ({side} {kind} at {level}) was touched in the interruption by the {iid} minute "
                         f"closing at {history.utc(bar.ts_event + warmup.MILLISECOND_NS)}")
     return None
-
-
-def declares_recovery(strategy_class: type) -> bool:
-    """Whether the loaded entry class declares Paper recovery: PAPER_RECOVERY == 1 as Python resolves it, and on_save
-    and on_load defined by a class of its MRO above Strategy. The runner's own verdict (the source has to run to tell
-    it); journalled on the run's `started` line as `recovery_declared` (engine.paper), which the page and paper
-    compare read."""
-    source_bases = strategy_class.__mro__[:strategy_class.__mro__.index(Strategy)]
-    hooks = {name for base in source_bases for name, value in vars(base).items() if callable(value)}
-    return getattr(strategy_class, "PAPER_RECOVERY", None) == 1 and {"on_save", "on_load"} <= hooks
 
 
 def settlement_due(saved: dict | None, due: int) -> bool:
@@ -724,6 +714,15 @@ class Session:
                 raise checkpoint.fail("the source has not completed its recovery protocol")
             if paper_terms.QUEUE:
                 raise checkpoint.fail("an entry waits for its terms read")
+            for iid, native in strategy_runtime.STRATEGIES.items():  # what no wait mends, before what one does
+                strategy = cast(Any, native)
+                required, allowed = self.subscriptions(iid)
+                if strategy._paper_subscription_changes or \
+                        not required <= strategy_runtime.klines_of(strategy)["bars"] <= allowed:
+                    raise checkpoint.fail("recovery requires fixed subscriptions to the minute bars and every declared "
+                                          "period's klines (also of the run's other contracts), without custom routing")
+                if strategy._paper_user_timers:
+                    raise checkpoint.fail("the source registered timers outside the recovery protocol")
             for iid in strategy_runtime.STRATEGIES:
                 for period in self.periods:
                     latest = cache.bar(warmup.bar_type(iid, period))
@@ -736,13 +735,6 @@ class Session:
             self._restorable(cache)
             for iid, native in strategy_runtime.STRATEGIES.items():
                 strategy = cast(Any, native)
-                required, allowed = self.subscriptions(iid)
-                if strategy._paper_subscription_changes or \
-                        not required <= strategy_runtime.klines_of(strategy)["bars"] <= allowed:
-                    raise checkpoint.fail("recovery requires fixed subscriptions to the minute bars and every declared "
-                                          "period's klines (also of the run's other contracts), without custom routing")
-                if strategy._paper_user_timers:
-                    raise checkpoint.fail("the source registered timers outside the recovery protocol")
                 if strategy._paper_held or boundary.pending(strategy) or set(strategy.clock.timer_names()) - {
                         feed.TIMER}:
                     raise checkpoint.fail("a strategy callback or timer remains pending")

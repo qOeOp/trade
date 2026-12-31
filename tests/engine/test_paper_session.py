@@ -335,6 +335,16 @@ class SessionTests(unittest.TestCase):
                 self.assertIn(reason, str(caught))
         session.backend.snapshot.assert_not_called()
 
+    def test_a_kline_never_subscribed_is_named_before_one_not_received_yet(self):
+        """#6589: past the first bucket's end the log told an operator to wait for a kline that can never come."""
+        session, strategy = self.session(warm_at=0), self.strategy()
+        session.loaded.warmup = (("1-MINUTE", 1), ("1-DAY", 60))
+        cache = SimpleNamespace(orders=list, bar=lambda kind: None, **order_indexes(list))
+        with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
+            self.assertIn("fixed subscriptions", str(refused(session.cut, cache, error=checkpoint.Refusal)))
+            strategy._runner_klines["bars"] = {session.subscription(IID, period) for period in ("1-MINUTE", "1-DAY")}
+            self.assertIn("has not reached the source", str(refused(session.cut, cache, error=checkpoint.Refusal)))
+
     def test_both_id_counters_and_cadence_share_the_native_marker(self):
         session = self.session()
         strategy = self.strategy()

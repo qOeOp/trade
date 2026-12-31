@@ -68,7 +68,8 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   warm-up may run after another's `on_load`). A source sets no timer or alert on its clock; its `on_start`
   subscribes each instance to its contract's one-minute bars and the klines of every period `WARMUP` declares,
   of other contracts' bars to such klines alone, and changes no subscription later. A run of any other source ends at its
-  first interruption, and neither `candidate_publish` nor `paper start` finds it. Before publishing, check in a script run with `replay_analyze` (below) that a new
+  first interruption; `candidate_publish` does not find it, `paper start` refuses it only if its recovery replay
+  (below) showed it (`PAPER_RECOVERY_UNSUPPORTED`). Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,

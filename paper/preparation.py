@@ -85,7 +85,8 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
     `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP (`declared`) declares, then
     recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
-    PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
+    PAPER_RECOVERY_UNSUPPORTED for a source no checkpoint of Paper's could ever hold; PAPER_RECOVERY_DIVERGES when the
+    recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
     import tempfile
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
@@ -113,6 +114,9 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
             found = replayed(scratch / flag[2:])
         problems = found["problems"]
         # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
+        unsupported = [str(item["message"]) for item in problems if "RECOVERY_UNSUPPORTED: " in str(item.get("message", ""))]
+        if unsupported:
+            raise refuse("PAPER_RECOVERY_UNSUPPORTED", unsupported[0].split("RECOVERY_UNSUPPORTED: ", 1)[1][:2000])
         diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
         if diverged:
             raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions "
