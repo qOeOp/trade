@@ -997,6 +997,7 @@ class RetryTests(unittest.TestCase):
         caught = refused(self.world.register, {**other, "retry_of": child})
         self.assertEqual(caught.code, "RETRY_NOT_ALLOWED")
         self.assertIn("this one has parent rsi@1 with 'cap volume at 6%'", caught.message)
+        self.assertTrue(refused(self.world.register, {**other, "retry_of": first}).message.endswith("to repair"), "a root's")
         self.assertFalse(self.world.register(body(self.world.publish("repaired child"), duties=["G3"],
                                                   retry_of=child))["replayed"])
 

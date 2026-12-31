@@ -84,8 +84,8 @@ The [documentation site](https://qoeop.github.io/trade/) (in Chinese) explains t
   trade [Binance Demo Trading](live/README.md#demo) instead, with its own keys and no real funds; a `live` run means a
   real account. Do not connect one. Live trading places real orders with real money, a loss can exceed the
   limits you set, and nothing in this repository is investment advice.
-- **Keep the computer awake while it works.** In sleep, a closed laptop lid included, research, replays and Paper all
-  stop, and a research session may go on only once you write to it again.
+- **Keep the computer awake while it works.** In sleep, as with a laptop's lid closed and no external display, research,
+  replays and Paper all stop, and a research session may go on only once you write to it again.
 - **You run it yourself.** It has no accounts and no hosted multi-user mode.
 
 ## Install
