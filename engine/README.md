@@ -177,8 +177,10 @@ its source cancels while it waits (a market exit cancels it too) is never sent a
 (`engine.unsent`): in Paper once its read is done, in Live on the Observer's next tick. One a source submits
 during its market exit does not wait: it is denied at once, as in a replay, in Paper by Nautilus and in Live by the
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
-`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms it could not read the
-same way. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
+`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms Binance's answer lacks the
+same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
+sent, ends `CANCELED` natively so that its source knows, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the
+run goes on. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is

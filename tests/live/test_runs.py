@@ -318,6 +318,36 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(state.events(self.root / "account.jsonl")[-1]["reason"], "venue_flat")
         self.assertEqual(runs.settled_state(self.root, self.run_id, runs.latest_launch(self.directory)), "venue_flat")
 
+    def test_status_of_a_failed_run_whose_latest_end_was_flat_does_not_warn_of_exposure(self):
+        journal = self.directory / "out" / "events.jsonl"
+        for mode, earlier, since, flat in (
+                ("run", [], ["clean_stop"], True), ("run", [], ["venue_flat"], True),
+                ("reconcile", [], ["reconcile_stopped", "reconciled_flat"], True),
+                ("run", [], [], False), ("run", [], ["venue_flat", "unresolved"], False),
+                ("reconcile", ["clean_stop"], [], False)):
+            with self.subTest(mode=mode, earlier=earlier, since=since), docker_shows(1):
+                journal.unlink(missing_ok=True)
+                for event in ("connecting", *earlier):
+                    state.append(journal, event, self.run_id)
+                self.reset_slot(mode)
+                for event in since:
+                    state.append(journal, event, self.run_id)
+                found = runs.status(self.root, self.run_id)
+                self.assertEqual((found["state"], found["account_owned"]), ("unresolved", True))
+                self.assertEqual(found["note"], runs.FLAT_NOTE if flat else runs.UNRESOLVED_NOTE)
+        journal.unlink()
+        state.append(journal, "clean_stop", self.run_id, observed_ns=None)
+        with docker_shows(1):
+            self.assertEqual(runs.status(self.root, self.run_id)["note"], runs.UNRESOLVED_NOTE)
+        journal.unlink()
+        self.reset_slot("run")
+        state.append(journal, "clean_stop", self.run_id)
+        for damage in (b'{"event":"unres', b"\n"):  # a line cut short, which may have been its end; then a damaged one
+            with journal.open("ab") as stream:
+                stream.write(damage)
+            with docker_shows(1):
+                self.assertEqual(runs.status(self.root, self.run_id)["note"], runs.UNRESOLVED_NOTE)
+
     def released(self):
         return [row["reason"] for row in state.events(self.root / "account.jsonl") if row["event"] == "released"]
 

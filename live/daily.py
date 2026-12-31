@@ -112,14 +112,19 @@ def combine(found: list[dict]) -> dict:
 # One run
 
 def _target(pack: Mapping, status: dict, today: int) -> int | None:
-    """Y (as its day's start) for a run: yesterday while it runs, the day it ended once it has."""
+    """Y (as its day's start) for a run: yesterday while it runs or is to start again, else the day it ended, whether or
+    when it was reconciled after that."""
+    from live import compare
     yesterday = today - DAY_NS
-    if status.get("state") not in runs.ENDED:
+    if status.get("state") in ("running", "interrupted"):
         return yesterday
-    ended = [row["observed_ns"] for row in pack["events"] if isinstance(row.get("observed_ns"), int)]
-    if not ended:
-        return None
-    return min(max(ended) // DAY_NS * DAY_NS, yesterday)
+    ended = compare.ended_ns(pack["events"])
+    return None if ended is None else min(ended // DAY_NS * DAY_NS, yesterday)
+
+
+def _comparable(status: dict) -> bool:
+    """Whether a run's latest launch leaves it to be compared: a trading one, or a reconciliation that is over."""
+    return status.get("mode") == "run" or status.get("mode") == "reconcile" and status.get("state") != "running"
 
 
 def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: int, fresh: int,
@@ -181,7 +186,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
         status = runs.observe(root, run_id)
     except LiveRefusal:
         return None
-    if status.get("mode") != "run":
+    if not _comparable(status):
         return None
     directory = state.directory(root, run_id)
     try:
@@ -299,7 +304,7 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
                 status = runs.observe(root, run_id)
             except LiveRefusal:
                 continue  # compare_run leaves it alone
-            if status.get("mode") != "run":
+            if not _comparable(status):
                 continue
             events = compare.starts(directory / "out" / "events.jsonl")
             pending = _pending(directory, {"events": events}, status, today)

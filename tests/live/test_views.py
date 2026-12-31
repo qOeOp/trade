@@ -289,6 +289,23 @@ class LiveViewTests(LiveViewFixture):
         self.native("entries_opened", reasons=["bars_missing"])
         self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
+    def test_a_contract_not_trading_stays_closed_through_reopenings_until_it_trades_or_a_new_start(self):
+        # #6774: entries on it alone are closed, whatever closes and reopens the run's.
+        def halt(symbol, status):
+            self.native("entries_closed", reason="contract_status", symbol=symbol, status=status)
+        halt("ETHUSDT", "SETTLING")
+        halt("BTCUSDT", None)
+        for _ in range(5):
+            self.native("entries_closed", reason="disconnected")
+            self.native("entries_opened", reasons=["disconnected"])
+        both = [{"symbol": "BTCUSDT", "status": None}, {"symbol": "ETHUSDT", "status": "SETTLING"}]
+        self.assertEqual(self.gate()["halted"], both)
+        self.native("entries_checking", reasons=["unverified"], symbol="ETHUSDT", status="TRADING")
+        self.assertEqual(self.gate()["halted"], both[:1])
+        self.assertEqual(self.gate()["gate"][-1]["event"], "entries_checking")
+        self.native("resuming", held=False)  # the new process reads the statuses and journals the halt again
+        self.assertEqual(self.gate()["halted"], [])
+
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
         self.native("entries_checking", reasons=["unverified"])

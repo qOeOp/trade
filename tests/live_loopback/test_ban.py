@@ -32,9 +32,11 @@ class BanTests(unittest.TestCase):
         with Loopback() as run:
             run.start()
             run.ready()
-            for path in ("/fapi/v1/time", "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders", "/fapi/v2/positionRisk",
-                         "/fapi/v2/account"):
-                run.venue.fail("GET", path, 418, {"code": -1003, "msg": "Way too many requests."}, times=10_000,
+            # A ban refuses the whole IP, so also the deletion of the listen key on Nautilus's way out (#6769).
+            for method, path in (("GET", "/fapi/v1/time"), ("GET", "/fapi/v1/openOrders"),
+                                 ("GET", "/fapi/v1/openAlgoOrders"), ("GET", "/fapi/v2/positionRisk"),
+                                 ("GET", "/fapi/v2/account"), ("DELETE", "/fapi/v1/listenKey")):
+                run.venue.fail(method, path, 418, {"code": -1003, "msg": "Way too many requests."}, times=10_000,
                                headers={"Retry-After": "3600"})
             start = len(run.venue.requests)
             self.assertEqual(run.wait_exit(60), 3)  # INTERRUPTED: the run is not over, the control starts it again

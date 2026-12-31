@@ -30,6 +30,7 @@ MAX_BYTES = 16 * 1024 * 1024  # a JSON sample, or one journal row
 MAX_ROWS = 200
 MAX_MINUTES = 1442  # the equity chart's window: one day in minutes, and the minute a run stops in
 HASH = re.compile(r"[0-9a-f]{64}\Z")
+STATUS = re.compile(r"[A-Z_]{1,40}\Z")  # a contract's at Binance
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 OBSERVATION = re.compile(r"(?:preflight|connected-account|entry-account|final-account)-[0-9]{1,20}\.json\Z")
 ORDER_EVENTS = frozenset({"OrderInitialized", "OrderDenied", "OrderEmulated", "OrderReleased", "OrderSubmitted",
@@ -91,6 +92,7 @@ class _Sample:
     lines: tuple[int, ...] = ()  # a journal's kept rows' line numbers
     standing: dict[int, str | None] = field(default_factory=dict)  # those among them that still hold (_standing)
     fills: dict | None = None  # a journal's fills per UTC day (_journal)
+    halted: dict[str, str | None] = field(default_factory=dict)  # its contracts that do not trade (_closing)
 
     def evidence(self):
         return {"source": self.source, "observed_ns": self.observed_ns, "read_ns": self.read_ns,
@@ -126,7 +128,7 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
             if not stat.S_ISREG(info.st_mode) or (not journal and info.st_size > MAX_BYTES):
                 raise ValueError
             if journal:
-                kept, sample.standing, sample.fills = _journal(path, stream, info)
+                kept, sample.standing, sample.fills, sample.halted = _journal(path, stream, info)
                 sample.lines, data = tuple(index for index, _ in kept), [row for _, row in kept]
                 latest = data[-1] if data else {}
             else:
@@ -160,6 +162,7 @@ class _Read:
     # and an order's quantity filled so far
     closings: tuple[dict, dict]  # why entries were closed before their latest reopening, and since it (_closing)
     fills: dict  # fills per UTC day of their ts_event, each counted once, in the whole journal
+    halted: dict  # each contract entries are closed on by itself, since it does not trade: its status at Binance
 
 
 _READS: dict[Path, _Read] = {}  # each journal's last complete read: a later one parses only what was appended
@@ -174,7 +177,7 @@ def _journal(path: Path, stream, info):
     age what still holds (_standing): every projection below reads only those, so a run that never ends is read whole
     without holding its whole journal. A journal only grows: a read goes on from the last one of the same file when
     the bytes before where that one stopped are unchanged, else from the start, so a request costs what was appended
-    since, not the run's length. Returns (kept, what still holds, fills per UTC day)."""
+    since, not the run's length. Returns (kept, what still holds, fills per UTC day, the contracts that do not trade)."""
     with _READS_LOCK:
         last = _READS.get(path)
     read = None
@@ -184,10 +187,10 @@ def _journal(path: Path, stream, info):
             read = _Read(last.identity, last.size, last.tail, last.number, list(last.kept),
                          {key: queue.copy() for key, queue in last.latest.items()},
                          {key: {**facts, "": dict(facts[""])} for key, facts in last.entities.items()},
-                         (last.closings[0], dict(last.closings[1])), dict(last.fills))
+                         (last.closings[0], dict(last.closings[1])), dict(last.fills), dict(last.halted))
     if read is None:
         stream.seek(0)
-        read = _Read((info.st_dev, info.st_ino), 0, b"", 0, [], {}, {}, ({}, {}), {})
+        read = _Read((info.st_dev, info.st_ino), 0, b"", 0, [], {}, {}, ({}, {}), {}, {})
     tail = read.tail
     for line in iter(lambda: stream.readline(MAX_BYTES + 1), b""):
         row = _row(line)
@@ -214,7 +217,7 @@ def _journal(path: Path, stream, info):
             del _READS[next(iter(_READS))]
     rows, standing = _standing(read)
     kept = dict(read.kept + [item for queue in read.latest.values() for item in queue]) | rows
-    return sorted(kept.items()), standing, dict(read.fills)
+    return sorted(kept.items()), standing, dict(read.fills), dict(read.halted)
 
 
 OWNERS = {"order": "client_order_id", "position": "position_id"}
@@ -254,17 +257,27 @@ def _left(entity: dict) -> Decimal | None:
     return None if quantity is None else quantity - entity["filled"]
 
 
-CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held"})
+# entries_checking with a contract: it trades again, and entries on it wait for the account check that follows.
+CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held", "entries_checking"})
 
 
 def _closing(read: _Read, row: dict) -> None:
     """Keep why entries are closed: since they last reopened, each event's and reason's latest row. The engine names a
     reason that holds for the rest of the run once, and each reconnect after it closes and names its own. The closings
-    before the latest reopening are kept with it: it is told only after one that was (live.notify._gate_messages)."""
+    before the latest reopening are kept with it: it is told only after one that was (live.notify._gate_messages).
+    Beside them the contracts that do not trade, which no reopening of the run's opens; each process of the run reads
+    and journals them anew."""
+    symbol = _text(row.get("symbol"), SYMBOL)
+    if row["event"] == "resuming":
+        read.halted.clear()
+    elif row["event"] == "entries_checking":
+        read.halted.pop(symbol, None)
+    elif row["event"] == "entries_closed" and row.get("reason") == "contract_status" and symbol:
+        read.halted[symbol] = _text(row.get("status"), STATUS)
     if row["event"] == "entries_opened":
         read.closings = {**read.closings[1], "entries_opened": (read.number, row)}, {}
     elif row["event"] in CLOSINGS:
-        read.closings[1][row["event"], str(row.get("reason"))] = (read.number, row)
+        read.closings[1][row["event"], str(row.get("reason")), symbol] = (read.number, row)
 
 
 def _standing(read: _Read) -> tuple[dict[int, dict], dict[int, str | None]]:
@@ -447,13 +460,14 @@ def _gate(rows, sample: _Sample):
     for index, (line, row) in enumerate(zip(sample.lines, rows, strict=True)):
         if row.get("event") == "resuming":
             held = row.get("held") is True if begun_stop(rows[:index]) is None else None
-        if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
+        if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int \
+                or row["event"] == "entries_checking" and not row.get("symbol"):
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                               "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
-                              "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))}))
+                              "status": _text(row.get("status"), STATUS)}))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 
@@ -725,6 +739,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                   "positions": _native_rows(native, samples["native"], "position"),
                   "minute_results": _minute_results(native),
                   "gate": _gate(native, samples["native"]),
+                  "halted": [{"symbol": symbol, "status": status} for symbol, status in
+                             sorted(samples["native"].halted.items())] if native is not None else None,
                   "restarts": _restarts(native, lifecycle),
                   "brake": _brake(native),
                   "key_checks": _key_checks(lifecycle),
