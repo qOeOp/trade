@@ -1,0 +1,1 @@
+- Fixed — Live: every refusal the Live page can meet now has a sentence of its own, among them missing contract terms, Docker not answering and an account read that took too long; before, the page pointed to a view that does not exist (#6775).

@@ -1,6 +1,7 @@
 import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 import { placed, type Place } from "../lib/place";
 import { heldAlert, heldNotice } from "./liveHeld";
+import { REFUSAL_WORDS } from "../lib/liveRefusals";
 import { refusalText } from "./liveLaunchText";
 import type { LiveAccountCheck, LiveEvidenceRead, LiveFact, LiveRun, LiveSource, LiveTradingView } from "./liveTrading";
 
@@ -152,7 +153,7 @@ const credentialsOf = (items: LiveHomeDto["credentials"]["live"], machine: Place
 export function liveHomePresentation(home: LiveHomeDto, reviews: ReadonlyMap<string, LiveRunDto>, machine: Place = null): LiveTradingView {
   const unavailable = home.write_reason === "LIVE_RELEASE_UNAVAILABLE"
     ? "The Live service cannot currently confirm that it is ready to accept new actions. Wait, then refresh observations. (LIVE_RELEASE_UNAVAILABLE)"
-    : home.write_reason ?? "Live actions are unavailable in this deployment.";
+    : home.write_reason ? REFUSAL_WORDS[home.write_reason] ?? home.write_reason : "Live actions are unavailable in this deployment.";
   return {
     availability: "ready", notice: home.write_enabled ? null : unavailable,
     reason: home.write_enabled ? null : home.write_reason ?? "LIVE_WRITE_DISABLED",
