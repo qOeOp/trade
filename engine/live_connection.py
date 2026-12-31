@@ -9,7 +9,9 @@ cannot clear refuses at once and ends the run (rc7's Python Strategy has no nati
 missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an entry staged then, and a new one (after a
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
 the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit, fails
-(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28) or does not end in time (the owner, 2026-12-31; #6787), and one its source submits while its market exit runs (the user,
+(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28) or does not end in time (the owner, 2026-12-31; #6787), is incomplete,
+or finds only that Binance holds less of the run's positions, one that only the open positions' loss since its submit takes past 3 times equity
+(the owner, 2026-12-31; #6816), and one its source submits while its market exit runs (the user,
 2026-11-25) or while the run is being interrupted (the owner, 2026-12-30; #6752), or a GTD one that waits in the queue until
 Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its
@@ -45,7 +47,8 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
-from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
+from engine.live_observation import GTD_SENT_NS
+from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
@@ -162,7 +165,8 @@ def deniable(session, symbol: str | None = None) -> bool:
 def deny(session, order, detail: str, held_ns: int | None = None, reason: str | None = None) -> None:
     """Deny an entry natively, never sent: the run's ExecutionAlgorithm gives the source's order OrderDenied in the
     native cache and its callbacks (engine.live_node). That OrderDenied is not a native failure (excused_orders). An
-    order the cache already knows, or one submitted from within a denial's callbacks, is refused instead."""
+    order the cache already knows, or one submitted from within a denial's callbacks, is refused instead. live/README.md, "Entries
+    denied alone", lists every `detail`."""
     symbol = symbol_of(order.instrument_id)
     if session.entry_gate is None or session.denying:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed ({gate_reason(session, symbol)}) and the "
@@ -227,10 +231,10 @@ def deny_staged(session, reason: str, symbol: str | None = None, native: str | N
 
 def deadline(order) -> int:
     """The latest send time of a held entry: HOLD_NS after its decision, and for a GTD order the last moment its
-    send-time rule (more than GTD_MINIMUM_NS left) can still hold, as for an entry never held (#4212)."""
+    send-time rule (more than GTD_SENT_NS left) can still hold, as for an entry never held (#4212)."""
     found = order.ts_init + HOLD_NS
     if order.time_in_force == TimeInForce.GTD:
-        found = min(found, order.expire_time_ns - GTD_MINIMUM_NS)
+        found = min(found, order.expire_time_ns - GTD_SENT_NS)
     return found
 
 
@@ -258,15 +262,18 @@ def hold(session, pending) -> None:
 
 
 def hold_queued(session) -> None:
-    """The gate closed while entries waited for their account check: drop the check, hold the entries."""
-    live_observation.drop_observation(session)
+    """The gate closed while entries waited for their account check: drop the check, hold the entries. A stop's own
+    account read goes on (#6818)."""
+    if not session.stopping:
+        live_observation.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
 
 
-def in_time(order) -> bool:
-    """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
-    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+def in_time(order, behind_ms: int = 0) -> bool:
+    """A GTD order can still be sent: it reaches Binance with more than its minimum left, by Binance's clock,
+    which this one is at most `behind_ms` behind."""
+    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() - behind_ms * 1_000_000 > GTD_SENT_NS
 
 
 def expired(pending) -> bool:
@@ -277,9 +284,9 @@ def expired(pending) -> bool:
 
 def require_send_time(pending) -> None:
     """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
-    Binance's own minimum: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
+    Binance's own minimum and a second for the way: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
     if not in_time(pending.order):
-        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 600 seconds left")
+        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 601 seconds left")
     if expired(pending):
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
 
@@ -782,5 +789,4 @@ def refuse_entries(session, code: str, detail: str | None = None) -> None:
     docs/plans/live-entry-hold-20261113.zh.md, rule 5): every entry still waiting is journaled as refused, the run is
     marked failed and takes the STOP path, where the Observer withdraws working entries and closes the run's positions."""
     discard_observation(session, code, detail)
-    session.failed = True
     session.begin_stop("entry_admission_failed")

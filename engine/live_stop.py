@@ -6,9 +6,9 @@ from decimal import Decimal
 
 # The reasons of a trading start's stops that leave the run to start again as itself.
 PASSING = frozenset({"interrupted", "rewarming"})
-# The reasons a run stops for without having failed; any other fails it (engine.live_session, engine.live_brake,
-# engine.live_source), also when a later start finishes the stop.
-UNFAILED = frozenset({"requested", "duration", "drawdown", "source_shutdown"})
+# The reasons a run stops for without having failed; any other fails it (engine.live_session.Session.begin_stop), also
+# when a later start finishes the stop. live/README.md, "Why a run stops", lists every reason.
+UNFAILED = PASSING | {"requested", "duration", "drawdown", "source_shutdown", "venue_flat", "held_flat"}
 # The Live drawdown ceiling: a run's drawdown brake (engine.live_brake) may be tighter, never looser.
 BRAKE_MAX = Decimal("0.15")
 MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live --mode)

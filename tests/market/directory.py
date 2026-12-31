@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+import json
 import shutil
 import tempfile
 
@@ -85,12 +86,32 @@ def seed_klines(profile: dict, symbol: str, days: list[date], volume: int = 1) -
 
 def forged(profile: dict, table: str, month: date | None = None, symbol: str | None = None,
            rows: dict | None = None) -> Path:
-    """A file of `rows` (columns by name) in `table`, in place of the one there, that no import wrote and no check
-    read."""
+    """A file of `rows` (columns by name) in `table`, in place of the one there (of a pool table, of `symbol`'s part of it),
+    that no import wrote and no check read."""
     path = Path(profile["root"]) / files.relative_path(table, month, symbol)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.table(rows or {}, schema=schema.TABLES[table].schema), path)
+    definition, new = schema.TABLES[table], pa.table(rows or {}, schema=schema.TABLES[table].schema)
+    if definition.layout != "pool":
+        pq.write_table(new, path)
+        return path
+    held = pq.ParquetFile(path) if path.is_file() else None
+    parts = {own: None if group is None else held.read_row_group(group) for own, (group, _) in files._contracts(held, definition).items()} if held else {}
+    parts[symbol] = new if new.num_rows else None
+    with pq.ParquetWriter(path.with_suffix(".new"), definition.schema) as writer:
+        for _, part in sorted(parts.items()):
+            if part is not None:
+                writer.write_table(part)
+        writer.add_key_value_metadata({files.NONE: json.dumps(sorted(own for own, part in parts.items() if part is None))})
+    path.with_suffix(".new").rename(path)
     return path
+
+
+def dropped(profile: dict, table: str, month: date, symbol: str) -> None:
+    """The month's file of a pool table without `symbol`: as if its month had never been imported."""
+    market = files.open_market(profile, "import")
+    others = {str(entry.symbol) for entry in files.entries(market, table, None, clock.day_ms(month), clock.day_ms(clock.next_month(month)))}
+    with files.lock(market):
+        files.place(market, [files.write_contracts(market, table, month, {}, only=others - {symbol})])
 
 
 def read(profile: dict, table: str, symbols: list[str] | None = None, start_ms: int | None = None,

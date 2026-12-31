@@ -26,6 +26,7 @@ from engine.live_errors import LiveRefusal
 from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import native_reports
+from engine.config import MINUTE_NS
 from live import configuration, daily, runs, state, views
 from live.notify_summary import active, demo, summary, timestamp, title, wallet_of
 
@@ -423,6 +424,12 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
         "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
 
 
+# Why an entry was denied alone, for the denials the user is told of (views.TOLD_DENIALS).
+DENIED = {"entry_account_incomplete": "Binance's answer about the account was incomplete",
+          "entry_position_smaller": "Binance holds less of a position than the run's records. Working entries are canceled and entries stay closed until the two agree",
+          "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity"}
+
+
 def _open(run: dict) -> str:
     """What a reopening opens: every contract but those that do not trade."""
     halted = run.get("halted") or []
@@ -437,7 +444,7 @@ def _open(run: dict) -> str:
 def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
     passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
-    after a notice or once such a contract trades again."""
+    after a notice or once such a contract trades again; and an entry denied alone (DENIED), once a minute for each cause."""
     result, noticed = [], False
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
@@ -455,6 +462,14 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
+        elif event == "entry_denied":
+            minute = int(row["observed_ns"]) // MINUTE_NS * MINUTE_NS
+            key = f"{run['run_id']}:gate:{row['detail']}:{minute}"
+            noticed = noticed or row["detail"] == "entry_position_smaller"
+            if any(key == told for told, _ in result):
+                continue
+            result.append((key, f"{name}: an entry was not sent: {DENIED[row['detail']]}. The run goes on and closes "
+                                "nothing because of it. The strategy misses this entry, so long and short may be uneven."))
         elif event == "entries_checking":
             noticed = True
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":

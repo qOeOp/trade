@@ -21,14 +21,12 @@ import multiprocessing
 import os
 from pathlib import Path
 import signal
-import tempfile
 import time
 
-from market import archives, files, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
+from market import archives, files, health, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
 from shared import clock, pools
 from shared.errors import Refusal
-from shared.files import atomic_write
 
 
 KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", *index_klines.SERIES)
@@ -52,7 +50,7 @@ WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
 NAP = 300  # seconds per sleep; the wall clock is read after each, since host sleep pauses the Docker VM
 START_DELAY = 300  # seconds before the first round, so a crash loop never holds the import lock back to back
-STALE = timedelta(hours=26)  # a status older than this is a stuck command
+
 
 
 @dataclass
@@ -77,10 +75,6 @@ class Memory:
 
     def stop(self, kind: str, symbol: str) -> dict | None:
         return self.stopped.get("*") or self.stopped.get((kind, "*")) or self.stopped.get((kind, symbol))
-
-
-def default_status() -> Path:
-    return Path(tempfile.gettempdir()) / "market-import" / "status.json"
 
 
 def _refusal(exc: BaseException) -> dict:
@@ -200,7 +194,8 @@ KLINE_SKIP = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "MONTH_EXISTS", "SCAL
 def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kinds: dict, spend=lambda: None) -> None:
     """Every contract month the bars hold, oldest first, gets its due intervals (klines.due). A refusal of a contract's
     month that would recur (KLINE_SKIP) is met again interval by interval and skips only those it refuses alone (an
-    hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them."""
+    hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them. A
+    month's file is written once, with all that was gathered of it."""
     market = files.open_market(profile, "reader")
     held = {month: klines.held(market, None, month) for month in listing["bars"]}
     intervals = klines.wanted_intervals(held)
@@ -216,11 +211,24 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
         skipped = {symbol for (kind, symbol), months in memory.skipped.items() if kind == "klines" and month in months}
         through = {symbol: at for (symbol, held_month), at in memory.klines_through.items() if held_month == month}
         due = klines.due(held[month], contracts, intervals, clock.day_ms(month), end_ms, through)
+        gathered: dict[str, list[klines.Gathered]] = {}
+        left: set[str] = set()
+        stopped: Exception | None = None
+
+        def leave(symbol: str, part: list[str], month: date = month, left: set[str] = left) -> None:
+            """To a later round, from the close of each interval's latest kline, else the month's start."""
+            left.add(symbol)
+            for interval in part:
+                latest = held[month].get(symbol, {}).get(interval)
+                start = clock.day_ms(month) if latest is None else latest + schema.KLINE_INTERVALS[interval]
+                missing = clock.ms_day(start).isoformat()
+                kinds[interval]["left"] += 1
+                kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or missing, missing)
         for symbol, wanted in due.items():
-            parts, left = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]], False
+            parts = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]]
             while parts and (part := parts.pop(0)):  # a single interval is never empty
                 try:
-                    found = klines.import_month(profile, month, cache, part, [symbol], log=log, flow=False)
+                    gathered.setdefault(symbol, []).append(klines.gather(market, month, cache, symbol, part, log))
                 except Exception as exc:
                     if (code := getattr(exc, "code", None)) in KLINE_SKIP:
                         if len(part) > 1 and code != "BARS_NOT_HELD":  # which interval it refuses: each alone
@@ -229,23 +237,31 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                         for interval in part:  # one interval, or every one without minutes (BARS_NOT_HELD)
                             memory.skipped.setdefault(("klines", f"{symbol} {interval}"), []).append(month)
                         log(f"klines {symbol} {' '.join(part)} {month:%Y-%m} skipped: {_refusal(exc)}")
-                        continue
-                    action = sort("klines", exc)
-                    if action == "retry":
-                        left = True
-                        for interval in part:  # left from the close of its latest kline, else the month's start
-                            latest = held[month].get(symbol, {}).get(interval)
-                            start = clock.day_ms(month) if latest is None else latest + schema.KLINE_INTERVALS[interval]
-                            missing = clock.ms_day(start).isoformat()
-                            kinds[interval]["left"] += 1
-                            kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or missing, missing)
-                        continue
-                    memory.stopped["*" if action == "all" else ("klines", "*")] = _refusal(exc)
-                    return
-                for interval, reading in found["per_symbol"][symbol]["intervals"].items():
+                    elif sort("klines", exc) == "retry":
+                        leave(symbol, part)
+                    else:
+                        stopped = exc
+                        break
+            if stopped:
+                break
+        try:
+            moved = set(klines.write(files.open_market(profile, "import"), month, gathered))
+        except Exception as exc:
+            moved = set(gathered)
+            if sort("klines", exc) != "retry":
+                stopped = stopped or exc
+        for symbol, found in gathered.items():
+            for own in found:
+                if symbol in moved:
+                    leave(symbol, list(own.report["intervals"]))
+                    continue
+                for interval, reading in own.report["intervals"].items():
                     kinds[interval]["rows"] += reading["rows"]
-            if not left:
-                memory.klines_through[(symbol, month)] = end_ms
+        if stopped:
+            memory.stopped["*" if sort("klines", stopped) == "all" else ("klines", "*")] = _refusal(stopped)
+            return
+        for symbol in due.keys() - left:
+            memory.klines_through[(symbol, month)] = end_ms
         if due:
             spend()  # once a month: it lists the market and scans the cache
 
@@ -404,7 +420,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     others = {**pool, **{symbol: last + timedelta(days=1)
                          for symbol, last in files.followed_metrics(market).items()}}
     others = {symbol: first for symbol, first in sorted(others.items()) if symbol not in symbols}
-    # The others' latest months only: the pool's history is thousands of files, and each import of a round lists again.
+    # The others' latest months only: each import of a round lists again.
     held = {**(metrics.stored_days(market, list(others), min(others.values()).replace(day=1) - timedelta(days=1)) if others else {}),
             **(metrics.stored_days(market, symbols) if symbols else {})}
     return {"bars": files.bar_months_through(market), "members": members, "klines": klines.held_months(market),
@@ -564,27 +580,43 @@ def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, to
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
     newest = max((day for days in listing["metrics"].values() for day in days), default=None)
-    # The contracts held furthest first: one without archives is stored so once others hold the month (metrics._nothing_usable).
-    for symbol, first in sorted(_metrics_from(listing, scope).items(), reverse=True,
-                                key=lambda item: max(listing["metrics"][item[0]], default=date.min)):
+    since = _metrics_from(listing, scope)
+    # The contracts held furthest first: one without archives is stored so once others hold the month (metrics.write).
+    due = {symbol: metrics.missing(listing["metrics"][symbol], since[symbol], today, _passed(memory, symbol)) for symbol in sorted(
+        since, reverse=True, key=lambda item: max(listing["metrics"][item], default=date.min)) if not memory.stop("metrics", symbol)}
+    for symbol in since:
+        kinds["metrics"].setdefault(symbol, {"rows": 0})
+
+    def refused(symbol: str, exc: Exception) -> bool:
+        """Whether the others go on. Nothing usable of a month the market has, or of a contract not due then, is nothing to store."""
+        if getattr(exc, "code", None) != "ARCHIVE_NOT_PUBLISHED":
+            due.pop(symbol, None)
+            _contract_failed("metrics", symbol, exc, memory, kinds["metrics"][symbol])
+        return "*" not in memory.stopped
+    for month in sorted({month for months in due.values() for month in months}):  # one write a month
+        ready = []
+        for symbol in [symbol for symbol, months in due.items() if month in months]:
+            if "*" in memory.stopped:
+                break
+            try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
+                store, waiting, newest = metrics.fetched(cache, symbol, due[symbol][month], not listing["metrics"][symbol] and since[symbol], today, memory.unpublished, newest, log)
+            except Exception as exc:
+                due.pop(symbol)
+                _contract_failed("metrics", symbol, exc, memory, kinds["metrics"][symbol])
+                continue
+            if store:
+                ready.append(symbol)
+            if waiting:
+                due.pop(symbol)
+        if ready:
+            try:
+                for symbol, found in metrics.import_month(profile, month, cache, ready, log=log, first=since, refused=refused)["per_symbol"].items():
+                    kinds["metrics"][symbol]["rows"] += found["rows"]
+            except Exception as exc:  # of the whole call: nothing was written
+                for symbol in ready:
+                    refused(symbol, exc)
         if "*" in memory.stopped:
             return
-        entry = kinds["metrics"].setdefault(symbol, {"rows": 0})
-        if memory.stop("metrics", symbol):
-            continue
-        for month, days in metrics.missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
-            store = waiting = False
-            try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
-                store, waiting, newest = metrics.fetched(cache, symbol, days, not listing["metrics"][symbol] and first, today, memory.unpublished, newest, log)
-                if store:
-                    entry["rows"] += metrics.import_month(profile, month, cache, [symbol], log=log, first=first)["rows"]
-            except Exception as exc:
-                # Nothing usable of a month that has its file, or of a contract not due then: nothing to store.
-                if not store or getattr(exc, "code", None) != "ARCHIVE_NOT_PUBLISHED":
-                    _contract_failed("metrics", symbol, exc, memory, entry)
-                    break
-            if waiting:
-                break
 
 
 def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
@@ -648,7 +680,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             begun.update({kind: {"*": {name: value for name, value in last[kind]["*"].items() if name not in ("missing_from", "refusal")}}
                           for kind in index_klines.SERIES if "*" in last.get(kind, {})})
             _states(now_held, scope, memory, now, begun)
-            write_status(running[0], {**running[1], "kinds": {**last, **begun}})
+            health.write_status(running[0], {**running[1], "kinds": {**last, **begun}})
         except Exception as exc:  # a view: never fails the round
             log(f"running status: {exc}")
 
@@ -713,34 +745,12 @@ def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dateti
     return run_round(profile, scope, cache, memory, now, log, running), memory
 
 
-def write_status(path: Path, status: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, (json.dumps(status, separators=(",", ":"), ensure_ascii=False) + "\n").encode())
-
-
-def _left(path: Path, now: datetime) -> dict:
-    """What a restart keeps of the status the last process wrote: when its last round finished (at) and, when that
-    process died inside a round and wrote the file less than STALE ago, when that round began (running_since). A
-    crash loop thus keeps one running_since until market.health.check() calls it stuck, while a service back from a longer outage
-    starts its round afresh. The kinds are not kept: a restart lifts every stop and the next round finds them again."""
-    try:
-        last = json.loads(path.read_text(encoding="utf-8"))
-        written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(last, dict) or not isinstance(last.get("at"), str):
-        return {}
-    running = last.get("running_since")
-    return {"at": last["at"], **({"running_since": running} if isinstance(running, str) and now - written < STALE
-                                 else {})}
-
-
 def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *, scope_file: Path | None = None,
            log=print, report=print, clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one
     JSON line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
     marks the last status running (running_since), which the IDE shows, and runs in a process of its own
-    (round_apart). Stops last until the process restarts. A restart keeps what _left() keeps of the last process's
+    (round_apart). Stops last until the process restarts. A restart keeps what health.left() keeps of the last process's
     status, so a crash loop ages into market.health.check()'s stuck round instead of reading as a fresh first round for ever.
 
     A `scope_file` (ScopeFile) replaces `scope`, read every SCOPE_POLL seconds between rounds: a change starts a round
@@ -749,7 +759,7 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
     memory = Memory()
     done = 0
     started = clock()
-    status = _left(status_path, started)
+    status = health.left(status_path, started)
     until = started + timedelta(seconds=START_DELAY)
     waited, nap = None, NAP if scope_file is None else SCOPE_POLL  # when the waiting status was last written
     while rounds is None or done < rounds:
@@ -759,17 +769,17 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
                 continue  # the round's `at` is read after the file, so a writer's watch finds it (mcp_service.market)
             if file.scope is None and (waited is None or now - waited >= timedelta(seconds=NAP)):
                 waited, status = now, {"at": now.isoformat(), "kinds": {}, "waiting_for": "scope", **file.noted()}
-                write_status(status_path, status)
+                health.write_status(status_path, status)
             sleep(nap if file.scope is None else min(nap, (until - now).total_seconds()))
         if file.changed():  # written during the last round: this round takes it, its `at` read after the file
             memory, now = Memory(), clock()
         memory.scope_read = file.path, file.seen
         kept = {key: value for key, value in status.items() if key not in ("waiting_for", "scope_refusal")}
-        write_status(status_path, running := {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
+        health.write_status(status_path, running := {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
                                               "running_since": status.get("running_since", now.isoformat())})
         status, memory = round_apart(profile, file.scope, cache, memory, now, log, (status_path, running))
         status = {**status, "scope": scope_record(file.scope), **file.noted()}
-        write_status(status_path, status)
+        health.write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))
         done += 1
         until = datetime.fromisoformat(status["next_round"])

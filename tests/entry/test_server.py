@@ -5,9 +5,11 @@ before registration, replay and the history test, and joins the services' networ
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import re
 import socket
@@ -545,6 +547,25 @@ class EntryTests(unittest.TestCase):
         found[0] = held("upgrade", "refused", code="BUSY")  # the services' own, ended: a new start takes its name
         self.assertEqual(self.call(built, "prepare", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]["state"], "starting")
 
+    def test_an_old_check_is_checked_anew_and_an_old_prepare_is_still_told(self):
+        """#6829: another session's unread check of days ago was told as what `prepare` would do now."""
+        for tool, kind, age, told in (("check_environment", "check", docker_api.KEPT_SECONDS - 1, True),
+                                      ("check_environment", "check", docker_api.KEPT_SECONDS + 1, False),
+                                      ("prepare", "prepare", 10**6, True)):
+            with self.subTest(tool=tool, age=age):
+                started: list = []
+                removed: list = []
+                old = dataclasses.replace(held(kind, "done", version="0.9.0", message="same"), age=age)
+                built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda old=old: old,
+                                    listed=lambda: [R("0.9.1")], start=lambda *args, seen=started: seen.append(args),
+                                    remove=removed.append)
+                answer = self.call(built, tool, {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
+                if built._starting:
+                    built._starting[0].join(5)
+                self.assertEqual((answer["state"], answer["version"], len(started), removed),
+                                 ("done", "0.9.0", 0, ["p1"]) if told else ("starting", "0.9.1", 1, []),
+                                 "an old one is the new start's to replace")
+
     def test_a_tool_starting_its_setup_holds_the_other_tool_off(self):
         go = threading.Event()
         built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: None,
@@ -911,7 +932,7 @@ class SkillsTests(unittest.TestCase):
 class SetupStartTests(unittest.TestCase):
     def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
               held="running", started=(204, ""), home=None, label="upgrade", action=None,
-              finished="2026-12-21T02:29:27.786455254Z"):
+              finished="2026-12-21T02:29:27.786455254Z", made="2026-12-21T02:29:27.786455254Z"):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -933,7 +954,7 @@ class SetupStartTests(unittest.TestCase):
             return {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
                     f"/containers/{docker_api.SETUP}/json": (200, json.dumps(
-                        {"Id": "old", "State": {"Status": held, "FinishedAt": finished},
+                        {"Id": "old", "Created": made, "State": {"Status": held, "FinishedAt": finished},
                          "Config": {"Labels": {docker_api.KIND: label}}})),
                     "/containers/c1/start": started}[route]
         with mock.patch.object(docker_api, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
@@ -978,12 +999,19 @@ class SetupStartTests(unittest.TestCase):
             self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-4:],
                              [("GET", f"/containers/{docker_api.SETUP}/json"), ("DELETE", "/containers/old"),
                               ("POST", "/containers/create"), ("POST", "/containers/c1/start")], held)
+        # One another call created just now is that call's to start (#6825).
+        at = datetime.fromisoformat("2026-12-21T02:29:27+00:00").timestamp()
+        for after, left in ((0, True), (docker_api.START_SECONDS - 1, True), (docker_api.START_SECONDS + 1, False)):
+            with self.subTest(created_before=after), mock.patch.object(docker_api.time, "time", return_value=at + after):
+                seen, _ = self.start(created=taken, held="created")
+                self.assertEqual(not any(method == "DELETE" for method, _, _ in seen), left)
+                self.assertEqual(seen[-1][1] == "/containers/c1/start", not left)
         # An entry tool's ended setup is its outcome, unread: it stays for that tool, against the services' own
         # upgrade only for KEPT_SECONDS, since nothing else makes the tool read it (#5842).
         ended = 1797820000.0  # 2026-12-21T02:26:40Z
         for label in ("prepare", "check"):
             for action, after, taken_over in (("prepare", 10**6, False), (None, 60, False),
-                                              (None, 601, True)):
+                                              (None, 601, True), ("check", 60, False), ("check", 601, label == "check")):
                 with self.subTest(label=label, action=action, after=after), \
                         mock.patch.object(docker_api.time, "time", return_value=ended + after):
                     seen, _ = self.start(created=taken, held="exited", label=label, action=action,
@@ -1082,7 +1110,8 @@ class SetupContainerTests(unittest.TestCase):
         """A setup container that printed `printed` on stdout; the Docker API that holds it."""
         value = {"Id": "p1", "Config": {"Labels": {docker_api.KIND: label},
                                         "Cmd": ["--release", json.dumps(R("0.9.1").release)]},
-                 "State": {"Running": status == "running", "Status": status, "ExitCode": code}}
+                 "State": {"Running": status == "running", "Status": status, "ExitCode": code,
+                           "FinishedAt": "2026-12-21T02:26:40.000000001Z"}}
         log = b"".join(bytes([stream, 0, 0, 0]) + len(text).to_bytes(4, "big") + text for stream, text in
                        ((1, printed.encode()), (2, b"Cutover: a line\n")))
         path, self.seen = docker(self, {f"/containers/{docker_api.SETUP}/json": (200, json.dumps(value)),
@@ -1106,6 +1135,7 @@ class SetupContainerTests(unittest.TestCase):
                 self.assertEqual(docker_api.setup_container(self.held(kind, "running")),
                                  docker_api.Setup("p1", kind, {"state": "running"}))
                 found = docker_api.setup_container(self.held(kind, printed=self.printed(kind, "refused", "BUSY"), code=2))
+                self.assertEqual(found.old, kind == "check", "days after it ended")
                 self.assertEqual((found.id, found.kind, found.running, found.state["state"], found.state["code"],
                                   found.state["version"]), ("p1", kind, False, "refused", "BUSY", "0.9.1"))
         for path in (docker(self, {})[0], self.held("prepare", "created")):  # none, or one that never started

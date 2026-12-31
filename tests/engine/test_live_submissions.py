@@ -11,7 +11,7 @@ from unittest import mock
 
 from nautilus_trader.model import OrderStatus
 
-from engine import live, live_session
+from engine import live, live_connection, live_session
 from engine.live_records import strategy_ids
 from tests.engine.test_live_gate import SYMBOL, manifest
 
@@ -70,6 +70,17 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual((row["client_order_id"], row["seconds"]), ("O-1", live_session.SUBMISSION_UNRESOLVED_SECONDS))
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS + 1)
         self.assertEqual(len(self.events("submission_unresolved")), 1)
+
+    def test_one_asked_for_during_a_stop_leaves_the_stops_account_read(self):
+        """#6818: the read began again, so the first close waited for a second bound."""
+        self.follow(1000.0)
+        self.session.begin_stop("requested")
+        read = self.session.account_observation = mock.Mock(purpose="stop")
+        self.follow(1000.0 + live_session.SUBMISSION_QUERY_SECONDS)
+        self.assertEqual(self.query.call_count, 1)
+        live_connection.hold_queued(self.session)  # the gate closes for another reason meanwhile: a socket drops
+        self.assertIs(self.session.account_observation, read)
+        read.result.cancel.assert_not_called()
 
     def test_one_whose_cancel_is_unanswered_too_is_still_asked_for(self):
         self.follow(1000.0)

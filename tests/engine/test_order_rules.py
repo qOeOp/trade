@@ -208,6 +208,9 @@ class OrderRuleTests(unittest.TestCase):
             "trailing offset in price": exit_(lambda s: s.order_factory.trailing_stop_market(
                 INSTRUMENT_ID, OrderSide.SELL, quantity, Decimal(1), trailing_offset_type=TrailingOffsetType.PRICE,
                 trigger_price=price("90.00"), reduce_only=True)),
+            **{f"trailing offset of {bps} basis points": exit_(lambda s, bps=bps: s.order_factory.trailing_stop_market(
+                INSTRUMENT_ID, OrderSide.SELL, quantity, Decimal(bps), trailing_offset_type=TrailingOffsetType.BASIS_POINTS,
+                trigger_price=price("90.00"), reduce_only=True)) for bps in ("5", "9.9", "1000.1", "1500")},
             "DAY exit": exit_(lambda s: s.order_factory.stop_market(
                 INSTRUMENT_ID, OrderSide.SELL, quantity, price("90.00"), reduce_only=True,
                 time_in_force=TimeInForce.DAY)),
@@ -249,6 +252,17 @@ class OrderRuleTests(unittest.TestCase):
                                    4: exits})
         self.assertEqual(breaches, [])
         self.assertEqual(sorted(row["type"] for row in orders), ["LIMIT", "LIMIT", "LIMIT", "TRAILING_STOP_MARKET"])
+
+    def test_a_trailing_offset_at_binances_bounds_goes_on(self):
+        for bps in ("10", "1000"):
+            with self.subTest(bps):
+                breaches, orders = replay({
+                    2: lambda s: s.submit_order(s.limit(price="101.00")),
+                    4: lambda s, bps=bps: s.submit_order(s.order_factory.trailing_stop_market(
+                        INSTRUMENT_ID, OrderSide.SELL, Quantity.from_str("0.500"), Decimal(bps),
+                        trailing_offset_type=TrailingOffsetType.BASIS_POINTS, trigger_price=Price.from_str("90.00"),
+                        reduce_only=True), position_id=s.position_id)})
+                self.assertEqual((breaches, [row["type"] for row in orders]), ([], ["LIMIT", "TRAILING_STOP_MARKET"]))
 
     def test_a_gtd_stop_limit_or_limit_if_touched_exit_keeps_the_expiry_rule(self):
         def exits(seconds):

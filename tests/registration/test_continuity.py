@@ -11,7 +11,7 @@ from registration import precheck, register, reproduction, seams
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, product_bundle, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
-from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
+from tests.registration.world import RUNNER_ARGV, ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
 
 
 class SourceGridTests(unittest.TestCase):
@@ -441,8 +441,14 @@ class ContinuityTests(unittest.TestCase):
             rebuilt_run = self.world.seal_run(rebuilt)
             self.world.judge("interpretation", subjects=[{"role": "about", "trial_id": rebuilt}])
             retry = {**original, "retry_of": child_old, "prechecks": {child["candidate"]: child_review}}
+            exports = self.world.market.exports
             exc = refused(self.world.register, retry)
             self.assertEqual((exc.code, exc.missing), ("COMPARABILITY_MISMATCH", ("image_digest",)))
+            self.assertEqual(self.world.market.exports, exports, "known before the export (#6824)")
+            self.assertIn("`--klines`", str(exc))
+            late = ["2026-01-02T00:00:00Z" if item == "2026-01-01T00:00:00Z" else item for item in RUNNER_ARGV]
+            self.assertEqual(refused(self.world.register, retry, runner_argv=late).code, "WINDOW_MISMATCH",
+                             "a wrong window is told as such, not as the control's difference")
             self.assertIn("`replay reproduce --trial-id", " ".join(exc.next_actions), "#6451: what moves the control")
             child_new = self.register({**retry, "control_trial_id": rebuilt_run})
             self.world.research_trial(child_new, child["source"], runtime=OTHER_RUNTIME)

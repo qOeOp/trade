@@ -35,7 +35,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   runs, where the file subscribes; it sees nothing earlier and cannot order before. `"FUNDING": n`
   gives `on_historical_funding_rates` the last n settlements at or before the start, each stamped
   at its settlement. Seed indicators there, not through the source's own `on_bar` or
-  `on_funding_rate`, which silently drop what is stamped before the start; never call `request_*`.
+  `on_funding_rate`: a replay fails on such a row; never call `request_*`.
   Longer histories are
   Binance's own klines of that period from the contract's start; 3m and 5m are imported on demand
   (`KLINE_INTERVAL_NOT_HELD` names the import). Funding and `1-MINUTE` histories come from the
@@ -106,7 +106,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   position's working stops hold at most its quantity. Every order is on the instance's own
   contract. Nothing is modified, listed, bracketed, emulated or given params. Every order is one
   Binance's client sends: no TRAILING_STOP_LIMIT or MARKET_TO_LIMIT, time in force GTC, IOC, FOK
-  or GTD, the default trigger, trailing offsets in basis points. Only a LIMIT, STOP_LIMIT or
+  or GTD, the default trigger, trailing offsets of 10 to 1000 basis points. Only a LIMIT, STOP_LIMIT or
   LIMIT_IF_TOUCHED order is GTD, not post-only, expiring on a whole second at least 605 s after
   it is submitted (rule 5 of `engine/order_rules.py`: Binance's 600 s plus Live's send margin). An
   order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
@@ -119,7 +119,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
-  target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
+  target or partial exit as its own reduce-only order. A position's stop is its
+  reduce-only stop order in `position_orders` ([passed_stop.py](../templates/passed_stop.py)) that is
+  not `is_closed`: one just sent is neither `is_open` nor `is_inflight`, so a source that asks those
+  sends a second on the entry's next part fill, a breach that ends a Live run. A stop holds what Binance holds of it, its
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
   `leaves_qty` then show, so a check reading them replaces nothing there that Live must. Replace a stop

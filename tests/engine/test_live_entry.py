@@ -429,7 +429,7 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_a_lost_entry_cancel_on_stop_keeps_a_short_positions_stop(self):
         stop, entry = self.lost_buy_cancel_beside_a_short_stop()
-        self.session.begin_stop("fixture")
+        self.session.begin_stop("requested")
         self.session.canceled[str(entry.client_order_id)] = 0.0  # the first cancel went out long ago
         live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache,
                                                         last_query=0, query_account=Mock()))
@@ -980,9 +980,68 @@ class NativeEntryTests(unittest.TestCase):
             self.source.submit_order(last := self.limit(price="95.00"))  # nothing waits: a new decision goes on
             self.assertEqual([pending.order for pending in self.session.pending_entries], [last])
 
+    def test_an_entry_on_less_than_the_cache_holds_is_denied_alone_and_entries_wait_for_the_two_to_agree(self):
+        """#6816; the owner, 2026-12-31: a part closed at Binance, unheard. The entry behind it is held, and goes out once they agree."""
+        position = self.owned_position()
+        stop = self.stop()
+        mirrored = self.venue_positions()
+        self.venue_mirrors = False
+        self.reader.snapshot_value.update(positions=[{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.200"}],
+                                          algo_orders=[{"symbol": "BTCUSDT", "algoId": str(stop.venue_order_id)}])
+        entry = self.entry_read()
+        self.source.submit_order(behind := self.limit(price="94.00"))
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, stop)],
+                         [OrderStatus.DENIED, OrderStatus.ACCEPTED])
+        self.assertEqual(self.engine.cache.position(position.id).quantity, Quantity.from_str("0.500"))
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_position_smaller"])
+        self.assertEqual(set(self.session.connection.closed), {"unverified"})
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [behind])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+        def compared():
+            now = {"clock": venue_clock(), "observed_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
+            live_connection.judge(self.session, self.engine.cache, {**copy.deepcopy(self.reader.snapshot_value), **now})
+        compared()
+        compared()
+        self.assertFalse(live_connection.entries_open(self.session))  # they still differ
+        self.reader.snapshot_value.update(positions=mirrored)
+        with patch.object(live_connection, "COMPARE_SPACING_SECONDS", 0):
+            for _ in range(3):
+                compared()
+        self.assertTrue(live_connection.entries_open(self.session))
+
+    def test_less_after_a_read_that_showed_an_unknown_order_still_ends_the_run(self):
+        self.owned_position()
+        self.venue_mirrors = False
+        self.reader.snapshot_value.update(positions=[{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.200"}],
+                                          algo_orders=[{"symbol": "BTCUSDT", "algoId": 9}])
+        self.entry_read()
+        self.session.account_observation.result.result(timeout=2)
+        self.session.account_observation = None
+        self.reader.snapshot_value.update(algo_orders=[])
+        live_observation.start_observation(self.session, "entry")
+        self.session.account_observation.result.result(timeout=2)
+        self.assert_dispatch_refused("LIVE_CONNECTION_UNVERIFIED")
+
+    def test_only_less_on_every_leg_and_nothing_else_is_denied_alone(self):
+        def legs(*rows, **more):
+            return {"positions": [{"symbol": "BTCUSDT", "venue": {"LONG": rows[0], "SHORT": rows[1]},
+                                   "native": {"LONG": rows[2], "SHORT": rows[3]}}], **more}
+        for name, found, less in (
+                ("less", legs("0.2", "0", "0.5", "0"), True), ("one leg gone", legs("0", "1", "0.5", "1"), True),
+                ("more", legs("0.7", "0", "0.5", "0"), False), ("less and more", legs("0.2", "1", "0.5", "0"), False),
+                ("less and an unknown order", legs("0.2", "0", "0.5", "0", unknown_orders={"BTCUSDT": [["5"]]}), False),
+                ("less and a stale order", legs("0.2", "0", "0.5", "0", stale_orders={"BTCUSDT": [["5"]]}), False),
+                ("only an order", {"stale_orders": {"BTCUSDT": [["5"]]}}, False)):
+            with self.subTest(name):
+                self.assertIs(commands.holds_less(found), less)
+
     def test_an_entry_is_not_sent_while_binances_positions_differ_from_the_cache(self):
-        """20261114-25: the position was closed at Binance and the cache never heard. A stop is still there, so the
-        account is not flat: the entry reads once more, is refused, and the run takes the STOP path."""
+        """20261114-25: the position was closed at Binance and the cache never heard. A stop the cache does not know is
+        still there: the entry reads once more, is refused, and the run takes the STOP path."""
         self.owned_position()
         self.venue_mirrors = False
         self.reader.snapshot_value.update(positions=[], algo_orders=[{"symbol": "BTCUSDT", "algoId": 9}])
@@ -1006,7 +1065,7 @@ class NativeEntryTests(unittest.TestCase):
         self.owned_position()
         self.venue_mirrors = False
         cases = (("the bound", ["0.1", "0.2", "0.3", "0.4", "0.6", "0.5"], 4, False),
-                 ("the same twice in a row, late", ["0.1", "0.2", "0.2", "0.5"], 2, False),
+                 ("the same twice in a row, late", ["0.1", "0.7", "0.7", "0.5"], 2, False),
                  ("agrees in the last read", ["0.1", "0.2", "0.3", "0.4", "0.5"], 4, True))
         for name, reads, again, sent in cases:
             with self.subTest(name), patch.object(live_connection, "refuse_entries") as refuse, \
@@ -1376,6 +1435,24 @@ class NativeEntryTests(unittest.TestCase):
             live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())
         self.assertTrue(self.session.stopping and self.session.failed)
 
+    def test_a_gtd_entry_is_sent_only_when_it_reaches_binance_in_time_by_binances_clock(self):
+        for behind_ms, sent in ((0, True), (2000, False)):  # within the limit (require_clock) both times
+            with self.subTest(behind_ms=behind_ms):
+                self.doCleanups()
+                self.setUp()
+                expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
+                at = expiry - 602 * 10**9  # by this clock 602 seconds are left
+                server_ms = at // 1_000_000 + behind_ms
+                self.reader.clock = lambda ms=server_ms, now=at: [{"sent_ns": now, "server_ms": ms, "received_ns": now}]
+                entry, observation = self.submit_pending(self.limit(price="95.00", time_in_force=TimeInForce.GTD, expire_time=expiry))
+                self.finish_read(observation)
+                with patch.object(live_connection, "time", SimpleNamespace(time_ns=lambda now=at: now, monotonic=time.monotonic)):
+                    commands.dispatch_entry(self.session)
+                self.advance("99.00", "100.00")
+                self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED if sent else OrderStatus.DENIED)
+                self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], [] if sent else ["entry_hold_expired"])
+                self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_an_entry_decided_in_a_ban_is_denied_even_when_the_ban_ends_before_its_dispatch(self):
         """Neither its read nor the native balance's refresh goes out, so it is not checked against an older balance."""
         with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:
@@ -1434,7 +1511,7 @@ class NativeEntryTests(unittest.TestCase):
         """Nautilus's own refresh probably met the same failure. An entry with no second to spare is sent as it is."""
         now, gtd = time.time_ns(), TimeInForce.GTD
         with patch.object(time, "time_ns", return_value=now):
-            for tif, expires, held, seconds, fits in ((gtd, 603, None, 0, True), (gtd, 602, None, 0, False),
+            for tif, expires, held, seconds, fits in ((gtd, 604, None, 0, True), (gtd, 603, None, 0, False),
                                                       (gtd, 605, None, 4, False), (TimeInForce.GTC, 0, None, 5, True),
                                                       (TimeInForce.GTC, 0, 3, 0, True), (TimeInForce.GTC, 0, 1, 0, False)):
                 with self.subTest(tif=tif, expires=expires, held=held, seconds=seconds):
@@ -1442,7 +1519,7 @@ class NativeEntryTests(unittest.TestCase):
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
-            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 612 * 10**9), deadline_ns=None)
+            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 613 * 10**9), deadline_ns=None)
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
@@ -1463,7 +1540,7 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual((len(self.reader.calls), refresh.call_count), (1, refreshes))
 
     def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
-        for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),
+        for code, gate in (("LIVE_ACCOUNT_RESPONSE", None), ("LIVE_ACCOUNT_MODE", self.session.entry_gate),
                            ("LIVE_OBSERVATION_STALE", None), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
             with self.subTest(code):
                 self.session.stopping = self.session.failed = False
@@ -1473,21 +1550,90 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
-    def test_a_clock_entry_without_a_gate_or_without_a_server_time_still_ends_the_run(self):
-        # Negative controls: no native gate to deny with, and a read with no usable server time.
-        for clock, gate in ((self.ahead(), None), ([], self.session.entry_gate)):
-            with self.subTest(gate=gate is not None):
+    def test_an_incomplete_answer_to_an_entrys_account_read_denies_it_alone(self):
+        """#6816; the owner, 2026-12-31: whatever part of the answer is missing, the server's time too."""
+        position = self.owned_position()
+        stop = self.stop()
+        whole = copy.deepcopy(self.reader.snapshot_value)
+        entries = []
+        for name, damage in (("orders", {"orders": {"code": -1000}}), ("account", {"account": {}}), ("clock", None)):
+            with self.subTest(name):
+                self.reader.snapshot_value = {**copy.deepcopy(whole), **(damage or {})}
+                with patch.object(self.reader, "clock", side_effect=list) if damage is None else contextlib.nullcontext():
+                    entries.append(self.entry_read())
+                self.advance("99.00", "100.00")
+                self.assertEqual(self.read_events("entry_denied")[-1]["detail"], "entry_account_incomplete")
+                self.assertFalse(self.session.stopping or self.session.failed)
+        self.reader.snapshot_value = whole
+        entries.append(self.entry_read())
+        self.advance("99.00", "100.00")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (*entries, stop)],
+                         [OrderStatus.DENIED] * 3 + [OrderStatus.ACCEPTED] * 2)
+        self.assertTrue(self.engine.cache.position(position.id).is_open)
+
+    def grown(self, quantity, *, unrealized="0", wallet="100", submitted=None, equity="100"):
+        """An entry beside a 50 USDT position whose account read finds this open result and wallet."""
+        with patch.object(commands, "open_result", return_value=None if submitted is None else Decimal(submitted)):
+            for asset in self.reader.snapshot_value["account"]["assets"]:
+                asset.update(walletBalance=wallet, unrealizedProfit=unrealized)
+            self.reader.release.set()
+            self.source.submit_order(entry := self.limit(quantity=quantity))
+            self.session.pending_entries[0].equity = Decimal(equity)
+            self.session.account_observation.result.result(timeout=2)
+            commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        return entry
+
+    def test_an_entry_only_the_open_positions_loss_takes_past_three_times_equity_is_denied_alone(self):
+        """#6816; the owner, 2026-12-31: 290 USDT, within 3 x 100 at the submit and past 3 x 96 at the read."""
+        self.owned_position()
+        stop = self.stop()
+        entry = self.grown("2.400", unrealized="-4", submitted="0")
+        self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, stop)],
+                         [OrderStatus.DENIED, OrderStatus.ACCEPTED])
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_equity_fell"])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_a_loss_only_the_native_portfolio_has_seen_yet_denies_the_entry_alone_too(self):
+        """Its submit would end the run (engine.order_rules): 29900 USDT of exposure, equity 10000 and then 9800."""
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="10000", availableBalance="10000")
+        self.admit(self.limit(quantity="100.000"))
+        self.advance("99.99", "100.00")
+        self.advance("100.00", "100.01")
+        self.source.submit_order(entry := self.limit(quantity="199.000"))
+        self.session.account_observation.result.result(timeout=2)
+        self.advance("98.00", "98.01")
+        commands.dispatch_entry(self.session)
+        self.advance("98.00", "98.01")
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_equity_fell"])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_past_three_times_equity_for_another_reason_still_ends_the_run(self):
+        self.owned_position()
+        for name, quantity, facts in (("no price moved", "2.600", {"submitted": "0"}),
+                                      ("the loss is not all of it", "2.600", {"submitted": "0", "unrealized": "-4"}),
+                                      ("a smaller wallet", "2.400", {"submitted": "0", "wallet": "96"}),
+                                      ("the loss was there at the submit", "2.400", {"submitted": "-4", "unrealized": "-4"}),
+                                      ("a gain realized since", "2.850", {"submitted": "10", "wallet": "110", "equity": "110"}),
+                                      ("the result at the submit is not known", "2.400", {"unrealized": "-4"})):
+            with self.subTest(name):
                 self.session.stopping = self.session.failed = False
-                self.session.entry_gate = gate
-                self.skewed(clock)
-                entry, observation = self.submit_pending(self.limit(price="95.00")) if gate is None else \
-                    (self.limit(price="94.00"), None)
-                if observation is None:
-                    self.source.submit_order(entry)
-                    observation = self.session.account_observation
-                self.finish_read(observation)
-                self.assert_dispatch_refused("LIVE_CLOCK" if gate is None else "LIVE_ACCOUNT_RESPONSE")
+                entry = self.grown(quantity, **facts)
+                self.assertEqual(self.read_events("entry_refused")[-1]["code"], "LIVE_BUDGET")
+                self.assertTrue(self.session.stopping and self.session.failed)
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+        self.assertEqual(self.read_events("entry_denied"), [])
+
+    def test_a_clock_entry_without_a_gate_still_ends_the_run(self):
+        # Negative control: no native gate to deny with.
+        self.session.entry_gate = None
+        self.skewed(self.ahead())
+        entry, observation = self.submit_pending(self.limit(price="95.00"))
+        self.finish_read(observation)
+        self.assert_dispatch_refused("LIVE_CLOCK")
+        self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
     def test_a_clock_entry_that_fails_another_entry_check_still_ends_the_run(self):
@@ -2528,7 +2674,7 @@ class NativeEntryTests(unittest.TestCase):
     def test_storage_failure_still_allows_owned_reduction_and_close(self):
         position = self.owned_position()
         self.session.persistence_failed = True
-        self.session.begin_stop("fixture_persistence_failure")
+        self.session.begin_stop("persistence_failure")
         reduction = self.reduction()
         self.source.submit_order(reduction, position_id=position.id)
         self.advance()

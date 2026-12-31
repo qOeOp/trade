@@ -57,19 +57,25 @@ def equity(snapshot: dict) -> Decimal:
     return value
 
 
-def budget(snapshot: dict) -> Decimal:
-    """BUDGET_SHARE of the USDT wallet, down to the cent."""
+def wallet(snapshot: dict) -> Decimal:
+    """The USDT wallet, without the unrealized result."""
     try:
-        wallet = Decimal(usdt(snapshot)["walletBalance"])
+        value = Decimal(usdt(snapshot)["walletBalance"])
     except Refusal:
         raise
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "a complete USDT wallet observation is required") from exc
-    if not wallet.is_finite():
+    if not value.is_finite():
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT wallet balance")
-    if wallet <= 0:
+    return value
+
+
+def budget(snapshot: dict) -> Decimal:
+    """BUDGET_SHARE of the USDT wallet, down to the cent."""
+    value = wallet(snapshot)
+    if value <= 0:
         raise Refusal("LIVE_FUNDS", "the run requires a positive USDT wallet")
-    return (wallet * BUDGET_SHARE).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    return (value * BUDGET_SHARE).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
 
 def arm(session, snapshot: dict) -> None:
@@ -126,6 +132,5 @@ def tick(session, exposed: bool, now: float) -> None:
         except Exception:  # an unread or incomplete account: only this read is lost, UNREAD_SECONDS bounds it
             brake.observation = None
     if exposed and now - brake.last_seen >= UNREAD_SECONDS and not session.stopping:
-        session.failed = True
         session.event("drawdown_unverified", strict=False, unread_seconds=int(now - brake.last_seen))
         session.begin_stop("drawdown_unverified")

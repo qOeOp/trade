@@ -14,7 +14,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from engine import load, run
 from engine.config import Refusal as RunnerRefusal, parse_window, utc_text
@@ -22,7 +22,7 @@ from market import (archives, export, files, follow, health, kline_flow, klines,
                     tradeimport, universe)
 from shared import clock
 from shared.errors import Refusal
-from tests.market.directory import directory, read, seed, seed_klines
+from tests.market.directory import directory, dropped, read, seed, seed_klines
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
 from tests.market.test_gapfill import raw_archive
@@ -107,15 +107,15 @@ class KlineDueTests(unittest.TestCase):
         """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log, flow):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append(list(intervals))
             if "4h" in intervals:
                 raise refusal("SOURCE_CONFLICT")
-            return {"per_symbol": {"BTCUSDT": {"intervals": {interval: {"rows": 1} for interval in intervals}}}}
+            return SimpleNamespace(report={"intervals": {interval: {"rows": 1} for interval in intervals}})
         memory, kinds = follow.Memory(), {}
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
                 patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
-                patch.object(follow.klines, "import_month", side_effect=import_month):
+                patch.object(follow.klines, "gather", side_effect=gather), patch.object(follow.klines, "write", return_value=[]):
             follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
             self.assertEqual((len(calls), calls[1:]), (10, [[interval] for interval in klines.PREPARED]))
             self.assertEqual(memory.skipped, {("klines", "BTCUSDT 4h"): [JAN]})
@@ -127,13 +127,13 @@ class KlineDueTests(unittest.TestCase):
         """BARS_NOT_HELD refuses before any interval: it is not met again interval by interval, nor in a later round."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log, flow):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append(list(intervals))
             raise refusal("BARS_NOT_HELD")
         memory = follow.Memory()
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
                 patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
-                patch.object(follow.klines, "import_month", side_effect=import_month):
+                patch.object(follow.klines, "gather", side_effect=gather), patch.object(follow.klines, "write", return_value=[]):
             for _ in range(2):
                 follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, {})
         self.assertEqual(calls, [list(klines.PREPARED)])
@@ -517,8 +517,8 @@ class AdditionTests(unittest.TestCase):
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
                        "kinds": {"klines": {"*": {"state": "caught_up"}}}}
             opened = []
-            real = follow.write_status
-            with patch.object(follow, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
+            real = health.write_status
+            with patch.object(health, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
                 status, _ = follow._round({}, bars, Path("."), follow.Memory(), at(today), lambda _: None, (path, running))
         self.assertEqual(opened[0]["running_since"], running["running_since"])
         self.assertEqual(opened[0]["kinds"]["klines"], {"*": {"state": "caught_up"}})
@@ -556,15 +556,15 @@ class BarsReadyTests(unittest.TestCase):
 class KlineFlowTests(unittest.TestCase):
     """What the stored klines lack in kline_flow, filled after everything else of a round, newest month first."""
 
-    def filled(self, memory, answer, clock_=lambda: 0.0) -> tuple[list, dict]:
+    def filled(self, memory, answer, clock_=lambda: 0.0, write=None) -> tuple[list, dict]:
         calls, entry = [], {"rows": 0}
 
-        def import_contract(profile, month, cache, symbol, intervals, log):
+        def gather(market, month, cache, symbol, intervals, log):
             calls.append((month, symbol, list(intervals)))
-            return answer(symbol)
+            return SimpleNamespace(report=answer(symbol))
         with patch.object(kline_flow.files, "open_market"), patch.object(kline_flow.time, "monotonic", clock_), \
                 patch.object(kline_flow, "due", return_value={"BTCUSDT": ["1h", "1d"], "ETHUSDT": ["1h"]}), \
-                patch.object(kline_flow, "import_contract", side_effect=import_contract):
+                patch.object(kline_flow, "gather", side_effect=gather), patch.object(kline_flow, "write", write or (lambda *args: [])):
             follow._round_kline_flow({}, {"bars": {JAN: FEB, FEB: MAR}}, None, Path("."), memory, None, lambda line: None,
                                      {"kline_flow": {"*": entry}}, lambda: None)
         return calls, entry
@@ -604,6 +604,14 @@ class KlineFlowTests(unittest.TestCase):
         calls, entry = self.filled(memory, broken)
         self.assertEqual((len(calls), entry["rows"], memory.stopped), (4, 2, {}))
         self.assertEqual(memory.skipped, {("kline_flow", f"BTCUSDT {name}"): [JAN] for name in ("1h", "1d")})
+
+    def test_a_month_refused_at_its_write_is_skipped_or_left_never_caught_up(self):
+        for code, left, skipped in (("CONCURRENT_IMPORT", 4, []), ("CHECK_FAILED", 2, ["BTCUSDT 1d", "BTCUSDT 1h", "ETHUSDT 1h"])):
+            memory = follow.Memory()
+            _, entry = self.filled(memory, lambda symbol: {"rows": 1, "quote_outside": 0, "refused": {}},
+                                   write=Mock(side_effect=refusal(code)))
+            self.assertEqual((entry["rows"], entry["left"], memory.skipped, memory.stopped),
+                             (0, left, {("kline_flow", name): [JAN] for name in skipped}, {}))
 
     def test_a_new_range_ends_the_backfill_at_the_next_contract(self):
         with tempfile.TemporaryDirectory() as name:
@@ -700,16 +708,16 @@ class CheckTests(unittest.TestCase):
             path = Path(temp) / "status.json"
             said: list[str] = []
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
+            health.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
             self.assertEqual(health.check(path, now, said.append), 1)
             stopped = {"state": "stopped", "refusal": {"code": "MONTH_GAP", "message": "private detail"}}
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {
+            health.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "caught_up"}},
                 "metrics": {"BTCUSDT": {"state": "lagging"}, "ETHUSDT": stopped}}})
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "unknown"}}}})
+            health.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "unknown"}}}})
             self.assertEqual(health.check(path, now, said.append), 1)
-            follow.write_status(path, {"at": now.isoformat(), "kinds": {
+            health.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "waiting"}},
                 "trades": {"BTCUSDT": {"state": "caught_up", "skipped": ["2025-01"]}}}})
             self.assertEqual(health.check(path, now, said.append), 0)
@@ -731,7 +739,7 @@ class CheckTests(unittest.TestCase):
                       "running_since": (now - timedelta(hours=27)).isoformat()}, 1,
                      f"a round running since {(now - timedelta(hours=27)).isoformat()} is stuck"),
                     ({"at": (now - timedelta(hours=27)).isoformat()}, 1, "status is 27.0 h old")):  # finished
-                follow.write_status(path, {**status, "kinds": kinds})
+                health.write_status(path, {**status, "kinds": kinds})
                 said: list[str] = []
                 with self.subTest(status=status):
                     self.assertEqual(health.check(path, now, said.append), expected)
@@ -784,9 +792,9 @@ class LoopTests(unittest.TestCase):
         running = (first + timedelta(seconds=follow.START_DELAY)).isoformat()
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
-            follow.write_status(path, {"at": last_round, "kinds": stopped})
+            health.write_status(path, {"at": last_round, "kinds": stopped})
             start = first
-            while start < first + follow.STALE + timedelta(hours=1):  # one restart every few minutes
+            while start < first + health.STALE + timedelta(hours=1):  # one restart every few minutes
                 restart(path, start)
                 start += timedelta(seconds=follow.START_DELAY + 38)
             said: list[str] = []
@@ -794,7 +802,7 @@ class LoopTests(unittest.TestCase):
             self.assertEqual(said, [f"a round running since {running} is stuck"])
             # the kinds are the round's: a restart lifts the stop
             self.assertEqual(json.loads(path.read_text()), {"at": last_round, "running_since": running})
-            back = start + follow.STALE  # back from an outage longer than STALE: the round starts afresh
+            back = start + health.STALE  # back from an outage longer than STALE: the round starts afresh
             restart(path, back)
             self.assertEqual(json.loads(path.read_text())["running_since"],
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())
@@ -1023,7 +1031,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({row["symbol"]: clock.ms_day(given.trade_start_ns // 10**6) for row, given in inputs},
                          {"BTCUSDT": date(2025, 1, 10), "NEWUSDT": date(2025, 1, 22), "HOLEUSDT": date(2025, 1, 27)})
         self.assertIn("HOLEUSDT 34 (2025-01-27 to 2025-03-01)", " ".join(limitations))
-        (Path(profile["root"]) / files.relative_path("metrics", JAN, "NEWUSDT")).unlink()
+        dropped(profile, "metrics", JAN, "NEWUSDT")
         caught = refused(planned, error=RunnerRefusal)
         self.assertEqual((caught.code, "NEWUSDT 2025-01" in str(caught), "HOLEUSDT" in str(caught)), ("METRICS_MISSING", True, False))
 
@@ -1070,9 +1078,9 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({entry["state"] for entry in status["contracts"].values()}, {"waiting"})
         self.assertEqual(stopped.stopped, {})
         self.cache = Path(tempfile.mkdtemp(dir=self.cache))  # the first round cached the sound archives
-        original = metrics.import_month
-        with serving(self.exchange(days)), patch.object(follow.metrics, "import_month", side_effect=lambda *a, **k: (
-                original(*a, **k) if a[3] == ["BTCUSDT"] else self.raising("DATA_SHAPE"))):
+        original = metrics.gather
+        with serving(self.exchange(days)), patch.object(follow.metrics, "gather", side_effect=lambda *a: (
+                original(*a) if a[5] == "BTCUSDT" else self.raising("DATA_SHAPE"))):
             status = self.round(profile, stopped, at(FEB, 2))
         self.assertEqual(status["contracts"]["BTCUSDT"]["state"], "caught_up")
         eth = status["contracts"]["ETHUSDT"]

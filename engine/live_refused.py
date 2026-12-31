@@ -63,7 +63,7 @@ def nothing_to_close(session, cache, event) -> bool:
 
 def fail_refused(session) -> None:
     session.refused_closes.clear()
-    session.native_order_failure = session.failed = True
+    session.native_order_failure = True
     session.begin_stop("native_order_failure")
 
 

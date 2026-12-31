@@ -289,14 +289,16 @@ class MainRedTests(unittest.TestCase):
     REQUIRED = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
         {"context": "quality"}, {"context": "pr-title"}, {"context": "runtime-image-gate"}]}}]
 
-    def file(self, jobs, issues, workflow="quality"):
-        """The gh calls the step makes after a failed run with `jobs`, given open agent-finding `issues`."""
+    def file(self, jobs, issues, workflow="quality", conclusion="failure", said="[]"):
+        """The gh calls the step makes after a failed run with `jobs`, given open agent-finding `issues`; `said`: the
+        annotations of each cancelled job, "" when they cannot be read."""
         script = textwrap.dedent(self.SOURCE.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "rules.json").write_text(json.dumps(self.REQUIRED))
             (root / "jobs.json").write_text(json.dumps({"jobs": jobs}))
             (root / "issues.json").write_text(json.dumps(issues))
+            (root / "said.json").write_text(said)
             (root / "gh").write_text(textwrap.dedent(f"""\
                 #!/usr/bin/env bash
                 printf '%s\\037' "$@" >> {root}/calls; printf '\\036' >> {root}/calls
@@ -304,16 +306,33 @@ class MainRedTests(unittest.TestCase):
                   "api repos/o/r/rules/branches/main") jq "${{@:4}}" {root}/rules.json ;;
                   "api --paginate") jq "${{@:5}}" {root}/jobs.json ;;
                   "issue list") cat {root}/issues.json ;;
+                  api*annotations) [ -s {root}/said.json ] && jq "${{@:4}}" {root}/said.json ;;
                 esac
                 """))
             (root / "gh").chmod(0o755)
             result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
                 **os.environ, "PATH": f"{root}:{os.environ['PATH']}", "GH_REPO": "o/r", "RUN_ID": "7", "ATTEMPT": "2",
                 "RUN_URL": "https://example.com/run/7", "WORKFLOW": workflow, "HEAD_SHA": "a" * 40,
-                "CONCLUSION": "failure"})
+                "CONCLUSION": conclusion})
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = [call.split("\037")[:-1] for call in (root / "calls").read_text().split("\036")[:-1]]
         return [call for call in calls if call[:2] in (["issue", "create"], ["issue", "comment"])]
+
+    def test_a_cancelled_run_opens_none_unless_a_job_of_it_failed_or_timed_out(self):
+        """#6852: runs the owner cancelled, whose gate job fails all the same. GitHub calls a timed-out job, and
+        its run, `cancelled` too: only the job's annotation says it (job 163848777520)."""
+        stopped = [{"id": 5, "name": "tests (1/2)", "conclusion": "cancelled"},
+                   {"id": 6, "name": "quality", "conclusion": "failure"}]
+        by_hand, timeout = ([{"message": text}] for text in (
+            "The run was canceled by @owner.", "The job has exceeded the maximum execution time of 25m0s"))
+        for label, jobs, said, filed in (
+                ("by hand", stopped, json.dumps(by_hand), 0), ("before a runner took it", stopped, "[]", 0),
+                ("before its gate", stopped[:1], json.dumps(by_hand), 0),
+                ("timed out", stopped, json.dumps(timeout), 1), ("annotations unread", stopped, "", 1),
+                ("a job failed first", [*stopped, {"id": 7, "name": "skill-names", "conclusion": "failure"}],
+                 json.dumps(by_hand), 1)):
+            with self.subTest(label):
+                self.assertEqual(len(self.file(jobs, [], conclusion="cancelled", said=said)), filed)
 
     def test_a_failed_required_check_opens_one_issue_and_a_repeat_comments_on_it(self):
         jobs = [{"name": "tests (1/2)", "conclusion": "failure"}, {"name": "quality", "conclusion": "failure"},

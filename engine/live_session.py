@@ -33,6 +33,8 @@ class PendingEntry:
     submit: Callable
     client_id: Any
     bar: Any = None  # the bar the source was handling when it decided, if any
+    equity: Decimal | None = None  # the native portfolio's in USDT at its submit (engine.live_commands.outgrown)
+    open_result: Decimal | None = None  # the open positions' in that
     # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
     differed: dict = field(default_factory=dict)
     disagreed: int = 0
@@ -202,6 +204,7 @@ class Session:
             return False
 
     def begin_stop(self, reason: str, *, source_reason: str | None = None) -> None:
+        self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
         if not self.stopping:
             self.stopping, self.stop_at = True, time.monotonic()
             self.event("stopping", reason=reason, source_reason=source_reason, strict=False)
@@ -235,7 +238,7 @@ class Session:
                 self._on_persistence()
             return not late
         except (Refusal, OSError):
-            self.failed, self.persistence_failed, self.native_flat = True, True, False
+            self.persistence_failed, self.native_flat = True, False
             self.persistence_late = False
             self.begin_stop("persistence_failure")
             self.event("unresolved", reason="persistence_failure", strict=False)
@@ -264,7 +267,6 @@ class Session:
             self.failed = self.failed or self.rewarming and self.warmup_retried  # a failed warm-up not tried again
             self.rewarming = self.interrupting = self.awaiting_cancels = self.stopping = False
         if strategy_runtime.FAILURES:
-            self.failed = True
             self.begin_stop("source_failure")
         elif (self.output / "STOP").exists():
             self.begin_stop("requested")
@@ -284,8 +286,7 @@ class Session:
         """Once its account is verified, a start that finishes an earlier start's stop takes the STOP path for it."""
         if self.begun_stop is None or self.observe_stop_intent() and self.interrupting:
             return
-        self.failed = self.failed or self.begun_stop not in UNFAILED  # also when Binance was found flat (venue_flat_exit)
-        self.begin_stop(self.begun_stop)
+        self.begin_stop(self.begun_stop)  # it may fail the run also when Binance was found flat (venue_flat_exit)
 
     def duration_reached(self) -> bool:
         duration = self.manifest["config"]["duration_seconds"]
@@ -334,13 +335,11 @@ class Session:
                         if sent and sent <= self.unplaced:
                             unplaced.add(str(position.id))
         except Exception as exc:
-            self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("protection_unverified")
             return
         late = sorted(unplaced.union(self.gaps.update(round(now * 1_000_000_000), uncovered)))
         if late:
-            self.failed = True
             self.event("protection_missing", strict=False, positions=late)
             self.begin_stop("protection_missing")
 
@@ -380,7 +379,6 @@ class Session:
         for cid, times in self.submitted.items():
             since, asked = times
             if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
-                self.failed = True
                 self.event("submission_unresolved", strict=False, client_order_id=cid, seconds=int(now - since))
                 self.begin_stop("submission_unresolved")
             if now - asked >= SUBMISSION_QUERY_SECONDS:
@@ -400,7 +398,6 @@ class Session:
         try:
             exposed = {symbol_of(position.instrument_id) for position in owned(cache.positions_open, self.manifest)}
         except Exception as exc:
-            self.failed = True
             self.event("exposure_unverified", strict=False, failure_type=type(exc).__name__)
             self.begin_stop("exposure_unverified")
             return True
@@ -409,7 +406,6 @@ class Session:
         late = {symbol: since for symbol, since in self.exposed_since.items() if now - since >= MARK_SECONDS
                 and not (symbol in self.marks and now - self.marks[symbol][0] < MARK_SECONDS)}
         if late:
-            self.failed = True
             self.event("mark_missing", strict=False, seconds=int(now - min(late.values())), symbols=sorted(late))
             self.begin_stop("mark_missing")
         return bool(exposed)
@@ -431,7 +427,7 @@ class Session:
     def lose_connection(self, reason: str, error: Exception | None = None) -> None:
         # The connected start could not be verified, so nothing was ever admitted: stop. A disconnect after the start
         # only closes entries (engine.live_connection). Keep existing venue orders and cache custody.
-        self.account_verified, self.connection_failed, self.failed, self.native_flat = False, True, True, False
+        self.account_verified, self.connection_failed, self.native_flat = False, True, False
         live_connection.discard_observation(self)
         # Stop native command producers before any journal I/O or the node's asynchronous
         # stop-check. The native manage_stop=False check makes this a local lifecycle stop;
@@ -521,7 +517,6 @@ class Session:
     def observe_source_state(self) -> None:
         """A source that stopped itself receives no fills, so it can neither protect nor exit."""
         if not self.stopping and any(not Strategy.is_running(source) for source in self.sources.values()):
-            self.failed = True
             self.begin_stop("source_not_running")
 
 

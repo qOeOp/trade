@@ -289,6 +289,24 @@ class LiveViewTests(LiveViewFixture):
         self.native("entries_opened", reasons=["bars_missing"])
         self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
+    def test_an_entry_denied_alone_is_told_for_three_causes_once_a_minute_each(self):
+        """#6816; the owner, 2026-12-31: with a notice."""
+        from live import notify
+        self.assertEqual(set(notify.DENIED), views.TOLD_DENIALS)
+        self.native("entry_denied", detail="entry_hold_expired")
+        for detail in (*sorted(notify.DENIED), *sorted(notify.DENIED)):
+            self.native("entry_denied", detail=detail)
+        texts = [text for _, text in notify._gate_messages(views.run_view(self.root, self.run_id), "run")]
+        self.assertEqual(len(texts), 3)
+        for detail in notify.DENIED:
+            self.assertEqual(sum(notify.DENIED[detail] in text for text in texts), 1)
+        self.native("entries_opened", reasons=["unverified"])  # what a smaller position closed
+        self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
+        self.native("entry_denied", detail="entry_position_smaller")  # again within the minute
+        self.assertEqual(len(notify._gate_messages(views.run_view(self.root, self.run_id), "run")), 4)
+        self.native("entries_opened", reasons=["unverified"])
+        self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
+
     def test_a_contract_not_trading_stays_closed_through_reopenings_until_it_trades_or_a_new_start(self):
         # #6774: entries on it alone are closed, whatever closes and reopens the run's.
         def halt(symbol, status):

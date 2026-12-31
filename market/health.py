@@ -1,12 +1,43 @@
-"""market-import's healthcheck (compose's market-import service), over the status file market.follow writes."""
+"""market-import's status file, which market.follow writes, and its healthcheck (compose's market-import service) over it."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
+import tempfile
 
-from market.follow import STALE, default_status
+from shared.files import atomic_write
+
+
+STALE = timedelta(hours=26)  # a status older than this is a stuck command
+
+
+def default_status() -> Path:
+    return Path(tempfile.gettempdir()) / "market-import" / "status.json"
+
+
+def write_status(path: Path, status: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, (json.dumps(status, separators=(",", ":"), ensure_ascii=False) + "\n").encode())
+
+
+def left(path: Path, now: datetime) -> dict:
+    """What a restart keeps of the status the last process wrote: when its last round finished (at) and, when that
+    process died inside a round and wrote the file less than STALE ago, when that round began (running_since). A
+    crash loop thus keeps one running_since until check() calls it stuck, while a service back from a longer outage
+    starts its round afresh. The kinds are not kept: a restart lifts every stop and the next round finds them again."""
+    try:
+        last = json.loads(path.read_text(encoding="utf-8"))
+        written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(last, dict) or not isinstance(last.get("at"), str):
+        return {}
+    running = last.get("running_since")
+    return {"at": last["at"], **({"running_since": running} if isinstance(running, str) and now - written < STALE
+                                 else {})}
+
 
 def check(path: Path | None = None, now: datetime | None = None, out=print) -> int:
     """The healthcheck: 0 when the latest status is fresh, nothing is stopped, lagging or unknown (skipped months are

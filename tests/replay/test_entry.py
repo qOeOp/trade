@@ -6,6 +6,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import dataclasses
+from datetime import date
 import hashlib
 import io
 import json
@@ -220,6 +221,20 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 caught = refused(lambda: self.explore("refused", **overrides))
             self.assertEqual(caught.code, code)
         self.assertEqual((self.count("trial"), len(self.world.commands)), (trials_before, commands))
+
+    def test_a_source_the_images_loader_refuses_is_told_before_the_export(self):
+        """#6810: it took a precheck's whole export to learn it."""
+        def refuses(identity, source, entry_class):
+            raise refuse("SOURCE_REFUSED", "the image's loader refuses the source: SOURCE_REACH")
+        published = self.world.publish("reaches out", parent=None)
+        before, exports = self.count("trial"), self.world.market.exports
+        with registration_seams.use(declared_warmup=refuses):
+            for label, call in (("explore", lambda: self.explore("reach")), ("precheck", lambda: entry.precheck(
+                    self.world.profile, self.world.market, MARKET_DAY, published["candidate"], None, WEEK,
+                    self.world.output("reach-check")))):
+                with self.subTest(label):
+                    self.assertEqual(refused(call).code, "SOURCE_REFUSED")
+        self.assertEqual((self.count("trial"), self.world.market.exports), (before, exports))
 
     def test_a_runner_without_reports_is_recorded_and_the_auditor_never_starts(self):
         self.world.scenario = {"skip_reports": True, "native_exit": 3}
@@ -614,6 +629,26 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             caught = refused(precheck_call)
         self.assertEqual(caught.code, "RUNTIME_CONTRACT_MISMATCH", "the ledger refuses it before any trial")
         self.assertEqual(refused(precheck_call, candidate="rsi@99").code, "UNKNOWN_CANDIDATE")
+
+    def test_a_source_whose_klines_the_market_has_not_all_imported_is_refused_before_any_trial(self):
+        published = self.world.publish("importing", parent=None)
+        self.addCleanup(setattr, self.world.market, "unimported", {})
+        declared = {}
+
+        def prechecked(name: str):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return entry.precheck(self.world.profile, self.world.market, MARKET_DAY, published["candidate"], None,
+                                      WEEK, self.world.output(name))
+        month, before = date(2026, 1, 1), date(2025, 12, 1)  # its trading start's, and the one its history begins in
+        trials = lambda: self.world.conn.one("SELECT COUNT(*) AS n FROM trial")["n"]  # noqa: E731
+        with registration_seams.use(declared_warmup=lambda identity, source, entry_class: declared):
+            for given, warmup in (({"4h": [month]}, {"4-HOUR": 0}), ({"1d": [before]}, {"1-DAY": 40})):  # its window's, its history's
+                self.world.market.unimported, declared, seen = given, warmup, trials()
+                caught = refused(prechecked, "importing")
+                self.assertEqual((caught.code, caught.missing), ("KLINE_INTERVAL_NOT_HELD", (next(iter(given.values()))[0].isoformat()[:7],)))
+                self.assertEqual(trials(), seen)
+            self.world.market.unimported, declared = {"1d": [before], "4h": [month]}, {"1-DAY": 0, "1-HOUR": 3}
+            self.assertEqual(prechecked("imported")["status"], "passed")  # neither is what it reads
 
     def test_a_passed_precheck_hashes_cached_reports_and_a_review_of_it_admits_the_source(self):
         published = self.world.publish("prechecked", parent=None)

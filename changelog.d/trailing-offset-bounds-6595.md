@@ -1,0 +1,1 @@
+- Fixed — Order rules: a trailing offset under 10 or over 1000 basis points is refused in replay, Paper and Live (`ORDER_RULE`). Before, replay and Paper took it, and Live was denied its stop after the entry had filled, closed the position and ended (#6595).

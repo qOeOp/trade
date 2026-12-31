@@ -21,7 +21,7 @@ from shared.refusals import refuse
 
 def market_place(output: Path) -> Path:
     """Where the preliminary comparison writing `output` has its market (crosscheck.preliminary.working): in
-    `output`, or where TRADE_LOCKS sets the process's locks. A pool's holds about 87,000 links; on Docker Desktop's shared directory, where no lock may lie either, the VM kept
+    `output`, or where TRADE_LOCKS sets the process's locks. A pool's once held about 87,000 links; on Docker Desktop's shared directory, where no lock may lie either, the VM kept
     a host file open for each until the open-file limit ended other Paper runs (#6550)."""
     return locks.place(output / "market", "compared")
 

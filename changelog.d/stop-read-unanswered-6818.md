@@ -1,0 +1,1 @@
+- Fixed — Live: a stop waits 10 seconds at most for its account read also while an order is unanswered or a socket drops. The wait began again, so the first close went out about 10 seconds later (#6818).

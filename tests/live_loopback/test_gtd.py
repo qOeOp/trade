@@ -25,7 +25,7 @@ class GtdEntryTests(unittest.TestCase):
         with Loopback() as run:
             run.start()
             run.ready()
-            run.venue.hang("GET", "/fapi/v1/symbolConfig", 2.5)  # the entry's account read
+            run.venue.hang("GET", "/fapi/v1/symbolConfig", 1.5)  # the entry's account read
             run.venue.bar(SYMBOL, TERMS["price"], volume=7)
             run.wait(lambda: run.venue.requested("POST", "/fapi/v1/order") or run.named("stopping"),
                      what="the entry sent or the run stopping")

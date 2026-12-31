@@ -17,7 +17,7 @@ from .release_host import LEDGER, NOTICE_TEXT, SERVICES
 from .telegram import RETRIED, Failure, settings, telegram
 
 
-# What it may quote from the last output of market-import's health check (market/follow.py check), the one check
+# What it may quote from the last output of market-import's health check (market/health.py check), the one check
 # that prints only its own reason, and from a Paper run's in-run comparison (crosscheck.rerun.divergence): words,
 # numbers, kinds and scopes.
 HEALTH_TEXT = re.compile(r"[A-Za-z0-9_.@:+/(),; -]{1,300}\Z")
