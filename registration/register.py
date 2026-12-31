@@ -217,9 +217,8 @@ def _parent_failed(conn: db.LedgerConnection, source_sha256: str) -> bool:
     return bool(runs)
 
 
-def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None, execution: Mapping | None,
-                   binding: bool) -> None:
-    """Without `execution` (before the export), every check but the control run's comparability."""
+def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None, execution: Mapping, binding: bool,
+                   before_export: bool) -> None:
     control = plan["control_trial_id"]
     if parent is None:
         if control is not None:
@@ -238,8 +237,7 @@ def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None
                            "rationale.local")
         return
     run = control_trial(conn, control)
-    if execution is not None:
-        comparability.check_comparable(run, execution)
+    comparability.check_comparable(run, execution, before_export)
     (seams.current.qualification_require or availability.require)(conn, run)
 
 
@@ -447,7 +445,7 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
             raise _invalid("a comparison design needs a control run to compare with", "comparison")
         duties.check_slices(plan["body"])
-    _check_lineage(conn, plan, parent, None if before_export else execution, binding)
+    _check_lineage(conn, plan, parent, execution, binding, before_export)
     _check_window(execution, line)
     precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points}
                           | (set() if binding else precheck.tried_sources(conn)))  # one read
@@ -602,6 +600,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
+                                  "input_start": trials.utc(parsed["window"]["start"]),
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
                                   "trade_end": trials.utc(parsed["window"]["end"])}, False, held,
                      given=frozenset(name for name, _ in sources))

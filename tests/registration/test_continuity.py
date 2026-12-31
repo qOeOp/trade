@@ -441,8 +441,10 @@ class ContinuityTests(unittest.TestCase):
             rebuilt_run = self.world.seal_run(rebuilt)
             self.world.judge("interpretation", subjects=[{"role": "about", "trial_id": rebuilt}])
             retry = {**original, "retry_of": child_old, "prechecks": {child["candidate"]: child_review}}
+            exports = self.world.market.exports
             exc = refused(self.world.register, retry)
             self.assertEqual((exc.code, exc.missing), ("COMPARABILITY_MISMATCH", ("image_digest",)))
+            self.assertEqual(self.world.market.exports, exports, "known before the export (#6824)")
             self.assertIn("`replay reproduce --trial-id", " ".join(exc.next_actions), "#6451: what moves the control")
             child_new = self.register({**retry, "control_trial_id": rebuilt_run})
             self.world.research_trial(child_new, child["source"], runtime=OTHER_RUNTIME)
