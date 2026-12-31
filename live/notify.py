@@ -428,7 +428,9 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
 DENIED = {"entry_account_incomplete": "Binance's answer about the account was incomplete",
           "entry_position_smaller": "Binance holds less of a position than the run's records. Working entries are canceled and entries stay closed until the two agree",
           "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity",
-          "entry_margin_insufficient": "the account's free margin does not cover it"}
+          "entry_margin_insufficient": "the account's free margin does not cover it",
+          "entry_trigger_passed": "the price had passed its trigger before the order reached Binance",
+          "entry_would_trade": "it is post-only and would have traded at once"}
 
 
 def _open(run: dict) -> str:

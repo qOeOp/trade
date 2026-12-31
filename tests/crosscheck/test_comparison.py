@@ -537,7 +537,7 @@ class Attribution(unittest.TestCase):
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
         self.assertEqual(compared(denied, replay)["groups"][0]["cause"], "unexplained")
-        # Sent and refused by Binance for its margin, so denied alone as well (#6845).
+        # Sent and refused by Binance for its margin, its passed trigger or post-only, so denied alone as well (#6845, #6873).
         denied[-1]["type"] = "OrderRejected"
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))

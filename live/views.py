@@ -444,9 +444,9 @@ def _minute_results(rows):
 
 
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
-# entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816, #6845).
+# entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816, #6845, #6873).
 TOLD_DENIALS = frozenset({"entry_account_incomplete", "entry_position_smaller", "entry_equity_fell",
-                          "entry_margin_insufficient"})
+                          "entry_margin_insufficient", "entry_trigger_passed", "entry_would_trade"})
 GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "stops_exceed_position", "contract_settled"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
