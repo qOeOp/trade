@@ -186,8 +186,8 @@ more than 60 seconds after its close is a `late_aggregate` row.
 
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
-A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no
-contract is left the run does not start again to warm up.
+The Live page names it beside the run's own entries. A start again to warm up waits for it, unless Binance has delisted it for
+good: then the start leaves it out, and when no contract is left the run does not start again to warm up.
 
 **A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
