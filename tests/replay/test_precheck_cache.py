@@ -138,7 +138,7 @@ class PrecheckCacheTests(unittest.TestCase):
             return runs.handed_to_review(self.world.profile, trial_id, self.world.output(name).resolve())
 
         first = self.checked("first")["trial_id"]
-        brief = self.world.output("first-review").resolve() / "brief.md"
+        brief = self.world.output("first").resolve() / "review" / "brief.md"
         self.assertEqual(handed(first, "first")["send_to_reviewer"], f"Read {brief} and do the source review it describes.")
         source = precheck.trial_identity(self.world.conn, first)["source_sha256"]
         self.assertIn(f"--brief-code {precheck.brief_code(first, source)} ", brief.read_text())
@@ -150,7 +150,7 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertIsNone(told["send_to_reviewer"])
         self.assertIn(f"--first-precheck OUTPUT`, OUTPUT the output directory of the source's first precheck (trial {first})",
                       told["next_actions"][0])
-        self.assertFalse(self.world.output("second-review").exists())
+        self.assertFalse((self.world.output("second") / "review").exists())
 
     def test_a_second_precheck_s_reviewer_gets_the_first_one_s_technical_facts_too(self):
         first = self.checked("first")["trial_id"]
@@ -257,6 +257,9 @@ class PrecheckCacheTests(unittest.TestCase):
         detail = self.report(trial_id, regenerated=world.output("rebuilt"),
                              reproduction_trial=rebuilt["reproduction_trial_id"])
         self.assertTrue(detail["reports_verified"])
+        written = runs.review_directory(world.profile, trial_id, world.output("rebuilt"), world.output("again"),
+                                        reproduction=rebuilt["reproduction_trial_id"])
+        self.assertIn("again", written["send_to_reviewer"])
         self.assertEqual(world.conn.rows("SELECT COUNT(*) FROM run"), [(0,)])
         self.assertEqual(world.conn.rows("SELECT COUNT(*) FROM source_review"), [(0,)],
                          "cache regeneration does not manufacture a source review")

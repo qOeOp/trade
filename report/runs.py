@@ -279,13 +279,14 @@ def _technical(report: Mapping) -> str:
 
 
 def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: str | None = None,
-                     first: Path | None = None) -> dict:
+                     first: Path | None = None, reproduction: int | None = None) -> dict:
     """Write the directory a fresh reviewer of a precheck receives into `output` (new, under the temporary root):
     its brief, source, parent and diff, input coverage and the technical part of its verified report cache, none
     holding a return, fee or PnL (the review items read none); with `first`, the directory of the source's first
-    precheck, that one's (precheck.first_precheck) too. Returns `send_to_reviewer`, the whole message to it."""
+    precheck, that one's (precheck.first_precheck) too; `reproduction`: the trial that regenerated a lost cache into
+    `directory`. Returns `send_to_reviewer`, the whole message to it."""
     output = paths.temporary_path(output)
-    report = precheck_report(ledger, trial_id, at, directory=directory)
+    report = precheck_report(ledger, trial_id, at, directory=directory, reproduction=reproduction)
     with db.read_as_of(db.profile(ledger), report["ledger_commit"]) as conn:
         candidate = strategies.candidate_by_sha(conn, report["source_sha256"])
         parent = (strategies.candidate_by_sha(conn, candidate["parent_source_sha256"])
@@ -323,11 +324,12 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
 
 
 def handed_to_review(ledger, trial_id: int, directory: Path) -> dict:
-    """What a passed precheck's answer adds for its source review: the reviewer's directory, written beside its output
-    `directory` as `<directory>-review`, and `send_to_reviewer`. An author who had to ask for them wrote its own brief
-    once its context was compacted (#4061). A second precheck's review also reads the first one's cache, whose path
-    only the author has, so that answer, like one whose directory could not be written, gives the call instead."""
-    review = Path(f"{directory}-review")
+    """What a passed precheck's answer adds for its source review: the reviewer's directory, written into its output
+    `directory` as `review` (that directory is new, so the name is free), and `send_to_reviewer`. An author who had to
+    ask for them wrote its own brief once its context was compacted (#4061). A second precheck's review also reads the
+    first one's cache, whose path only the author has, so that answer, like one whose directory could not be written,
+    gives the call instead."""
+    review = directory / "review"
     call = f"`replay report{_ledger_option(ledger)} --trial-id {trial_id} --directory {directory} --review"
     with db.read_as_of(db.profile(ledger)) as conn:
         try:
@@ -342,8 +344,8 @@ def handed_to_review(ledger, trial_id: int, directory: Path) -> dict:
         written = review_directory(ledger, trial_id, directory, review)
     except (Refusal, OSError) as failed:  # the precheck stands
         return {"send_to_reviewer": None, "next_actions": [
-            f"The review directory was not written ({failed}). {call} NEW`, NEW a path that does not exist yet, gives "
-            "send_to_reviewer: send a fresh reviewer that line as it is and nothing else."]}
+            f"The review directory was not written ({str(failed).replace('`', "'")}). {call} NEW`, NEW a path that does "
+            "not exist yet, gives send_to_reviewer: send a fresh reviewer that line as it is and nothing else."]}
     return {"send_to_reviewer": written["send_to_reviewer"], "next_actions": [
         "Send a fresh reviewer `send_to_reviewer` as it is and nothing else: the brief it names says what to review."]}
 

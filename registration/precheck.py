@@ -282,7 +282,8 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
     """Append an independent source review of one precheck trial as a source_review row; one commit. A passed
     review needs a precheck that completed cleanly (execution.completed_cleanly): one that did not shows no running
     source. With `candidate` and `image_digest` (what the reviewer read and ran), the trial must be a precheck of
-    that candidate's source on that image (PRECHECK_NOT_FOUND) and `brief` its brief_code (REVIEW_BRIEF_UNREAD)."""
+    that candidate's source on that image (PRECHECK_NOT_FOUND) and `brief` the brief_code of one that completed
+    cleanly (REVIEW_BRIEF_UNREAD)."""
     _check_body(body)
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 100:
         raise refuse("REVIEW_INVALID", "the reviewer is a nonempty name of at most 100 characters",
@@ -298,9 +299,6 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
                     "precheck", source, image_digest):
                 raise refuse("PRECHECK_NOT_FOUND", f"trial {trial_id} is no precheck of {candidate} on {image_digest}",
                              missing=(str(trial_id),))
-            if brief != brief_code(trial_id, source):
-                raise refuse("REVIEW_BRIEF_UNREAD", f"{brief!r} is not the code in the product's brief for the review "
-                             f"of precheck trial {trial_id}", missing=("--brief-code",))
         trial = trial_identity(conn, trial_id)
         captured = execution.read_capture(conn, trial_id)
         if trial["purpose"] != "precheck" or captured["status"] != "captured":
@@ -309,6 +307,11 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
         if body["verdict"] == "passed" and not execution.completed_cleanly(captured):
             raise refuse("REVIEW_INVALID", f"precheck trial {trial_id} did not complete cleanly, so its review "
                                            "cannot pass", missing=("verdict",))
+
+        # one that did not complete cleanly can only fail, and may have no reports to write a brief from
+        if candidate is not None and execution.completed_cleanly(captured) and brief != brief_code(trial_id, trial["source_sha256"]):
+            raise refuse("REVIEW_BRIEF_UNREAD", f"{brief!r} is not the code in the product's brief for the review of "
+                         f"precheck trial {trial_id}", missing=("--brief-code",))
 
         def insert(c, op):
             c.rows("INSERT INTO source_review (trial_id, source_sha256, api_status, api_note, causal_status, "

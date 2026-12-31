@@ -156,6 +156,11 @@ class PrecheckTests(unittest.TestCase):
         self.assertEqual(self.world.seq(), seq)
         recorded = precheck.record_review(self.world.profile, body, "b", **named, brief=precheck.brief_code(trial_id, source))
         self.assertEqual(recorded["trial_id"], trial_id)
+        broken = self.world.publish("broken")
+        crashed = self.sealed(broken["source"], native_exit=1)  # it may have left nothing to write a brief from
+        failed = precheck.record_review(self.world.profile, self.world.review_body(
+            crashed, "failed", activity={"status": "failed", "note": "the replay crashed"}), "b", **{**named, "candidate": broken["candidate"]})
+        self.assertEqual(failed["trial_id"], crashed)
 
     # Admission
 

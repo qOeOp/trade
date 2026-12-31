@@ -556,8 +556,8 @@ COMMANDS = [
          option("--runtime", required=True, help=RUNTIME_HELP + "; the precheck's image"),
          option("--trial-id", required=True, type=int,
                 help="the precheck trial reviewed: a precheck of this source on this image, with its capture"),
-         option("--brief-code", required=True, help="the code stated in the brief.md the product wrote for this "
-                "review, which the reviewer reads (`send_to_reviewer`)"),
+         option("--brief-code", help="the code stated in the brief.md the product wrote for this review, which the "
+                "reviewer reads (`send_to_reviewer`); required unless the precheck did not complete cleanly"),
          option("--verdict", required=True, choices=("passed", "failed"),
                 help="passed (only when every item passed, on a precheck that completed cleanly) or failed"),
          option("--items", required=True,

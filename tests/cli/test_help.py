@@ -141,7 +141,7 @@ class UsageRefusalTests(unittest.TestCase):
                              (("research", "comparison", "--trial-id", "1"), "--registration"),
                              (("research", "comparison", "--registration", "1"), "--trial-id"),
                              (("source", "review", "--candidate", "s@1", "--trial-id", "1", "--verdict", "passed",
-                               "--items", "i.json", "--reviewer", "r", "--brief-code", "c"), "--runtime")):
+                               "--items", "i.json", "--reviewer", "r"), "--runtime")):
             with self.subTest(argv=argv):
                 self.assertEqual(self.refused(*argv)["message"], f"the following arguments are required: {option}")
 

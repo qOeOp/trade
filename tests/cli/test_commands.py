@@ -170,7 +170,7 @@ class CommandTests(unittest.TestCase):
         review = ("source", "review", "--ledger", self.ledger, "--candidate", ref, "--runtime", "stand-in:main",
                   "--trial-id", str(found["trial_id"]), "--verdict", "passed", "--reviewer", "reviewer-b",
                   "--items", self.review_items(f"items-{name}.json"))
-        brief = self.tmp / f"precheck-{name}-review" / "brief.md"
+        brief = self.tmp / f"precheck-{name}" / "review" / "brief.md"
         self.assertIn(str(brief), found["send_to_reviewer"])
         self.refused("REVIEW_BRIEF_UNREAD", *review, "--brief-code", "a-brief-of-the-author-s")  # #4061
         (code,) = re.findall(r"--brief-code (\w+)", brief.read_text())

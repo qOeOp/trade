@@ -120,8 +120,8 @@ COMMANDS = [
          epilog="Read inside that image by the isolated analysis container (replay analyze): no network, nothing of "
                 "this host mounted. Any other image is refused IMAGE_NOT_RECORDED."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
-        "a precheck trial with its start receipt and execution capture; the new --output directory and, passed, its "
-        "source reviewer's beside it (`<output>-review`); the market exported fresh",
+        "a precheck trial with its start receipt and execution capture; the new --output directory, with "
+        "its source reviewer's directory `review` in it when passed; the market exported fresh",
         "purpose, trial_id, source_sha256, image_ref, export_sha256, comparable_config_sha256, status (passed or "
         "failed), problems, path, technical (populations, activity and plan checks, order_funnel; no return, "
         "drawdown, ratio, win rate or cost measure), scope, exposure_exemption {trading_days, "
@@ -204,7 +204,7 @@ COMMANDS = [
                 help="with --exposures: only the rows labelled at or after this time, UTC ISO-8601 with Z"),
          option("--exposures-to", type=_instant,
                 help="with --exposures: only the rows labelled before this time, UTC ISO-8601 with Z"),
-         option("--review", help="with a precheck's --trial-id and --directory: write the directory its source "
+         option("--review", help="with a precheck's --trial-id and --directory (or its regenerated --reproduction): write the directory its source "
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
                                  "input-coverage.json; no return, fee or PnL) to this new temporary path and "
                                  "return the message to send that reviewer"),
