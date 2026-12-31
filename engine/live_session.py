@@ -120,6 +120,7 @@ class Session:
     account_reader: Any = None
     account_observation: AccountObservation | None = None
     entries_sent: list[float] = field(default_factory=list)  # monotonic: the last sends (engine.live_observation.room)
+    exits_sent: list[float] = field(default_factory=list)  # as entries_sent, of the stops, targets and closes
     pending_entries: list[PendingEntry] = field(default_factory=list)  # entries not yet sent, in order
     # Entries their source cancelled while they waited, to be ended natively (engine.live_commands.end_canceled).
     source_canceled: list[PendingEntry] = field(default_factory=list)

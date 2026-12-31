@@ -16,8 +16,8 @@ from engine.order_rules import GTD_MINIMUM_NS
 PACE_SECONDS = 60
 
 # Entries sent within RATE_SECONDS: Nautilus and Binance take 300 orders in that time (engine.config.MAX_ORDER_SUBMIT_RATE), and one
-# past those ends the run. With a stop and a target for each entry this leaves half of them for closes and the source's other orders.
-ENTRIES_A_WINDOW, RATE_SECONDS = 50, 10
+# past those ends the run. ORDERS_A_WINDOW counts the exits sent too, and leaves room for a stop and a target for each of the entries.
+ENTRIES_A_WINDOW, ORDERS_A_WINDOW, RATE_SECONDS = 50, 150, 10
 ENTRY_SECONDS = 9  # a batch that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
@@ -123,9 +123,10 @@ def query_account(session, source) -> None:
 
 
 def room(session) -> bool:
-    """Whether one more entry may be sent now (ENTRIES_A_WINDOW)."""
-    session.entries_sent[:] = [at for at in session.entries_sent if at > time.monotonic() - RATE_SECONDS]
-    return len(session.entries_sent) < ENTRIES_A_WINDOW
+    """Whether one more entry may be sent now (ENTRIES_A_WINDOW, ORDERS_A_WINDOW)."""
+    for sent in (session.entries_sent, session.exits_sent):
+        sent[:] = [at for at in sent if at > time.monotonic() - RATE_SECONDS]
+    return len(session.entries_sent) < ENTRIES_A_WINDOW and len(session.entries_sent) + len(session.exits_sent) < ORDERS_A_WINDOW
 
 
 def together(one, other) -> bool:

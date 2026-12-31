@@ -107,8 +107,8 @@ state and the cash budget before the native submit:
 
 Entries decided at one bar's close share a read and go out together, so the account is not read again between them; the first to be
 submitted starts a read at once and usually goes alone, the others about a second later. A fill or a cancel that the read does not
-show makes all of them wait for a new one. At most 50 entries leave in 10 seconds (Binance and Nautilus take 300 orders, stops and
-closes included); the rest follow as room comes. Whether one of them was refused is known only once the others have left. Entries decided on no bar read one by one.
+show makes all of them wait for a new one. At most 50 entries leave in 10 seconds, and none once 150 orders have, stops and
+closes included (Binance and Nautilus take 300); the rest follow as room comes. Whether one of them was refused is known only once the others have left. Entries decided on no bar read one by one.
 
 An entry refused at any of these steps, an account read over 30 seconds old when judged (the host slept) included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails

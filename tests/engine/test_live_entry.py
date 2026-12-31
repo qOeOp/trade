@@ -2276,10 +2276,24 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(len(self.session.pending_entries), pending)
 
     def test_a_read_too_old_for_the_rest_of_a_batch_is_made_again(self):
-        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
-        self.batch(*entries)
-        self.session.account_observation.result.result()["monotonic_ns"] = time.monotonic_ns() - 29_500_000_000
-        self.assertEqual(self.dispatched(*entries), ([True, False, False], 2))
+        for clock in ("monotonic_ns", "observed_ns"):  # either one: the system clock may be set forward, or count a sleep
+            with self.subTest(clock):
+                self.doCleanups()
+                self.setUp()
+                entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+                self.batch(*entries)
+                read = self.session.account_observation.result.result()
+                read.update({**moment(), clock: moment()[clock] - 29_500_000_000})
+                self.assertEqual(self.dispatched(*entries), ([True, False, False], 2))
+
+    def test_exits_sent_in_the_same_seconds_take_from_an_entrys_room(self):
+        self.owned_position()
+        self.assertEqual(len(self.session.exits_sent), 0)
+        self.stop()
+        self.assertEqual(len(self.session.exits_sent), 1)
+        for others, open_ in ((148, True), (149, False)):  # with the entry that opened the position and the stop
+            self.session.exits_sent[1:] = [time.monotonic()] * (others - 1)
+            self.assertEqual(live_observation.room(self.session), open_)
 
     def test_an_entry_of_a_batch_that_lapsed_is_denied_alone(self):
         """At its hold's deadline, or as a GTD entry whose 602 seconds are 600 by Binance's clock."""

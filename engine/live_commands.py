@@ -9,7 +9,7 @@ from nautilus_trader.model import Currency, OrderStatus, TimeInForce, Venue
 from nautilus_trader.trading import Strategy
 from engine import live_brake, live_connection, live_held, live_observation, live_settlement, unsent
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
+from engine.live_venue import moment, require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, VENUE, exposure, native_cache, usdt_equity
 from engine.config import symbol_of
 from engine.live_records import keep, strategy_ids
@@ -207,7 +207,7 @@ def shares(session: Session, sent: PendingEntry, read, snapshot: dict) -> bool:
         return False
     entry = session.pending_entries[0]
     return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session) \
-        and time.monotonic_ns() - snapshot["monotonic_ns"] < 29 * 10**9
+        and max(now - snapshot[clock] for clock, now in moment().items()) < 29 * 10**9
 
 
 def dispatch_entry(session: Session) -> None:
