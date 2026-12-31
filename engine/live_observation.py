@@ -4,21 +4,22 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 import threading
 import time
-from nautilus_trader.model import AccountId, TimeInForce
+from nautilus_trader.model import AccountId, PositionSide, TimeInForce
 from nautilus_trader.trading import Strategy
-from engine import binance_ban, live_settlement, rest_pace
+from engine import binance_ban, live_settlement, protection, rest_pace
+from engine.config import symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
-from engine.order_rules import GTD_MINIMUM_NS
+from engine.order_rules import GTD_MINIMUM_NS, native_cache
 
 
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
-# Entries sent within RATE_SECONDS: Nautilus and Binance take 300 orders in that time (engine.config.MAX_ORDER_SUBMIT_RATE), and one
-# past those ends the run. ORDERS_A_WINDOW counts the exits sent too, and leaves room for a stop and a target for each of the entries.
-ENTRIES_A_WINDOW, ORDERS_A_WINDOW, RATE_SECONDS = 50, 150, 10
-ENTRY_SECONDS = 9  # a batch that reads twice takes 250 of the 1,800 a minute a run gives its account reads
+# The most entries one account read releases (may_leave), so the most positions whose stops a lost connection can catch on their way,
+# where entries fill at once and their source submits the stop in the fill's callback.
+GROUP = 5
+ENTRY_SECONDS = 9  # a group that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
 GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
@@ -86,9 +87,9 @@ def observe_account(session, purpose: str) -> AccountObservation:
 def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
-    if purpose == "entry" and not room(session):
+    if purpose == "entry" and not may_leave(session):
         session.connection.unsent_since = None
-        return  # begun by a later tick: a read made now would be old by then
+        return  # begun by a later tick
     origin = VENUES[session.manifest["config"]["environment"]]["rest"]
     banned = binance_ban.left(origin) if purpose == "entry" else 0.0
     if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
@@ -122,11 +123,30 @@ def query_account(session, source) -> None:
         session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
-def room(session) -> bool:
-    """Whether one more entry may be sent now (ENTRIES_A_WINDOW, ORDERS_A_WINDOW)."""
-    for sent in (session.entries_sent, session.exits_sent):
-        sent[:] = [at for at in sent if at > time.monotonic() - RATE_SECONDS]
-    return len(session.entries_sent) < ENTRIES_A_WINDOW and len(session.entries_sent) + len(session.exits_sent) < ORDERS_A_WINDOW
+def may_leave(session) -> int:
+    """How many entries the next account read may release: GROUP once each entry sent on the last read is answered and what has filled
+    of it has its stop confirmed by Binance (engine.protection) or is closed; one while a fill waits for its source to submit a stop,
+    for which it has a minute; none while Binance has not answered an entry or a stop. One that rests holds nothing back."""
+    if not session.group:
+        return GROUP
+    found, cache = GROUP, native_cache(session.any_source())
+    for identity in session.group:
+        order = cache.order(identity)
+        if order is None or not (order.is_open or order.is_closed):
+            return 0
+        if not order.filled_qty.as_decimal() or symbol_of(order.instrument_id) in session.settlement.unbooked:
+            continue
+        position = None if (owned := cache.position_id(identity)) is None else cache.position(owned)
+        if position is None:
+            return 0  # its fill is known before its position
+        held = position.quantity.as_decimal() * (1 if position.side == PositionSide.LONG else -1)
+        orders = protection.of_position(cache, position, session.matching)
+        if str(position.id) in session.closed_at_venue or protection.covered(held, orders) or protection.filling(held, orders)[1]:
+            continue
+        if any(one.is_reduce_only and not (one.is_open or one.is_closed) for one in protection.orders_of(cache, position.id)):
+            return 0
+        found = 1
+    return found
 
 
 def together(one, other) -> bool:
@@ -137,12 +157,13 @@ def together(one, other) -> bool:
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
     """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
     is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
-    share the next, ENTRIES_A_WINDOW of them in RATE_SECONDS."""
-    waiting, place = session.pending_entries[:entries], 0
+    share the next ones, GROUP to each."""
+    waiting, place, size = session.pending_entries[:entries], 0, 0
     for number, pending in enumerate(waiting):
-        place += number > 0 and (place == 0 or not together(waiting[number - 1], pending))
-        order, sent = pending.order, time.time_ns() + int(
-            (seconds + 2 + ENTRY_SECONDS * place + number // ENTRIES_A_WINDOW * RATE_SECONDS) * 10**9)
+        if number and (place == 0 or size == GROUP or not together(waiting[number - 1], pending)):
+            place, size = place + 1, 0
+        size += 1
+        order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
         if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
                 pending.deadline_ns is not None and sent > pending.deadline_ns:
             return False

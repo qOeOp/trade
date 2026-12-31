@@ -30,7 +30,10 @@ def slow(run, seconds) -> list:
 
 class WaitingEntryTests(unittest.TestCase):
     def test_a_contract_whose_entry_still_waits_is_not_entered_again_and_another_closes(self):
-        with Loopback(wallet="1000", symbols=SYMBOLS, source=one_by_one(FLAT_ONLY)) as run:
+        # The first contract's entry goes first; which of the other two follows is the timers' choice.
+        source = one_by_one(FLAT_ONLY).replace("+ 10**6,", "+ (1 if str(self.iid).startswith('BTC') else 2) * 10**8,")
+        self.assertIn("10**8", source)
+        with Loopback(wallet="1000", symbols=SYMBOLS, source=source) as run:
             entering = slow(run, 5)  # 25 of the 30 seconds a read may take: the third entry waits past the next bar
             run.start()
             run.ready()
@@ -40,8 +43,9 @@ class WaitingEntryTests(unittest.TestCase):
                 run.venue.bar(symbol, TERMS["price"], volume=3 if symbol == SYMBOLS[0] else 2)
             run.wait(lambda: run.venue.position(SYMBOLS[0], "LONG"), timeout=120, what="the first contract's entry")
             run.wait(lambda: not run.venue.position(SYMBOLS[0], "LONG"), timeout=90, what="the first contract's close")
-            self.assertEqual(run.venue.position(SYMBOLS[-1], "LONG"), 0)  # the close did not wait for its entry
-            run.wait(lambda: run.venue.position(SYMBOLS[-1], "LONG"), timeout=90, what="the entry that waited")
+            held = lambda: [symbol for symbol in SYMBOLS[1:] if run.venue.position(symbol, "LONG")]  # noqa: E731
+            self.assertEqual(len(held()), 1)  # the close did not wait for the other's entry
+            run.wait(lambda: len(held()) == 2, timeout=90, what="the entry that waited")
             time.sleep(30)  # a second one would have been sent
             self.assertEqual([str(run.venue.position(symbol, "LONG")) for symbol in SYMBOLS[1:]], ["0.002", "0.002"])
             self.assertEqual({row["detail"] for row in run.named("entry_denied")}, {"entry_while_another_waits"})

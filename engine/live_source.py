@@ -275,9 +275,6 @@ def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
         resend_close(session, native_cache(owner), event)  # read only here: a dispatching cache is borrowed
     elif kind == "order" and name == "OrderExpired":
         resend_close(session, native_cache(owner), event)
-    elif kind == "order" and name == "OrderSubmitted" and (order := native_cache(owner).order(event.client_order_id)) is not None \
-            and order.is_reduce_only:
-        session.exits_sent.append(time.monotonic())
     try:
         payload = native_event(event)
     except Exception:

@@ -183,6 +183,7 @@ class Venue:
         self.repeat_kline = 0
         self.missed_iocs = 0
         self.weight = Weight()
+        self.unreachable = False
         self.funding_from = 0  # epoch ms; no settlement before it is named (next_funding)
         self.market_silent = False
         self.unpushed: dict[tuple[str, int], Bar] = {}  # (symbol, open ms) -> the minute a silent market did not push
@@ -273,6 +274,15 @@ class Venue:
         is set (at most 60 seconds), then handle them."""
         with self.lock:
             self.faults.append({"method": method, "path": path, "hang": until, "times": times})
+
+    def cut_off(self, seconds: float) -> None:
+        """The run's connection is gone for `seconds`: every socket closes, no request arrives, and one Binance is handling gets no answer."""
+        self.unreachable = True
+        for found in [*self.user_sockets, *self.market_sockets, *self.side_sockets]:
+            found.close()
+        timer = threading.Timer(seconds, setattr, (self, "unreachable", False))
+        timer.daemon = True
+        timer.start()
 
     def drop_user_streams(self) -> None:
         for found in list(self.user_sockets):
@@ -903,6 +913,9 @@ class Venue:
 
             def _serve(self, method: str):
                 parts = urllib.parse.urlsplit(self.path)
+                if venue.unreachable:
+                    self.close_connection = True
+                    return None
                 if self.headers.get("Upgrade", "").lower() == "websocket":
                     return venue._upgrade(self, parts)
                 length = int(self.headers.get("Content-Length") or 0)
@@ -948,6 +961,9 @@ class Venue:
                 if venue.delays is not None:
                     time.sleep(venue.delays.draw(f"from {method} {parts.path}"))
                 data = json.dumps(answer).encode()
+                if venue.unreachable:
+                    self.close_connection = True
+                    return None
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))

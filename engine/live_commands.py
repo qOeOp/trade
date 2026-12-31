@@ -206,15 +206,15 @@ def shares(session: Session, sent: PendingEntry, read, snapshot: dict) -> bool:
             or session.observe_stop_intent() or not live_connection.entries_open(session):
         return False
     entry = session.pending_entries[0]
-    return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session) \
+    return live_observation.together(sent, entry) and entry.queued < read.begun and session.group_room > 0 \
         and max(now - snapshot[clock] for clock, now in moment().items()) < 29 * 10**9
 
 
 def dispatch_entry(session: Session) -> None:
     """Send the first entry waiting on its account read, once that has ended, and with it those that share it."""
     read = session.account_observation
-    settled, found = _dispatch(session)
     try:
+        settled, found = _dispatch(session)
         while settled is not None and found is not None and shares(session, settled, read, found[0]):
             session.account_observation = read
             settled, found = _dispatch(session, found)
@@ -270,7 +270,11 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             return waits
         if shared:
             observation = shared[1]
+        elif not (allowed := live_observation.may_leave(session)):  # one that rested filled during the read
+            session.account_observation = None
+            return waits
         else:
+            session.group_room = allowed
             if live_observation.refreshed_again(session):
                 return waits
             observation = keep(session.output, "entry-account", snapshot)
@@ -348,7 +352,8 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         if pending.held:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
-        session.entries_sent.append(time.monotonic())
+        session.group[:] = [*(session.group if shared else ()), pending.order.client_order_id]
+        session.group_room -= 1
         pending.submit(pending.order, client_id=pending.client_id)
         return pending, (snapshot, observation)
     except Exception as exc:
