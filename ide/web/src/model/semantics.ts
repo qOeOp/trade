@@ -25,7 +25,7 @@ export type Reading = { annual_return: number | null; max_drawdown: number | nul
  *  its deflated Sharpe at the line's effective trials at least 0.5): true passes, false fails, null undecided (that
  *  deflated Sharpe cannot be computed), undefined not read. Annual return and drawdown are readings only. */
 export type Gate = boolean | null | undefined;
-export const gateWords = (gate: Gate): string | null => gate === true ? "This run passes the development gate (deflated Sharpe ≥ 0.5)"
-  : gate === false ? "This run fails the development gate (deflated Sharpe < 0.5)" : gate === null ? "Development gate undecided: no deflated Sharpe" : null;
+export const gateWords = (gate: Gate): string | null => gate === true ? "Passes the development gate (deflated Sharpe ≥ 0.5)"
+  : gate === false ? "Fails the development gate (deflated Sharpe < 0.5)" : gate === null ? "Development gate undecided: no deflated Sharpe" : null;
 
 export const PURPOSE: Record<string, string> = { research: "Research", precheck: "Precheck", explore: "Explore", history: "History" };
