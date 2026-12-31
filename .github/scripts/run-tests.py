@@ -25,6 +25,7 @@ FIRST = (
     "tests.live_loopback.test_unheard_stops",
     "tests.live_loopback.test_unread_entries",
     "tests.live_loopback.test_stop_unknown_entry",
+    "tests.live_loopback.test_refused_stop",
     "tests.live_loopback.test_lost_kline",
     "tests.live_loopback.test_paused_contract",
     "tests.live_loopback.test_passed_stop",
