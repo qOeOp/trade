@@ -2257,7 +2257,10 @@ class NativeEntryTests(unittest.TestCase):
         for name, act, pending in (
                 ("stop", lambda: (self.root / "STOP").touch(), 2), ("gate", lambda: live_connection.close_entries(self.session, "disconnected"), 2),
                 ("close", lambda: self.session.refused_closes.update(x=Mock()), 2), ("entry", queue, 3),
-                ("source", lambda: self.session.sources.update(other=Strategy()), 2)):
+                ("source", lambda: self.session.sources.update(other=Strategy()), 2),
+                ("interrupt", lambda: self.session.interrupt_requested.set(), 2),
+                ("settlement", lambda: self.session.settlement.unbooked.add("BTCUSDT"), 2),
+                ("storage", lambda: setattr(self.session, "persistence_late", True), 2)):
             with self.subTest(name):
                 self.doCleanups()
                 self.setUp()
@@ -2269,8 +2272,37 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual([self.engine.cache.order(entry.client_order_id) is not None for entry in entries], [True, False, False])
                 self.assertIsNot(self.session.account_observation, read)
                 self.assertEqual(self.session.failed, name == "source")
-                self.assertEqual(self.session.stopping, name in ("stop", "source"))
+                self.assertEqual(self.session.stopping, name in ("stop", "source", "interrupt"))
                 self.assertEqual(len(self.session.pending_entries), pending)
+
+    def test_a_read_too_old_for_the_rest_of_a_batch_is_made_again(self):
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        self.batch(*entries)
+        self.session.account_observation.result.result()["monotonic_ns"] = time.monotonic_ns() - 29_500_000_000
+        self.assertEqual(self.dispatched(*entries), ([True, False, False], 2))
+
+    def test_an_entry_of_a_batch_that_lapsed_is_denied_alone(self):
+        """At its hold's deadline, or as a GTD entry whose 602 seconds are 600 by Binance's clock."""
+        for lapse in ("deadline", "clock"):
+            with self.subTest(lapse):
+                self.doCleanups()
+                self.setUp()
+                expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
+                at = expiry - 602 * 10**9
+                self.reader.clock = lambda now=at: [{"sent_ns": now, "server_ms": now // 1_000_000 + 2000, "received_ns": now}]
+                gtd = dict(time_in_force=TimeInForce.GTD, expire_time=expiry) if lapse == "clock" else {}
+                entries = [self.limit("0.100", "90.00"), self.limit("0.100", "91.00", **gtd), self.limit("0.100", "92.00")]
+                self.batch(*entries)
+                if lapse == "deadline":
+                    self.session.pending_entries[1].deadline_ns = at - 1
+                with patch.object(live_connection, "time", SimpleNamespace(
+                        time_ns=lambda now=at: now, monotonic=time.monotonic, monotonic_ns=time.monotonic_ns)):
+                    self.dispatched(*entries)
+                    self.session.account_observation.begun = time.monotonic()
+                    self.assertEqual(self.dispatched(*entries), ([True] * 3, 2))
+                self.assertEqual([self.engine.cache.order(entry.client_order_id).status for entry in entries],
+                                 [OrderStatus.ACCEPTED, OrderStatus.DENIED, OrderStatus.ACCEPTED])
+                self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_hold_expired"])
 
     def test_a_next_read_that_cannot_start_ends_the_run_through_its_stop(self):
         entries = [self.limit("0.100", f"9{number}.00") for number in range(2)]

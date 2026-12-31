@@ -196,16 +196,18 @@ def holds_less(differences: dict) -> bool:
         Decimal(row["venue"][side]) <= Decimal(row["native"][side]) for row in differences["positions"] for side in ("LONG", "SHORT"))
 
 
-def shares(session: Session, sent: PendingEntry, read) -> bool:
+def shares(session: Session, sent: PendingEntry, read, snapshot: dict) -> bool:
     """Whether the first entry waiting goes out on the account read `sent` was just judged on, in the same tick (the owner,
     2026-12-31; #6815): decided at the same close and queued before the read began. The native cache hears of no fill or cancel
-    within a tick, so what the read was compared with still holds but for this batch's own entries."""
+    within a tick, so what the read was compared with still holds but for this batch's own entries. For the same reason a refusal of
+    one of them is heard only once the others have left. A read about to be too old to admit one (30 s) serves no more."""
     session.observe_source_state()  # a callback of `sent` may have stopped a source, asked for a stop or closed the gate
     if not session.pending_entries or session.account_observation is not None or session.refused_closes \
             or session.observe_stop_intent() or not live_connection.entries_open(session):
         return False
     entry = session.pending_entries[0]
-    return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session)
+    return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session) \
+        and time.monotonic_ns() - snapshot["monotonic_ns"] < 29 * 10**9
 
 
 def dispatch_entry(session: Session) -> None:
@@ -213,7 +215,7 @@ def dispatch_entry(session: Session) -> None:
     read = session.account_observation
     settled, found = _dispatch(session)
     try:
-        while settled is not None and shares(session, settled, read):
+        while settled is not None and shares(session, settled, read, found[0]):
             session.account_observation = read
             settled, found = _dispatch(session, found)
         if settled is not None:

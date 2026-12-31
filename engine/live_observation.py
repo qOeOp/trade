@@ -15,9 +15,9 @@ from engine.order_rules import GTD_MINIMUM_NS
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
-# Entries sent within RATE_SECONDS: a third of the orders that Nautilus and Binance take (engine.config.MAX_ORDER_SUBMIT_RATE). An
-# order past those ends the run, and each entry's stop, the closes and the source's own orders count too.
-ENTRIES_A_WINDOW, RATE_SECONDS = 100, 10
+# Entries sent within RATE_SECONDS: Nautilus and Binance take 300 orders in that time (engine.config.MAX_ORDER_SUBMIT_RATE), and one
+# past those ends the run. With a stop and a target for each entry this leaves half of them for closes and the source's other orders.
+ENTRIES_A_WINDOW, RATE_SECONDS = 50, 10
 ENTRY_SECONDS = 9  # a batch that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
