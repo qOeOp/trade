@@ -209,7 +209,7 @@ def check_live_restarts(root: Path) -> None:
     def run(name: str) -> tuple[str, subprocess.CompletedProcess, float]:
         start = time.monotonic()
         try:
-            done = python("-m", "unittest", name, timeout=600)
+            done = python("-m", "unittest", name, timeout=900)  # test_paper_lost_kline: 550 to 760 s, by where in 3 minutes it starts
         except subprocess.TimeoutExpired as exc:
             done = subprocess.CompletedProcess(exc.cmd, 1, "", f"{exc}\n{exc.stderr!r}")
         return name, done, time.monotonic() - start
