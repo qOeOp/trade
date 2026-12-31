@@ -225,8 +225,8 @@ def dispatch_entry(session: Session) -> None:
 
 
 def deny_first(session: Session, detail: str, reason: str) -> None:
-    """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry reads
-    for itself. Removed first, as before a submit: its callbacks run at once."""
+    """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry waits
+    for a new read. Removed first, as before a submit: its callbacks run at once."""
     deny_taken(session, detail, reason)
     live_connection.next_entry(session)
 
