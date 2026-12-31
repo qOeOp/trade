@@ -227,6 +227,7 @@ class RecoveryCheckTests(unittest.TestCase):
         minutes = np.delete(np.arange(DAYS * 1440), 1440 - 30)
         contract(self.root / "gap", self.symbols[0], minutes, [], seed=1)
         self.rows[0] = read_market(self.root / "gap", self.symbols[:1], "c" * 32, START * NS, END * NS)[0]
+        self.addCleanup(lambda: run.OBSERVERS[0].abandon())  # refused inside the replay, whose process would end here
         with self.assertRaises(Refusal) as caught:
             self.check("own", replaced=('"1-MINUTE": 0', '"1-MINUTE": 60'))
         self.assertEqual(caught.exception.code, "RECOVERY_UNCHECKED")
