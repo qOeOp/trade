@@ -391,8 +391,8 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
             continue
         gate = {True: "passed", False: "not passed", None: "undecided"}[ends["development_passes"]]
         said.append(f"deflated Sharpe of {name} (trial {newest[name]}): {_figure(ends['effective_trials'], 3)} at "
-                    f"{few} trials, {_figure(ends['trials_with_sweeps'], 3)} at {many}; development gate, read on "
-                    f"the first alone: {gate}")
+                    f"{few} trials, {_figure(ends['trials_with_sweeps'], 3)} at {many}; this run's development "
+                    f"gate, read on the first alone: {gate} (its grid neighbours are not read here)")
     said.append(f"other lines whose windows overlap: {', '.join(others) or 'none'}")
     return "; ".join(said) + f" (ledger commit {commit})."
 
