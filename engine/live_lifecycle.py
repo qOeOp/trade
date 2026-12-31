@@ -182,7 +182,6 @@ class Observer(Strategy):
             self.session.record_kline_events()
             self.observe()
         except Exception as exc:
-            self.session.failed = True
             # It closes nothing: the ending event first, as in Session.lose_connection.
             self.session.event("unresolved", failure_type=type(exc).__name__, reason="observer_failure", strict=False)
             self.session.begin_stop("observer_failure")

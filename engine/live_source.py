@@ -195,7 +195,6 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             live.warmup_retry, live.warmup_retried, live.rewarming = False, True, True
             live.begin_stop("rewarming")
             return
-        live.failed = True
         live.begin_stop("warmup_failed")
 
     def _runner_boundary(self, calls, trigger) -> None:

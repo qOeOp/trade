@@ -166,6 +166,25 @@ has too little time left.
 Reductions require the position to be the instance's own, on the run's account and the instance's contract. Live does not
 claim hostile-code isolation for the source.
 
+### Entries denied alone
+
+Each is denied natively and never sent, its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+
+| Detail | When |
+|---|---|
+| `entry_account_unavailable` | its own account read failed or did not end within 30 seconds |
+| `entry_clock_skew` | its account read found only the clock over its limit |
+| `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
+| `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
+| `entry_while_another_waits` | another bar's entry on the same contract still waits |
+| `entry_during_market_exit` | its source is closing everything (`market_exit`) |
+| `entry_while_interrupted` | the run is being interrupted, to start again |
+| `entry_outside_membership` | its contract is outside the universe now, or Binance has scheduled its delisting |
+| `entry_while_contract_not_trading` | its contract is not `TRADING` |
+| `contract_status` | the same, for an entry that already waited when the contract stopped trading |
+| `entry_while_bars_missing` | a bar is missing and the run holds a position |
+| `bars_missing` | the same, for an entry that already waited when the bar was missed |
+
 ## Lost connections and missing bars
 
 A lost connection closes entries; it does not end the run (`engine/live_connection.py`,
@@ -312,6 +331,37 @@ read, and under any other code the run fails.
 nothing. A source that leaves the running state by itself (`stop`, `fault`, `degrade`) enters the STOP path, marked failed.
 While a run trades the control reads its key's permissions every hour: a failure is journalled once (`key_check_failed`) and
 told by Telegram; the run goes on.
+
+### Why a run stops
+
+`stopping` names the reason. A failed run ends with a failure whatever the stop then achieves.
+
+| Reason | Failed | When |
+|---|---|---|
+| `requested` | no | the operator's STOP |
+| `duration` | no | the run's prepared duration is over |
+| `drawdown` | no | the drawdown brake |
+| `source_shutdown` | no | the source asked for the shutdown |
+| `venue_flat` | no | Binance holds none of the run's positions any more |
+| `held_flat` | no | the same, found by a held start |
+| `interrupted` | no | a release, a host restart or `docker stop`; the run starts again |
+| `rewarming` | no | the run starts again to warm up on complete bars |
+| `source_failure` | yes | the source raised |
+| `source_not_running` | yes | the source stopped, faulted or degraded by itself |
+| `warmup_failed` | yes | the warm-up failed and is not tried again |
+| `entry_admission_failed` | yes | an entry was refused, not denied alone |
+| `native_order_failure` | yes | Binance rejected or Nautilus denied an order |
+| `native_event_encoding` | yes | a native event could not be journaled |
+| `submission_unresolved` | yes | an order stayed unanswered for 120 seconds |
+| `protection_missing` | yes | a position was without stop coverage for 90 seconds |
+| `protection_unverified` | yes | the stop coverage could not be checked |
+| `exposure_unverified` | yes | the open positions could not be read |
+| `mark_missing` | yes | no mark price of a held contract for 60 seconds |
+| `drawdown_unverified` | yes | no equity read for 60 seconds with a position open |
+| `persistence_failure` | yes | Redis exited, refused a write or did not answer for 30 seconds |
+| `venue_disconnected` | yes | the connection was lost before the start was verified; closes nothing |
+| `connected_account_unverified` | yes | the account could not be verified at the start; closes nothing |
+| `observer_failure` | yes | the runner's own check failed; closes nothing |
 
 ## Restarts
 

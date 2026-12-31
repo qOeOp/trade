@@ -162,7 +162,8 @@ def deniable(session, symbol: str | None = None) -> bool:
 def deny(session, order, detail: str, held_ns: int | None = None, reason: str | None = None) -> None:
     """Deny an entry natively, never sent: the run's ExecutionAlgorithm gives the source's order OrderDenied in the
     native cache and its callbacks (engine.live_node). That OrderDenied is not a native failure (excused_orders). An
-    order the cache already knows, or one submitted from within a denial's callbacks, is refused instead."""
+    order the cache already knows, or one submitted from within a denial's callbacks, is refused instead. live/README.md, "Entries
+    denied alone", lists every `detail`."""
     symbol = symbol_of(order.instrument_id)
     if session.entry_gate is None or session.denying:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed ({gate_reason(session, symbol)}) and the "
@@ -782,5 +783,4 @@ def refuse_entries(session, code: str, detail: str | None = None) -> None:
     docs/plans/live-entry-hold-20261113.zh.md, rule 5): every entry still waiting is journaled as refused, the run is
     marked failed and takes the STOP path, where the Observer withdraws working entries and closes the run's positions."""
     discard_observation(session, code, detail)
-    session.failed = True
     session.begin_stop("entry_admission_failed")

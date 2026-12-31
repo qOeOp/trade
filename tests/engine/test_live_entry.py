@@ -429,7 +429,7 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_a_lost_entry_cancel_on_stop_keeps_a_short_positions_stop(self):
         stop, entry = self.lost_buy_cancel_beside_a_short_stop()
-        self.session.begin_stop("fixture")
+        self.session.begin_stop("requested")
         self.session.canceled[str(entry.client_order_id)] = 0.0  # the first cancel went out long ago
         live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache,
                                                         last_query=0, query_account=Mock()))
@@ -2483,7 +2483,7 @@ class NativeEntryTests(unittest.TestCase):
     def test_storage_failure_still_allows_owned_reduction_and_close(self):
         position = self.owned_position()
         self.session.persistence_failed = True
-        self.session.begin_stop("fixture_persistence_failure")
+        self.session.begin_stop("persistence_failure")
         reduction = self.reduction()
         self.source.submit_order(reduction, position_id=position.id)
         self.advance()
