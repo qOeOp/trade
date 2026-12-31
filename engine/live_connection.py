@@ -193,16 +193,6 @@ def record_denial(session, order, detail: str, held_ns: int | None = None, **fou
                   held_ns=held_ns, **found, **entry_fields(order))
 
 
-def margin_denied(session, cache, event) -> bool:
-    """Whether an entry, and no reduction, was refused for insufficient margin, by Nautilus before it was sent or by Binance,
-    which then certainly holds nothing of it: recorded as denied alone, and the run goes on (the owner, 2026-12-31; #6845)."""
-    order = cache.order(event.client_order_id) if session.mode == "run" and live_refused.short_of_margin(event) else None
-    if order is None or order.is_reduce_only:
-        return False
-    record_denial(session, order, "entry_margin_insufficient", reason=str(event.reason))
-    return True
-
-
 def excused_orders(session) -> set[str]:
     """The refused orders of any start of this run that are no native failure: they stay DENIED or REJECTED in the native
     cache a resumed start reloads (engine.live_cache). The entries the gate denied, and the closes with nothing left to

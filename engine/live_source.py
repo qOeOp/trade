@@ -250,6 +250,16 @@ def resend_close(session, cache, event) -> None:
         session.stop_held[position] -= order.filled_qty.as_decimal()
 
 
+def margin_denied(session, cache, event) -> bool:
+    """Whether an entry, and no reduction, was refused for insufficient margin, by Nautilus before it was sent or by Binance,
+    which then certainly holds nothing of it: recorded as denied alone, and the run goes on (the owner, 2026-12-31; #6845)."""
+    order = cache.order(event.client_order_id) if session.mode == "run" and short_of_margin(event) else None
+    if order is None or order.is_reduce_only:
+        return False
+    live_connection.record_denial(session, order, "entry_margin_insufficient", reason=str(event.reason))
+    return True
+
+
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
     """Journal an instance's native order or position event. A denial the entry gate did not make, or a rejection,
     fails the run (and, with `stop`, begins its stop), but for an entry short of margin (margin_denied) and a close
@@ -257,7 +267,7 @@ def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
     name = type(event).__name__
     if kind == "order" and name in {"OrderDenied", "OrderRejected"} and not (
             stop and name == "OrderDenied" and str(event.client_order_id) in session.denied) and not (
-            stop and (live_connection.margin_denied(session, native_cache(owner), event)
+            stop and (margin_denied(session, native_cache(owner), event)
                       or nothing_to_close(session, native_cache(owner), event))):
         session.native_order_failure = session.failed = True
         if stop:
