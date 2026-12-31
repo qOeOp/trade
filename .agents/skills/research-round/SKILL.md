@@ -92,8 +92,8 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 ### Change of approach
 
 1. The gap is a raw development Sharpe (`iteration.gap.development_sharpe`): the recommended candidate's,
-   or a later run's that rose above it; not the deflated Sharpe, which falls as trials grow. Where `dev_years` is null, a development
-   period of one year or less, `annual_return` stands for the years in the hint above.
+   or a later run's that rose above it; not the deflated Sharpe, which every overlapping trial moves, up or
+   down. Where `dev_years` is null, a development period of one year or less, `annual_return` stands for the years in the hint above.
 2. A run narrows the gap when its development Sharpe is higher. Paired intervals describe a run
    ([feedback.md](references/feedback.md)), never count toward or clear this.
 3. A change of approach is due when none of the last `review_every` research runs narrowed the gap.

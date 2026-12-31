@@ -47,7 +47,7 @@ replay's cadence: the first MARK update of each minute and one funding update pe
 | A minute the run was down in | `paused` |
 | What a held run no longer decided, the bars missing during the hold included | `held` |
 | A bar the run never received, or received with other values than the archive's. Named only when one more replay, on the bars the run received, decides as the run did until the sides agree again; otherwise the difference stays `unexplained` | `missing_bar`, `bar_mismatch` |
-| A bar still on its way when an order that differs was decided or filled | `late_bar` |
+| A bar still on its way when an order that differs was decided or filled. What follows on the contract is its `consequence`, but for what one more replay, with each bar when the run received it, still leaves once it agrees with the run on that first order: that is `unexplained`. The consequences stand where it does not agree there, as when several bars came at once, and where what it leaves is an entry's quantity alone, by any amount, while another contract still differs in it | `late_bar` |
 
 The other causes are in `crosscheck/causes.py`; a difference none explains is `unexplained`, and no amount is tolerated.
 One that is first in an entry's quantity alone, after another contract's explained difference, stays `unexplained`; the verdict

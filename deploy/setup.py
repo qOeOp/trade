@@ -513,7 +513,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
-    write_env(env, {**values, **machine["limits"]})
+    # The caps are sized at an install and an update alone: on the version in use they would recreate the ledger and mcp
+    # unasked, their replays running.
+    write_env(env, {**values, **(machine["limits"] if moving or how == "first" else {})})
     if journal is None and begun is not None:  # dropped above, once the env file names no image of it
         (data / "deploy" / generation.JOURNAL).unlink()
     base = compose(env, target / "compose.yaml")  # mcp serves the entry container's research tools

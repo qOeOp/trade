@@ -1,0 +1,3 @@
+- Fixed — Paper: when the market lacks a minute of the history a source declares, `paper start`'s recovery check now ends `PAPER_RECOVERY_UNCHECKED` and names the contract, the period and how many klines are held. Before, it said the source could not recover and asked for a new candidate (#6605).
+- Fixed — replay: a held replay goes on from a cut inside a day; before, it was fed that day's bars twice and ended with an error (#6605).
+- Fixed — replay: the audit no longer holds `account.csv` in memory twice, so a run with many held contracts needs less of its stage's memory limit (#6736).

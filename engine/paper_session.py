@@ -94,7 +94,7 @@ def _name(value) -> str | None:
 # other reason is a fault and is not called normal.
 WAITS = (" is in flight (", " is partially filled", "callback or timer remains pending",
          "callback or an entry's terms read remains pending", "an entry waits for its terms read",
-         "has not reached the source")
+         "has not reached the ")
 
 
 def deferral(found: str, waited: float | None) -> str:

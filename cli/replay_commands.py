@@ -140,7 +140,8 @@ COMMANDS = [
                 "more that is cited; other prior replays can still expose the source. A precheck "
                 "that failed before any market data reached a strategy (in loading or reading inputs, or because no "
                 "contract's warm-up or lifecycle gave it a strategy instance) is no exposure. The image's runtime contract "
-                "must be this release's."),
+                "must be this release's. A precheck also runs while a newer release is out; registration then asks for the "
+                "update first (UPGRADE_REQUIRED), and a release with another runtime image needs a new precheck."),
     command(replay_run, "replay", "run", "a sealed research replay (runner arguments as registered)", (
         "the trial naming its research registration, its start receipt and execution capture, one "
         "run row and, when passed, its reading, daily returns and cycles; a "

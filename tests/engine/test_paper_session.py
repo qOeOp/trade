@@ -147,7 +147,9 @@ class SessionTests(unittest.TestCase):
                          f"Paper checkpoint not written yet after 61 s: an order cannot be restored from the checkpoint: "
                          f"the {IID} order O-1 is partially filled. This is normal while it is in progress; the run "
                          f"keeps trading and the checkpoint is written once it finishes.")
-        self.assertIn("normal", paper_session.deferral(str(checkpoint.fail("a strategy callback or timer remains pending")), 61))
+        for wait in ("a strategy callback or timer remains pending", f"the {IID} 1-HOUR bar has not reached the source",
+                     f"the open interest visible at 12:00 has not reached the {IID} source"):
+            self.assertIn("normal", paper_session.deferral(str(checkpoint.fail(wait)), 61))
         for fault in ("the native checkpoint failed: RuntimeError: broken pipe",  # faults are not called normal
                       "native cache readback differs from the owner; the checkpoint stays dirty",
                       "an order cannot be restored from the checkpoint: "

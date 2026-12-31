@@ -404,9 +404,9 @@ def compare_child_mib(days: int) -> int:
 
 # A Paper or Live runner's limit by its contracts, which Paper reserves: BASE + PER_CONTRACT per contract, rounded up
 # to STEP (user's choice, 2026-12-03; docs/plans/paper-admission-by-memory.zh.md §6). Paper pools of 209 and 518
-# contracts level at 814 and 1 645 MiB on macOS once the native cache holds its 10 000 one-second marks and funding
-# updates a contract (2.8 hours), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run peaked
-# at 596 MiB on the release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress
+# contracts leveled at 814 and 1 645 MiB on macOS, measured while the native cache still kept 10 000 marks and funding updates
+# a contract (it keeps one since #5031), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run
+# peaked at 596 MiB on the release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress
 # proxy holds about 20 MiB.
 RUNNER_BASE_MIB = 512
 RUNNER_PER_CONTRACT_MIB = 8

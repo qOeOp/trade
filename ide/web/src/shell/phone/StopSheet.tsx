@@ -18,8 +18,8 @@ const ICON = { done: "passed", doing: "loading", todo: "untested", failed: "fail
 const TONE = { done: "meets", doing: "recommended", todo: "fg-faint", failed: "fail" } as const;
 
 /** Where a requested stop is, from the request and the run as Live reads it again. */
-function steps(run: LiveRun, outcome: string | undefined, { held, entries, heldUnknown, ordersUnknown, holds, interrupted, status }: LiveSnapshot): Step[] {
-  const refused = outcome === "refused", ended = run.ended, unresolved = status.word === "Unresolved";
+function steps(run: LiveRun, outcome: string | undefined, { held, entries, heldUnknown, ordersUnknown, holds, interrupted }: LiveSnapshot): Step[] {
+  const refused = outcome === "refused", ended = run.ended, unresolved = run.hostState === "unresolved";
   const asked: Step = { text: refused ? "Stop refused by Live" : outcome === "no_reply" ? "Stop · No reply received" : "Stop requested",
     state: refused || outcome === "no_reply" ? "failed" : outcome === "effect_recorded" ? "done" : "doing" };
   if (holds || interrupted) return [asked, { text: "Closes nothing: close what is still open at Binance yourself", state: "todo" },

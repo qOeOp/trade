@@ -257,6 +257,18 @@ class MonthlyTests(unittest.TestCase):
         self.run_months(date(2025, 3, 20), memory, ("BTCUSDT",))
         self.assertEqual(self.calls, [(JAN, ("BTCUSDT",))])
 
+    def test_a_day_that_does_not_parse_is_read_again_once_when_binance_republished_an_archive(self):
+        """A cached copy agrees with its own checksum, so nothing else fetches it again, a restart included (#6790)."""
+        for code, answers, calls in (("SOURCE_SHAPE", True, 2), ("SCALE_LOSS", True, 2), ("SOURCE_SHAPE", False, 1),
+                                     ("SOURCE_SHAPE", None, 1), ("SOURCE_SHAPE", refusal("SOURCE_UNREACHABLE"), 1)):
+            with self.subTest(code=code, answers=answers), patch.object(follow.sources, "republished",
+                              **({"side_effect": answers} if isinstance(answers, Exception) else {"return_value": answers})):
+                self.calls.clear()
+                self.holding(JAN, symbols=("BTCUSDT",))
+                self.refusals[("BTCUSDT", FEB)] = [refusal(code, "BTCUSDT 2025-02-09")] * 3
+                _, memory = self.run_months(date(2025, 3, 2), symbols=("BTCUSDT",))
+                self.assertEqual((len(self.calls), memory.stopped[("trades", "BTCUSDT")]["code"]), (calls, code))
+
     def test_a_gap_on_the_eve_stops_the_contract_since_skipping_the_month_cannot_help(self):
         self.holding(JAN, symbols=("BTCUSDT",))
         self.refusals[("BTCUSDT", FEB)] = [refusal("SEQUENCE_GAP", "BTCUSDT 2025-01-31")]

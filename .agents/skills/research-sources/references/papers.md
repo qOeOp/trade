@@ -19,7 +19,7 @@
 - Citations: `cites:W...` lists works citing a work and `cited_by:W...` its references; combine
   with a search filter to find, say, crypto papers that cite a method paper. `cited_by_count` is
   the count.
-- `select=id,doi,display_name,publication_year,cited_by_count,primary_location,locations,ids,is_retracted`
+- `select=id,doi,display_name,authorships,publication_year,cited_by_count,primary_location,locations,ids,is_retracted`
   and `per-page=` (up to 100); beyond 10,000 results page with `cursor=*`, then `meta.next_cursor`.
 - Working papers: `locations.source.id:S4210172589|S2809516038|S4306401271` is SSRN, NBER and
   RePEc (`locations`, not `primary_location`, also catches secondary copies). SSRN DOIs start

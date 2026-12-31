@@ -10,7 +10,6 @@ import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
 import { allListed } from "../../model/livePlaces";
-import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { openLiveLaunch, showLiveRun } from "../../state/liveWorkspace";
 import { useMachines } from "../../state/machines";
@@ -24,7 +23,7 @@ type Kind = "live" | "paper";
 type Phase = "all" | "unresolved" | "active" | "other" | "ended";
 // A live run is left unresolved (it ran and the account waits to be reconciled), executes, has ended, or is none of
 // these: not started, interrupted, or its state not known; a paper run runs or is sealed.
-const livePhase = (r: LiveRun): Phase => (liveStatus(r).word === "Unresolved" ? "unresolved" : r.running ? "active" : r.ended ? "ended" : "other");
+const livePhase = (r: LiveRun): Phase => (r.hostState === "unresolved" ? "unresolved" : r.running ? "active" : r.ended ? "ended" : "other");
 const PHASES: Record<Kind, readonly [Phase, string][]> = {
   live: [["all", "All"], ["unresolved", "Unresolved"], ["active", "Running"], ["other", "Other"], ["ended", "Ended"]],
   paper: [["all", "All"], ["active", "Running"], ["ended", "Sealed"]],

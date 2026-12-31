@@ -55,7 +55,7 @@ def report(ledger, trial_id: int | None, directory: str | None = None, at: str |
             found = {"source": "sealed", **runs.report_of(conn, trial_id)}
             if found["headline"] is not None:
                 found["annual_return_interval"] = comparison.annual_return_interval(conn, trial_id)
-            if tables or exposures or account or cache_directory:
+            if tables or exposures or account or cache_directory or reproduction_trial is not None:
                 read = runs.table_facts(conn, trial_id)
     if review is not None:
         assert cache_directory is not None  # refused above
