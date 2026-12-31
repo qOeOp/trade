@@ -42,7 +42,7 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LIVE_PASSPHRASE_UNAVAILABLE: "The remote host could not check the passphrase now. Try again; nothing was started.",
   LIVE_KEY_ON_HOST: "The machine's API keys are saved and removed on the machine itself: sudo /opt/trade-exec/live-key.",
   LIVE_MARKET_TERMS: "The market directory does not hold usable contract terms for these contracts today. Wait for the market to update, then try again.",
-  LIVE_DOCKER_UNAVAILABLE: "Docker on the machine did not answer, or no longer holds this run's process. Check Docker there.",
+  LIVE_DOCKER_UNAVAILABLE: "Docker on the machine did not answer, could not start this run's process, or no longer holds it. Check Docker there.",
   LIVE_OBSERVATION_STALE: "The account read took too long to be trusted. Check the account again.",
   LIVE_CREDENTIAL_UNMANAGED: "This run was prepared without a saved API key, so it cannot start. Prepare a new run.",
   LIVE_CREDENTIAL_STORE: "The keys saved on the machine could not be read or written completely. Send the same request again; if it stays so, check the Live directory there.",
