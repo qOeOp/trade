@@ -32,6 +32,7 @@ test("what the move ends: an unpublished ledger kept for good, a published one's
   assert.match(published, /2 Paper runs are stopped and sealed: cs-a, #7/);
   const unread = text(Ends({ ledger: ledger(), open: null, running: null }));
   assert.match(unread, /neither continued nor closed after the move \(the lines cannot be read just now\)/);
+  assert.match(text(Ends({ ledger: ledger(), open: "reading", running: [] })), /after the move \(the lines are being read\)/);
   assert.match(unread, /Paper's runs cannot be read just now/);
 });
 
@@ -51,15 +52,19 @@ test("a ledger that cannot be read offers no move and claims nothing about it", 
 
 test("a confirmation is sent once, its refusal shown until one is taken, and then shown here and in the status bar", async () => {
   const runner = hooks({ effects: "deps" }), sent = [], bar = [];
+  let loading = true;
   const confirmed = ledger({ cutover: { version: "0.10.0", line: "v0.10" } }), answers = [{ code: "SETUP_UNAVAILABLE", message: "down" }, confirmed];
   const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react,
-    "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-ended", closed: true }, { name: "cs-open", closed: false }], loaded: true, error: null }) },
+    "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-ended", closed: true }, { name: "cs-open", closed: false }], loaded: true, loading, error: null }) },
     "state/ledgerPages": { showLedger: (l) => { bar.push(l); } }, "widgets/FirstRun": { Failure: function Failure() { return null; } },
     "lib/setupApi": { readLedger: async () => ledger(), confirmCutover: (version) => { sent.push(version); return new Promise((done) => setImmediate(() => done(answers.shift()))); }, withdrawCutover: async () => { sent.push("back"); return ledger(); } } } });
   const draw = () => drawn(runner.settle(ConfirmCutover, { version: "0.10.0", close() {} })), later = () => new Promise((done) => setTimeout(done, 5));
   const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
   draw(); await later();
-  assert.deepEqual(walk(draw()).find((node) => node.type?.name === "Ends").props.open, ["cs-open"], "the closed line is not named");
+  const open = () => walk(draw()).find((node) => node.type?.name === "Ends").props.open;
+  assert.equal(open(), "reading", "an older list is not stated as current");
+  loading = false;
+  assert.deepEqual(open(), ["cs-open"], "the closed line is not named");
   button(draw()).props.onClick();
   assert.equal(button(draw()).props.disabled, true, "not sent twice");
   await later();

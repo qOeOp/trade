@@ -18,7 +18,7 @@ export const lineOf = (version: string) => {
 
 /** What a move to a later line ends, said before it is confirmed: the ledger in use, its open research lines (`open`), and
  *  Paper's runs. */
-export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: string[] | null; running: string[] | null }) {
+export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: string[] | "reading" | null; running: string[] | null }) {
   return (
     <ul className="grid list-disc gap-2 pl-4">
       <li>
@@ -27,7 +27,7 @@ export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: s
           : `It is kept as the branch ${ledger.line} of ${ledger.repository ?? "your DoltHub repository"}, whose main the new line's ledger replaces (a forced push), and as an archive on this computer.`}
         {" "}Research goes on in a new, empty ledger of the new line.
       </li>
-      <li>{open === null ? "A research line still open can be neither continued nor closed after the move (the lines cannot be read just now)."
+      <li>{open === null || open === "reading" ? `A research line still open can be neither continued nor closed after the move (the lines ${open ? "are being read" : "cannot be read just now"}).`
         : open.length === 0 ? "No research line is open."
         : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. Close what you want closed before you confirm.</>}</li>
       <li>{running === null ? "Any Paper run is stopped and sealed (Paper's runs cannot be read just now)."
@@ -44,7 +44,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   const { refusal, asking, ask } = useAsk((answer) => { setLedger(answer); showLedger(answer); });
   const runs = useListingAt(null)?.runs ?? null;
   const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
-  const index = useResearchLines(), open = index.loaded && !index.error ? index.lines.filter((l) => !l.closed).map((l) => l.name) : null;
+  const index = useResearchLines(), open = index.error ? null : !index.loaded || index.loading ? "reading" : index.lines.filter((l) => !l.closed).map((l) => l.name);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const line = version ? lineOf(version) : null;
 
