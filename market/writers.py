@@ -97,7 +97,7 @@ def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int
     """market.write_bars: integer bars (series.PRICE_SCALE, VOLUME_SCALE) as engine external Bars, each event at its
     close, volumes rounded half up to the instrument's `size_precision`: Nautilus's matching engine skips every bar
     whose volume precision differs from its instrument's, so a contract whose history traded finer than today's
-    size step would neither fill nor mark (#5613)."""
+    size step would neither fill nor mark (#5613). `came`, when given, is when each was handed over (ns), else its close."""
     price_scale, volume_scale = series.PRICE_SCALE, series.VOLUME_SCALE
     from nautilus_trader.persistence import BarDataWrangler
     ts = (bars["ts_open"].astype(np.int64) + step_ms - 1) * 1_000_000
@@ -114,9 +114,10 @@ def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int
     for offset in range(0, len(ts), CHUNK):
         part = slice(offset, offset + CHUNK)
         stamps = pa.array(ts[part], pa.int64()).cast(pa.timestamp("ns", "UTC"))
+        came = pa.array(bars["came"][part], pa.int64()).cast(pa.timestamp("ns", "UTC")) if "came" in bars else stamps
         table = pa.table({**{name: nautilus_decimal(bars[name][part], price_scale) for name in ("open", "high", "low", "close")},
                           "volume": nautilus_decimal(volume[part], volume_scale),
-                          "ts_event": stamps, "ts_init": stamps}).replace_schema_metadata(
+                          "ts_event": stamps, "ts_init": came}).replace_schema_metadata(
             {"bar_type": bar_type, "instrument_id": instrument_id, "price_precision": str(price_precision),
              "size_precision": str(size_precision)})
         sink = pa.BufferOutputStream()

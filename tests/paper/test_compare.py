@@ -504,7 +504,7 @@ class InputTests(unittest.TestCase):
             key = "remote-0123456789ab" if remote else "k"
             locked.assert_called_once_with(profile, f"paper-compare-{key}-7" if remote else "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
-                             [(f"trade-paper-compare-{key}-7-{stage}",) for stage in ("native", "audit", "received-native", "received-audit")])
+                             [(f"trade-paper-compare-{key}-7-{stage}",) for stage in ("native", "audit", "received-native", "received-audit", "late-native", "late-audit")])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 

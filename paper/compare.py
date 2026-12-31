@@ -162,6 +162,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
+            "matched_on_arrival": True,  # the Sandbox matches a bar when the run receives it
             "ended": delistings.of(read), "gate": {"unsent": unsent, **given_up, "klines": klines},
             "noticed": {**read.scheduled, **{symbol_of(iid): at for iid, at in read.noticed.items()}},
             "delisted": {order: line["termination_ns"] for line in read.settlements.values()
@@ -216,7 +217,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     key = f"remote-{remote.key}-" if remote else ""
     with operation(profile, f"paper-compare-{key}{paper_id}"), ExitStack() as copied:
         name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
-        for stage in ("native", "audit", "received-native", "received-audit"):  # under the lock only a killed comparison of this run left them
+        for stage in ("native", "audit", "received-native", "received-audit", "late-native", "late-audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
         if remote is None:
             with db.connect(profile, "reader") as conn:
