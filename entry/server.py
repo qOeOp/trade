@@ -48,7 +48,6 @@ from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdr
                             parse, releases)
 from entry.rules import RULES
 
-
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
