@@ -249,6 +249,13 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
     return trial["trial_id"]
 
 
+def brief_code(trial_id: int, source_sha256: str) -> str:
+    """The code a source review of this precheck is recorded with. Only the brief the product writes for the reviewer
+    states it (report.runs.review_directory), so a reviewer sent an author's own brief has to read that one first
+    (#4061). Derived, not stored, and no secret: it shows which brief was read, not who read it."""
+    return hashlib.sha256(f"source review brief {trial_id} {source_sha256}".encode()).hexdigest()[:12]
+
+
 def _check_body(body) -> None:
     def invalid(why: str, *missing: str):
         return refuse("REVIEW_INVALID", why, missing=missing,
@@ -271,11 +278,11 @@ def _check_body(body) -> None:
 
 
 def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, candidate: str | None = None,
-                  image_digest: str | None = None) -> dict:
+                  image_digest: str | None = None, brief: str | None = None) -> dict:
     """Append an independent source review of one precheck trial as a source_review row; one commit. A passed
     review needs a precheck that completed cleanly (execution.completed_cleanly): one that did not shows no running
     source. With `candidate` and `image_digest` (what the reviewer read and ran), the trial must be a precheck of
-    that candidate's source on that image (PRECHECK_NOT_FOUND)."""
+    that candidate's source on that image (PRECHECK_NOT_FOUND) and `brief` its brief_code (REVIEW_BRIEF_UNREAD)."""
     _check_body(body)
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 100:
         raise refuse("REVIEW_INVALID", "the reviewer is a nonempty name of at most 100 characters",
@@ -291,6 +298,9 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
                     "precheck", source, image_digest):
                 raise refuse("PRECHECK_NOT_FOUND", f"trial {trial_id} is no precheck of {candidate} on {image_digest}",
                              missing=(str(trial_id),))
+            if brief != brief_code(trial_id, source):
+                raise refuse("REVIEW_BRIEF_UNREAD", f"{brief!r} is not the code in the product's brief for the review "
+                             f"of precheck trial {trial_id}", missing=("--brief-code",))
         trial = trial_identity(conn, trial_id)
         captured = execution.read_capture(conn, trial_id)
         if trial["purpose"] != "precheck" or captured["status"] != "captured":

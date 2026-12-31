@@ -635,6 +635,7 @@ uv run --frozen python -m cli.main replay precheck --ledger "$LEDGER" --market-d
 uv run --frozen python -m cli.main source review --ledger "$LEDGER" --candidate acceptance@1 \
   --runtime "$(jq -r .image_ref "$STRATEGY_WORKDIR/precheck.json")" \
   --trial-id "$(jq -r .trial_id "$STRATEGY_WORKDIR/precheck.json")" --verdict passed \
+  --brief-code "$(sed -n 's/.*--brief-code \([0-9a-f]*\).*/\1/p' "$STRATEGY_WORKDIR/precheck-review/brief.md")" \
   --items "$STRATEGY_WORKDIR/items.json" --reviewer paired-acceptance
 uv run --frozen python -m cli.main line select --ledger "$LEDGER" --start acceptance@1 --slug paired-acceptance
 uv run --frozen python -m cli.main replay explore --ledger "$LEDGER" --line paired-acceptance \

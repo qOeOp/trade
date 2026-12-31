@@ -15,7 +15,7 @@ from ledger import db, execution, native_reports, problems, sealed_runs
 from shared.errors import Refusal
 from registration import precheck
 from replay import entry, reproduce
-from report import single, status
+from report import runs, single, status
 from tests.ledger.dolt import BINARY, DAY, IDENTITY, JAN, MARKET_DAY, SKIP
 from tests.registration.world import DEC31, FEB, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld
@@ -87,8 +87,8 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertIn("+G3 fixture duty: adopted | reviewed", (directory / "source.diff").read_text())
         held = db.profile(self.world.profile)
         self.assertNotEqual(held.kind, "active")
-        self.assertIn(f"--trial-id {trial_id} --ledger {held.name}`", (directory / "brief.md").read_text(),
-                      "the review is recorded in the ledger the precheck is in")
+        self.assertRegex((directory / "brief.md").read_text(), rf"--trial-id {trial_id} --brief-code \w+ --ledger {held.name}`",
+                         "the review is recorded in the ledger the precheck is in")
         with mock.patch.object(db, "profiles", return_value={}):  # `ledger temp`'s: a profile file beside its service
             single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None, None,
                           False, False, str(self.world.output("review-file")))
@@ -97,7 +97,7 @@ class PrecheckCacheTests(unittest.TestCase):
         with mock.patch.object(db, "profile", return_value=dataclasses.replace(held, kind=None)):  # the services'
             single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None, None,
                           False, False, str(self.world.output("review-own")))
-        self.assertIn(f"--trial-id {trial_id}` (its", (self.world.output("review-own") / "brief.md").read_text())
+        self.assertRegex((self.world.output("review-own") / "brief.md").read_text(), rf"--trial-id {trial_id} --brief-code \w+` \(its")
         technical = json.loads((directory / "report.json").read_text())
         self.assertEqual(len(technical["orders"]), 2)
         handed = "".join(path.read_text() for path in directory.iterdir())
@@ -131,6 +131,26 @@ class PrecheckCacheTests(unittest.TestCase):
     def second_review(self, trial_id, directory, first, output):
         return single.report(self.world.profile, trial_id, str(self.world.output(directory)), None,
                              review=str(self.world.output(output)), first_precheck=str(self.world.output(first)))
+
+    def test_a_passed_precheck_s_answer_hands_over_the_review(self):
+        """#4061: an author that had to ask for the review directory wrote its own brief once its context was compacted."""
+        def handed(trial_id, name):
+            return runs.handed_to_review(self.world.profile, trial_id, self.world.output(name).resolve())
+
+        first = self.checked("first")["trial_id"]
+        brief = self.world.output("first-review").resolve() / "brief.md"
+        self.assertEqual(handed(first, "first")["send_to_reviewer"], f"Read {brief} and do the source review it describes.")
+        source = precheck.trial_identity(self.world.conn, first)["source_sha256"]
+        self.assertIn(f"--brief-code {precheck.brief_code(first, source)} ", brief.read_text())
+        again = handed(first, "first")  # its path is taken: the precheck stands, the call for another is given
+        self.assertIsNone(again["send_to_reviewer"])
+        self.assertIn(f"--trial-id {first} --directory {self.world.output('first').resolve()} --review NEW`", again["next_actions"][0])
+        second = self.checked("second", trade_start=10, end=12)["trial_id"]
+        told = handed(second, "second")  # its review reads the first one's cache too, whose path the ledger does not hold
+        self.assertIsNone(told["send_to_reviewer"])
+        self.assertIn(f"--first-precheck OUTPUT`, OUTPUT the output directory of the source's first precheck (trial {first})",
+                      told["next_actions"][0])
+        self.assertFalse(self.world.output("second-review").exists())
 
     def test_a_second_precheck_s_reviewer_gets_the_first_one_s_technical_facts_too(self):
         first = self.checked("first")["trial_id"]

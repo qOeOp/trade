@@ -29,7 +29,10 @@ def replay_precheck(args):
     from replay import entry
     found = entry.precheck(research_profile(args), profiles.market(args.market), args.market_day, args.candidate,
                            args.runtime, list(args.runner_argv), Path(args.output), args.line)
-    return found, 0 if found["status"] == "passed" else 1
+    if found["status"] != "passed":
+        return found, 1
+    from report import runs
+    return {**found, **runs.handed_to_review(research_profile(args), found["trial_id"], Path(found["path"]))}, 0
 
 
 def replay_run(args):
@@ -117,12 +120,13 @@ COMMANDS = [
          epilog="Read inside that image by the isolated analysis container (replay analyze): no network, nothing of "
                 "this host mounted. Any other image is refused IMAGE_NOT_RECORDED."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
-        "a precheck trial with its start receipt and execution capture; the new --output directory; the market "
-        "exported fresh",
+        "a precheck trial with its start receipt and execution capture; the new --output directory and, passed, its "
+        "source reviewer's beside it (`<output>-review`); the market exported fresh",
         "purpose, trial_id, source_sha256, image_ref, export_sha256, comparable_config_sha256, status (passed or "
         "failed), problems, path, technical (populations, activity and plan checks, order_funnel; no return, "
         "drawdown, ratio, win rate or cost measure), scope, exposure_exemption {trading_days, "
-        "maximum_exempt_days, note}; exit 1 unless passed"),
+        "maximum_exempt_days, note}, and passed send_to_reviewer (the whole message to a fresh source reviewer, sent "
+        "as it is; null when next_actions gives the call for it); exit 1 unless passed"),
          LEDGER, MARKET, market_day(required=True), CANDIDATE,
          RUNTIME,
          option("--line", help="the open research line whose development period the trading window lies in; without "

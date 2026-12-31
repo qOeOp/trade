@@ -148,9 +148,13 @@ class PrecheckTests(unittest.TestCase):
             with self.subTest(candidate=candidate, digest=digest, target=target):
                 self.assertEqual(refused(precheck.record_review, self.world.profile, {**body, "trial_id": target}, "b",
                                          candidate=candidate, image_digest=digest).code, "PRECHECK_NOT_FOUND")
+        named = {"candidate": self.candidate["candidate"], "image_digest": IDENTITY["image_digest"]}
+        source = sha(self.data)
+        for brief in (None, "", precheck.brief_code(trial_id + 1, source)):  # none read, or another precheck's (#4061)
+            self.assertEqual(refused(precheck.record_review, self.world.profile, body, "b", **named, brief=brief).code,
+                             "REVIEW_BRIEF_UNREAD")
         self.assertEqual(self.world.seq(), seq)
-        recorded = precheck.record_review(self.world.profile, body, "b", candidate=self.candidate["candidate"],
-                                          image_digest=IDENTITY["image_digest"])
+        recorded = precheck.record_review(self.world.profile, body, "b", **named, brief=precheck.brief_code(trial_id, source))
         self.assertEqual(recorded["trial_id"], trial_id)
 
     # Admission

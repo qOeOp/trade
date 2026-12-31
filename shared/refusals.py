@@ -272,6 +272,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
+    "REVIEW_BRIEF_UNREAD": ("Read the brief.md that `send_to_reviewer` names in the answer of `replay precheck`, or of "
+                            "`replay report --review` with the precheck's --trial-id and --directory; review again by "
+                            "it alone, whatever another brief said, and pass the code it states.",),
     "PRECHECK_CAPTURE_MISSING": ("Run `replay precheck` for the source and review that trial.",),
     # The closing history test's verdict (report/history.py), required by Live
     "CANDIDATE_FALSIFIED": ("Pick another candidate that its line's closing history test passed "

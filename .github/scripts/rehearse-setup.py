@@ -277,7 +277,9 @@ def reviewed(agent: Agent, release: str, name: str, *line: str, candidate: str =
         raise RuntimeError(f"precheck: {json.dumps(precheck)[:1500]}")
     (DATA / "workspace/items.json").write_text(json.dumps(
         {item: {"status": "passed", "note": "the rehearsal's precheck"} for item in ("api", "causal", "activity", "readiness")}))
-    return agent.run("source_review", candidate=candidate, runtime=replay_runtime(release),
+    brief = DATA / f"workspace/precheck-{name}-review/brief.md"  # a release before #4061 writes none and asks no code
+    code = {"brief_code": re.findall(r"brief_code=([0-9a-f]+)", brief.read_text())[0]} if brief.exists() else {}
+    return agent.run("source_review", candidate=candidate, runtime=replay_runtime(release), **code,
                      trial_id=precheck["trial_id"], verdict="passed", items="items.json", reviewer="rehearsal")["review_id"]
 
 
