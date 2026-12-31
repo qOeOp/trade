@@ -1,0 +1,1 @@
+- Fixed — Live: a run that holds nothing and meets a Binance ban starts again after the ban. The ban also refuses the deletion of Nautilus's listen key on the way out, and the run ended `unresolved` for it, keeping its account (#6769).

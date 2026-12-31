@@ -1383,6 +1383,65 @@ class LiveTests(unittest.TestCase):
                 start_again(self.held_snapshot(), says=says)
             self.assertFalse(live.resumable(self.output))
 
+    def test_only_a_ban_that_refuses_the_disconnect_of_an_interrupted_flat_start_hands_it_back(self):
+        """#6769: rc7's run raises when Binance refuses the deletion of its listen key, as a ban does."""
+        args = self.armed_run()
+        journal = (self.output / "events.jsonl").read_text()
+        order, position = mock.Mock(), mock.Mock()
+
+        def ends(*, says=live.UNDISCONNECTED, ban=60.0, orders=(), positions=(), before=lambda session: None,
+                 interrupted=True, snapshot=None, storage=True):
+            (self.output / "events.jsonl").write_text(journal)
+
+            def builds(session, *_, **__):
+                node = session.node = mock.Mock(cache=native_cache_mock())
+                node.cache.orders.return_value, node.cache.positions_open.return_value = [], list(positions)
+                session.sources = {"BTCUSDT": mock.Mock(replay_integrity_findings=mock.Mock(return_value=[]))}
+
+                def run():
+                    session.started = 1.0
+                    session.interrupting = interrupted
+                    session.begin_stop("interrupted" if interrupted else "requested")
+                    before(session)
+                    raise RuntimeError(says)
+                node.run.side_effect = run
+                return node
+
+            with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=snapshot or self.flat_snapshot()), \
+                    mock.patch.object(live, "LiveCache") as cache, mock.patch.object(live, "KlineEvents"), \
+                    mock.patch.object(live, "pending_orders", return_value=list(orders)), \
+                    mock.patch.object(live.binance_ban, "left", return_value=ban), \
+                    mock.patch.object(live, "build_node", side_effect=builds):
+                cache.return_value.health.return_value = True
+                if not storage:
+                    cache.return_value.health.side_effect = OSError("the cache keeps nothing")
+                return live.execute(args)
+
+        self.assertEqual(ends(), live.INTERRUPTED)
+        self.assertEqual(self.events()[-1]["event"], "interrupted")
+        self.assertTrue(live.resumable(self.output))
+        # As the installed Nautilus says it.
+        self.assertIn(live.UNDISCONNECTED.removesuffix("BINANCE").encode(),
+                      Path(nautilus_trader._libnautilus.__file__).read_bytes())
+        for name, case in {
+                "no ban is known": {"ban": 0.0},
+                "an order is open or unanswered": {"orders": [order]},
+                "a position is open": {"positions": [position]},
+                "it was not stopping as an interruption": {"interrupted": False},
+                "the run had failed": {"before": lambda session: setattr(session, "failed", True)},
+                "a held start": {"snapshot": self.held_snapshot()},
+                "another error too": {"says": f"{live.UNDISCONNECTED}; {live.STORAGE}: a write failed"},
+                "an unresolved submission": {"says": "Submission recovery incomplete at shutdown: unresolved client "
+                                                     f"order IDs [x]; {live.UNDISCONNECTED}"},
+                "the data client too": {"says": "Failed to disconnect data clients: BINANCE"}}.items():
+            with self.subTest(name), self.assertRaises(RuntimeError):
+                ends(**case)
+            self.assertIn("unresolved", [row["event"] for row in self.events()], name)
+            self.assertFalse(live.resumable(self.output), name)
+        # The one error is forgiven, but storage that keeps nothing still ends the run.
+        self.assertEqual(ends(storage=False), 1)
+        self.assertFalse(live.resumable(self.output))
+
     def test_a_start_again_whose_socket_disconnects_before_verification_is_interrupted(self):
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
