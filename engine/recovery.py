@@ -296,6 +296,8 @@ def compare(uninterrupted: list[str], recovered: list[str], cuts: int) -> None:
     first = next((index for index, (one, other) in enumerate(zip(uninterrupted, recovered, strict=False))
                   if one != other), min(len(uninterrupted), len(recovered)))
     raise Refusal("RECOVERY_DIVERGES", f"after {cuts} simulated Paper recovery the source made {len(recovered)} orders "
-                                       f"where the uninterrupted replay made {len(uninterrupted)}, differing from order "
-                                       f"{first + 1}: uninterrupted {uninterrupted[first:first + 1]} / recovered "
+                                       f"where the uninterrupted replay made {len(uninterrupted)}. Possible causes: "
+                                       "on_save and on_load do not carry all its state; its instances act on state they "
+                                       "share on the bar that writes it, which can differ between any two replays. The "
+                                       f"orders differ from order {first + 1}: uninterrupted {uninterrupted[first:first + 1]} / recovered "
                                        f"{recovered[first:first + 1]}"[:2500])

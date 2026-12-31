@@ -354,7 +354,9 @@ REFUSALS: dict[str, str] = {
     "PAPER_RECOVERY_UNAVAILABLE": "Paper has no consistent native checkpoint or cannot safely continue it; the "
                                   "original run is retained instead of starting a new account.",
     "RECOVERY_DIVERGES": "A replay recovered as Paper recovers it (engine.recovery) made other decisions than the "
-                         "uninterrupted replay, or its instances did not start again.",
+                         "uninterrupted replay, or its instances did not start again. Instances that act on state they "
+                         "share on the bar that writes it can differ here without a restart too: Nautilus calls one "
+                         "bar's subscribers in random order.",
     "RECOVERY_UNSUPPORTED": "A source that declares Paper recovery sets a timer, or has other subscriptions than "
                             "the fixed ones a Paper checkpoint can hold, so Paper could never resume it.",
     "RECOVERY_UNCHECKED": "A recovery check's window had no cut after an instance started, so it recovered nothing.",
