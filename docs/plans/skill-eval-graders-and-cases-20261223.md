@@ -122,3 +122,5 @@ against each) were not kept, so whether answer or judge was wrong is unknown.
 research-round and reads research-start's `readiness.md` from there, a sound path, but `skill-fired.md` accepted research-start alone: over 24 runs
 on two texts `criteria` passed 22 and `skill-fired` 0. Their own `skill-fired.md` now accepts either skill; an answer given with no skill or another
 one still fails. `criteria` is unchanged. With the new check: `skill-fired` 6 of 6, `criteria` 5 of 5, and one run whose judge returned no verdict.
+
+Owner's approval, 2026-12-31: 「同意修改两个评测用例的评分规则吗？」: 「同意」 (#6854).
