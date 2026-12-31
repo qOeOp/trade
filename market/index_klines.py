@@ -1,10 +1,10 @@
 """The closes of Binance's 5-minute index klines (engine.index_klines.SERIES, a table each; docs/plans/premium-index-20261224.zh.md),
 stored exactly and kept by market.follow for every contract month the klines hold.
 
-Each contract's month is one file. Its days come from the monthly archive, then the daily ones, then, a day later, public
+Each contract's month is one row group of the month's file, written once a round for all of them. Its days come from the monthly archive, then the daily ones, then, a day later, public
 REST: monthly archives leave whole days out. A row Binance took no sample for (count 0: an outage, a suspension, after a
-delisting) repeats the last value and is dropped, as is one with a number that is none; nothing is filled in. A file without
-rows is a month no source has anything of for a member, though they have for others; no file is a month not imported.
+delisting) repeats the last value and is dropped, as is one with a number that is none; nothing is filled in. A contract
+the file names in files.NONE is one no source has anything of in the month, though they have for others; one it does not hold is not imported.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from shared.errors import Refusal
 
 
 SECONDS = 3600  # the longest one call starts groups of contracts for
-GROUP = 50  # contracts a download and a write take together
+GROUP = 50  # contracts a download takes together
 WORKERS = 16
 FEW = 3  # days asked for one by one rather than by the month's archive
 READ = ("open_time", "close", "count")
@@ -126,23 +126,25 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
 
 
 def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], refused: Callable[[str, Exception], None]) -> int:
-    """Add each contract's rows of the days its file lacks, all under one import lock; the rows added."""
-    market, definition, added, written = files.open_market(profile, "import"), schema.TABLES[table], 0, []
+    """Add each contract's rows of the days the month's file lacks of it, all in one write; the rows added. One without any
+    is named absent there, unless the file has it."""
+    market, added, rows = files.open_market(profile, "import"), 0, {}
     with files.lock(market):
-        for symbol, (opens, closes) in gathered.items():
+        known = {entry.symbol for entry in files.entries(market, table, list(gathered), clock.day_ms(month), clock.day_ms(clock.next_month(month)))}
+        for symbol, stored in files.month_rows(market, table, month, gathered).items():
+            opens, closes = gathered[symbol]
+            held = np.unique(stored["ts_open"].to_numpy() // sources.DAY)
+            fresh = ~np.isin(opens // sources.DAY, held)  # another import's days stay as it wrote them
             try:
-                stored = pa.Table.from_batches(files.scan(market, None, table, [symbol], clock.day_ms(month),
-                                                          clock.day_ms(clock.next_month(month))), definition.schema)
-                held = np.unique(stored["ts_open"].to_numpy() // sources.DAY)
-                fresh = ~np.isin(opens // sources.DAY, held)  # another import's days stay as it wrote them
-                new = rows_of(table, symbol, (opens[fresh], closes[fresh]))
-                if new.num_rows or not files.entries(market, table, [symbol], clock.day_ms(month), clock.day_ms(clock.next_month(month))):
-                    merged = pa.concat_tables([stored, new]).sort_by("ts_open").combine_chunks()
-                    written.append(files.write_file(market, table, month, symbol, merged.to_batches()))
-                    added += new.num_rows
+                new = files.contract_rows(table, month, symbol, rows_of(table, symbol, (opens[fresh], closes[fresh])).to_batches())
             except Refusal as exc:
                 refused(symbol, exc)
-        files.place(market, written)
+                continue
+            if new.num_rows or symbol not in known:
+                rows[symbol] = pa.concat_tables([stored, new]).sort_by("ts_open").combine_chunks()
+                added += new.num_rows
+        if rows:
+            files.place(market, [files.write_contracts(market, table, month, rows)])
     return added
 
 
@@ -213,10 +215,10 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 del due[symbol]
                 entry["left"] += 1
             others = any(months.get(month) for months in stored.values())
-            nothing, asked = {}, 0
+            nothing, asked, gathered = {}, 0, {}
             for at in range(0, len(due), GROUP):
                 group = dict(list(due.items())[at:at + GROUP])
-                if down or time.monotonic() >= until or superseded():
+                if ended or down or time.monotonic() >= until or superseded():
                     entry["left"] += len(group)
                     continue
                 asked += len(group)
@@ -235,7 +237,6 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 recent = {symbol: days for symbol, result in results.items() if not isinstance(result, Exception) and (
                     days := sorted(day for day in result[1] if (today - day).days <= sources.SETTLE_DAYS))}
                 traded = files.traded_after(reader, {symbol: days[0] - timedelta(days=1) for symbol, days in recent.items()})
-                ready = {}
                 for symbol, result in results.items():
                     if isinstance(result, Exception):
                         refused(symbol, result)
@@ -251,24 +252,22 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                     held = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens // sources.DAY)}
                     nothing[symbol] = {day for day in group[symbol] if day not in held and not (waits and day >= recent[symbol][0])}
                     if len(opens):
-                        ready[symbol] = (opens, closes)
-                others = others or bool(ready)
-                try:
-                    entry["rows"] += _write(profile, table, month, ready, refused) if ready else 0
-                except Exception as exc:
-                    for symbol in ready:
-                        refused(symbol, exc)
-                if ended:
-                    return
+                        gathered[symbol] = (opens, closes)
+            others = others or bool(gathered)
+            empty = (np.empty(0, np.int64), np.empty(0, np.int64))
+            if others and not ended:
+                gathered = {**{symbol: empty for symbol in nothing if month not in stored.get(symbol, {})}, **gathered}
+            try:
+                entry["rows"] += _write(profile, table, month, gathered, refused) if gathered else 0
+            except Exception as exc:
+                for symbol in gathered:
+                    refused(symbol, exc)
+            if ended:
+                return
             if not nothing:
                 continue
             if not others:  # the fault may be the source's or this code's: every contract is asked again
                 entry["left"] += sum(bool(days) for days in nothing.values())  # the others wait, counted above
                 continue
             absent.update((table, symbol, day) for symbol, days in nothing.items() for day in days)
-            empty = (np.empty(0, np.int64), np.empty(0, np.int64))
-            try:
-                _write(profile, table, month, {symbol: empty for symbol in nothing if month not in stored.get(symbol, {})}, refused)
-            except Exception as exc:
-                refused("*", exc)
             log(f"{table} {month:%Y-%m}: {asked} of {len(due)} contracts asked for, {entry['rows']} rows this round")

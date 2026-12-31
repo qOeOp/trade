@@ -26,9 +26,9 @@ the old line's branch gives back; the Paper database in that volume has no other
 archive stays whole: the others go once the new generation runs, but for a local ledger's (prune `keep_ledgers`). The market directory (`$TRADE_DATA/market`) goes into
 the same archive, but its lock, only when its members were recorded under another universe rule than the version's
 (market/universe.py RULE, raised only with a new line) or the version's line is the one whose import stores held months
-differently (market/files.py REBUILT_LINE): market import builds it anew from the deployment's range
-(`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/files.py retired:
-a table of an earlier version), which goes into the archive's `market-retired/`.
+differently (market/directory.py REBUILT_LINE): market import builds it anew from the deployment's range
+(`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/directory.py retired:
+a table of an earlier version, or one it stored otherwise, which market import builds anew), which goes into the archive's `market-retired/`.
 
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the setup container's.
 """
@@ -92,10 +92,10 @@ ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line'
 # Run in the version's service image with the reader's profile: where the host's ledger publishes (publish.where).
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
 # Run in the version's service image by archiver: the archive, told by the version's own market code whether its
-# cutover builds the market directory anew (market/files.py stale) and what in it the version no longer stores (retired).
-ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import files, "
-                   "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE), "
-                   "files.retired)")
+# cutover builds the market directory anew (market/directory.py stale) and what in it the version no longer stores (retired).
+ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import directory, "
+                   "universe\ngeneration.main(sys.argv[1:], lambda root: directory.stale(root, universe.RULE, publish.LINE), "
+                   "directory.retired, directory.restored)")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
 LOCAL = "local"  # TRADE_RESEARCH_ORIGIN of a ledger kept on the user's computer, with no repository (ledger/service.py)
@@ -338,13 +338,15 @@ def pruner(data: Path, name: str, service: str, keep_ledgers: bool = False) -> l
 
 
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
-            stale: Callable[[Path], bool] | None = None, retired: Callable[[Path], list[Path]] | None = None) -> bool:
+            stale: Callable[[Path], bool] | None = None, retired: Callable[[Path], list[Path]] | None = None,
+            restored: Callable[[Path], bool] | None = None) -> bool:
     """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says this version builds
     it anew, else what `retired` says the version no longer stores in it (ARCHIVER_SCRIPT), into `data/archive/name`,
     by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
     it). Every step can run again after an interruption; a source that is a link, on another file system or already
-    archived is refused before anything moves. Whether the market directory went into the archive."""
+    archived is refused before anything moves. Whether market data went into the archive that market import builds
+    anew: the market directory, or a table `restored` names."""
     target = data / ARCHIVE / name
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     for _, folder in MOVED:
@@ -378,7 +380,7 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
             raise SystemExit(f"{place} is already archived and {child} would replace it; nothing more was moved")
     for child, place in moves:
         os.rename(child, place)
-    return moved.is_dir()
+    return moved.is_dir() or restored is not None and (target / RETIRED).is_dir() and any(map(restored, (target / RETIRED).iterdir()))
 
 
 def prune(data: Path, name: str, keep_ledgers: bool = False) -> list[str]:
@@ -613,7 +615,7 @@ class Generation:
             # The tgz holds all but the mirror.
             taken = archive_data(self.host.docker, data, journal["archive"], service, MIRROR,
                                  timeout=ARCHIVE_SECONDS).split() == [MARKET]
-            # A market the archive took is built anew by market import, even one that was stopped.
+            # What the archive took of the market is built anew by market import, even one that was stopped.
             self.write({**journal, "phase": "archived", **({"market": "running"} if taken else {})})
             print(f"Archived the ledger's data in {data / ARCHIVE / journal['archive']}; the next tick starts the "
                   "new generation's ledger", flush=True)
@@ -653,14 +655,14 @@ def new_line(source, routed: str) -> bool:
 
 
 def main(argv: list[str], stale: Callable[[Path], bool] | None = None,
-         retired: Callable[[Path], list[Path]] | None = None) -> None:
+         retired: Callable[[Path], list[Path]] | None = None, restored: Callable[[Path], bool] | None = None) -> None:
     """Inside the version's service image (archiver, pruner): `archive DATA NAME [VOLUME [SKIP]]` (the market directory
     when `stale` says so, else what `retired` names in it: ARCHIVER_SCRIPT) or `prune DATA NAME [ledgers]` (keep_ledgers)."""
     if len(argv) >= 3 and not ARCHIVE_NAME.fullmatch(argv[2]):
         raise SystemExit(f"{argv[2]} is not an archive name")
     if len(argv) in (3, 4, 5) and argv[0] == "archive":
         if archive(Path(argv[1]), argv[2], Path(argv[3]) if len(argv) > 3 else None,
-                   argv[4] if len(argv) == 5 else None, stale, retired):
+                   argv[4] if len(argv) == 5 else None, stale, retired, restored):
             print(MARKET)
     elif argv[:1] == ["prune"] and (len(argv) == 3 or (len(argv) == 4 and argv[3] == "ledgers")):
         print(" ".join(prune(Path(argv[1]), argv[2], keep_ledgers=len(argv) == 4)))

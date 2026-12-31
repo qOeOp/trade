@@ -120,10 +120,32 @@ class Overlay(unittest.TestCase):
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
                                              ["metrics"], Path(temporary) / "market")
-            # Its month has a file all the same: a replay runs through a contract without metrics.
-            self.assertTrue(list((Path(temporary) / "market" / "metrics").rglob("BTCUSDT.parquet")))
+            # Its month is held all the same, without rows: a replay runs through a contract without metrics.
+            entry, = files.entries(files.open_market({"root": Path(temporary) / "market"}, "reader"), "metrics")
+            self.assertEqual((entry.symbol, entry.held.rows), ("BTCUSDT", 0))
         metrics.assert_called_once_with("BTCUSDT", DAY_MS, DAY_MS + 20 * MINUTE, patient=False)
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["metrics"], 0)
+
+    def test_an_import_of_another_contract_meanwhile_ends_no_comparison(self):
+        """#6630: the real month file is every contract's, and market import replaces it while REST is read."""
+        market = files.open_market(self.market, "import")
+
+        def give(symbol: str, at: int) -> None:
+            with files.lock(market):
+                files.place(market, [files.write_file(market, "metrics", date(2026, 11, 1), symbol, [
+                    preliminary.stored_metrics.batch([(symbol, at, "10", "1", "1", "1")])])])
+        give("BTCUSDT", DAY_MS)
+
+        def rest(symbol, low, high, patient):
+            give("ETHUSDT", DAY_MS)
+            return []
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]), mock.patch.object(preliminary.stored_metrics, "rest_metrics", rest):
+            profile, _ = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
+                                             ["metrics"], Path(temporary) / "market")
+            self.assertEqual([(entry.symbol, entry.held.rows) for entry in files.entries(files.open_market(profile, "reader"), "metrics")],
+                             [("BTCUSDT", 1)])
+        self.assertEqual([entry.symbol for entry in files.entries(market, "metrics")], ["BTCUSDT", "ETHUSDT"])
 
     def test_a_ratio_read_from_rest_is_replayed_as_rest_shows_it_and_an_archived_one_as_before(self):
         """#6410: 1000RATSUSDT's row of 2026-12-24 22:35 UTC, whose shares add up to 1.0001, after a stored archive row."""

@@ -37,8 +37,8 @@ from ledger.coverage import FORMAT as COVERAGE_FORMAT
 from shared import clock, files, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import inputs as registration_inputs, precheck as source_precheck, register, warmup
-from registration import runner as registration_runner, seams as registration_seams
+from registration import inputs as registration_inputs, precheck as source_precheck, register
+from registration import runner as registration_runner, seams as registration_seams, warmup as declared_warmup
 from replay import room, seams
 from runtime import container, pairing
 from runtime.identity import IDENTITY_FIELDS, LAYOUT
@@ -190,12 +190,12 @@ def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T
 def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision: Mapping, identity: Mapping,
                 inspection: Mapping, inputs: Mapping, runner_argv: list[str], window: Mapping,
                 binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
-    """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial,
-    its binding and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner
-    mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
-    written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
-    is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
+    """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial, its binding
+    and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner mounts) for `execute`,
+    which may start only after this returns. A refusal before the trial is written removes the new `workdir`, so --output may
+    be given again (#4967); a stop or a lost connection during the write leaves it to be sealed (replay.watchdog.left, #6313)."""
     seams.outlive_the_reader()
+    declared_warmup.require_klines(identity, revision["source"], revision["entry_class"], inputs, window)
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
@@ -519,7 +519,7 @@ class Unrecorded:
     def export(self) -> dict:
         """Its inputs, exported fresh, so that they go with it (registration.inputs.cleanup): on the Paper host the
         temporary directory persists."""
-        return _export(self.market, self.at, self.argv, True, None, lambda: warmup.declared_klines(
+        return _export(self.market, self.at, self.argv, True, None, lambda: declared_warmup.declared_klines(
             registration_seams.current.resolve_runtime(self.runtime), [(self.source, self.entry_class)]), self.membership_end, self.terms_day,
                        self.settlements, self.notices)[1]
 
@@ -626,7 +626,7 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     exported = None
     try:
         runner, exported = _export(market, at, runner_argv, False, ledger,
-                                   lambda: warmup.declared_klines(identity, [(source, strategy_class)]))
+                                   lambda: declared_warmup.declared_klines(identity, [(source, strategy_class)]))
         with admitted(ledger, "the exploration", reserved(exported, runner["window"], runner["tracks"])) as held:
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
             registration_seams.current.require_ci_build(dict(identity), dict(inspection))
@@ -660,7 +660,7 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
     pairing.check(identity)
     exported = None
     try:
-        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: warmup.declared_klines(
+        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: declared_warmup.declared_klines(
             identity, [(revision["source"], revision["entry_class"])]))
         exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
                     "note": "Only this registration's cited precheck with matching source, runtime, inputs and "

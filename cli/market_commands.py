@@ -65,10 +65,10 @@ def _day_arg(value: str) -> date:
 
 
 def market_init(args):
-    """An empty market directory and its profile (market.init_market); `--kind active` needs the user's authority,
+    """An empty market directory and its profile (market.directory); `--kind active` needs the user's authority,
     isolated and temporary markets are plain directories."""
-    from market import files
-    return files.init_market(args.name, Path(args.root), args.kind)
+    from market import directory
+    return directory.init_market(args.name, Path(args.root), args.kind)
 
 
 def _month_import(module: str, *between: str):
@@ -84,7 +84,7 @@ def _month_import(module: str, *between: str):
 def market_follow(args):
     """Keep the configured range of the market's bars and the named contracts' metrics and complete aggTrades
     imported, unattended; runs until stopped."""
-    from market import follow, notices, scope as ranges
+    from market import follow, health, notices, scope as ranges
     if args.bars_from is None and args.scope_file is None:
         raise refuse("USAGE_ERROR", "market follow needs --bars-from or --scope-file", missing=("--bars-from",))
     if (args.notice_requests is None) != (args.notice_cache is None):
@@ -95,7 +95,7 @@ def market_follow(args):
         threading.Thread(target=notices.serve, args=(Path(args.notice_requests), Path(args.notice_cache)),
                          name="notices", daemon=True).start()
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
-                         Path(args.status) if args.status else follow.default_status(),
+                         Path(args.status) if args.status else health.default_status(),
                          scope_file=Path(args.scope_file) if args.scope_file else None, log=_market_log,
                          report=lambda line: print(line, flush=True))
 
@@ -202,10 +202,10 @@ COMMANDS = [
                 "fallback: a value inexact or outside signed int64 refuses the whole month; a sequence gap within or "
                 "between batches, days or the eve refuses unless the day's raw trades archive fills it."),
     command(_month_import("klines", "intervals"), "market", "import-klines", "import one month of Binance's own klines of longer "
-         "intervals through the stored minutes, one file per contract", (
-        "each contract's month file in kline with the klines of the intervals whose close the stored minutes reach, "
-        "added after the stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
-        "kline; a refused contract leaves the earlier ones' files; no change to bars. Klines of "
+         "intervals through the stored minutes", (
+        "the month's kline file with each contract's klines of the intervals whose close the stored minutes reach "
+        "added after its stored ones, and in kline_flow the trades, quote volume and taker buys Binance gives with each stored "
+        "kline; a refused contract leaves the earlier ones written; no change to bars. Klines of "
         "3m or 5m are in the input identity only of a replay or registration whose sources declare them, so importing them "
         "changes no other",
         "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
@@ -228,10 +228,10 @@ COMMANDS = [
                 "public REST settles when its minutes were restated. A refusal is the first refused contract's, naming "
                 "the contracts written."),
     command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
-         "held, one file per contract", (
-        "sum_open_interest and the three long/short ratios at each create_time in metrics: each contract's month file "
-        "with the published days it lacks added, through the last closed UTC day; a refused contract leaves the earlier "
-        "ones' files; no change to bars, quotes, trades or replay exports",
+         "held", (
+        "sum_open_interest and the three long/short ratios at each create_time in metrics: the month's file with the "
+        "published days each contract lacks added, through the last closed UTC day; a refused contract leaves the earlier "
+        "ones written; no change to bars, quotes, trades or replay exports",
         "month, per_symbol (each contract: from, through (exclusive end day), readings (daily rows, "
         "repeated_rows merged, dropped_rows unusable, empty ratios), unpublished (days without a usable archive), rows), rows (all contracts), "
         "market_day, seconds; daily progress on stderr"), MARKET,
@@ -241,7 +241,7 @@ COMMANDS = [
          epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
                 "Identical repeated rows are merged and counted, any other unusable row is dropped and counted, an unusable "
                 "archive counts as absent; a ratio is rounded half-up to 16 decimals. A member without a usable archive of the "
-                "month, while others hold rows of it, gets a file without rows. A refusal is the first refused contract's, "
+                "month, while others hold rows of it, is stored as an imported month without rows. A refusal is the first refused contract's, "
                 "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
@@ -357,7 +357,7 @@ coverage[].metrics: open interest and long/short ratios (market import-metrics):
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
 coverage[].premium_index, index_price: the closes of Binance's 5-minute premium index and index price klines: months [{month, rows}], first_ms, last_ms (opens),
-uncovered_intervals_ms (the parts no file holds; a file without rows is an imported month without them).
+uncovered_intervals_ms (the parts not imported; an imported month may have no rows).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or
 inferred: computed from the first stored month of a coin exchangeInfo no longer lists, observed at its first minute),

@@ -10,8 +10,9 @@ replay that does not ask for these rows are untouched.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 import functools
 from pathlib import Path
@@ -20,7 +21,6 @@ import time
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 
 from market import files, schema, series, sources, store
 from shared import clock
@@ -37,74 +37,113 @@ SOURCE_SCHEMA = pa.schema([*series.KLINE_SCHEMA, *((name, pa.string()) for name 
 def due(market: files.Market, month: date) -> dict[str, list[str]]:
     """{contract: intervals} of `month` holding klines without their row here."""
     low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
-    stored, flow = ({str(entry.symbol): files.file_bytes(market, entry) for entry in files.entries(market, name, None, low, high)}
-                    for name in ("kline", "kline_flow"))
+    stored, flow = ({str(entry.symbol): entry for entry in files.entries(market, name, None, low, high)} for name in ("kline", "kline_flow"))
 
-    def counts(data: pa.Buffer | None) -> dict[str, int]:
-        if data is None:
-            return {}
-        return {item["values"]: item["counts"] for item in pc.value_counts(
-            pq.read_table(pa.BufferReader(data), columns=["interval"])["interval"]).to_pylist()}
-    found = {}
-    for symbol, data in sorted(stored.items()):
-        own = flow.get(symbol)  # every row here is a kline's: as many rows are the same rows
-        if own is None or pq.read_metadata(pa.BufferReader(own)).num_rows != pq.read_metadata(pa.BufferReader(data)).num_rows:
-            had = counts(own)
-            found[symbol] = [name for name, count in counts(data).items() if had.get(name, 0) != count]
-    return found
+    def rows(entry: files.DataFile | None) -> int:
+        return entry.held.rows if entry is not None and entry.held is not None else 0
+    # Every row here is a kline's: as many rows are the same rows.
+    behind = [symbol for symbol, entry in stored.items() if rows(entry) != rows(flow.get(symbol))]
+
+    def counts(own: dict[str, files.DataFile]) -> dict[str, dict[str, int]]:
+        found: dict[str, dict[str, int]] = {}
+        for entry, batch in files.contract_batches(market, [own[symbol] for symbol in behind if symbol in own], ["interval"]):
+            for item in pc.value_counts(batch.column("interval")).to_pylist():
+                counted = found.setdefault(str(entry.symbol), {})
+                counted[item["values"]] = counted.get(item["values"], 0) + item["counts"]
+        return found
+    held, had = counts(stored), counts(flow)
+    return {symbol: [name for name, count in held[symbol].items() if had.get(symbol, {}).get(name, 0) != count] for symbol in behind if symbol in held}
 
 
-def stored(market: files.Market, market_day: str, symbol: str, end_ms: int) -> dict[str, pa.Table]:
-    """Per interval, the rows of the klines of `symbol` that open before `end_ms` at the market day, in open order."""
-    batches = list(files.read_table(market, market_day, "kline_flow", [symbol], None, end_ms))
+def stored(market: files.Market, market_day: str, symbol: str, end_ms: int, start_ms: int | None = None) -> dict[str, pa.Table]:
+    """Per interval, the rows of the klines of `symbol` that open before `end_ms` at the market day, in open order;
+    `start_ms`: none opens before it."""
+    batches = list(files.read_table(market, market_day, "kline_flow", [symbol], start_ms, end_ms))
     rows = pa.Table.from_batches(batches, schema.KLINE_FLOW.schema)
     return {interval: rows.filter(pc.equal(rows.column("interval"), interval)).sort_by("ts_open")
             for interval in pc.unique(rows.column("interval")).to_pylist()}
 
 
-def import_contract(profile: dict, month: date, cache: Path, symbol: str, intervals: list[str], log=print) -> dict:
-    """`fill` for market.follow's backfill, its sources read before the market's import lock is taken, so that other
-    imports wait for the write only; read again when one changed the contract's klines or rows meanwhile."""
-    market = files.open_market(profile, "import")
-    while True:
-        held = [_stored(market, name, month, symbol) for name in ("kline", "kline_flow")]
-        report, found = _gathered(held, month, cache, symbol, intervals, log)
-        with files.lock(market):
-            if held == [_stored(market, name, month, symbol) for name in ("kline", "kline_flow")]:
-                _place(market, month, symbol, held[1], found)
-                return report
+@dataclass(frozen=True)
+class Gathered:
+    """The rows the sources give of one contract's klines of a month that kline_flow lacks, not yet written."""
+    rows: pa.Table
+    report: dict  # {rows, quote_outside (quote volumes outside their kline's volume at its low and high, stored as given),
+    #               refused {interval: why some of its klines have no source}}
+    basis: files.Basis
 
 
-def without(market: files.Market, month: date, symbol: str, changed: dict[str, list[int]]) -> list[files.Written]:
-    """The contract's file without the rows of the klines `changed` {interval: opens}, restated since; none to write when
-    it holds none of them."""
-    if not changed:
+def gather(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> Gathered:
+    """The sources read before the market's import lock is taken, so that other imports wait for the write only (`write`)."""
+    basis = files.Basis(market)
+
+    def held(table: str) -> pa.Table:
+        return basis.read(table, month, lambda: files.month_rows(market, table, month, [symbol])[symbol])
+    report, rows = _gathered([held("kline"), held("kline_flow")], month, cache, symbol, intervals, log)
+    return Gathered(files.contract_rows("kline_flow", month, symbol, _in_order([rows]).to_batches()), report, basis)
+
+
+def write(market: files.Market, month: date, found: dict[str, Gathered]) -> list[str]:
+    """Add what was gathered of each contract to the month's file, all at once under the import lock; the contracts left
+    out, whose klines or rows another import changed meanwhile."""
+    found = {symbol: own for symbol, own in found.items() if own.rows.num_rows}
+    if not found:
         return []
-    stored = _stored(market, "kline_flow", month, symbol)
-    gone = [pc.and_(pc.equal(stored.column("interval"), interval), pc.is_in(stored.column("ts_open"), pa.array(opens)))
-            for interval, opens in changed.items()]
-    left = stored.filter(pc.invert(functools.reduce(pc.or_, gone)))
-    return [] if left.num_rows == stored.num_rows else [
-        files.write_file(market, "kline_flow", month, symbol, left.combine_chunks().to_batches())]
+    with files.lock(market):
+        moved = [symbol for symbol, own in found.items() if not own.basis.stands()]
+        rows = {symbol: functools.partial(_with, own.rows) for symbol, own in found.items() if symbol not in moved}
+        if rows:
+            files.place(market, [files.write_contracts(market, "kline_flow", month, rows)])
+    return moved
 
 
-def _stored(market: files.Market, table: str, month: date, symbol: str) -> pa.Table:
-    return pa.Table.from_batches(list(files.read_table(market, None, table, [symbol], clock.day_ms(month),
-                                                       clock.day_ms(clock.next_month(month)))), schema.TABLES[table].schema)
+def _with(rows: pa.Table, stored: pa.Table) -> pa.Table:
+    return _in_order([stored, rows])
 
 
-def fill(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> dict:
-    """The rows of the klines of `intervals` the contract's month holds and kline_flow lacks, added to its file: {rows,
-    quote_outside (quote volumes outside their kline's volume at its low and high, stored as given), refused
-    {interval: why some of its klines have no source}}."""
-    held = [_stored(market, name, month, symbol) for name in ("kline", "kline_flow")]
-    report, found = _gathered(held, month, cache, symbol, intervals, log)
-    _place(market, month, symbol, held[1], found)
-    return report
+def _in_order(tables: list[pa.Table]) -> pa.Table:
+    return pa.concat_tables(tables).sort_by([(name, "ascending") for name in schema.KLINE_FLOW.key]).combine_chunks()
+
+
+def import_month(market: files.Market, month: date, cache: Path, wanted: dict[str, list[str]], log) -> dict[str, dict]:
+    """{contract: Gathered.report} of the `wanted` {contract: intervals} once written. A refused contract keeps its klines
+    without: market.follow asks again; so do all when the month cannot be written."""
+    reports, left = {}, list(wanted)
+
+    def refused(symbol: str, exc: Refusal) -> None:
+        reports[symbol] = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted[symbol]}}
+    while left:  # again for one another import changed meanwhile
+        found = {}
+        for symbol in left:
+            try:
+                found[symbol] = gather(market, month, cache, symbol, wanted[symbol], log)
+            except Refusal as exc:
+                refused(symbol, exc)
+        reports.update({symbol: own.report for symbol, own in found.items()})
+        try:
+            left = write(market, month, found)
+        except Refusal as exc:  # the klines are stored: their import does not fail with it
+            for symbol in found:
+                refused(symbol, exc)
+            break
+    return reports
+
+
+def without(market: files.Market, month: date, changed: dict[str, dict[str, list[int]]]) -> list[files.Written]:
+    """The month's file without the rows of the klines `changed` {contract: {interval: opens}}, restated since; none to
+    write when it holds none of them."""
+    rows = {}
+    for symbol, stored in files.month_rows(market, "kline_flow", month, [symbol for symbol, own in changed.items() if own]).items():
+        gone = [pc.and_(pc.equal(stored.column("interval"), interval), pc.is_in(stored.column("ts_open"), pa.array(opens)))
+                for interval, opens in changed[symbol].items()]
+        left = stored.filter(pc.invert(functools.reduce(pc.or_, gone)))
+        if left.num_rows != stored.num_rows:
+            rows[symbol] = left.combine_chunks()
+    return [files.write_contracts(market, "kline_flow", month, rows)] if rows else []
 
 
 def _gathered(held: list[pa.Table], month: date, cache: Path, symbol: str, intervals: list[str], log) -> tuple[dict, pa.Table]:
-    """(fill's report, the rows) the sources give of what the stored klines and rows `held` lack."""
+    """(Gathered.report, the rows) the sources give of what the stored klines and rows `held` lack."""
     stored, flow = held
     lacking = {}
     for interval in intervals:
@@ -127,12 +166,6 @@ def _gathered(held: list[pa.Table], month: date, cache: Path, symbol: str, inter
         report["rows"] += rows.num_rows
         report["quote_outside"] += outside
     return report, pa.concat_tables(found)
-
-
-def _place(market: files.Market, month: date, symbol: str, flow: pa.Table, found: pa.Table) -> None:
-    if found.num_rows:
-        merged = pa.concat_tables([flow, found]).sort_by([(name, "ascending") for name in schema.KLINE_FLOW.key])
-        files.place(market, [files.write_file(market, "kline_flow", month, symbol, merged.combine_chunks().to_batches())])
 
 
 def rows_of(table: pa.Table, symbol: str, interval: str) -> pa.Table:
@@ -222,15 +255,29 @@ def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table)
 def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple[str, str], list[date]], log, entry: dict,
              failed: Callable[[Exception], str], superseded: Callable[[], bool], spend=lambda: None) -> None:
     """The rows the stored klines of `months` lack (due), newest month first, for SECONDS: no other data of market.follow's
-    round waits longer for a whole market's. An interval with a kline no source gives them for is `skipped` in that month
+    round waits longer for a whole market's. A month's file is written once, with all that was gathered of it. An interval with a kline no source gives them for is `skipped` in that month
     until the service restarts, but in the newest month, whose later klines still come. `failed(failure)`: "retry" (a
     later round asks the contract again), "contract" (its intervals are skipped so) or else the backfill ends. It leaves
     the rest to a later round too once the round is `superseded`."""
     until, newest = time.monotonic() + SECONDS, max(months, default=None)
-    market = files.open_market(profile, "reader")
+    market = files.open_market(profile, "import")
     entry.update(left=0, quote_outside=0)
     for month in sorted(months, reverse=True):
-        read = False
+        found, asked, ended = {}, {}, False
+
+        def refused(symbol: str, intervals: list[str], exc: Exception, month: date = month) -> None:
+            nonlocal ended
+            if (action := failed(exc)) == "retry":
+                entry["left"] += 1
+            elif action == "contract":
+                log(f"{symbol} {month:%Y-%m}: no kline_flow: {exc}")
+                passed(symbol, intervals)
+            else:
+                ended = True
+
+        def passed(symbol: str, intervals: Iterable[str], month: date = month) -> None:
+            for name in intervals if month != newest else ():
+                skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
         for symbol, intervals in due(market, month).items():
             wanted = [name for name in intervals if month not in skipped.get(("kline_flow", f"{symbol} {name}"), ())]
             if not wanted:
@@ -238,20 +285,30 @@ def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple
             if time.monotonic() >= until or superseded():
                 entry["left"] += 1
                 continue
+            asked[symbol] = wanted
             try:
-                found = import_contract(profile, month, cache, symbol, wanted, log)
+                found[symbol] = gather(market, month, cache, symbol, wanted, log)
             except Exception as exc:
-                if (action := failed(exc)) == "retry":
+                refused(symbol, wanted, exc)
+                if ended:
+                    break
+        try:
+            moved = write(market, month, found)
+        except Exception as exc:
+            for symbol in found:
+                left = entry["left"]
+                refused(symbol, asked[symbol], exc)
+                if month == newest and entry["left"] == left:  # skipped nowhere: asked again, and until then missing
                     entry["left"] += 1
-                    continue
-                if action != "contract":
-                    return
-                found = {"rows": 0, "quote_outside": 0, "refused": dict.fromkeys(wanted, str(exc))}
-                log(f"{symbol} {month:%Y-%m}: no kline_flow: {exc}")
-            read = True
-            entry["rows"] += found["rows"]
-            entry["quote_outside"] += found["quote_outside"]
-            for name in found["refused"] if month != newest else ():
-                skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
-        if read:
+            moved = list(found)
+        else:
+            entry["left"] += len(moved)
+        for symbol, own in found.items():
+            if symbol not in moved:
+                entry["rows"] += own.report["rows"]
+                entry["quote_outside"] += own.report["quote_outside"]
+                passed(symbol, own.report["refused"])
+        if ended:
+            return
+        if found:
             spend()

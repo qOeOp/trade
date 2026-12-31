@@ -146,18 +146,18 @@ def _kline_facts(market: files.Market, market_day: str, symbols: list[str], star
             for symbol, facts in found.items()}
 
 
-def _edges(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int,
+def _edges(market: files.Market, market_day: str, table: str, symbol: str, found: list[files.DataFile], start_ms: int,
            end_ms: int) -> tuple[int | None, int | None]:
-    """The first and last stored time of `symbol` in `table` in [start_ms, end_ms) at the market day: a table's files
+    """The first and last stored time of `symbol` in `table` in [start_ms, end_ms) at the market day, by its entries `found`: they
     are disjoint in time, so the earliest file holding such a row gives the first and the latest the last, and no
     other file is read; one that lies whole in the interval gives both from its footer."""
     definition = schema.TABLES[table]
     stop = min(end_ms, files.day_end(table, market_day))
-    found = files.entries(market, table, [symbol], start_ms, stop)
 
     def bounds(entry: files.DataFile) -> tuple[int, int] | None:
-        data = files.file_bytes(market, entry)
-        files.opened(data, definition)
+        data = files.file_source(market, entry)
+        if entry.held is None:
+            files.opened(data, definition)
         if entry.symbol == symbol and start_ms <= entry.start_ms and entry.end_ms <= stop:
             first, last = files.last_time(market, entry, first=True), files.last_time(market, entry)
             return None if first is None or last is None else (first, last)
@@ -306,28 +306,33 @@ def funding_uncovered(times: list[int], traded: list[int] | None) -> list[list[i
             if store.funding_slot(b) - store.funding_slot(a) > FUNDING_HOURS]
 
 
-def _held(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int, end_ms: int,
-          nulls: tuple[str, ...] = ()) -> dict:
-    """`symbol`'s files of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
+def _held(market: files.Market, market_day: str, table: str, symbols: list[str], start_ms: int, end_ms: int,
+          nulls: tuple[str, ...] = ()) -> dict[str, dict]:
+    """`_months` of each contract, by one listing for all: a month file of every contract is opened once for it."""
+    found: dict[str, list[files.DataFile]] = {symbol: [] for symbol in symbols}
+    for entry in files.entries(market, table, symbols, start_ms, min(end_ms, files.day_end(table, market_day))):
+        found[str(entry.symbol)].append(entry)
+    return {symbol: _months(market, market_day, table, symbol, held, start_ms, end_ms, nulls) for symbol, held in found.items()}
+
+
+def _months(market: files.Market, market_day: str, table: str, symbol: str, found: list[files.DataFile], start_ms: int, end_ms: int,
+            nulls: tuple[str, ...]) -> dict:
+    """`symbol`'s months of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
     infers quotes from, its metrics or an index kline table) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
-    (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts with no
-    file. A file ending by the market day counts from its footer; one it cuts through is read."""
+    (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts not
+    held. A month ending by the market day counts from its file's footer; one it cuts through is read."""
     visible = files.day_end(table, market_day)
-    found = files.entries(market, table, [symbol], start_ms, min(end_ms, visible))
     months, uncovered, at = [], [], start_ms
     for entry in found:
         counts = dict.fromkeys(nulls, 0)
         if entry.end_ms <= visible:
-            footer = pq.ParquetFile(pa.BufferReader(files.file_bytes(market, entry))).metadata
-            rows = footer.num_rows
-            for group in range(footer.num_row_groups):
-                for index in range(footer.num_columns):
-                    column = footer.row_group(group).column(index)
-                    if column.path_in_schema in counts:
-                        counts[column.path_in_schema] += column.statistics.null_count
+            if entry.held is not None:
+                rows, counts = entry.held.rows, {name: entry.held.nulls[name] for name in nulls}
+            else:
+                rows = pq.read_metadata(market.root / entry.relative).num_rows
         else:
             rows = 0
-            for batch in files.file_batches(files.file_bytes(market, entry), schema.TABLES[table], [symbol], None, visible):
+            for batch in files.file_batches(files.file_source(market, entry), schema.TABLES[table], [symbol], None, visible):
                 rows += batch.num_rows
                 for name in nulls:
                     counts[name] += batch.column(name).null_count
@@ -338,29 +343,33 @@ def _held(market: files.Market, market_day: str, table: str, symbol: str, start_
         at = max(at, min(entry.end_ms, visible))
     if at < end_ms:
         uncovered.append([at, end_ms])
-    first, last = _edges(market, market_day, table, symbol, start_ms, end_ms) if found else (None, None)
+    first, last = _edges(market, market_day, table, symbol, found, start_ms, end_ms) if found else (None, None)
     return {"months": months, "first_ms": first, "last_ms": last, "uncovered_intervals_ms": uncovered}
 
 
-def _trades(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int) -> dict:
+def _trades(trades: dict) -> dict:
     """`trades`, the contract's complete aggregate trades (`_held`), and `quotes`, the best bid/ask an export infers
     from them (market.quotes): the rule and the months and uncovered parts of those trades. A month whose breaks the
     raw trades filled (agg_trade_fill) holds its agg_trade file, so it counts as held."""
-    trades = _held(market, market_day, "agg_trade", symbol, start_ms, end_ms)
     return {"quotes": {"rule": quotes.RULE, "months": [{"month": item["month"]} for item in trades["months"]],
                        "uncovered_intervals_ms": trades["uncovered_intervals_ms"]}, "trades": trades}
 
 
-def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int) -> dict:
-    """The open interest and long/short ratio rows of one contract in [start_ms, end_ms) at an exact market day,
+def metrics_facts(market: files.Market, market_day: str, symbols: list[str], start_ms: int, end_ms: int) -> dict[str, dict]:
+    """The open interest and long/short ratio rows of each contract in [start_ms, end_ms) at an exact market day,
     which a replay exports on request: each month's file meeting it with its rows, the rows the five-minute grid of the
     days it holds lacks, the empty ratios and the days up to the market day it does not hold, the first and last stored
     create_time in the interval and the parts with no row, missing days included."""
-    found = _held(market, market_day, "metrics", symbol, start_ms, end_ms, metrics.RATIOS)
     limit = clock.ms_day(files.day_end("metrics", market_day))
+    until = clock.ms_day(min(end_ms, clock.day_ms(limit)) - 1) + timedelta(days=1)  # no month `_months` lacks
+    stored = metrics.stored_days(market, symbols, clock.ms_day(start_ms), until)
+    return {symbol: _metrics_days(found, stored.get(symbol, {}), limit, start_ms, end_ms)
+            for symbol, found in _held(market, market_day, "metrics", symbols, start_ms, end_ms, metrics.RATIOS).items()}
+
+
+def _metrics_days(found: dict, stored: dict[date, set[date]], limit: date, start_ms: int, end_ms: int) -> dict:
+    """`found` (`_months`) with the days and rows it lacks before the day `limit`, by the days `stored` of each month."""
     gaps = []
-    until = clock.ms_day(min(end_ms, clock.day_ms(limit)) - 1) + timedelta(days=1)  # no month found["months"] lacks
-    stored = metrics.stored_days(market, [symbol], clock.ms_day(start_ms), until).get(symbol, {})
     for part in found["months"]:
         month = date.fromisoformat(f"{part['month']}-01")
         held = {day for day in stored.get(month, ()) if day < limit}
@@ -431,6 +440,9 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         # out) is no month of its data: only the eve's next month has its members before its bars.
         if member in months and (month > day or _within(stored[member][1]["LAST"], month)):
             months[member].append(month)
+    trades = _held(market, market_day, "agg_trade", symbols, start_ms, end_ms)
+    ratios = metrics_facts(market, market_day, symbols, start_ms, end_ms)
+    prices = {table: _held(market, market_day, table, symbols, start_ms, end_ms) for table in index_klines.SERIES}
     held_klines = _kline_facts(market, market_day, symbols, start_ms, end_ms) if with_klines else {}
     found = []
     for symbol in symbols:
@@ -438,9 +450,9 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         facts = _contract_facts(market_day, symbol, start_ms, end_ms, bars, months[symbol], funding[symbol], edges)
         found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol]),
                                                          "uncovered_intervals_ms": funding_uncovered(funding[symbol], bars.last.traded)},
-                      **_trades(market, market_day, symbol, start_ms, end_ms),
-                      "metrics": metrics_facts(market, market_day, symbol, start_ms, end_ms),
-                      **{table: _held(market, market_day, table, symbol, start_ms, end_ms) for table in index_klines.SERIES},
+                      **_trades(trades[symbol]),
+                      "metrics": ratios[symbol],
+                      **{table: prices[table][symbol] for table in index_klines.SERIES},
                       "terms": {key: value for key, value in terms[symbol].items() if key != "symbol"},
                       **({"klines": held_klines[symbol]} if with_klines else {})})
     return {"market_day": market_day, "scope": "explicit_symbols", "input_interval_ms": [start_ms, end_ms], "coverage": found,

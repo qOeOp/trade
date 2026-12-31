@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from cli import main
-from market import aggtrades as trades, export, files, follow, quotes, sources, tradeimport
+from market import aggtrades as trades, directory as market_directory, export, files, follow, quotes, sources, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import aggtrades_csv, day_ms, zipped
@@ -305,7 +305,7 @@ class CompleteImportTests(unittest.TestCase):
         home = Path(self.temp.name) / ('home-' + self._testMethodName)
         with patch.dict(os.environ, {'TRADE_LEDGER_HOME': str(home)}):
             empty = directory(self.addCleanup)
-            made = files.init_market('agg', Path(empty['root']), 'isolated')
+            made = market_directory.init_market('agg', Path(empty['root']), 'isolated')
             self.assertEqual(json.loads(Path(made['profile']).read_text()),
                              {'name': 'agg', 'holds': 'market', 'kind': 'isolated', 'root': empty['root']})
             shutil.copytree(profile['root'], empty['root'], dirs_exist_ok=True)
@@ -545,14 +545,14 @@ class StoredTradeExportTests(unittest.TestCase):
         for low, high, rows in ((START - sources.DAY, day_ms(date(2025, 2, 2)), self.expected),
                                 (START + sources.DAY, day_ms(date(2025, 2, 1)), self.expected[2:])):
             with patch.object(files, 'file_batches', side_effect=read) as decoded:
-                found = coverage._held(market, '2025-01-31', 'agg_trade', 'BTCUSDT', low, high)
+                found = coverage._held(market, '2025-01-31', 'agg_trade', ['BTCUSDT'], low, high)['BTCUSDT']
             self.assertEqual((found['first_ms'], found['last_ms'], bool(decoded.call_count)),
                              (rows[0][1], rows[-1][1], low > START))
         month = Path(market.root) / 'agg_trade/2025-01/BTCUSDT.parquet'
         pq.write_table(pq.read_table(month, partitioning=None).drop_columns(['is_buyer_maker']), month)
         for low in (START, START + sources.DAY):  # its month whole and cut: a damaged file is refused either way
             with self.assertRaises(Refusal) as error:
-                coverage._held(market, '2025-01-31', 'agg_trade', 'BTCUSDT', low, day_ms(date(2025, 2, 1)))
+                coverage._held(market, '2025-01-31', 'agg_trade', ['BTCUSDT'], low, day_ms(date(2025, 2, 1)))
             self.assertEqual(error.exception.code, 'CHECK_FAILED')
 
 if __name__ == '__main__':

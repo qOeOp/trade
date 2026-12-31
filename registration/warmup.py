@@ -1,6 +1,7 @@
 """What a source's declared WARMUP says of its inputs before it runs: the klines imported on demand it reads
-(`declared_klines`), and the closing segments a registration's grid candidates' declared WARMUP leaves untraded or short (#5437):
-`registration add` reports them before any run, from dates alone (ledger.lines.warmup_reach); nothing is refused."""
+(`declared_klines`); the closing segments a registration's grid candidates' declared WARMUP leaves untraded or short (#5437),
+which `registration add` reports before any run, from dates alone (ledger.lines.warmup_reach), refusing nothing; and the klines a
+source declares that the market has yet to import, which no replay is recorded without (`require_klines`)."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -8,7 +9,9 @@ from datetime import date, timedelta
 
 from ledger import lines
 from registration import seams
+from shared import clock
 from shared.errors import Refusal
+from shared.refusals import refuse
 
 
 def declared_klines(identity: Mapping, sources: Iterable[tuple[bytes, str]]) -> frozenset[str]:
@@ -50,3 +53,21 @@ def closing_warmup(line: Mapping, identity: dict, market, parsed: Mapping,
         if segments:
             found.append({"candidate": ref, "segments": segments})
     return found
+
+
+def require_klines(identity: Mapping, source: bytes, entry_class: str, inputs: Mapping, window: Mapping) -> None:
+    """KLINE_INTERVAL_NOT_HELD while the market has not imported a month of klines the source declares, from its history at the
+    trading start on. The runner refuses only an interval the export holds nowhere, and would trade without those months'."""
+    from engine import warmup
+    if not (unimported := inputs.get("klines_unimported")):
+        return
+    for period, count in seams.current.declared_warmup(dict(identity), source, entry_class).items():
+        months = unimported.get(warmup.INTERVALS.get(period), [])
+        if not months:
+            continue
+        first = warmup.history_range(window["trade_start"], period, count)[0] // 1_000_000
+        if missing := [month.isoformat()[:7] for month in months if clock.day_ms(clock.next_month(month)) > first]:
+            interval = warmup.INTERVALS[period]
+            raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market has not imported the {interval} klines of {', '.join(missing)}, which the "
+                         "source declares; market follow imports them when it keeps the interval (its status names klines caught_up), else "
+                         f"`market import-klines --month YYYY-MM --intervals {interval}`", missing=tuple(missing))

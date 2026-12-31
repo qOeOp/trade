@@ -24,7 +24,7 @@ from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
 from deploy.release_host import EXEC, LEDGER, MARKET_IMPORT, WEB, Config
 from ledger import publish
-from market import files, universe
+from market import directory as market_directory, universe
 from tests.deploy._fakes import run_archive, version_image
 
 A, B = "a" * 40, "b" * 40
@@ -824,8 +824,8 @@ class ArchiveTests(unittest.TestCase):
     def test_a_market_of_the_version_rule_or_without_members_stays_but_in_the_line_that_rebuilds_it(self):
         # #5095: the line whose import stores held months differently builds every market anew, one holding bars
         # but no members yet too (#5125).
-        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, files.REBUILT_LINE, True),
-                                  (universe.RULE, files.REBUILT_LINE, True)):
+        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, market_directory.REBUILT_LINE, True),
+                                  (universe.RULE, market_directory.REBUILT_LINE, True)):
             with self.subTest(rule=rule, line=line), tempfile.TemporaryDirectory() as directory, \
                     patch.object(publish, "LINE", line):
                 data = Path(directory)
@@ -854,6 +854,30 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse((data / "archive" / name / "market").exists())
             run_archive(data, name)  # a resumed archive finds nothing more to move
             self.assertTrue((data / "market/agg_trade").is_dir())
+
+    def test_tables_stored_otherwise_before_are_archived_whole_and_market_import_builds_them_anew(self):
+        # #6630: a month was a directory of a file a contract; two tables' months have the same names.
+        with tempfile.TemporaryDirectory() as directory:
+            data, name = Path(directory), "20261123T000000Z-" + B[:12]
+            fill(data)
+            old = [f"{table}/{month}/BTCUSDT.parquet" for table in ("kline", "metrics") for month in ("2026-10", "2026-11")]
+            for path in (*old, "premium_index/2026-10.parquet", "agg_trade/2026-10/BTCUSDT.parquet"):
+                (data / "market" / path).parent.mkdir(parents=True, exist_ok=True)
+                (data / "market" / path).write_text("x")
+            rename, moved = os.rename, []
+
+            def killed(source, target):
+                moved.append(source)
+                if Path(source).name == "metrics":
+                    raise KeyboardInterrupt
+                rename(source, target)
+            with patch.object(generation.os, "rename", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+                run_archive(data, name)
+            for _ in range(2):  # resumed, and once more when its answer was lost
+                self.assertEqual(run_archive(data, name), "market\n")
+            retired = data / "archive" / name / generation.RETIRED
+            self.assertEqual(sorted(path.relative_to(retired).as_posix() for path in retired.rglob("*.parquet")), old)
+            self.assertEqual(sorted(path.name for path in (data / "market").iterdir() if path.is_dir()), ["agg_trade", "bar", "premium_index"])
 
 
 if __name__ == "__main__":

@@ -22,7 +22,8 @@ class Table:
     schema: pa.Schema
     key: tuple[str, ...]
     time: str  # the column a file's [start_ms, end_ms) and read filters refer to
-    layout: str = "month"  # month: one file a month; contract: one file a contract and month; single: one file
+    layout: str = "month"  # month: one file a month; pool: one a month, each contract its own row group; contract: one a contract and month; single: one file
+    none: bool = False  # a pool table's file also names the contracts asked for that no source gives a row of (files.NONE)
 
 
 def _schema(*columns) -> pa.Schema:
@@ -40,18 +41,18 @@ BAR = Table(_schema(
     ("symbol", STRING, False), ("price_type", STRING, False), ("ts_open", INT, False), ("open", INT, False),
     ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
     ("symbol", "price_type", "ts_open"), "ts_open")
-# Binance's own LAST klines of the intervals longer than a minute, one file per contract and month (market.klines).
+# Binance's own LAST klines of the intervals longer than a minute (market.klines).
 KLINE = Table(_schema(
     ("symbol", STRING, False), ("interval", STRING, False), ("ts_open", INT, False), ("open", INT, False),
     ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
-    ("symbol", "interval", "ts_open"), "ts_open", "contract")
+    ("symbol", "interval", "ts_open"), "ts_open", "pool")
 # What Binance gives of each stored kline besides its prices and volume, one row a kline row (market.klines): its trades,
 # quote volume, and the base and quote volume of its taker buys.
 KLINE_FLOW = Table(_schema(
     ("symbol", STRING, False), ("interval", STRING, False), ("ts_open", INT, False), ("count", INT, False),
     ("quote_volume", pa.decimal128(38, 8), False), ("taker_buy_volume", INT, False),
     ("taker_buy_quote_volume", pa.decimal128(38, 8), False)),
-    ("symbol", "interval", "ts_open"), "ts_open", "contract")
+    ("symbol", "interval", "ts_open"), "ts_open", "pool")
 KLINE_INTERVALS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000,
                    "4h": 14_400_000, "6h": 21_600_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000}
 FUNDING = Table(_schema(
@@ -74,12 +75,12 @@ METRICS = Table(_schema(
     ("symbol", STRING, False), ("create_time", INT, False), ("sum_open_interest", pa.decimal128(38, 16), False),
     ("count_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
     ("sum_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
-    ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "contract")
+    ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "pool", none=True)
 METRICS_VALUES = tuple(METRICS.schema.names[2:])  # sum_open_interest, then the three long/short ratios
 # The close of each of Binance's 5-minute premium index klines, of either sign, and of its index price klines, x 10^8
 # (market.index_klines).
 INDEX_KLINE = Table(_schema(("symbol", STRING, False), ("ts_open", INT, False), ("close", INT, False)),
-                    ("symbol", "ts_open"), "ts_open", "contract")
+                    ("symbol", "ts_open"), "ts_open", "pool", none=True)
 TRADE_SCALE = 8  # agg_trade and agg_trade_fill price and quantity, and the quotes inferred from them at use: integers x 10^8
 
 # The tables this code reads and writes; a table with no file reads as empty.

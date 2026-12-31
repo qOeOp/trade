@@ -382,7 +382,7 @@ started a new line (`$TRADE_DATA/deploy/archives-kept`), a repository connected 
 in use, so later new lines keep every archive's ledgers too. The
 market directory stays, unless its members were recorded under another universe rule than the version's (a rule is
 raised only with a new line) or the version's line is the one whose import stores held months differently
-(`market/files.py` `REBUILT_LINE`, v0.7; a deployment that skips that line keeps its market): then its contents but the lock go into the same archive, as `market`, and market import
+(`market/directory.py` `REBUILT_LINE`, v0.7; a deployment that skips that line keeps its market): then its contents but the lock go into the same archive, as `market`, and market import
 builds it anew from `TRADE_MARKET_ARGS`, which takes hours ([What the market range costs](#what-the-market-range-costs)). `$TRADE_DATA/deploy/generation.json` records the step and the line: an
 interrupted cutover is finished by the next update of that line, from that step (before it began to archive, taking the
 confirmation back in the IDE drops it; after, a version of another line is refused), and a first start that fails removes what it made and waits; the next update starts it again (one
