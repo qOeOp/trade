@@ -888,7 +888,7 @@ class HistoryRunTests(unittest.TestCase):
                          {t["purpose"] for c in drawn["candidates"] for t in c["trials"]} - {"history"},
                          "an agent's graph shows no run that tells the holdout")
         self.assertEqual([gap for gap in plain["gaps"] if gap not in drawn["gaps"]], [plain["gaps"][-1]], "and says so")
-        self.assertIn("--holdout", plain["gaps"][-1])
+        self.assertIn("withheld", plain["gaps"][-1])
         self.assertEqual([item["trial_id"] for item in status.research_runs(world.profile)["runs"]], [passed["trial_id"]],
                          "no history run among the line's research runs")
 

@@ -596,7 +596,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "Times are the ledger's UTC times without a zone.",
             "No run carries the closing rule's development gate: its deflated Sharpe moves with every overlapping "
             "trial of the ledger until the line closes, so `research multiple-testing` reads it apart.",
-            *(["The closing history test's runs are withheld (--holdout draws them): they tell the holdout, which every line "
+            *(["The closing history test's runs are withheld unless `holdout` is asked for: they tell the holdout, which every line "
                "opened in the same quarter shares; `research history` gives what may be read of them."] if withheld else []),
         ],
     }
