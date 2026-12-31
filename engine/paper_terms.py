@@ -107,6 +107,7 @@ class Entry:
     end: Callable[[bool], Any]  # the native end of the unsent order (engine.unsent), given whether its source cancelled it
     withheld: dict | None = None  # what already kept it back when it was submitted: its record's fields (_given_up)
     canceled: bool = False  # the source cancelled it while it waited
+    answer: bool = False  # its source submitted it as a pause ended another (release)
     reading: Reading = field(init=False)
 
     def __post_init__(self) -> None:
@@ -168,10 +169,11 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
     return {item.order.client_order_id for item in found}
 
 
-def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False,
+def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, pausing: bool = False, final: bool = False,
             missing: Callable[[], list[str]] = list) -> None:
     """On the node's thread, the entries queued by now whose read is done (every one when `final`), in order: on other terms
-    the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; one the run gives up
+    the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent, and a pause (`pausing`), which saves the
+    source's state for its resume, ends it natively too (#6839), but not one submitted in answer to that end, which could go on without end; one the run gives up
     while it goes on (`_given_up`) ends natively after its record, so its source knows; else it is sent. One its source
     cancelled is ended natively instead of any of these, after the record of what withheld it when it was submitted."""
     absent = cache(missing)  # read once a call
@@ -191,6 +193,11 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
         elif stopping:
             if not why and not changed:
                 record("entry_not_sent", reason="the run is stopping", **fields)
+            if pausing and not item.answer:
+                waiting = len(QUEUE)
+                item.end(False)
+                for answer in QUEUE[waiting:]:
+                    answer.answer = True
         elif why:
             item.end(False)  # its source hears OrderCanceled, and may submit another
         else:

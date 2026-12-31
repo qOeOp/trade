@@ -301,7 +301,7 @@ class Recorder(DataActor):
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,
-                                    stopping=paper_journal.STOP.is_set() or bool(session.refused),
+                                    stopping=paper_journal.STOP.is_set() or bool(session.refused), pausing=paper_journal.pausing(),
                                     missing=lambda: paper_klines.missing(time.time_ns()))
         if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
             rows = self.delisting.tick(lambda source, status: source._status_handed(status), self.settlements.every())

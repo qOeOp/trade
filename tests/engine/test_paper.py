@@ -1818,6 +1818,26 @@ class EntryTermsTests(unittest.TestCase):
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")
 
+    def test_a_pause_ends_each_waiting_entry_for_its_source_but_none_submitted_in_answer(self):
+        """#6839: the source's state is saved for the resume, after which no order could end the entry it waits for."""
+        for value in (paper_journal.STOP, paper_journal.STOP_REASON, paper.paper_terms.QUEUE):
+            self.addCleanup(value.clear)
+        source, release = self.source(), functools.partial(paper.paper_terms.release, paper_journal.journal, paper_journal.request_stop, pausing=True)
+        orders = [SimpleNamespace(is_reduce_only=False, client_order_id=f"O-{n}", ts_init=7) for n in range(5)]
+        answers = iter(orders[2:4])
+        self.ended.side_effect = lambda *_: [paper_source._PaperConfigured.submit_order(source, order) for order in [next(answers, None)] if order]
+        with mock.patch.object(klines, "get_json", return_value=self.exchange("0.10")):
+            for waiting in (orders[:2], orders[2:4], orders[4:]):  # two at the pause, one each answers with, one of a later bar
+                if waiting != orders[2:4]:
+                    for order in waiting:
+                        paper_source._PaperConfigured.submit_order(source, order)  # type: ignore[arg-type]
+                for item in paper.paper_terms.QUEUE:
+                    item.reading.done.wait(5)
+                release(stopping=True)
+        self.assertEqual([call.args[1] for call in self.ended.call_args_list], [*orders[:2], orders[4]])
+        self.assertEqual([call.kwargs["client_order_id"] for call in self.journal.call_args_list], [f"O-{n}" for n in range(5)])
+        self.assertEqual((paper.paper_terms.QUEUE, self.sent.call_args_list), ([], []))
+
     def test_a_cancelled_waiting_entry_is_never_sent_and_is_ended_natively(self):
         for sent_on, both, command in ((0, False, lambda source, name: source.cancel_order(name)),
                                        (0, False, lambda source, name: source.cancel_orders(iter([name]))),

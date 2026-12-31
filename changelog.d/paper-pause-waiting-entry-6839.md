@@ -1,0 +1,1 @@
+- Fixed — Paper: an entry still waiting for its contract's terms when the run pauses (a release, `docker stop`) ends `CANCELED` for its source before the source's state is saved. It was dropped untold, and a source that waits for its entry's end did not enter that contract again after the resume (#6839).

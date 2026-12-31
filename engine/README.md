@@ -180,7 +180,8 @@ entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run g
 `TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
-goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again. Two
+goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still
+waiting as the run pauses does too, before the source's state is saved for the resume. Two
 are only journalled: one past its contract's delisting time, where the audit takes no order event, and one whose order the
 source had submitted before. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
