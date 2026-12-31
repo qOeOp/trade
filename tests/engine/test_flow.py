@@ -14,7 +14,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import flow, run, strategy as strategy_runtime
 from engine.config import Refusal, parse_window, read_universe, utc_text
-from engine.load import load_strategy, read_market
+from engine.load import klines_absent, load_strategy, read_market
 from market import kline_flow, lifecycle, writers
 from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract, quarters, series
 from tests.helpers import refused
@@ -74,9 +74,9 @@ def rows_of(bars) -> pa.Table:
                     schema=kline_flow.schema.KLINE_FLOW.schema)
 
 
-def export(root: Path, symbol: str, lacking=(), short=()) -> None:
+def export(root: Path, symbol: str, lacking=(), short=(), absent=()) -> None:
     """The contract's export with --kline-flow, its klines from a day before the window; `lacking` 1-hour rows left out,
-    `short` {(period, open): the share of its volume a kline holds}."""
+    `short` {(period, open): the share of its volume a kline holds}, `absent` the (period, open) of klines not held."""
     every = np.arange(DAYS * 1440)
     contract(root, symbol, every, [START + 8 * 3_600_000], seed=1)
     iid, count = lifecycle.native_symbol(symbol, None), 0
@@ -86,6 +86,8 @@ def export(root: Path, symbol: str, lacking=(), short=()) -> None:
         for name, at in short:
             if name == period:
                 bars["volume"][bars["ts_open"] == at] = bars["volume"][bars["ts_open"] == at] * short[name, at] // 1
+        keep = np.array([(period, at) not in absent for at in bars["ts_open"].tolist()])
+        bars = {name: values[keep] for name, values in bars.items()}
         if period != "15-MINUTE":  # contract wrote the window's
             writers.write_bars(ParquetDataCatalog(str(root / symbol)), kind, bars, minutes * MIN, 2, 3)
         rows = rows_of(bars)
@@ -204,6 +206,39 @@ class FlowTests(unittest.TestCase):
                 self.assertTrue(limit.startswith("2 klines hold over 1% less volume than their own minutes"), limit)
                 self.assertEqual(limit.partition("volume held: ")[2], "AAAUSDT 1-HOUR 2026-01-02T06:00Z 60.0%; AAAUSDT 4-HOUR 2026-01-01T04:00Z 90.0%")
                 self.assertEqual([text[:42] for text in self.limits if "not compared" in text], ["The volume of 3 klines from before --start"])
+
+    def test_declared_klines_a_contract_lacks_while_its_minutes_are_held_are_listed_and_the_run_goes_on(self):
+        """#6747: a period the contract holds none of, and one that ends early; the contract that holds all is not named."""
+        hour, days = 60 * MIN, range(START - DAY, END, 4 * 60 * MIN)
+        for case, absent, listed in (
+                ("nothing", (), []),
+                ("a period another contract holds", {("4-HOUR", at) for at in days},
+                 ["1 of 2 contracts lack", f"({DAYS} contract days)", f"BBBUSDT 4-HOUR {DAYS} (2026-01-01 to 2026-01-0{DAYS})"]),
+                ("the last day", {("1-HOUR", at) for at in range(END - DAY, END, hour)},
+                 ["1 of 2 contracts lack", "(1 contract days)", f"BBBUSDT 1-HOUR 1 (2026-01-0{DAYS})"]),
+                ("the history before a start, which then comes later", {("1-HOUR", START + 6 * hour)},
+                 ["1 of 2 contracts lack", "(1 contract days)", "BBBUSDT 1-HOUR 1 (2026-01-01)"]),
+                ("before the history", {("1-HOUR", START - 8 * hour)}, [])):
+            with self.subTest(case):
+                shutil.rmtree(self.root / "market", ignore_errors=True)
+                export(self.root / "market", "AAAUSDT")
+                export(self.root / "market", "BBBUSDT", absent=absent)
+                seen = self.replay(["AAAUSDT", "BBBUSDT"], start=START + 8 * hour)
+                self.assertEqual(len(seen), 2)
+                texts = [text for text in self.limits if "lack klines" in text]
+                self.assertEqual(len(texts), bool(listed), self.limits)
+                for part in listed:
+                    self.assertIn(part, texts[0])
+                self.assertNotIn("AAAUSDT", "".join(texts))
+        with self.subTest("a contract closed before the trading start gets no source"):
+            shutil.rmtree(self.root / "market")
+            for symbol in ("AAAUSDT", "BBBUSDT"):
+                export(self.root / "market", symbol, absent={("1-HOUR", START + 6 * hour)})
+            rows = read_market(self.root / "market", ["AAAUSDT", "BBBUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            rows[0]["episode"] = {"start_ns": 0, "events": [{"type": "InstrumentClose", "ts_event": (START + 7 * hour) * 10**6}]}
+            [text] = klines_absent(rows, (("1-HOUR", 3),), parse_window(*(utc_text(at * 10**6) for at in (START, START + 8 * hour, END))))
+            self.assertIn("1 of 1 contracts lack", text)
+            self.assertNotIn("AAAUSDT", text)
 
     def test_the_first_kline_of_a_contract_listed_in_the_window_is_not_counted_as_before_it(self):
         contract(self.root / "market", "AAAUSDT", np.arange(100, DAYS * 1440), [START + 8 * 3_600_000], seed=1)
