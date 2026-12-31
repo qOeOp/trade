@@ -15,6 +15,7 @@ import json
 import os
 import re
 import selectors
+import shutil
 import subprocess
 import sys
 import threading
@@ -28,7 +29,7 @@ from typing import Any, Self
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path.home() / ".local/share/trade"
 OWNER = {"data": str(DATA), "uid": os.getuid(), "gid": os.getgid()}
-PROJECT = "label=com.docker.compose.project=trade-ide"
+PROJECT = "label=com.docker.compose.project=atelier"
 PAGE = "http://127.0.0.1:8765"
 TABLES = ("candidate", "research_line", "research_registration", "trial", "trial_capture", "run", "source_review",
           "evidence", "judgment")
@@ -282,7 +283,9 @@ def reviewed(agent: Agent, release: str, name: str, *line: str, candidate: str =
 
 def seeded(agent: Agent, release: str) -> int:
     """A candidate, its reviewed precheck and an open line in the ledger; the review's id."""
-    market(release)
+    if not (DATA / "market" / "universe_month").exists():  # a new line's ledger keeps the market of the one before
+        market(release)
+    shutil.rmtree(DATA / "workspace/candidate", ignore_errors=True)
     agent.ok("candidate_new", output="candidate", strategy_id="rehearsal")
     made = DATA / "workspace/candidate/strategy.py"
     text = made.read_text().replace("<stance> | <reason> | <source label>", "default | the rehearsal's rule | implementer")
@@ -574,6 +577,40 @@ def upgrade() -> None:
         agent.close()
 
 
+def cutover() -> None:
+    """1, for a version of a later line: nothing moves until the user confirms on the page, then the services and the
+    ledger move, the open Paper run is ended and sealed in the archive, and research starts on the new ledger."""
+    _, paper, _ = begun()
+    agent = Agent("new")
+    answer = agent.prepare()
+    waits = (agent.call("status")[0].get("upgrade_refusal") or {}).get("code")
+    check("a later line waits for the user", (answer.get("message"), waits, installed()) == ("same", "CONFIRM_IN_IDE", OLD),
+          [answer.get("message"), waits])
+    paper.went_on("until the user confirms")
+    page("/api/setup/cutover", {"version": NEW})
+    started = time.monotonic()
+    answer = agent.prepare()
+    check(f"`prepare` moves the confirmed deployment to {NEW}", (answer.get("state"), installed()) == ("done", NEW), answer)
+    status = agent.ready(NEW, 180)
+    check(f"research is ready on {NEW} ({time.monotonic() - started:.0f} s)", status.get("research") == "ready", status)
+    states = services(states=True)
+    check("every service runs", set(states.values()) == {"running"}, states)
+    left = [docker(*kind, "--format", "{{.Name}}" if kind[0] != "ps" else "{{.Names}}").split()
+            for kind in (("ps", "-a"), ("volume", "ls"), ("network", "ls"))]
+    earlier = [name for names in left for name in names if name.startswith("trade-ide")]
+    check("nothing of the name before 0.10 is left", not earlier, earlier)
+    check("the Paper run has no container", not docker("ps", "-aq", "--filter", "label=trade.paper.role"))
+    archived = subprocess.run(["sudo", "find", str(DATA / "archive"), "-mindepth", "1", "-maxdepth", "2", "-printf", "%P\n"],
+                              check=True, capture_output=True, text=True).stdout.split()  # it is root's alone
+    check("the earlier ledger is archived once", [Path(name).name for name in archived].count("trade-dolt-data.tgz") == 1 and
+          sum("/" not in name for name in archived) == 1, archived)
+    check("the new ledger is empty", not any(agent.rows().values()), agent.rows())
+    with noted(f"research and Paper start on {NEW}"):
+        researched(agent, "new")
+        Paper(agent).stops()
+    agent.close()
+
+
 def killed(agent: Agent, moment: str, reached: Callable[[str], bool]) -> bool:
     """Start `prepare` and kill the setup container once `reached` its log; whether that happened before it ended."""
     answer, _ = agent.call("prepare")
@@ -597,7 +634,7 @@ def interrupted() -> None:
     moments: dict[str, Callable[[str], bool]] = {
         "while it pulls": lambda log: '"step": "pull"' in log,
         "as it starts the services": lambda log: '"step": "start"' in log,
-        "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "trade-ide-ledger-1",
+        "once the ledger is replaced": lambda log: docker("inspect", "--format", "{{.Config.Image}}", "atelier-ledger",
                                                           check=False) == RELEASES["new"]["TRADE_SERVICE_IMAGE"]}
     for moment, reached in moments.items():
         agent = Agent("new")
@@ -710,7 +747,7 @@ def restart() -> None:
     agent.close()
 
 
-CASES = {"upgrade": upgrade, "interrupted": interrupted, "down": down, "restart": restart}
+CASES = {"upgrade": upgrade, "cutover": cutover, "interrupted": interrupted, "down": down, "restart": restart}
 
 
 def collect() -> None:

@@ -11,6 +11,9 @@ on:
     inputs:
       revision:
         description: The commit whose images are the next release (empty, the newest of main, or of the release branch this starts on, that CI built)
+      later_line:
+        description: The next release starts a new line (0.x+1.0), which the user confirms, instead of a patch
+        type: boolean
 
 permissions: {}
 
@@ -23,10 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [upgrade, interrupted, down, restart]
+        case: ${{ fromJSON(inputs.later_line && '["cutover", "restart"]' || '["upgrade", "interrupted", "down", "restart"]') }}
         runner: [ubuntu-24.04-arm]
         include:
-          - case: upgrade
+          - case: ${{ inputs.later_line && 'cutover' || 'upgrade' }}
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -40,6 +43,7 @@ jobs:
       - name: Prepare the host
         env:
           ASKED: ${{ inputs.revision }}
+          LATER_LINE: ${{ inputs.later_line }}
         run: |  # with main's execution runtime
           arch="$(dpkg --print-architecture)"
           case "$GITHUB_REF_NAME" in release/0.*) base="$GITHUB_REF_NAME" ;; *) base=main ;; esac
@@ -50,7 +54,9 @@ jobs:
           line='' && [ "$base" = main ] || line="${base#release/}."  # a release branch: its line's versions
           released="$(git tag -l "v$line*" | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
           export BASE="$base"
-          bash .github/scripts/rehearse-host.sh "$RUNNER_TEMP/rehearsal" "$REVISION" "${released%.*}.$((${released##*.} + 1))"
+          next="${released%.*}.$((${released##*.} + 1))"
+          if [ "$LATER_LINE" = true ]; then minor="${released#*.}"; next="${released%%.*}.$((${minor%.*} + 1)).0"; fi
+          bash .github/scripts/rehearse-host.sh "$RUNNER_TEMP/rehearsal" "$REVISION" "$next"
       - name: Rehearse
         env:
           CASE: ${{ matrix.case }}
