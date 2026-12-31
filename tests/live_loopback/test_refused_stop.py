@@ -6,7 +6,15 @@ import time
 import unittest
 
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
+from tests.live_loopback.probe_source import SOURCE
 
+SUBMITS = "        self.submit_order(stop, position_id=position.id)\n"
+CLOSES = SOURCE.replace(SUBMITS, SUBMITS + """        self.clock.set_time_alert_ns("own-close", self.clock.timestamp_ns() + 5 * 10**9, lambda _: self.leave(position))
+
+    def leave(self, position):
+        self.submit_order(self.order_factory.market(self.iid, OrderSide.SELL, position.quantity, reduce_only=True),
+                          position_id=position.id)
+""")
 STOP = ("POST", "/fapi/v1/algoOrder")
 
 
@@ -72,6 +80,25 @@ class RefusedStopTests(unittest.TestCase):
             placed.set()
             run.wait_exit(120)
             self.assertEqual((self.closes(run), run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (1, 0, []))
+
+    def test_a_close_of_the_source_not_yet_filled_is_waited_for(self):
+        with Loopback(wallet="1000", source=CLOSES) as run:
+            run.start()
+            run.ready()
+            run.venue.fail(*STOP, 429)
+            whole = run.venue._fill_later
+
+            def slowly(order_id, price):
+                if run.venue.orders[order_id].side == "SELL":
+                    time.sleep(40)  # past the two comparisons that do not list the stop
+                whole(order_id, price)
+
+            run.venue._fill_later = slowly
+            filled = self.enter(run)
+            run.wait(lambda: not run.venue.position(SYMBOL, "LONG"), 60, "the source's close")
+            self.assertGreater(time.time() - filled, 40)
+            time.sleep(5)
+            self.assertEqual((run.named("stopping"), self.closes(run)), ([], 1))
 
 
 if __name__ == "__main__":
