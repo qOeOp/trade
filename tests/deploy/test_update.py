@@ -652,7 +652,7 @@ class CutoverTests(unittest.TestCase):
                 self.docker.looks, self.docker.calls = looks, []
                 with self.assertRaisesRegex(RuntimeError, "did not count its looks.*last version of its own line"):
                     self.begun()
-                self.assertNotIn(("stop", PAPER), self.docker.calls)
+                self.assertNotIn(("stop", names.container("paper")), self.docker.calls)
                 self.assertFalse(self.cutover.journal.exists())
 
     def test_a_seed_that_names_a_line_the_old_ledger_counts_is_refused(self):
@@ -750,6 +750,11 @@ class CutoverTests(unittest.TestCase):
                     raise RuntimeError("interrupted")  # once done, before what follows it
                 return out
 
+            def result(self, *args: str):
+                answer = super().result(*(renamed.get(arg, arg) for arg in args))
+                self.calls[-1] = args
+                return answer
+
         now, before = ["compose", "-p", names.PROJECT], ["compose", "-p", names.EARLIER]
         for broken in ("", "archive", "up", "volume rm"):
             with self.subTest(interrupted=broken):
@@ -784,6 +789,8 @@ class CutoverTests(unittest.TestCase):
                 stops = [call for call in docker.calls if "stop" in call]
                 self.assertTrue(all(call[:3] == tuple(before) for call in stops), "the old project's are stopped")
                 self.assertIn(("exec", names.container("ledger", names.EARLIER), *PUBLISH[2:]), docker.calls)
+                self.assertIn(("exec", names.container("ledger", names.EARLIER), *LOOKS[2:]), docker.calls)
+                self.assertEqual((docker.told, docker.calls.count(LOOKS)), ([look("v0.5")], 1), "the new one says them")
                 self.assertLess(docker.calls.index((*now, "up", "--detach", "ledger")),
                                 docker.calls.index((*now, "create")))
                 self.assertLess(docker.calls.index((*now, "create")), docker.calls.index(("rm", "--force", "c1", "c2")),
