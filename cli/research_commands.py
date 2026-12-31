@@ -166,7 +166,8 @@ def research_multiple_testing(args):
 def research_graph(args):
     from report import graph
     return graph.research_graph(research_profile(args), args.line, args.at, since=args.since, workers=args.workers,
-                                comparisons=not args.without_comparisons, counts=not args.without_counts)
+                                comparisons=not args.without_comparisons, counts=not args.without_counts,
+                                holdout=args.holdout)
 
 
 def research_comparison(args):
@@ -540,6 +541,10 @@ COMMANDS = [
          option("--without-counts", action="store_true",
                 help="leave the line's trial_counts null and skip reading them, with their refusals; the rest "
                      "of the graph is the same"),
+         option("--holdout", action="store_true",
+                help="draw the closing history test's runs too, which tell the holdout: for the IDE; a session that "
+                     "read them designs or researches no line whose holdout starts before they end (default: withheld, "
+                     "a gap says so)"),
          AT,
          epilog="Composes the product's readers and adds no rule, so one ledger commit gives one graph; --since "
                 "marks where the scope under study starts. Render and compare it with ide/ide.py. Writes nothing."),

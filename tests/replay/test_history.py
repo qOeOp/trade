@@ -879,10 +879,16 @@ class HistoryRunTests(unittest.TestCase):
                          (True, []))
         self.assertIsNotNone(report["headline"], "its readings are not masked")
         self.assertTrue(single.report(world.profile, control, tables=True)["tables"]["daily_returns"], "--tables reads it")
-        drawn = graph.research_graph(world.profile, line, comparisons=False, counts=False)
+        drawn = graph.research_graph(world.profile, line, comparisons=False, counts=False, holdout=True)
         found = next(t for c in drawn["candidates"] for t in c["trials"] if t["trial_id"] == control)
         self.assertEqual((found["purpose"], found["eligible"]), ("history", True))
         self.assertIsNotNone(found["annual_return"])
+        plain = graph.research_graph(world.profile, line, comparisons=False, counts=False)
+        self.assertEqual({t["purpose"] for c in plain["candidates"] for t in c["trials"]},
+                         {t["purpose"] for c in drawn["candidates"] for t in c["trials"]} - {"history"},
+                         "an agent's graph shows no run that tells the holdout")
+        self.assertEqual([gap for gap in plain["gaps"] if gap not in drawn["gaps"]], [plain["gaps"][-1]], "and says so")
+        self.assertIn("--holdout", plain["gaps"][-1])
         self.assertEqual([item["trial_id"] for item in status.research_runs(world.profile)["runs"]], [passed["trial_id"]],
                          "no history run among the line's research runs")
 
@@ -906,7 +912,7 @@ class HistoryRunTests(unittest.TestCase):
         with pinned(date(2026, 1, 1), date(2026, 2, 1)):
             started = lines.select_line(world.conn, MARKET_DAY, ref, slug="started-from-it", precheck=lines.clean_precheck,
                                         market=line_market(latest_complete_day=date(2026, 3, 31)))["line"]
-        shown = {name: {t["purpose"] for c in graph.research_graph(world.profile, name, comparisons=False, counts=False)
+        shown = {name: {t["purpose"] for c in graph.research_graph(world.profile, name, comparisons=False, counts=False, holdout=True)
                         ["candidates"] for t in c["trials"]} for name in (line, started)}
         self.assertEqual(("history" in shown[line], "history" in shown[started]), (True, False),
                          "the closing test stays on its own line's graph")

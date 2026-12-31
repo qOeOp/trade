@@ -3,4 +3,5 @@
 - Fixed — Market: when a day of aggTrades in the cache does not parse, the month is read again once if Binance has published another archive of it since, as for klines. Before, that contract's trades stopped, and a restart read the same copy again (#6790).
 - Fixed — Ledger: `evidence add` refuses the names registrations store their cited sources under (`source-` and 64 hex digits), and a registration no longer takes a bundle of that name with other content for its own (#6790).
 - Fixed — `replay report --reproduction-trial` without its directory is refused instead of ignored (#6790).
+- Changed — `research graph` (`research_graph` for an agent) leaves out the runs of a closing history test, which tell the holdout every line opened in the same quarter shares, and says so in `gaps`; `--holdout` draws them, as for `research history`. The IDE still shows them (#6790).
 - Fixed — Paper: a checkpoint that waits for a funding or open-interest row on its way is called normal in the log, like the other waits (#6777).
