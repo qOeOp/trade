@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { liveStatus, unresolvedLine } from "../../model/runSnapshot";
+import { unresolvedLine } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { showLiveRun } from "../../state/liveWorkspace";
 import { showToolWindow, useOnRunsPage } from "../../state/shell";
@@ -13,7 +13,7 @@ import { TextButton } from "../../ui/TextButton";
 export function UnresolvedRuns() {
   const { view } = useLiveTrading(), [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { stage, liveRun } = useShown(), shown = useOnRunsPage() && stage === "live" ? liveRun?.id : undefined;
-  return view.runs.filter((r) => liveStatus(r).word === "Unresolved" && !closed.has(r.id) && r.id !== shown).map((r) => (
+  return view.runs.filter((r) => r.hostState === "unresolved" && !closed.has(r.id) && r.id !== shown).map((r) => (
     <Notice key={r.id} tone="fail" title={`${unresolvedLine(r)}.`} onClose={() => setClosed(new Set([...closed, r.id]))}>
       <p className="text-fg-muted">Reconcile it, or close it in the Binance app.{" "}
         <TextButton size="inline" onClick={() => { showLiveRun(r.id); showToolWindow("inspector", "right"); }}>Open Recovery</TextButton>

@@ -5,7 +5,6 @@ import { TextButton } from "../../ui/TextButton";
 import { PhoneHeading, PhoneNotice } from "../../ui/PhoneParts";
 import { useNow } from "../../ui/hooks/useNow";
 import { ACTIVE } from "../../model/chain";
-import { liveStatus } from "../../model/runSnapshot";
 import type { LiveRun } from "../../model/liveTrading";
 import { useLiveTrading } from "../../state/liveTrading";
 import { awayText, useMachines } from "../../state/machines";
@@ -32,7 +31,7 @@ function shownLive(runs: readonly LiveRun[]): LiveRun[] {
  *  Telegram failing, a service not answering. */
 function Notices() {
   const { view, places } = useLiveTrading(), own = useListingAt(null), paper = usePaperService(), machines = useMachines(), zone = useTimeZone();
-  const unresolved = view.runs.filter((r) => liveStatus(r).word === "Unresolved");
+  const unresolved = view.runs.filter((r) => r.hostState === "unresolved");
   const failed = view.notify?.lastError, at = nsMilliseconds(failed?.atNs);
   return (
     <div className="space-y-2 px-3 pt-3 empty:hidden">

@@ -265,6 +265,8 @@ test("how a run ended reads from its seal, Invalid only by the listing's verdict
   assert.equal(ended({ runner_exit_code: 1, reasons: ["RUNNER_EXIT_NONZERO", "SUMMARY_MISSING"] }).text, "Crashed");
   assert.equal(ended({ runner_exit_code: null, reasons: ["RUNNER_EXIT_UNKNOWN", "SUMMARY_MISSING"] }).text, "Crashed");
   assert.equal(ended({ stop_reason: "STOPPED:ERROR", reasons: ["STOPPED:ERROR"] }).text, "Crashed");
+  assert.equal(ended({ runner_exit_code: 3, reasons: ["RUNNER_EXIT_NONZERO", "PAPER_JOURNAL_WRITE_FAILED"] }).text, "Crashed: its journal could not be written");
+  assert.equal(ended({ stop_reason: "PAPER_JOURNAL_WRITE_FAILED", reasons: ["STOPPED:PAPER_JOURNAL_WRITE_FAILED"] }).detail, "its journal could not be written");
   const raised = ended({ stop_reason: "STOP_FILE", reasons: ["RUNTIME_FAILURES"] });
   assert.deepEqual([raised.text, raised.exceptions], ["Stopped", true]);
   assert.equal(ended({ stop_reason: "STOP_FILE" }).exceptions, false);

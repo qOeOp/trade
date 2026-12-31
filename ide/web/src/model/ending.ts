@@ -43,6 +43,7 @@ export function ending(run: { status: PaperRun["status"]; seal?: Seal | null }):
   // afterwards, and the run ended once they had closed every position (engine/paper.py, HELD_FLAT).
   if (stop === "HELD_FLAT") return offline("ended", "Held until flat", null, "held after a restart until its positions closed");
   if (RESTART.has(stop) || seal?.runner_exit_code === KILLED_EXIT) return offline("interrupted", "Interrupted", null, "Docker or host restart");
+  if (stop === "PAPER_JOURNAL_WRITE_FAILED" || has("PAPER_JOURNAL_WRITE_FAILED")) return offline("crashed", "Crashed", "its journal could not be written");
   if (reasons.some((r) => /^(RUNNER_EXIT_|SUMMARY_MISSING|STOPPED:)/.test(r))) return offline("crashed", "Crashed");
   return offline("ended", "Ended");
 }
