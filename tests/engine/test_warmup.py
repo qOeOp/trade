@@ -753,6 +753,24 @@ class FetchTests(unittest.TestCase):
         actor.on_bar(closing(at + 2 * minute)[0])
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
+    def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
+        """#6705: T + 1 min, but T + 45 s when the first live minute ends an hour (a settlement, which Paper and Live hear
+        only from the sources' streams) or a declared longer kline not held; Paper's held start keeps T + 45 s too."""
+        self.addCleanup(history.clear)
+        minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
+        declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
+        for name, at, held, limit in (("plain", hour + 7 * minute, False, 60), ("five minutes", hour + 4 * minute, False, 45),
+                                      ("held", hour + 4 * minute, True, 60), ("hour", hour + 59 * minute, True, 45)):
+            with self.subTest(name):
+                history.clear()
+                actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
+                warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, declared, 0, mock.Mock())
+                source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
+                if held:
+                    with mock.patch.object(actor, "subscribe_bars"):
+                        actor.hold(IID, at, declared)
+                self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
+
     def test_the_first_live_bar_refuses_what_is_still_warming(self):
         """#6705: the bar decides, before T + DEADLINE_NS too, as on a clock behind Binance's; one closing at T does not,
         and an instance that has warmed is left alone. A longer kline closing with the first minute counts as well."""
@@ -944,7 +962,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(asked[-1], "E")
 
     def test_a_failed_read_is_tried_again_on_an_alert_until_the_deadline(self):
-        """A network failure is read again RETRY_NS later, never past T + DEADLINE_NS, and what a read is followed by runs on
+        """A network failure is read again RETRY_NS later, never past the limit, and what a read is followed by runs on
         the node's thread (WarmupActor.follow_reads)."""
         self.addCleanup(history.clear)
         at, now = 1_767_225_600_000 * NS, [0]
@@ -965,7 +983,8 @@ class FetchTests(unittest.TestCase):
                                                         source._warming_again)
         source._warming_again()
         state["thread"].exception(READ_WAIT_S)
-        now[0] = at + warmup_venue.DEADLINE_NS - warmup_venue.RETRY_NS
+        minute_limit = source._warming_limit()
+        now[0] = at + minute_limit - warmup_venue.RETRY_NS
         with mock.patch.object(warmup_venue.WarmupActor, "clock", new_callable=mock.PropertyMock, create=True) as own:
             while not state["done"]:  # the future's callback may still be on its way
                 actor.follow_reads()

@@ -324,8 +324,8 @@ REFUSALS: dict[str, str] = {
                                "that interval for the contract (market import-klines).",
     "WARMUP_INSUFFICIENT": "No contract's declared WARMUP history is adjacent at any start in the window, or Binance's "
                            "klines or funding-rate history hold too little of it for a Paper or Live start.",
-    "WARMUP_TIMEOUT": "Paper or Live could not fetch or deliver the declared WARMUP history before the first live "
-                      "bar, a minute after the start.",
+    "WARMUP_TIMEOUT": "Paper or Live could not fetch or deliver the declared WARMUP history in time: before the "
+                      "first live bar, or within 45 seconds of the start when the first minute also ends an hour.",
     "EXPORT_MARKS_UNREADABLE": "An exported MARK file is missing, damaged or has no ts_event column.",
     # engine.configure_strategy
     "STRATEGY_CONSTRUCTION_FAILED": "The source's entry class raised while it was constructed.",

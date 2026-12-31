@@ -1,6 +1,6 @@
 """Paper's and Live's side of the runner's warm-up (engine.history, steps 0, 1 and 4): from T - PRIME_LEAD_NS prime
 the native cache and subscribe the first live minute's check, at T + SETTLE_NS read Binance on POOL until
-T + DEADLINE_NS, request each contract's histories in its turn (Turns), and log where the warm-up spent its time
+T + _warming_limit, request each contract's histories in its turn (Turns), and log where the warm-up spent its time
 (engine.warmup_log).
 
 A replay reads none of it, so it stays outside the replay image's import closure (engine.config.RUNTIME_SOURCE_PATHS):
@@ -28,9 +28,7 @@ from engine.config import MINUTE_NS, Refusal
 from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
-# When the first live minute closes. Its check and the declared longer klines are subscribed apart from the warm-up
-# (WarmupActor), so a source started before that bar comes misses nothing (#6705); one still warming then is refused.
-DEADLINE_NS = MINUTE_NS
+DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else see _warming_limit
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
@@ -304,16 +302,28 @@ class Warming(history.Warming):
         state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
         cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait)
         # history.Warming cancels it by this name once the warm-up is over
-        self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + DEADLINE_NS, self._warming_late)
+        self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + self._warming_limit(),
+                                               self._warming_late)
+
+    def _warming_limit(self) -> int:
+        """How long after T the warm-up may take: until the first live minute closes, whose bar is subscribed apart from
+        it (#6705). DEADLINE_NS when that minute also ends something the source subscribes only once started: a funding
+        settlement, or a declared longer kline that is not held for it (WarmupActor.hold)."""
+        state = self._warming_state()
+        iid, end = str(state["instrument_id"]), state["at"] + MINUTE_NS
+        held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid, ()) if history.ACTORS else ()
+        unheld = any(period != "1-MINUTE" and warmup.bucket_start(end, period) == end
+                     and warmup.bar_type(iid, period) not in held for period, _ in state["declared"])
+        return DEADLINE_NS if unheld or end % history.HOUR_NS == 0 else MINUTE_NS
 
     def _warming_late(self, _event=None, *, came: bool = False) -> None:
-        """WARMUP_TIMEOUT at T + DEADLINE_NS, or when the first live bar `came` before it (WarmupActor.on_bar)."""
+        """WARMUP_TIMEOUT at T + _warming_limit, or when the first live bar `came` before it (WarmupActor.on_bar)."""
         state = self._warming_state()
         if state["done"]:
             return
         found = state["result"]
         warmup_log.report(history.STATES, "timeout")
-        when = "when the first live bar came" if came else f"{DEADLINE_NS // SECOND_NS} s"
+        when = "when the first live bar came" if came else f"{self._warming_limit() // SECOND_NS} s"
         self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
                            f"{when} after {utc(state['at'])} ({warmup_log.where(state)})"
                            + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
@@ -326,15 +336,15 @@ class Warming(history.Warming):
 
     def _warming_wait(self) -> None:
         """The warm-up's read, on POOL, has ended: a network failure (OSError) is read again RETRY_NS later, on a clock
-        alert rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
+        alert rather than on a pool thread, while that is still before the limit (read_until's rule)."""
         state = self._warming_state()
         if state["done"]:
             return None
-        now = self._warming_clock().timestamp_ns()
-        if now >= state["at"] + DEADLINE_NS:
+        now, limit = self._warming_clock().timestamp_ns(), state["at"] + self._warming_limit()
+        if now >= limit:
             return self._warming_late()
         failed = state["thread"].exception()
-        if isinstance(failed, OSError) and now + RETRY_NS < state["at"] + DEADLINE_NS:
+        if isinstance(failed, OSError) and now + RETRY_NS < limit:
             state["result"] = failed
             self._warming_clock().set_time_alert_ns("runner-warmup-again", now + RETRY_NS, self._warming_again)
             return None
