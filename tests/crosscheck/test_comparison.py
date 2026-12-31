@@ -537,10 +537,15 @@ class Attribution(unittest.TestCase):
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
         self.assertEqual(compared(denied, replay)["groups"][0]["cause"], "unexplained")
-        # Sent and refused by Binance for its margin, so denied alone as well (#6845).
+        # Sent and refused by Binance for its margin, its passed trigger or post-only, so denied alone as well (#6845, #6873).
         denied[-1]["type"] = "OrderRejected"
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
+        # A denial explains the entry it denied, and a trade after it only as following from the positions that then differ. Where the
+        # replay's rested unfilled the two agree, and nothing shows that the denial made the run's next trade (#6873).
+        again = [*denied, *bracket("q", close_of(5), close_of(5), "Q")]
+        for other, named in ((replay, ["entry_gate", "consequence"]), (replay[:1], [None, "unexplained"])):
+            self.assertEqual([group.get("cause") for group in compared(again, other, gate={"denied": ["p-E"]})["groups"]], named)
         # Decided by Paper alone and never sent: the gate's, and no later difference follows from it (#6814).
         later = bracket("q", close_of(5), close_of(5), "Q")
         for name in ("withheld", "missing"):

@@ -972,11 +972,15 @@ class NativeEntryTests(unittest.TestCase):
         self.assertRegex(row["reason"], "^INITIAL_MARGIN_EXCEEDS_FREE_BALANCE: ")
         self.assertEqual(self.engine.cache.order(following.client_order_id).status, OrderStatus.ACCEPTED)
 
-    def test_a_refusal_for_margin_ends_the_run_unless_it_is_an_entry_binance_certainly_did_not_take(self):
+    def test_a_refusal_ends_the_run_unless_it_is_an_entry_binance_did_not_take_for_a_known_cause(self):
+        """#6845, #6873; the owner, 2026-12-31."""
         entry, stop = self.engine.cache.order(self.owned_position().opening_order_id), self.stop()
-        margin = live_source_runtime.NOT_TAKEN + "Binance error -2019 (HTTP 400): Margin is insufficient."
-        for order, reason, ends in ((entry, margin, False), (stop, margin, True),
-                                    (entry, live_source_runtime.NOT_TAKEN + "Binance error -4131 (HTTP 400): x", True),
+        said = live_source_runtime.NOT_TAKEN + "Binance error {} (HTTP 400): x"
+        alone = {said.format(code): detail for code, detail in (
+            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"))}
+        for order, reason, ends in (*((entry, reason, False) for reason in alone), *((stop, reason, True) for reason in alone),
+                                    (entry, said.format(-4131), True), (entry, said.format(-20211), True),
+                                    (entry, "Order would immediately trigger.", True),  # not known to be Binance's answer to the submit
                                     (entry, "REJECTED", True),  # a conditional entry's end once triggered: no cause to tell
                                     (entry, "INFLIGHT_TIMEOUT", True)):  # Binance may hold it
             with self.subTest(order=order.order_type, reason=reason):
@@ -988,8 +992,8 @@ class NativeEntryTests(unittest.TestCase):
                 self.source.on_order_event(event)
                 self.assertEqual((self.session.failed, self.session.stopping), (ends, ends))
                 counted = self.session.gate_findings.get(str(self.source.strategy_id), {})
-                self.assertEqual(counted.get(f"order denied {order.client_order_id}: {reason}", 0), int(reason == margin))
-                self.assertEqual(len(self.read_events("entry_denied")) - before, not ends)
+                self.assertEqual(counted.get(f"order denied {order.client_order_id}: {reason}", 0), int(reason in alone))
+                self.assertEqual([row["detail"] for row in self.read_events("entry_denied")[before:]], [] if ends else [alone[reason]])
 
     def test_a_denial_that_is_not_the_gates_still_fails_the_start_by_the_sources_report(self):
         """A denial the native risk engine makes (here the submit rate) is not the entry gate's: the source's report

@@ -839,6 +839,8 @@ class Venue:
         if self.margin_checked and (params["side"], params.get("positionSide")) in ENTRIES \
                 and Decimal(params["quantity"]) * price / self.leverage > Decimal(self._balance()["availableBalance"]):
             return 400, {"code": -2019, "msg": "Margin is insufficient."}
+        if params.get("timeInForce") == "GTX" and (price >= self.last[symbol] if params["side"] == "BUY" else price <= self.last[symbol]):
+            return 400, {"code": -5022, "msg": "Due to the order could not be executed as maker, the Post Only order will be rejected."}
         order = Order(next(self.ids), params.get("newClientOrderId") or f"fake-{next(self.ids)}", symbol,
                       params["side"], params.get("positionSide", "BOTH"), kind, Decimal(params["quantity"]),
                       Decimal(params.get("price", "0")), params.get("timeInForce", "GTC"),
