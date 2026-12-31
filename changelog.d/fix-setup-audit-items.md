@@ -1,8 +1,0 @@
-- Fixed — Setup and updates (#6605): a data directory with a space in its path no longer keeps market-import from starting.
-- Fixed — Setup and updates (#6605): taking back the confirmation of a new line in the IDE also stops a move that was interrupted before it archived anything; the installed version's services start again.
-- Fixed — Setup and updates (#6605): an update keeps the replay runtime its release pairs with; one shared by both releases was removed and had to be downloaded again.
-- Fixed — Setup and updates (#6605): when `docker-api` is down, an update refused for the runs it cannot list names it and how to start it.
-- Fixed — Setup and updates (#6605): a first start the ledger refuses ends the setup at once with the reason, instead of after 30 minutes.
-- Fixed — Setup and updates (#6605): a new installation in a directory that belongs to root is refused before anything is installed; it ended half installed.
-- Fixed — Setup and updates (#6605): `status` no longer asks for a confirmation the user already gave.
-- Fixed — Setup and updates (#6605): the next update removes the helper container a killed setup left.

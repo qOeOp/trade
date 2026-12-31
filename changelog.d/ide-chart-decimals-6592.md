@@ -1,1 +1,0 @@
-- Fixed — IDE: candle charts write a contract's prices with its own decimals in Paper before any order, in the Backtest tab and in Live, where 1000PEPE at 0.0133849 read 0.01 (Live: 0.0). A Paper run that ended without a bar says so instead of waiting for the first one (#6592, #6605 item 52).

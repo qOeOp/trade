@@ -1,1 +1,0 @@
-- Fixed — Live: a remote machine refuses material whose replay evidence names an image other than this repository's runtime pinned by digest, before it pulls or runs anything. It checked only that the name was text, so whoever held a workstation's login key could have it pull any image and run it once in the probe's sandbox (#6570).
