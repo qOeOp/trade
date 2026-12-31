@@ -14,7 +14,7 @@ from pathlib import Path
 from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
 from engine.tracks import FLAGS, TRACKS
 from crosscheck import fed
-from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
+from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, TRAIL_TERMS, compare
 from shared import locks, paths
 from shared.refusals import refuse
 
@@ -306,7 +306,7 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
     entry = group["orders"][group["first"]] if group.get("first") is not None else {}
     if entry.get("class") != "quantity" or group["stage"] != "decision" or entry["role"] != "entry" or any(
             entry["run"].get(term) != entry["replay"].get(term)
-            for term in ("price", "trigger", "trail", "activation", "trailing_offset", "trailing_offset_type")):
+            for term in ("price", "trigger", *TRAIL_TERMS)):
         return None
     earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
                and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]
@@ -322,6 +322,16 @@ def lost_before(result: Mapping, group: Mapping) -> str | None:
     return next((at for at in bars.get("missing", ())[:1] if at < group["at"] and group["stage"] == "decision"), None)
 
 
+def kline_before(result: Mapping, group: Mapping) -> dict | None:
+    """The last longer kline of those the inputs list (the first LISTED of each contract) that had not come in time when
+    `group` was decided, which a replay does at the kline's own stamp, 1 ms before its close: another contract's too, as
+    one instance may rank every contract by it (#6704). As `lost_before`, named beside the refusal, which stands."""
+    found = [item for contract in (result.get("inputs") or {}).values()
+             for item in (contract.get("bars") or {}).get("late_aggregate") or ()
+             if item["bucket_end"] <= utc_text(group["at_ns"] + MILLISECOND_NS)]
+    return max(found, key=lambda item: (item["bucket_end"], item["bar_type"]), default=None)
+
+
 def divergence(result: Mapping) -> str | None:
     """Why a comparison (comparison.json) shows the run deciding unlike its replay, or None: an order group that differs
     for no known cause, a look-ahead suspect or an equity minute that differs for no known cause. A difference with a
@@ -332,9 +342,12 @@ def divergence(result: Mapping) -> str | None:
     unexplained = [group for group in groups if group.get("cause") == "unexplained"]
     if unexplained:
         lost = sorted(at for group in unexplained if (at := lost_before(result, group)))
+        klines = [item for group in unexplained if (item := kline_before(result, group))]
         follow = [other for group in unexplained if (other := after_another(groups, group))]
         return f"{len(unexplained)} order group(s) differ for no known cause" + (
             f"; {len(lost)} of them after minutes lost on the contract (the first at {lost[0]})" if lost else "") + (
+            f"; {len(klines)} of them after a longer kline that had not come in time (before the first of them "
+            f"{klines[0]['bar_type']} closing at {klines[0]['bucket_end']})" if klines else "") + (
             f"; {len(follow)} of them in the quantity of an entry alone, after an explained difference of another contract "
             f"({follow[0]['cause']}, its group of {follow[0]['at']})" if follow else "")
     if summary.get("look_ahead_suspects"):

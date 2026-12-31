@@ -55,7 +55,7 @@ The runner takes the strategy reference, the inputs, the window and the account,
   In Paper and Live the membership grows month by month from the host's `inputs/membership/<YYYY-MM>.json`, computed from Binance's public daily klines
   (`engine.membership`; docs/plans/paper-monthly-membership-20261111.zh.md), and ends at the first read of Binance's contract list that
   shows the contract's delisting scheduled, until a read shows it withdrawn (`delisting_scheduled`): an entry outside it is not sent in
-  Paper and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
+  Paper, ending `CANCELED`, and denied natively in Live (`entry_denied`, detail `entry_outside_membership`), and the run goes on.
 - **Window.** `--start`, `--trade-start` and `--end` need an explicit `Z` or UTC offset (whole
   minutes, at most six fractional digits) and fall on the one-minute grid with
   `start <= trade-start < end`; the host timezone is never consulted, and the effective
@@ -179,8 +179,10 @@ during its market exit does not wait: it is denied at once, as in a replay, in P
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
 `TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
-sent, ends `CANCELED` natively so that its source knows, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the
-run goes on. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
+sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
+goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again. Two
+are only journalled: one past its contract's delisting time, where the audit takes no order event, and one whose order the
+source had submitted before. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is

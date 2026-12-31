@@ -12,17 +12,21 @@ an entry's account read fails (#6748).
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
 done, entries in the order they came. An entry its source cancels while it waits is never sent: once its read is
-done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come, and so does one whose
-read failed, so that its source knows (a DENIED order would count as the run's fault). The end goes
-through another strategy, so a market exit the source is in does not deny it. An entry the source submits during its
-market exit does not wait: Nautilus denies it at once, as in a replay."""
+done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come. So does every entry the
+run gives up while it goes on (`_given_up`), so that a source which waits for its order's end knows; Live denies it natively,
+but in Paper a DENIED order would count as the run's fault. The end goes
+through another strategy, so a market exit the source is in does not deny it. An entry in its pool that the source submits during its
+market exit does not wait: Nautilus denies it at once, as in a replay. An entry submitted, or due to be sent, while a longer
+kline that Binance never pushed is missing is given up too (PAPER_KLINE_MISSING, engine.paper_klines)."""
 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import cache
 from typing import Any
 
 from nautilus_trader.model import ExecAlgorithmId, StrategyId
@@ -30,7 +34,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import klines, unsent
 from engine.contract_terms import terms_changed, venue_inactive, venue_terms
-from engine.delisting import scheduled, scheduled_ms
+from engine.delisting import passed, scheduled, scheduled_ms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
@@ -101,6 +105,7 @@ class Entry:
     order: Any
     send: Callable[[], Any]  # the order rules' submit, bound to the order
     end: Callable[[bool], Any]  # the native end of the unsent order (engine.unsent), given whether its source cancelled it
+    withheld: dict | None = None  # what already kept it back when it was submitted: its record's fields (_given_up)
     canceled: bool = False  # the source cancelled it while it waited
     reading: Reading = field(init=False)
 
@@ -116,13 +121,18 @@ WAKE = threading.Condition()
 READER: threading.Thread | None = None
 
 
-def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[bool], Any]) -> None:
+def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[bool], Any],
+          withheld: dict | None = None) -> None:
     """Queue an entry for its read (`read` never raises). One thread reads for every entry: the entries queued while a
     read runs share the next one, begun after they were queued, so a bar's entries cost one or two exchangeInfo
-    answers (#4266)."""
+    answers (#4266). One `withheld` as it is submitted needs no read: it is not sent."""
     global READER
-    item = Entry(instrument_id, order, send, end)
+    item = Entry(instrument_id, order, send, end, withheld)
     QUEUE.append(item)
+    if withheld:
+        item.reading.changed = []
+        item.reading.done.set()
+        return
     with WAKE:
         PENDING.append((read, item.reading))
         if READER is None or not READER.is_alive():
@@ -158,37 +168,54 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
     return {item.order.client_order_id for item in found}
 
 
-def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False) -> None:
-    """On the node's thread, the queued entries whose read is done (every one when `final`), in order: on other terms
-    the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
-    that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT, PAPER_NOT_A_MEMBER); when the read failed it is
-    ended natively and the run goes on (PAPER_TERMS_UNREAD); else it is sent. One its source cancelled is ended natively
-    instead of any of these."""
-    while QUEUE and (final or QUEUE[0].reading.done.is_set()):
-        item = QUEUE.pop(0)
+def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False,
+            missing: Callable[[], list[str]] = list) -> None:
+    """On the node's thread, the entries queued by now whose read is done (every one when `final`), in order: on other terms
+    the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; one the run gives up
+    while it goes on (`_given_up`) ends natively after its record, so its source knows; else it is sent. One its source
+    cancelled is ended natively instead of any of these, after the record of what withheld it when it was submitted."""
+    absent = cache(missing)  # read once a call
+    queued = len(QUEUE)  # one its source submits as another ends waits for the next call: it may do so each time
+    while QUEUE and (final or queued > 0 and QUEUE[0].reading.done.is_set()):
+        item, queued = QUEUE.pop(0), queued - 1
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
-        inactive, changed = item.reading.inactive, item.reading.changed
-        if (changed is None or not inactive) and scheduled(item.instrument_id):  # the runner's read showed it since
-            inactive = SCHEDULED
-        if changed:
+        if changed := item.reading.changed:
             record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")
             stopping = True
+        why = item.withheld or (None if item.canceled or stopping else _given_up(item, absent))
+        if why:
+            record("entry_not_sent", **why, **fields)
         if item.canceled:
             item.end(True)
-        elif changed:
-            pass  # refused
         elif stopping:
-            record("entry_not_sent", reason="the run is stopping", **fields)
-        elif inactive == SCHEDULED:  # ts_ns: when the source decided it, as an entry outside its membership
-            record("entry_not_sent", code="PAPER_NOT_A_MEMBER", reason=inactive, ts_ns=item.order.ts_init, **fields)
-        elif changed is None:
-            record("entry_not_sent", code="PAPER_TERMS_UNREAD", reason=inactive or "the terms read failed", **fields)
+            if not why and not changed:
+                record("entry_not_sent", reason="the run is stopping", **fields)
+        elif why:
             item.end(False)  # its source hears OrderCanceled, and may submit another
-        elif inactive:
-            record("entry_not_sent", code="PAPER_INSTRUMENT", reason=inactive, **fields)
         else:
             item.send()
+
+
+def _given_up(item: Entry, absent: Callable[[], list[str]]) -> dict | None:
+    """Why the run does not send the entry though it goes on, as its record's fields, or None: what withheld it when it was
+    submitted (`queue`); a scheduled delisting its read or since then the runner's shows (PAPER_NOT_A_MEMBER); a failed read
+    (PAPER_TERMS_UNREAD); a contract that takes no entry (PAPER_INSTRUMENT); a longer kline missing now
+    (PAPER_KLINE_MISSING, `absent`)."""
+    inactive, unread = item.reading.inactive, item.reading.changed is None
+    if item.withheld:
+        return item.withheld
+    if inactive == SCHEDULED or (unread or not inactive) and scheduled(item.instrument_id):
+        return {"code": "PAPER_NOT_A_MEMBER", "reason": SCHEDULED, "ts_ns": item.order.ts_init}  # when the source decided it
+    if unread:
+        return {"code": "PAPER_TERMS_UNREAD", "reason": inactive or "the terms read failed"}
+    if inactive:
+        return {"code": "PAPER_INSTRUMENT", "reason": inactive}
+    return kline_missing(absent())
+
+
+def kline_missing(found: list[str]) -> dict | None:
+    return {"code": "PAPER_KLINE_MISSING", "reason": f"not come: {', '.join(found)}"} if found else None
 
 
 def add_gate(node) -> None:
@@ -204,25 +231,29 @@ class Waiting(unsent.Waiting):
 
     _paper_instrument_id: str
     _paper_entry_terms: Any
+    _paper_missing: Callable[[int], list[str]]  # engine.paper_klines.missing
     _runner_orders_allowed: Any
     _runner_submit_held: Any
 
-    def _paper_wait(self, order, *args) -> None:
-        """Queue an entry. Its order rules run again when it is sent or ended, a GTD order's lead counted from now,
+    def _paper_wait(self, order, *args, withheld: dict | None = None) -> None:
+        """Queue an entry, one the run does not send (`withheld`, or a longer kline missing) to be ended out of the source's own call. Its order rules run again when it is sent or ended, a GTD order's lead counted from now,
         when the source submits it, as a replay counts it (engine.order_rules rule 5)."""
         submitted_ns = strategy_ns(self)
+        withheld = withheld or kline_missing(self._paper_missing(submitted_ns))
         queue(self._paper_entry_terms, self._paper_instrument_id, order,
               lambda: self._runner_submit_held(submitted_ns, order, *args),
-              lambda canceled: self._paper_end(canceled, submitted_ns, order, *args))
+              lambda canceled: self._paper_end(canceled, not withheld, submitted_ns, order, *args), withheld)
 
-    def _paper_end(self, canceled, submitted_ns, order, position_id, client_id, params) -> None:
-        """End an entry its source `canceled`, or whose read failed. An unsent order keeps the order rules too, as in a replay, which checks it before
+    def _paper_end(self, canceled, due, submitted_ns, order, position_id, client_id, params) -> None:
+        """End an entry its source `canceled` or the run gave up. An unsent order its source cancelled keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
-        gate again (unsent.Waiting._unsent_check)."""
+        gate again (unsent.Waiting._unsent_check). One given up, or never `due` to be sent, had them when it was submitted.
+        Past the contract's delisting no order is ended: the audit takes no order event there, and none can enter it again."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before
             if canceled:
                 super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
-        elif self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
+        elif not passed(self._paper_instrument_id, time.time_ns()) and (
+                not (canceled and due) or self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns)):
             assert CANCELLER is not None  # add_gate's
             unsent.cancel(CANCELLER, order, ENTRY_GATE)
 

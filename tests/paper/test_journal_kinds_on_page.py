@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # engine.settlement.Settlements).
 WRITERS = {"paper.py": "journal", "paper_journal.py": "journal", "paper_source.py": "journal",
            "paper_recorder.py": "journal", "realtime.py": "_write", "membership.py": "_record", "paper_terms.py": "record",
+           "paper_klines.py": "journal",
            "settlement.py": "journal"}
 PAGE = ROOT / "ide" / "web" / "src" / "model" / "paper.ts"
 # Lines the page does not list: bars, Binance's kline send times and the source's custom data (paper/journal.py NOT_LISTED), its

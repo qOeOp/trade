@@ -5,17 +5,18 @@ close. Binance sends each minute and kline as its own message in no fixed order,
 timer at C comes before them (docs/plans/venue-klines-20261208.zh.md, 5). So the bars closing at C wait until every
 bar type the source subscribed to that closes at C has come, and an event due from C on waits for them too. Nothing
 waits for what the source did not subscribe to, nor for a type whose close before C did not come (a delisted or
-stalled contract; the close at or before a subscription counts as come, as its warm-up history holds it), nor past the
+stalled contract; the close at or before a subscription counts as come, as its warm-up history holds it; a source with
+`_runner_awaits` says for which longer kline it waits again: Paper, engine.paper_klines.awaited), nor past the
 next minute: a clock alert a minute after C hands what C has, and is cancelled once C is handed, so a minute or kline
-Binance never sends delays the rest by at most a minute, once. A kline the source also
+Binance never sends delays the rest by at most a minute, once (Paper: at each close whose longer kline it waits for). A kline the source also
 subscribed the trades and taker buys of (engine.flow; the client sends them right after it) waits for them, however late
 it comes, and hands them right after itself; without them within a minute it goes alone, said on stderr, and they are
 dropped if they still come. A replay needs none of this; a Paper recovery's back-fill hands
 its items in the replay's order itself (`passing`).
 
 What is released goes on through the source's `_runner_boundary(calls, trigger)` if it has one: Paper holds each call
-until the fills of the one before are applied (engine.paper_source); Live first looks for a kline that never came
-(`behind`, engine.live_source), then runs them in order.
+until the fills of the one before are applied (engine.paper_source); Live runs them in order. Each first looks for a
+kline that never came (`lost`).
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import flow, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS
+from engine.order_rules import native_cache
 
 PASSING = [False]  # a Paper recovery's back-fill: every callback runs as it comes
 
@@ -45,13 +47,14 @@ def _state(source) -> dict:
     """Of a source: the latest close of each bar type that came, its waiting bars (close -> [(bar, deliver)]) and events
     ([(close before it, call, held)]), the closes a clock alert is set for, the latest close handed and the latest instant
     seen; of the klines' trades and taker buys (`flows`), per bar type the latest that waits for its kline (close, data,
-    deliver), and the latest close handed with or without them (`paired`); `until`: when a late kline goes without them."""
+    deliver), and the latest close handed with or without them (`paired`); `until`: when a late kline goes without them;
+    `lost`: missed."""
     return source.__dict__.setdefault("_boundary", {"came": {}, "bars": {}, "events": [], "alerts": set(), "handed": -1,
-                                                    "seen": -1, "flows": {}, "paired": {}, "until": {}})
+                                                    "seen": -1, "flows": {}, "paired": {}, "until": {}, "lost": {}})
 
 
 @functools.cache
-def _parts(kind: str) -> tuple[str | None, str | None]:
+def parts(kind: str) -> tuple[str | None, str | None]:
     """(instrument ID, period) of a Binance kline's bar type; (None, None) for any other."""
     found = strategy_runtime.KLINE_BARS.fullmatch(kind)
     return (found["iid"], found["period"]) if found else (None, None)
@@ -60,7 +63,7 @@ def _parts(kind: str) -> tuple[str | None, str | None]:
 def subscribed(source, bar_type, now: int) -> None:
     """The source subscribes to a kline at `now`: its close at or before `now` counts as come, so the first close after
     it is waited for while the source is subscribed (engine.strategy.klines_of)."""
-    kind, (_, period) = str(bar_type), _parts(str(bar_type))
+    kind, (_, period) = str(bar_type), parts(str(bar_type))
     if period is not None:
         came, step = _state(source)["came"], warmup.period_ns(period)
         came[kind] = max(came.get(kind, -1), now // step * step)
@@ -81,7 +84,7 @@ def bar(source, value, deliver: Callable) -> None:
         now = max(state["seen"], Strategy.clock.__get__(source, type(source)).timestamp_ns())
         if close <= state["handed"] or now >= close + MINUTE_NS:  # late: only what follows it is waited for
             state["until"].setdefault(close, now + MINUTE_NS)
-    elif PASSING[0] or _parts(kind)[1] is None or close <= state["handed"]:
+    elif PASSING[0] or parts(kind)[1] is None or close <= state["handed"]:
         # a back-fill, a type the run refuses, or late: its close was handed without it
         _hand(source, [(lambda: deliver(source, value), True)], value)
         return
@@ -115,10 +118,17 @@ def event(source, at: int, call: Callable[[], object], held: bool = True, trigge
 
 
 def _expected(source, close: int) -> set[str]:
-    """The klines the source is subscribed to whose latest close to come is the one before `close`."""
-    came = _state(source)["came"]
-    return {kind for kind in strategy_runtime.klines_of(source)["bars"]
-            if (period := _parts(kind)[1]) and came.get(kind) == close - warmup.period_ns(period)}
+    """The klines the source is subscribed to whose latest close to come is the one before `close`, and the longer ones due
+    at `close` whose one before was lost that it waits for again (`_runner_awaits`)."""
+    came, again, found = _state(source)["came"], getattr(source, "_runner_awaits", None), set()
+    for kind in strategy_runtime.klines_of(source)["bars"]:
+        iid, period = parts(kind)
+        if not period or (latest := came.get(kind)) is None:
+            continue
+        before = close - (step := warmup.period_ns(period))
+        if latest == before or again and latest < before and step > MINUTE_NS and close % step == 0 and again(iid, before):
+            found.add(kind)
+    return found
 
 
 def latest(source, bar_type) -> int | None:
@@ -126,14 +136,33 @@ def latest(source, bar_type) -> int | None:
     return _state(source)["came"].get(str(bar_type))
 
 
-def behind(source) -> list[tuple[str, str, int, int]]:
-    """The klines longer than a minute subscribed by the source whose close due by the latest close handed has not come:
-    (bar type, instrument ID, latest close that came, close due). Live asks before it hands on (engine.live_source)."""
-    found, handed = [], _state(source)["handed"]
+def missed(source) -> dict[str, int]:
+    """Paper's (engine.paper_klines): bar type -> the latest close of a longer kline the source decided without, until it is
+    handed that one or a later one."""
+    return _state(source)["lost"]
+
+
+def behind(source, by: int = -1) -> list[tuple[str, str, int, int]]:
+    """The klines longer than a minute subscribed by the source whose close due by the latest close handed, or by `by`, has
+    not come: (bar type, instrument ID, latest close that came, close due)."""
+    found, handed = [], max(_state(source)["handed"], by)
     for kind in strategy_runtime.klines_of(source)["bars"]:
-        iid, period = _parts(kind)
+        iid, period = parts(kind)
         if iid and period and (step := warmup.period_ns(period)) > MINUTE_NS and \
                 (came := latest(source, kind)) is not None and came < (due := handed // step * step):
+            found.append((kind, iid, came, due))
+    return found
+
+
+def lost(source, trades: Callable[[str], bool], by: int = -1) -> list[tuple[str, str, int, int]]:
+    """Those `behind` that Binance should have sent: their contract trades (`trades`, of its instrument ID) and its minutes
+    did not stop too. Live and Paper ask before the source decides (engine.live_bars, engine.paper_klines)."""
+    found = []
+    for kind, iid, came, due in behind(source, by):
+        if not trades(iid):
+            continue
+        minute = native_cache(source).bar(warmup.bar_type(iid, "1-MINUTE"))
+        if minute is None or minute.ts_event + warmup.MILLISECOND_NS >= due:
             found.append((kind, iid, came, due))
     return found
 
@@ -145,7 +174,7 @@ def _settle(source, state: dict, now: int, trigger) -> None:
     rank = {iid: index for index, iid in enumerate(strategy_runtime.STRATEGIES)}
 
     def place(value) -> tuple[int, int]:  # among the bars of one close
-        iid, period = _parts(str(value.bar_type))
+        iid, period = parts(str(value.bar_type))
         return rank.get(str(iid), len(rank)), warmup.period_ns(str(period))
     calls: list[tuple[Callable, bool]] = []
     while True:

@@ -106,11 +106,13 @@ class Compare(unittest.TestCase):
                          [{"BTCUSDT": 7}, {}])
         # A source that follows no status is not told: the contract left the pool at the read. A withdrawal is no notice.
         left = {"kind": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": 5, "scheduled_ms": 9}
-        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6}
+        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6,
+                  "client_order_id": "P1"}
         for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
             found = compare.parts(given, Reading.of(given), [])
             self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
-                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [], "withdrawn": []}))
+                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [],
+                "withheld": ["P1"] if unsent in given else [], "withdrawn": [], "missing": [], "klines": []}))
 
     def test_an_entry_not_sent_for_its_unread_terms_is_the_gates_difference(self):
         """#6748: Paper ends it CANCELED natively where the replay's fills, also when its source then submits it again."""
@@ -121,11 +123,13 @@ class Compare(unittest.TestCase):
         ended = [initialized("P1", "ENTRY"), canceled]
         again = [*ended, initialized("P1", "ENTRY"),
                  {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(3)}, filled("P1", close_of(3), "107.0", "1")]
-        for noted, events, cause in (([unread], ended, "entry_gate"), ([unread], again, "entry_gate"),
-                                     ([], ended, "unexplained")):
-            with self.subTest(cause=cause, events=len(events)):
+        halted = {**unread, "code": "PAPER_INSTRUMENT"}  # #6814: the contract's own state, also when Paper alone decided
+        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([unread], again, replay, "entry_gate"),
+                                             ([halted], ended, replay, "entry_gate"), ([halted], ended, [], "entry_gate"),
+                                             ([unread], ended, [], "unexplained"), ([], ended, replay, "unexplained")):
+            with self.subTest(noted=noted, events=len(events), replayed=bool(theirs)):
                 lines = [*noted, *journal(events, 5)]  # the runner's order (engine.paper_terms.release)
-                [group] = compared(lines, replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
+                [group] = compared(lines, theirs, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)["groups"]
                 self.assertEqual(group["cause"], cause)
 
     def test_the_unread_terms_of_an_order_submitted_again_explain_nothing_of_its_first_submission(self):
@@ -141,6 +145,47 @@ class Compare(unittest.TestCase):
                 [group] = compared([*journal([*first, then], 5), unread], replay, {"BTCUSDT": archived(5)},
                                    START + 5 * MINUTE)["groups"]
                 self.assertEqual((group["stage"], group["cause"]), ("fill", "unexplained"))
+
+    def test_what_a_missing_longer_kline_explains_and_what_it_does_not(self):
+        """#6704: Paper decides 60.2 s after the close and ends its entry unsent; the replay, which has the kline, enters."""
+        def entered(order: str, at: int, **terms) -> dict:
+            return {**initialized(order, "ENTRY"), "ts_event": at, "quantity": "1", "price": "100.0", **terms}
+        decided, other = close_of(5) + 2 * 10**8 + 10**6, "ETHUSDT-PERP.BINANCE"
+        lost = {"kind": "kline_missing", "bar_type": f"{other}-5-MINUTE-LAST-EXTERNAL", "missing_ns": close_of(4), "wall_ns": decided}
+        own = {**lost, "bar_type": f"{BTC}-5-MINUTE-LAST-EXTERNAL"}
+        unsent = {"kind": "entry_not_sent", "code": "PAPER_KLINE_MISSING", "client_order_id": "P1", "instrument_id": BTC}
+        ended = {"type": "OrderCanceled", "client_order_id": "P1", "ts_event": decided}
+        late, prompt = [entered("P1", decided), ended], [entered("P1", close_of(4)), ended]
+        replay = [entered("R1", close_of(4)), filled("R1", close_of(5), "100.0", "1")]
+        named = f"after a longer kline that had not come in time (before the first of them {lost['bar_type']} closing at "
+        early = [{**lost, "missing_ns": close_of(0)}, unsent]  # the kline of the first close
+        def sent(at: int) -> list[dict]:
+            return [entered("R1", at), filled("R1", at + MINUTE, "100.0", "1")]
+        for name, rows, run, theirs, cause in (
+                ("the kline's own contract", [own, unsent], late, replay, "late_aggregate"),
+                ("the same decision, not sent", [lost, unsent], prompt, replay, "entry_gate"),
+                ("the same decision, late", [lost, unsent], late, replay, "entry_gate"),
+                ("decided by Paper alone", [lost, unsent], late, [], "entry_gate"),
+                ("late, and of another size", [lost, unsent], [{**late[0], "quantity": "2"}, ended], replay, "unexplained"),
+                ("late, and at another price", [lost, unsent], [{**late[0], "price": "99.0"}, ended], replay, "unexplained"),
+                ("another size", [lost, unsent], [{**prompt[0], "quantity": "2"}, ended], replay, "unexplained"),
+                ("Paper decided nothing", [lost], [], replay, "unexplained"),
+                ("minutes after the wait", early, late, sent(close_of(2)), "unexplained"),
+                ("before the replay", early, [entered("P1", close_of(2)), ended], sent(close_of(4)), "unexplained"),
+                ("the replay decided before that kline", [lost, unsent], late, sent(close_of(4) - 10**9), "unexplained"),
+                ("at a later close, whose kline came", [{**lost, "missing_ns": close_of(3)}, unsent], late, replay, "unexplained"),
+                ("another kline missing at the next close", [lost, {**lost, "missing_ns": close_of(5)}, unsent], late, replay, "entry_gate"),
+                ("late for no kline", [], late, replay, "unexplained")):
+            with self.subTest(name):
+                found = compared([*rows, *journal(run, 9)], theirs, {"BTCUSDT": archived(9), "ETHUSDT": archived(9)}, START + 9 * MINUTE)
+                [group] = found["groups"]
+                self.assertEqual(group["cause"], cause)
+                said = rerun.divergence(found)
+                if cause == "unexplained":
+                    self.assertEqual(named in said, bool(rows) and name != "the replay decided before that kline", said)
+        lines = [*journal(late, 7), unsent]  # submitted again: explains no first end
+        [group] = compared(lines, replay, {"BTCUSDT": archived(7)}, START + 7 * MINUTE)["groups"]
+        self.assertEqual(group["cause"], "unexplained")
 
     def test_after_a_held_resume_a_difference_is_the_holds_not_unexplained(self):
         """A source without the recovery protocol is held after an interruption (engine.paper_session): it sends no
