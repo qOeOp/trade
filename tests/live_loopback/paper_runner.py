@@ -17,10 +17,11 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 from tests.live_loopback import clock, redis_clock
-from tests.live_loopback.runner import _PlainContext
+from tests.live_loopback.runner import _PlainContext, end_with_the_test
 
 
 def main(argv: list[str]) -> int:
+    end_with_the_test()
     parser = argparse.ArgumentParser()
     parser.add_argument("--http", required=True)
     parser.add_argument("--ws", required=True)
