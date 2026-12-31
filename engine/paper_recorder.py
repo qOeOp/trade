@@ -274,6 +274,7 @@ class Recorder(DataActor):
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
         paper_journal.record_kline_events()
+        paper_journal.flush()
         self._protection()
         if not paper_journal.STOP.is_set():
             try:

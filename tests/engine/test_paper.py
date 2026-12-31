@@ -6,6 +6,7 @@ import email.message
 import functools
 import hashlib
 import io
+import json
 import tempfile
 import threading
 import time
@@ -278,7 +279,7 @@ class MetricsJournalTests(unittest.TestCase):
         for seen in ([], None):
             with self.subTest(reads=seen is not None), mock.patch.object(paper_journal, "JOURNAL") as journal:
                 self.instance(seen).on_data(self.row())
-                self.assertEqual(journal.write.call_args_list, [mock.call(
+                self.assertEqual(journal.market.call_args_list, [mock.call(
                     "metrics", instrument_id=str(IID), ts_event=DAY, sum_open_interest="97897.5650000000000000",
                     count_toptrader_long_short_ratio="3.6904", sum_toptrader_long_short_ratio=None,
                     count_long_short_ratio="2.0001")])
@@ -303,7 +304,7 @@ class MetricsJournalTests(unittest.TestCase):
         self.addCleanup(feed.ROWS.clear)
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
             self.assertTrue(source._runner_step(state, DAY + VISIBLE_NS))
-        self.assertEqual(journal.write.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
+        self.assertEqual(journal.market.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
                                                             **{name: "1.5000000000000000" for name in metrics.ENDPOINTS})])
 
     def test_the_feeds_hand_over_releases_no_held_callback_before_its_fills(self):
@@ -343,7 +344,7 @@ class MetricsJournalTests(unittest.TestCase):
             self.assertEqual(seen, [("bar", due)], "the row waits for the fills of what the bar's on_bar sent")
             source.on_mark_price(mark(due + MINUTE_NS))  # a dispatch after it
         self.assertEqual(seen, [("bar", due), ("metrics", DAY)])
-        self.assertEqual([call.args[0] for call in journal.write.call_args_list], ["metrics", "order"],
+        self.assertEqual([call.args[0] for call in journal.method_calls], ["metrics", "order"],
                          "no release_late: the fill reached the cache before the on_bar of its bar ran")
         self.assertEqual(source._paper_held, [])
 
@@ -386,7 +387,7 @@ class MetricsJournalTests(unittest.TestCase):
                 mock.patch.object(paper_journal, "JOURNAL") as journal:
             source._runner_unfollow(open_interest(), str(IID))
             source._runner_unfollow(open_interest(), str(IID))  # no longer followed: nothing to record
-        self.assertEqual(journal.write.call_args_list, [mock.call("metrics_unsubscribed", instrument_id=str(IID))])
+        self.assertEqual(journal.market.call_args_list, [mock.call("metrics_unsubscribed", instrument_id=str(IID))])
         self.assertEqual(source._runner_followed, {})
         clock.cancel_timer.assert_called_with("runner-feed")
 
@@ -459,6 +460,33 @@ class JournalFailureTests(unittest.TestCase):
             journal.sync()
         journal.state({"positions": []})  # skipped, not raised
         self.assertFalse((journal.output / "state.json").exists())
+
+    def test_market_rows_go_in_one_write_with_the_next_line_the_timer_or_the_recovery_point(self):
+        """#6874: a row a write held the node's thread on a slow disk, and with it every later bar and order."""
+        journal = self.journal([])
+        path = journal.output / "events.jsonl"
+        kinds = lambda: [json.loads(line)["kind"] for line in path.read_text().splitlines()]  # noqa: E731
+        for ends in (lambda: journal.write("order"), journal.flush, journal.sync, journal.close):
+            before = kinds()
+            journal.market("bar")
+            journal.market("metrics")
+            self.assertEqual(kinds(), before)
+            with mock.patch.object(journal, "_stream", wraps=journal._stream) as stream:
+                ends()
+            self.assertEqual(stream.write.call_count, 1)
+            self.assertEqual(kinds()[len(before):], ["bar", "metrics", *(["order"] if not before else [])])
+
+    def test_a_refused_market_row_stops_the_run_and_no_recovery_point_follows_it(self):
+        stops: list = []
+        journal = self.journal(stops)
+        self.refusing(journal, write=self.FULL)
+        journal.market("bar")
+        self.assertEqual(stops, [])
+        with self.assertRaises(OSError):
+            journal.sync()
+        journal.write("order")
+        journal._stream.write.assert_called_once()
+        self.assertEqual(stops, ["stop"])
 
     def test_a_refused_flush_or_state_file_is_the_same_failure(self):
         for name in ("sync", "state"):
@@ -533,13 +561,14 @@ class KlineEventTests(unittest.TestCase):
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, held=False,
                                   try_cut=calls.try_cut)
         with mock.patch.object(paper_journal, "KLINES", klines), mock.patch.object(paper_journal, "SESSION", session), \
-                mock.patch.object(paper_journal, "JOURNAL", SimpleNamespace(write=calls.journal)), mock.patch.object(recorder, "_protection"), \
+                mock.patch.object(paper_journal, "JOURNAL", SimpleNamespace(market=calls.journal, flush=calls.flush)), mock.patch.object(recorder, "_protection"), \
                 mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock):
             recorder.on_stop_timer(None)
-        self.assertEqual(calls.mock_calls[:4], [
+        self.assertEqual(calls.mock_calls[:5], [
             mock.call.journal("kline_socket", state="up", at_ns=58_000_000_000),
             mock.call.journal("kline_socket", state="down", at_ns=61_000_000_000, reason="silent"),
             mock.call.journal("kline_events", ts_event=59_999_000_000, sent_ms=[["BTCUSDT", 6]]),
+            mock.call.flush(),
             mock.call.try_cut(mock.ANY)])
 
 
@@ -684,7 +713,8 @@ class PauseTests(unittest.TestCase):
                 self.recorder.handle, self.recorder.stopping_since = mock.Mock(), None
                 handle = self.recorder.handle
                 paper.checkpoint.dirty.side_effect = disk_error
-                failed = SimpleNamespace(fail=lambda exc: paper_journal.request_stop(paper.JOURNAL_WRITE_FAILED))
+                failed = SimpleNamespace(flush=mock.Mock(),
+                                         fail=lambda exc: paper_journal.request_stop(paper.JOURNAL_WRITE_FAILED))
                 session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")),
                                           ready=False, refused=reason, restore_deadline=float("inf"), supported=True,
                                           held=False, saved={"sources": {}}, before_stop=mock.Mock(),

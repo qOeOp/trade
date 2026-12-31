@@ -94,6 +94,7 @@ class LiveEvidenceTests(unittest.TestCase):
             engine.add_data([bar(first), bar(first + MINUTE_NS, close="100.50")])
             engine.run()
             self.assertEqual(source.observed, ["start", "bar", "bar"])
+            session.evidence.flush()
             recorded = rows(self.output)
             self.assertEqual([(row["kind"], row["ts_event"], row["close"]) for row in recorded],
                              [("bar", first, "100.00"), ("bar", first + MINUTE_NS, "100.50")])
@@ -106,6 +107,7 @@ class LiveEvidenceTests(unittest.TestCase):
             metered = Metrics(fixture.INSTRUMENT_ID, Decimal("97897.5650000000000000"), Decimal("3.6904000000000000"),
                               None, Decimal("3.0900000000000000"), first, first + 5 * MINUTE_NS)
             source.on_data(CustomData(metrics_data_type(iid), metered))
+            session.evidence.flush()
             self.assertEqual({key: value for key, value in rows(self.output)[-1].items() if key != "wall_ns"}, {
                 "kind": "metrics", "instrument_id": iid, "ts_event": first,
                 "sum_open_interest": "97897.5650000000000000", "count_toptrader_long_short_ratio": "3.6904000000000000",
@@ -114,6 +116,7 @@ class LiveEvidenceTests(unittest.TestCase):
             source.subscribe_data(metrics_data_type(iid))
             source.unsubscribe_data(metrics_data_type(iid))
             source.unsubscribe_data(metrics_data_type(iid))  # no longer followed: nothing to record
+            session.evidence.flush()
             self.assertEqual([{key: value for key, value in row.items() if key != "wall_ns"}
                               for row in rows(self.output)[3:]],
                              [{"kind": "metrics_unsubscribed", "instrument_id": iid}])
@@ -166,6 +169,7 @@ class LiveEvidenceTests(unittest.TestCase):
                     engine.run()
                     self.assertEqual(source.observed, ["start", *["bar"] * (len(minutes) + 1) * handles_bars,
                                                        ("flow", at, kind)])
+                    session.evidence.flush()
                     self.assertEqual({row["kind"] for row in rows(self.output)} - {"warmup"}, {"bar"})  # not evidence
                 finally:
                     engine.dispose()
@@ -260,6 +264,7 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertFalse(session.failed or session.stopping)
         self.assertEqual([event["at_ns"] for event in events if event["event"] == "warmup"], [at])
         # Each history the source received goes to the pack as Paper journals it: one digest per period.
+        session.evidence.flush()
         recorded = rows(self.output)
         self.assertEqual([row["kind"] for row in recorded], ["warmup"] * 2 + ["bar"] * 2)
         self.assertEqual([(row["period"], row["bars"], row["first_ts_event"], row["last_ts_event"])
@@ -324,17 +329,30 @@ class LiveEvidenceTests(unittest.TestCase):
                 with patch.object(realtime.time, "time_ns", return_value=HOUR_NS + realtime.AGGREGATE_LATE_NS + late):
                     live_source_runtime._gated("on_bar", None)(source, hour)
             live_source_runtime._gated("on_bar", None)(source, bar(HOUR_NS))
+        session.evidence.flush()
         self.assertEqual([{key: value for key, value in row.items() if key not in ("wall_ns", "open", "high", "low",
                                                                                     "close", "volume", "ts_init")}
                           for row in rows(self.output)],
                          [{"kind": "late_aggregate", "bar_type": str(kind), "ts_event": stamped},
                           {"kind": "bar", "instrument_id": str(fixture.INSTRUMENT_ID), "ts_event": HOUR_NS}])
 
+    def test_market_rows_are_on_the_disk_before_the_runs_next_journal_line(self):
+        """#6874: they wait for the observer's tick, so a slow disk holds no bar or order; a crash after an order's line
+        still leaves the bar that caused it."""
+        session, _ = self.session()
+        session.evidence.market("bar", bar(MINUTE_NS))
+        session.evidence.market("bar", bar(2 * MINUTE_NS))
+        self.assertEqual(rows(self.output), [])
+        session.event("order_intent")
+        self.assertEqual([row["ts_event"] for row in rows(self.output)], [MINUTE_NS, 2 * MINUTE_NS])
+
     def test_a_failed_write_is_journaled_once_and_never_fails_the_run(self):
         session, _ = self.session()
         (self.output / EVIDENCE).write_text("not a directory")
         session.evidence.market("bar", bar(MINUTE_NS))
+        session.evidence.flush()
         session.evidence.market("bar", bar(2 * MINUTE_NS))
+        session.evidence.flush()
         session.evidence.reports(SimpleNamespace(), Venue("BINANCE"))
         events = [json.loads(line) for line in (self.output / "events.jsonl").read_text().splitlines()]
         self.assertEqual([(row["event"], row["part"]) for row in events],

@@ -27,6 +27,7 @@ class Evidence:
         self._report_failure = report_failure
         self.failed: set[str] = set()
         self._lock = threading.Lock()
+        self._waiting: list[str] = []  # rows not written yet
         self._rows = MarketRows(self._append)
 
     def _fail(self, part: str, exc: BaseException) -> None:
@@ -37,11 +38,24 @@ class Evidence:
     def _append(self, kind: str, **fields) -> None:
         try:
             line = json.dumps({"wall_ns": time.time_ns(), "kind": kind, **fields}, sort_keys=True, default=str)
+        except (ValueError, TypeError) as exc:
+            self._fail("market", exc)
+            return
+        with self._lock:
+            self._waiting.append(line + "\n")
+
+    def flush(self) -> None:
+        """Append the rows since the last call in one write: once a second (engine.live_lifecycle), before each line of
+        the run's own journal, so that nothing a bar caused is on the disk without it, and at the end. Row by row they
+        held the node's thread, and so the orders, on a slow disk (#6874)."""
+        try:
             with self._lock:
-                self.root.mkdir(mode=0o700, exist_ok=True)
-                with (self.root / MARKET).open("a", encoding="utf-8") as stream:
-                    stream.write(line + "\n")
-        except (OSError, ValueError, TypeError) as exc:
+                rows, self._waiting = self._waiting, []
+                if rows:
+                    self.root.mkdir(mode=0o700, exist_ok=True)
+                    with (self.root / MARKET).open("a", encoding="utf-8") as stream:
+                        stream.write("".join(rows))
+        except OSError as exc:
             self._fail("market", exc)
 
     def market(self, name: str, *args) -> None:

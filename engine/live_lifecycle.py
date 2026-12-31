@@ -181,6 +181,7 @@ class Observer(Strategy):
     def tick(self, _event):
         try:
             self.session.record_kline_events()
+            self.session.evidence.flush()
             self.observe()
         except Exception as exc:
             # It closes nothing: the ending event first, as in Session.lose_connection.
