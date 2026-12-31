@@ -5,12 +5,12 @@ import functools
 import time
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
-from nautilus_trader.model import OrderStatus, TimeInForce
+from nautilus_trader.model import Currency, OrderStatus, TimeInForce, Venue
 from nautilus_trader.trading import Strategy
-from engine import live_connection, live_held, live_observation, live_settlement, unsent
+from engine import live_brake, live_connection, live_held, live_observation, live_settlement, unsent
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
-from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
+from engine.order_rules import ENTRY_EQUITY_MULTIPLE, VENUE, exposure, native_cache, usdt_equity
 from engine.config import symbol_of
 from engine.live_records import keep, strategy_ids
 if TYPE_CHECKING:
@@ -96,6 +96,27 @@ def require_entry_size(session: Session, order, equity: Decimal) -> None:
         raise Refusal("LIVE_BUDGET", "the strategy's exposure with this entry exceeds 3 times the account's USDT equity")
 
 
+def open_result(source) -> Decimal | None:
+    """The open positions' result in USDT in the native portfolio (0 with none open), or None when it is not known."""
+    if not native_cache(source).positions_open():
+        return Decimal(0)
+    found = Strategy.portfolio.__get__(source, type(source)).unrealized_pnls(Venue(VENUE))
+    value = (found or {}).get(Currency.from_str("USDT"))
+    return value.as_decimal() if value is not None else None
+
+
+def outgrown(session: Session, pending: PendingEntry, equity: Decimal, wallet: Decimal) -> bool:
+    """Whether only the open positions' loss since its submit takes the entry past ENTRY_EQUITY_MULTIPLE times `equity`
+    (the owner, 2026-12-31; #6816): with the open result of its submit beside the `wallet` it fits. One past it for
+    another reason (more exposure, a smaller wallet, no open position) is a breach. `wallet` may hold a gain realized
+    since, which was in that open result: the equity of its submit bounds both."""
+    cache = native_cache(session.any_source())
+    found = exposure(cache, pending.order)
+    if found is None or pending.equity is None or pending.open_result is None or not cache.positions_open():
+        return False
+    return ENTRY_EQUITY_MULTIPLE * equity < found <= ENTRY_EQUITY_MULTIPLE * min(pending.equity, wallet + pending.open_result)
+
+
 def queue_entry(session: Session, entry: PendingEntry) -> None:
     """Queue an admitted entry; each waits for its own account observation, one at a time, in order."""
     session.pending_entries.append(entry)
@@ -168,6 +189,12 @@ def lasting(before: dict, now: dict) -> bool:
     return bool(before) and ("unknown_orders" in {**before, **now} or bool(parts(before) & parts(now)))
 
 
+def holds_less(differences: dict) -> bool:
+    """Whether all that differs is that Binance holds less of the run's positions, on no leg more, than the native cache."""
+    return set(differences) == {"positions"} and all(
+        Decimal(row["venue"][side]) <= Decimal(row["native"][side]) for row in differences["positions"] for side in ("LONG", "SHORT"))
+
+
 def deny_first(session: Session, detail: str, reason: str) -> None:
     """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry reads
     for itself. Removed first, as before a submit: its callbacks run at once."""
@@ -220,7 +247,9 @@ def dispatch_entry(session: Session) -> None:
         require_entry(session, pending.order)
         if session.persistence_late or session.interrupting:
             return  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
-        require_entry_size(session, pending.order, equity)
+        fell = session.entry_gate is not None and outgrown(session, pending, equity, live_brake.wallet(snapshot))
+        if not fell:
+            require_entry_size(session, pending.order, equity)
         if session.entry_gate is None:
             live_connection.require_send_time(pending)
         elif live_connection.expired(pending):
@@ -235,6 +264,7 @@ def dispatch_entry(session: Session) -> None:
             # observation.
             pending.disagreed += 1
             stays = lasting(pending.differed, differences)
+            less = holds_less(differences) and "unknown_orders" not in pending.differed
             pending.differed = differences
             if not stays and pending.disagreed < ENTRY_READS:
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
@@ -244,6 +274,13 @@ def dispatch_entry(session: Session) -> None:
                 return
             if live_connection.phantom(session, cache := native_cache(session.any_source()), snapshot):
                 live_connection.venue_flat_exit(session, cache, snapshot)  # the STOP path journals the waiting entries
+                return
+            if session.entry_gate is not None and less:  # the owner, 2026-12-31 (#6816)
+                session.pending_entries.pop(0)  # before the gate closes, which holds the entries behind it
+                session.account_observation, session.connection.unsent_since = None, None
+                live_connection.close_entries(session, "unverified", observation=observation, positions=differences["positions"])
+                live_connection.deny(session, pending.order, "entry_position_smaller", pending.held_ns(),
+                                     reason="Binance holds less of a position than the run")
                 return
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")
@@ -256,6 +293,12 @@ def dispatch_entry(session: Session) -> None:
             return
         if not live_connection.in_time(pending.order, behind_ms):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
+            return
+        source = session.any_source()  # the submit checks the native equity too, where one past it ends the run (engine.order_rules)
+        own, result = usdt_equity(source), open_result(source)
+        if fell or session.entry_gate is not None and own is not None and result is not None and outgrown(
+                session, pending, own, own - result):
+            deny_first(session, "entry_equity_fell", "the open positions' loss since its submit")
             return
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this
@@ -271,6 +314,12 @@ def dispatch_entry(session: Session) -> None:
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.
         code = getattr(exc, "code", type(exc).__name__)
+        if code == "LIVE_ACCOUNT_RESPONSE" and session.entry_gate is not None and session.pending_entries[:1] == [pending]:
+            try:  # Binance's answer was incomplete: it says nothing of the account (the owner, 2026-12-31; #6816)
+                deny_first(session, "entry_account_incomplete", str(exc))
+                return
+            except Exception as denial:
+                exc, code = denial, getattr(denial, "code", type(denial).__name__)
         if pending not in session.pending_entries:  # taken out to be denied or sent
             live_connection.refused(session, pending, code, str(exc)[:1000])
         live_connection.refuse_entries(session, code, str(exc))

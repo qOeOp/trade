@@ -444,7 +444,8 @@ def _minute_results(rows):
 
 
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
-# entry (entry_held and the like) is live.compare's.
+# entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816).
+TOLD_DENIALS = frozenset({"entry_account_incomplete", "entry_position_smaller", "entry_equity_fell"})
 GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "stops_exceed_position", "contract_settled"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
@@ -460,14 +461,15 @@ def _gate(rows, sample: _Sample):
     for index, (line, row) in enumerate(zip(sample.lines, rows, strict=True)):
         if row.get("event") == "resuming":
             held = row.get("held") is True if begun_stop(rows[:index]) is None else None
-        if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int \
+        told = row.get("event") == "entry_denied" and row.get("detail") in TOLD_DENIALS
+        if row.get("event") not in GATE_EVENTS and not told or type(row.get("observed_ns")) is not int \
                 or row["event"] == "entries_checking" and not row.get("symbol"):
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                               "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
-                              "status": _text(row.get("status"), STATUS)}))
+                              "status": _text(row.get("status"), STATUS)} | ({"detail": row["detail"]} if told else {})))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 

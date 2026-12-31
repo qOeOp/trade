@@ -85,7 +85,7 @@ export type LiveRunDto = {
   restarts: { event: string; observed_ns: string; held: boolean | null; settled?: boolean; text?: string; holding?: number | null;
     uncovered?: { symbol: string | null; side: string | null; position: string | null; stops: string | null }[];
     entries?: number; entries_kept?: boolean; unreadable?: boolean }[] | null;
-  /** The entry gate's events (live/views.py _gate): when entries closed, why, and when they reopened. */
+  /** The entry gate's events (live/views.py _gate): when entries closed, why, when they reopened, and entries denied alone. */
   gate: { event: string; observed_ns: string; reasons: string[]; symbol?: string | null; held?: boolean | null; status: string | null }[] | null;
   /** The contracts entries are closed on because they do not trade, whatever the gate says of the run (live/views.py). */
   halted: { symbol: string; status: string | null }[] | null;
