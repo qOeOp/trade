@@ -541,14 +541,11 @@ class Attribution(unittest.TestCase):
         denied[-1]["type"] = "OrderRejected"
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
-        # The replay's rested unfilled, so the two agree; what the source then did on Live's refusal alone is the gate's (#6873).
+        # A denial explains the entry it denied, and a trade after it only as following from the positions that then differ. Where the
+        # replay's rested unfilled the two agree, and nothing shows that the denial made the run's next trade (#6873).
         again = [*denied, *bracket("q", close_of(5), close_of(5), "Q")]
-        for gate, cause in (({"denied": ["p-E"]}, "entry_gate"), ({}, "unexplained")):
-            found = compared(again, replay[:1], gate=gate)["groups"]
-            self.assertEqual([(group["class"], group.get("cause")) for group in found], [("same", None), ("run_only", cause)])
-        agreed = bracket("r", close_of(3), close_of(3), "R")  # a later agreement ends it
-        found = compared([*denied, *agreed, *again[2:]], [*replay[:1], *agreed], gate={"denied": ["p-E"]})["groups"]
-        self.assertEqual(found[-1]["cause"], "unexplained")
+        for other, causes in ((replay, ["entry_gate", "consequence"]), (replay[:1], [None, "unexplained"])):
+            self.assertEqual([group.get("cause") for group in compared(again, other, gate={"denied": ["p-E"]})["groups"]], causes)
         # Decided by Paper alone and never sent: the gate's, and no later difference follows from it (#6814).
         later = bracket("q", close_of(5), close_of(5), "Q")
         for name in ("withheld", "missing"):
