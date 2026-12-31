@@ -640,7 +640,7 @@ class Attribution(unittest.TestCase):
             self.assertEqual(f"(the first at {utc_text(close_of(10))})" in verdict, named)
         at = utc_text(close_of(10))
         with mock.patch.object(rerun, "lost_before", return_value=at), mock.patch.object(
-                rerun, "after_another", return_value={"cause": max(causes.CAUSES, key=len), "at": at}):
+                causes, "after_another", return_value={"cause": max(causes.CAUSES, key=len), "at": at}):
             self.assertRegex(rerun.divergence({"groups": [{"cause": "unexplained"}] * 999}), notices.HEALTH_TEXT)  # beside #6587's
 
     def test_minutes_lost_before_an_agreeing_group_are_the_cause_only_when_a_replay_without_them_decides_as_the_run(self):
@@ -739,6 +739,50 @@ class Attribution(unittest.TestCase):
                     self.assertEqual([group["cause"] for group in found["groups"]], causes_ if paper else stands)
                     self.assertEqual(rerun.divergence(found) is None, not paper or causes_ == stands)
             self.assertEqual(asked, [({"BTCUSDT": {close_of(5): {"came": close_of(5) + 5 * 10**9}}}, ("late",))])
+
+    def test_the_replay_with_late_bars_says_nothing_where_the_sources_state_is_not_the_runs(self):
+        """It still differs on the late bar's own trade or before it, however the times lie, or another contract moved the account."""
+        def trade(name: str, minute: int, after_ns: int = 0, px: str = "100.0", **given) -> list[dict]:
+            at = close_of(minute) + after_ns
+            return bracket(name, at, at, name, px=px, **given)
+        second = 10**9
+        before, mine, lone, next_ = trade("P", 3), trade("A", 5, 5 * second + 10**7, "100.5"), trade("L", 20), trade("N", 25)
+        for name, run, replay, again in (
+                ("its own trade, sooner than the run's and at another price", [*mine, *lone, *next_], trade("R", 5),
+                 [*trade("B", 5, 5 * second, "100.7"), *lone]),
+                ("a trade that had agreed", [*before, *mine, *next_], [*before, *trade("R", 5)], [*trade("Q", 3, 0, "99.0"), *mine])):
+            with self.subTest(name):
+                found = compared(run, replay, late=(5,), matched_on_arrival=True, on=lambda bars, *late, again=again: (again, None))
+                self.assertIsNone(rerun.divergence(found))
+
+        def other(events: list[dict]) -> list[dict]:
+            return [{**event, "instrument_id": "ETHUSDT-PERP.BINANCE"} for event in events]
+        feed = [bar(i) | {"ts_init": close_of(i) + (5 * second if i == 5 else 10**7)} for i in range(40)]
+        run = {"bars": feed + other(feed), "kline_events": (heard := [sent(i) for i in range(40)]) + other(heard),
+               "events": [*mine, *other(trade("E", 5, 5 * second, "100.5")), *trade("S", 20)], "matched_on_arrival": True}
+        for px, passes in (("100.9", True), ("100.5", False)):  # ETH's own difference stays in that replay, or not
+            with self.subTest("another contract's", px=px):
+                again = [*mine, *other(trade("E", 5, 5 * second, px)), *trade("S", 20, qty="1.01")]
+                found = comparison.compare(run, [*trade("R", 5), *other(trade("F", 5)), *trade("S", 20, qty="1.02")],
+                                           {"BTCUSDT": archived(40), "ETHUSDT": archived(40)}, None, START, START + 40 * MINUTE,
+                                           on=lambda bars, *late, again=again: (again, None))
+                self.assertEqual(rerun.divergence(found) is None, passes)
+
+    def test_that_replay_has_every_bar_when_the_run_did(self):
+        """Also one that came without Binance's event time, or that Binance itself sent late."""
+        asked = []
+        compared([*bracket("A", close_of(5) + 5 * 10**9, close_of(5) + 5 * 10**9, "A", px="100.5"), *bracket("L", close_of(20), close_of(20), "L")],
+                 bracket("R", close_of(5), close_of(5), "R"), late=(5, 15), unknown=(15,), matched_on_arrival=True,
+                 on=lambda bars, *late: asked.append(bars) or (None, None))
+        self.assertEqual(asked, [{"BTCUSDT": {close_of(i): {"came": close_of(i) + 5 * 10**9} for i in (5, 15)}}])
+
+    def test_a_trade_of_that_replay_alone_makes_no_suspect_of_the_runs_own(self):
+        at = close_of(5) + 5 * 10**9
+        mine, lone, extra = bracket("A", at, at, "A", px="100.5"), *(bracket(n, close_of(i), close_of(i), n) for n, i in (("L", 20), ("Z", 35)))
+        found = compared([*mine, *lone], bracket("R", close_of(5), close_of(5), "R"), late=(5,), matched_on_arrival=True,
+                         on=lambda bars, *late: ([*mine, *lone, *extra], None))
+        self.assertEqual((found["groups"][1]["cause"], found["groups"][1]["look_ahead_suspect"], rerun.divergence(found)),
+                         ("unexplained", False, "1 order group(s) differ for no known cause"))
 
     def test_a_trade_the_replay_alone_makes_after_a_late_bar_is_a_look_ahead_suspect(self):
         """At another time than in the first replay: the sides' paths had parted there."""

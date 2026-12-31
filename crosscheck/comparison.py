@@ -397,7 +397,7 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
          clock: Clock | None = None, paused: Iterable[tuple[int, int]] = ()) -> dict[str, dict]:
     """Per contract, the one-minute bars the run's source received against the archive's: {missing: closes of
     archive bars no live bar matched, down: those of them the run was `paused` in (causes.awaited), late: {close: (ts_init, ts_init on Binance's clock)} of the live bars received (ts_init) more than LATE_NS after Binance
-    sent them (their E in `events`, engine.kline_events) once `clock`'s lead is taken out, unknown: closes of live bars with no E,
+    sent them (their E in `events`, engine.kline_events) once `clock`'s lead is taken out, behind: {close: ts_init on Binance's clock} of those that came as long after their close, whoever delayed them and with an E or without, unknown: closes of live bars with no E,
     side_down: {close: reason} of those with none while the side connection was down (`sockets`: its kline_socket
     lines, `starts`: the run's process starts, engine.kline_events.received), sent: {close: ns from the close to Binance sending it}, early: {close: ns by which the source's clock stamped
     (ts_init) the live bar before its close}, differing: {close: {field: [live, archive]}}, live_only,
@@ -425,9 +425,12 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
         timing = sent.get(instrument_id(symbol)) or {"late": [], "unknown": [], "side_down": {}, "sent": {}}
         came = {close: (at := mine[close]["ts_init"], at - (clock.lead(close) if clock else 0)) for close in sorted(timing["late"])}
         late = {close: times for close, times in came.items() if clock is None or times[1] > close + MILLISECOND_NS + timing["sent"][close] + LATE_NS}
+        behind = {close: at for close, bar in sorted(mine.items())
+                  if isinstance(bar.get("ts_init"), int) and bar["ts_init"] > close + MILLISECOND_NS + LATE_NS
+                  and (at := bar["ts_init"] - (clock.lead(close) if clock else 0)) > close + MILLISECOND_NS + LATE_NS}
         early = {close: close - bar["ts_init"] for close, bar in sorted(mine.items())
                  if isinstance(bar.get("ts_init"), int) and bar["ts_init"] < close}
-        result[symbol] = {"archive": len(stored), "live": len(mine), "late": late,
+        result[symbol] = {"archive": len(stored), "live": len(mine), "late": late, "behind": behind,
                           "unknown": sorted(timing["unknown"]), "side_down": dict(sorted(timing["side_down"].items())),
                           "sent": Sent(timing["sent"].items()), "early": early,
                           "missing": (missing := sorted(set(stored) - set(mine))), "down": causes.awaited(missing, mine, paused), "live_only": sorted(set(mine) - set(stored)),
@@ -513,7 +516,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     settled at or None]})}.
     `archived_marks`: a contract's {minute: the archive's MARK close}, read only when a minute asks (#4966), for equity mark-rounding attribution (mark_rounding).
     `on`: the order events and reports of the run's replay on the bars it received, given where they are not the archive's (causes.received), asked when causes.judged needs it; with "late" after them, of its replay
-    with each late one when it came too, asked when causes.followed needs it: only of a run whose venue matches a bar when the run receives it (`matched_on_arrival`: Paper's
+    with each one that came late (`behind`) when it came too, asked when causes.followed needs it: only of a run whose venue matches a bar when the run receives it (`matched_on_arrival`: Paper's
     Sandbox; Binance fills a Live run's orders on time, whatever its source still waits for).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
     run_bars = Contracts.of(run.get("bars") or [], BAR_KEYS)

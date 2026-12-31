@@ -172,13 +172,13 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
         bars = bar_files(row, f"{EXECUTION_BAR_MINUTES}-MINUTE")
         quotes = execution == "quotes"
         files = catalog_files(row, "QuoteTick") if quotes else bars
-        stamp = "ts_event" if quotes else "ts_init"
-        times = [parquet.read_table(file, columns=[stamp])[stamp].cast(pa.int64()).to_numpy() for file in files]
-        every = np.concatenate(times) if times else np.array([], dtype=np.int64)
+        names = ["ts_event"] if quotes else ["ts_init", "ts_event"]  # when each was handed over, and when it closed
+        read = [parquet.read_table(file, columns=names) for file in files]
+        every, *closes_at = (np.concatenate([table[name].cast(pa.int64()).to_numpy() for table in read] or [np.array([], dtype=np.int64)])
+                             for name in names)
         order = np.argsort(every, kind="stable") if np.any(np.diff(every) < 0) else np.arange(len(every))
         ordered = every[order]
-        closed = ordered if quotes else np.concatenate([parquet.read_table(file, columns=["ts_event"])["ts_event"].cast(
-            pa.int64()).to_numpy() for file in files] or [every])[order]
+        closed = closes_at[0][order] if closes_at else ordered
         # In bars execution the last bar at or before the fill; in quotes execution every state the engine may have
         # matched it on: the last quote before its nanosecond and each quote at it (a trade burst keeps several).
         last = np.searchsorted(ordered, fill_times, side="right") - 1
@@ -195,7 +195,7 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
                                      strict=True):
                 volumes[instrument, close + 1_000_000 - bar_ns] = format(volume.normalize(), "f")
         low, high = ("bid_price", "ask_price") if quotes else ("low", "high")
-        starts = np.cumsum([0] + [len(part) for part in times])
+        starts = np.cumsum([0] + [table.num_rows for table in read])
         chosen: dict[int, list[tuple[int, int]]] = {}  # file -> (row in it, fill time)
         for at, begin, end in zip(fill_times.tolist(), first.tolist(), last.tolist(), strict=True):
             for position in range(max(begin, 0), end + 1):
