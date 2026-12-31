@@ -509,6 +509,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status),
                          ("REPRODUCTION_MISMATCH", "written"))
         self.assertNotIn("input changed", caught.message, "#6404: on the run's own input the difference is not its")
+        self.assertIn("instances act on state they share", caught.message, "#6719")
         self.assertTrue((self.world.output("changed-reports") / "reports").is_dir())
         with patch.object(self.world.market, "export_catalogs", side_effect=changed_export):
             caught = refused(self.reproduce, trial_id, "changed-both")
@@ -516,6 +517,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
             failed = refused(self.reproduce, trial_id, "changed-failed").message
         self.assertIn("input changed", failed)
         self.assertNotIn("not the engine", failed, "nothing was compared, so the input explains nothing")
+        self.assertNotIn("instances act on state", failed)
         self.assertEqual((caught.code, caught.write_status), ("REPRODUCTION_MISMATCH", "written"))
         for said in ("tables: fills", "input changed", "not the engine", changed["export_content_sha256"], recorded["export_content_sha256"]):
             self.assertIn(said, caught.message, "#6404")

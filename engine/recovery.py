@@ -27,7 +27,7 @@ from nautilus_trader.model import InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
 from engine import flow, history, index_klines, order_rules, strategy as strategy_runtime, warmup
-from engine.config import MINUTE_NS, Refusal, instrument_id
+from engine.config import MINUTE_NS, Refusal, instrument_id, utc_text
 
 # The fields of an order's initial event that a recovery may change without changing the decision: its IDs.
 IDS = frozenset({"client_order_id", "event_id", "order_list_id", "parent_order_id", "linked_order_ids",
@@ -275,7 +275,8 @@ class Recovery(Cuts):
 
     def _history(self, instance, contract, at: int, declared) -> None:
         """The instance's declared history at `at` from its export, as the replay's warm-up requests it
-        (engine.history.Warming._warming_request), handed over at once."""
+        (engine.history.Warming._warming_request), handed over at once. One the export does not hold whole is
+        RECOVERY_UNCHECKED: the market's gap, not the source's."""
         from nautilus_trader.persistence import ParquetDataCatalog
         state = instance._warming_state()
         planned = [request for request in history.requests(at, declared) if request[0] == "history"]
@@ -284,6 +285,11 @@ class Recovery(Cuts):
         catalog = ParquetDataCatalog(self.catalogs[str(contract)])
         for _, period, first, last in planned:
             bars = catalog.query_bars([str(warmup.bar_type(contract, period))], start=first, end=last)
+            count = dict(declared)[period]
+            if not warmup.adjacent(sorted(bar.ts_event for bar in bars), at, period, count):
+                raise Refusal("RECOVERY_UNCHECKED", f"the market holds {len(bars)} of the {count} {period} klines of {contract} "
+                                                    f"that close from {utc_text(first)} to {utc_text(last)}, which its "
+                                                    "WARMUP declares, so its recovery cannot be judged there")
             instance.on_historical_bars(sorted(bars, key=lambda bar: bar.ts_event))
         if not planned:  # otherwise the last history's on_historical_bars completed it, as in the replay (#5515)
             instance._warming_complete()

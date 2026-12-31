@@ -119,7 +119,8 @@ def finding(code: str, detail: str) -> str:
 
 
 def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:  # not read whole: its rows are held too (_rows)
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _decimal(value) -> Decimal:
