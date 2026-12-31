@@ -335,6 +335,24 @@ def _state(name: str) -> dict | None:
     return json.loads(found.stdout) if found.returncode == 0 else None
 
 
+def restart_egress(profile: db.LedgerProfile) -> dict[int, str]:
+    """Start the egress proxy of each run whose runner runs without it, and say how each start went: nothing else would,
+    and the run gets no data until then (#6736). Docker's own restart policy is refused to a run's containers
+    (deploy/docker-api)."""
+    present = containers(profile)
+    trading = {item["paper_id"] for item in present if item["role"] == "runner" and item["running"]}
+    down = [item for item in present if item["role"] == "egress" and not item["running"] and item["paper_id"] in trading]
+    result = {}
+    for item in down:
+        try:
+            found = _docker("start", item["name"])
+            said = found.stderr.decode(errors="replace").strip() if found.returncode else "started again"
+        except Refusal as exc:  # Docker did not answer: the next run's is tried all the same
+            said = str(exc)
+        result[item["paper_id"]] = said
+    return result
+
+
 def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
     """Whether the runner was killed at its memory limit (OOMKilled, or its parent's exit status: Docker may leave the
     flag false, #5107): an end to seal OUT_OF_MEMORY, never to resume into the same limit."""

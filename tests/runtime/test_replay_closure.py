@@ -7,6 +7,7 @@ executes.
 
 import ast
 from importlib import metadata
+import os
 from pathlib import Path
 import re
 import shlex
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS, runtime_lock
 from replay.analysis import LIBRARIES
@@ -140,9 +142,12 @@ class ReplayClosureTests(unittest.TestCase):
 
     def test_the_replay_image_copies_nothing_else_and_the_filter_names_its_build_inputs(self):
         self.assertEqual(local_copies(REPLAY_DOCKERFILE) - closure(), {"pyproject.toml", "uv.lock"})
-        self.assertEqual(set(REPLAY_CHANGED.replay_paths(ROOT)) - closure(), {
-            ".github/workflows/runtime-image.yml", "engine/runtime/replay.Dockerfile",
-            "engine/runtime/replay.Dockerfile.dockerignore", "pyproject.toml", "uv.lock"})
+        named = {"engine/runtime/replay.Dockerfile", "engine/runtime/replay.Dockerfile.dockerignore", "pyproject.toml", "uv.lock"}
+        for base, ref, workflow in (("", "main", True), ("main", "1/merge", True), ("", "release/0.9", False),
+                                    ("release/0.9", "1/merge", False), ("", "release/v0.9.12", True)):
+            with self.subTest(base=base, ref=ref), mock.patch.dict(os.environ, GITHUB_BASE_REF=base, GITHUB_REF_NAME=ref):
+                self.assertEqual(set(REPLAY_CHANGED.replay_paths(ROOT)) - closure(),
+                                 named | ({".github/workflows/runtime-image.yml"} if workflow else set()))
 
     def test_the_image_check_loads_no_module_the_image_lacks(self):
         """A change to a module the image does not hold builds no image, so only this fails with it (#6424)."""
@@ -170,11 +175,11 @@ class ReplayClosureTests(unittest.TestCase):
 
     def test_fresh_install_waits_for_a_replay_image_only_when_the_replay_inputs_changed(self):
         """ide-image's fresh-install replays on this commit's replay image when its replay inputs changed, else on
-        `main`: it must select with replay-changed.py, as runtime-image.yml does, or a change to the execution image
+        the branch's current one: it must select with replay-changed.py, as runtime-image.yml does, or a change to the execution image
         or to pyproject's build backend alone would leave it waiting for a replay image no build makes."""
         job = (ROOT / ".github/workflows/ide-image.yml").read_text().split("\n  fresh-install:\n", 1)[1]
         selectors = re.findall(r"python3 (\.github/scripts/\S+\.py)", job.split("\n  gate:\n", 1)[0])
-        self.assertEqual(selectors, [".github/scripts/replay-changed.py"])
+        self.assertEqual(set(selectors), {".github/scripts/replay-changed.py"})
 
     def test_pyproject_holds_only_the_project_and_its_dependencies(self):
         # pyproject.toml is copied into the replay image, so a change to it selects a replay build unless only its

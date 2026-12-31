@@ -31,7 +31,10 @@ class LostKlineTests(unittest.TestCase):
         run.venue.fail("GET", "/fapi/v1/klines", 503)  # nor does Binance's REST give it (engine.live_refetch)
         for symbol in (SYMBOL, OTHER):  # each instance would enter on the close's minute; both follow SYMBOL's kline
             run.venue.bar(symbol, TERMS["price"], volume=2)
+        run.ban_the_way_out("rewarming")
         self.assertEqual(run.wait_exit(300), 3, run.log()[-3000:])
+        self.assertIn("Binance's ban refused", run.log())
+        run.venue.clear_faults()
         self.assertEqual(run.events()[-1]["event"], "rewarming")
         [closed], [lost] = run.named("entries_closed"), run.named("kline_missing")
         self.assertEqual((closed["reason"], lost["bar_type"], lost["missing_ns"]),

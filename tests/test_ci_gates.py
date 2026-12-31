@@ -449,6 +449,7 @@ class ReplayScriptCase(RepositoryCase):
     def setUp(self):
         super().setUp()
         self.enterContext(contextlib.chdir(self.repo))
+        self.enterContext(unittest.mock.patch.dict(os.environ, GITHUB_REF_NAME="main", GITHUB_BASE_REF=""))  # this run's are not it
 
     def change(self, name):
         return self.commit({name: f"{name} {len(list(self.repo.rglob('*')))}\n"})
@@ -710,6 +711,32 @@ class ReplayPairTests(ReplayScriptCase):
         self.registry([None] * 7 + [self.built], good)
         self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}", "a transient failure costs nothing")
 
+    def test_a_release_branch_keeps_its_lines_released_replay_image_until_it_builds_one(self):
+        released, tags = f"{self.IMAGE}@{self.digest('released')}", {}
+        self.git("tag", "v0.9.9"), self.git("tag", "v0.10.0"), self.git("tag", "v0.9.11")
+        (self.bin / "docker").write_text(f'#!/bin/sh\necho "$@" >> "{self.bin}/docker-calls"\nprintf %s "{released}"\n')
+        (self.bin / "docker").chmod(0o755)
+        self.pair.selector.built_from = lambda image: {released: self.built, **tags}.get(image)
+        self.pair.index = lambda image, tag: {f"sha-{tags.get(f'{self.IMAGE}:release-0.9-built')}": (self.digest("own"), self.git("rev-parse", "HEAD"), "C"),
+                                              "release-0.9": (self.digest("own"), "", "C")}[tag]
+        docker = (self.bin / "docker").read_text()
+        with unittest.mock.patch.dict(os.environ, GITHUB_REF_NAME="release/0.9", GITHUB_BASE_REF=""):
+            self.change("README.md")
+            self.runs([])
+            (self.bin / "docker").write_text(docker), (self.bin / "docker").chmod(0o755)
+            self.assertEqual(self.decide(), released)
+            self.assertEqual(self.pair.selector.current(self.IMAGE), released)
+            self.assertIn(f"ghcr.io/o/trade-service:sha-{self.built} ", (self.bin / "docker-calls").read_text())
+            self.assertIn("event=push&branch=release%2F0.9&", (self.bin / "calls").read_text())
+            head = self.change("engine/run.py")
+            self.runs([(head, "completed")])
+            (self.bin / "docker").write_text(docker), (self.bin / "docker").chmod(0o755)
+            self.assertIsNone(self.decide(), "its build failed")
+            tags[f"{self.IMAGE}:release-0.9-built"] = head
+            self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('own')}")
+            self.assertEqual(self.pair.selector.current(self.IMAGE), f"{self.IMAGE}:release-0.9")
+        self.assertEqual(self.pair.selector.current(self.IMAGE), f"{self.IMAGE}:main")
+
     def test_an_actions_api_that_never_answers_leaves_what_is_published(self):
         self.runs(None)  # the Actions API never answers: decide from what is published once the wait is over
         self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
@@ -741,7 +768,7 @@ class ReplayPairTests(ReplayScriptCase):
         self.assertIn('--env "TRADE_REPLAY_RUNTIME=$REPLAY"', check)
         pair = section(workflow, "\n  pair:\n")
         self.assertIn("python3 .github/scripts/replay-pair.py", pair)
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", pair)
+        self.assertIn("if: github.event_name == 'push'\n", pair)
         self.assertNotIn("continue-on-error", pair, "a pair that could not be decided withholds the commit")
         self.assertIn("      - CHANGELOG.md\n", workflow.split("\njobs:", 1)[0], "a release's bump builds the skills it carries")
         stage = (ROOT / "deploy/Dockerfile").read_text().split("\nFROM product AS service\n", 1)[1].split("\nFROM ")[0]
@@ -749,6 +776,57 @@ class ReplayPairTests(ReplayScriptCase):
                       "'%s' \"$TRADE_REPLAY_RUNTIME\" > /etc/trade/replay-runtime\n\n", stage)
         self.assertIn('Path("/etc/trade/replay-runtime")',
                       (ROOT / ".github/scripts/check-native-runtime.py").read_text())
+
+
+class ReleaseHistoryTests(unittest.TestCase):
+    def test_a_release_branchs_version_joins_mains_history_and_changes_no_file(self):
+        """release.yml's own step (job history) over a local repository, with a gh that merges the pull request."""
+        job = section((ROOT / ".github/workflows/release.yml").read_text(), "\n  history:\n")
+        step = textwrap.dedent(job.split("        run: |\n", 1)[1].split("\n\n  #", 1)[0])
+        root = tempdir(self.addCleanup)
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        def git(*args, cwd=root / "work"):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=clean, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "--bare", "-b", "main", str(root / "origin"), cwd=root)
+        git("clone", "-q", str(root / "origin"), "work", cwd=root)
+        def commit(name, text):
+            path = root / "work" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            git("add", "-A"), git("commit", "-qm", name)
+            return git("rev-parse", "HEAD")
+        git("switch", "-qc", "main")
+        commit(".github/scripts/merge-pr.sh", (ROOT / ".github/scripts/merge-pr.sh").read_text())
+        git("switch", "-qc", "release/0.9"), commit("version", "0.9.11")
+        released = commit("version", "0.9.12")
+        git("switch", "-q", "main"), commit("version", "0.10.0"), git("push", "-q", "origin", "main", "release/0.9")
+        (root / "bin").mkdir()
+        (root / "bin/gh").write_text(textwrap.dedent(f"""\
+            #!/usr/bin/env bash
+            echo "$*" >> {root}/calls
+            case "$1 $2" in
+              "pr create") echo url ;;
+              "pr merge") [ "$*" = "pr merge url --auto --merge" ] && git push -q origin "release/v0.9.12-history:main" ;;
+              "pr view") echo "MERGED $(git rev-parse HEAD)" ;;
+            esac
+            """))
+        (root / "bin/gh").chmod(0o755)
+        def run():
+            git("switch", "-q", "--detach", "origin/release/0.9")
+            return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step], cwd=root / "work", capture_output=True, text=True,
+                                  env={**clean, "PATH": f"{root}/bin:{os.environ['PATH']}", "VERSION": "0.9.12",
+                                       "REVISION": released, "GITHUB_REF_NAME": "release/0.9"})
+        before = git("rev-parse", "main^{tree}")
+        done = run()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        git("fetch", "-q", "origin")
+        self.assertEqual(git("rev-parse", "origin/main^{tree}"), before)
+        git("merge-base", "--is-ancestor", released, "origin/main")
+        calls = (root / "calls").read_text()
+        self.assertIn("pr create --base main --head release/v0.9.12-history", calls)
+        self.assertIn("main contains v0.9.12", run().stdout)
+        self.assertEqual((root / "calls").read_text(), calls, "a rerun opens nothing")
 
 
 class PublishPlatformImageTests(unittest.TestCase):
@@ -824,14 +902,16 @@ class PublishPlatformImageTests(unittest.TestCase):
         def config(revision, layer):
             return {"architecture": "amd64", "os": "linux", "rootfs": {"diff_ids": [layer]},
                     "config": {"Env": ["A=1"], "Labels": {"org.opencontainers.image.revision": revision}}}
-        # (image, layer built, the revision `main-built` names, main moves, main-built moves); `main` is "old" with l1
+        # (image, layer built, the revision `main-built` names, main moves, main-built moves); `main` is "old" with l1.
+        # A release branch's tags move alike.
         cases = {
             "same image": ("trade-runtime", "l1", "old", False, True),
             "different image": ("trade-runtime", "l2", "old", True, True),
             "a later build published first (a revert)": ("trade-runtime", "l2", "later", False, False),
             "an IDE image": ("trade-ide", "l1", None, True, False),
         }
-        for case, (name, layer, last, moves, marks) in cases.items():
+        for case, (name, layer, last, moves, marks), tag in [
+                (case, values, tag) for case, values in cases.items() for tag in ("main", "release-0.9")]:
             with tempfile.TemporaryDirectory() as directory:
                 bin_ = Path(directory)
                 (bin_ / "main.json").write_text(json.dumps({arch: config("old", "l1")
@@ -845,8 +925,8 @@ class PublishPlatformImageTests(unittest.TestCase):
                     #!/usr/bin/env bash
                     [ "$3" = create ] && {{ echo "$*" > "{bin_}/created"; exit 0; }}
                     case "${{@: -1}}" in
-                      *:main) cat "{bin_}/main.json";;
-                      *:main-built) cat "{bin_}/main-built.json";;
+                      *:{tag}) cat "{bin_}/main.json";;
+                      *:{tag}-built) cat "{bin_}/main-built.json";;
                       *-amd64|*-arm64) cat "{bin_}/built.json";;
                       *) echo '{manifest}';;
                     esac
@@ -856,11 +936,11 @@ class PublishPlatformImageTests(unittest.TestCase):
                 for program in ("docker", "gh"):
                     (bin_ / program).chmod(0o755)
                 result = subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"),
-                                         f"ghcr.io/o/{name}", "new", "main"],
+                                         f"ghcr.io/o/{name}", "new", tag],
                                         env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
                                              "GITHUB_REPOSITORY": "o/r"}, capture_output=True, text=True)
-                with self.subTest(case):
+                with self.subTest(case, tag=tag):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     created = (bin_ / "created").read_text().split()
-                    self.assertEqual(f"ghcr.io/o/{name}:main" in created, moves)
-                    self.assertEqual(f"ghcr.io/o/{name}:main-built" in created, marks)
+                    self.assertEqual(f"ghcr.io/o/{name}:{tag}" in created, moves)
+                    self.assertEqual(f"ghcr.io/o/{name}:{tag}-built" in created, marks)

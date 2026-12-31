@@ -62,7 +62,7 @@ SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
 CLI_SECONDS = 900
 REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
-DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
+DEFAULTS_SECONDS = 180  # an uncalibrated example value: a page's start form waits on it, a minute for a pool as a month begins (market.universe.begun)
 MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
@@ -346,6 +346,20 @@ class Daemon:
                 self.seal_found()
             except Exception as exc:  # the next pass tries again
                 print(f"paper sealing: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    def keep_egress(self) -> None:
+        """Its own thread: a run without its proxy gets no data, and a seal takes minutes."""
+        said: dict[int, str] = {}
+        while True:
+            time.sleep(SEAL_SECONDS)
+            try:
+                found = runs.restart_egress(self.profile) if self.active() else {}
+                for paper_id, how in found.items():
+                    if said.get(paper_id) != how:  # one that stops or fails every time is said once
+                        print(f"paper run {paper_id}: its egress proxy had stopped: {how}", file=sys.stderr, flush=True)
+                said = found
+            except Exception as exc:  # the next pass tries again
+                print(f"paper egress: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     def seal_found(self) -> None:
         """Seal every end but a pause. An interruption continues the same unsealed run, or remains stopped.
@@ -636,6 +650,7 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
+    threading.Thread(target=daemon.keep_egress, daemon=True).start()
     threading.Thread(target=daemon.keep_months, daemon=True).start()
     threading.Thread(target=sweep, args=(daemon.requested.root,), daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)

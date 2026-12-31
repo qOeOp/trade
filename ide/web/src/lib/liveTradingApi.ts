@@ -1,6 +1,7 @@
 import type { Place } from "./place";
 import { remoteLive } from "./plane";
 import { pageFetch } from "./transport";
+import { REFUSAL_WORDS } from "./liveRefusals";
 import type { LiveReply } from "./liveTradingDto";
 
 export class LiveApiError extends Error {
@@ -25,7 +26,8 @@ const liveCall = async <T,>(live: string, path: string, input: { body?: unknown 
   if (reply?.ok === true && response.ok) return reply.data;
   if (reply?.ok === false && typeof reply.error?.code === "string" && typeof reply.error.message === "string") {
     // HTTP failure does not establish whether the operation already produced partial effects.
-    throw new LiveApiError(reply.error.code, reply.error.message, reply.request_id);
+    const { code, message } = reply.error;  // LIVE_MEMORY's own says how much
+    throw new LiveApiError(code, (/^(LIVE_|TERMS_)/.test(code) && code !== "LIVE_MEMORY" && REFUSAL_WORDS[code]) || message, reply.request_id);
   }
   throw new LiveApiError("LIVE_RESPONSE_UNKNOWN", "The Live service reply could not be confirmed.");
 };

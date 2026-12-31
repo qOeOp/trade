@@ -24,7 +24,8 @@ WEIGHT_PER_MINUTE = 1200
 # repeats of failed refreshes not counted here (105 while Binance answers 5xx). Not in that sum: the account refresh every
 # 60 seconds (15 with repeats), open orders read again as the user stream reconnects (80, or 160 if those reads fail: about
 # 2 455 in the worst minute), trades read after a position mismatch, single orders, cancels, instruments (1 each).
-# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596).
+# Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's read also waits for
+# what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.crowded): other processes and all of these.
 ACCOUNT_WEIGHT_PER_MINUTE = 1800
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
@@ -82,6 +83,12 @@ def sent(url: str) -> None:
     if found is not None:
         with _lock:
             _spent.setdefault(found[0], collections.deque()).append((time.monotonic(), found[1]))
+
+
+def spent(origin: str, since: float) -> int:
+    """The weight counted for `origin` from `since` (monotonic), at most the last minute's."""
+    with _lock:
+        return sum(units for at, units in _spent.get(f"{urllib.parse.urlsplit(origin).netloc} weight", ()) if at >= since)
 
 
 def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,

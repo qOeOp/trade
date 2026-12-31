@@ -128,10 +128,13 @@ class Delays:
 
 class Weight:
     """The request weight of an IP in Binance's current minute, as its answers report it: one venue's, or shared by the
-    venues of two runs on one IP."""
+    venues of two runs on one IP. Past CAP every request of the IP is refused (HTTP 429) until the minute ends."""
+
+    CAP = 2400
 
     def __init__(self):
         self.lock, self.minute, self.used = threading.Lock(), 0, 0
+        self.most, self.refused = 0, []  # of any minute; (method, path)
 
     def add(self, method: str, path: str, query: str) -> int:
         found = rest_pace.cost(f"http://venue{path}?{query}") if method == "GET" else None
@@ -140,6 +143,9 @@ class Weight:
             if minute != self.minute:
                 self.minute, self.used = minute, 0
             self.used += found[1] if found else 0
+            self.most = max(self.most, self.used)
+            if self.used > self.CAP:
+                self.refused.append((method, path))
             return self.used
 
 
@@ -891,7 +897,9 @@ class Venue:
                 if venue.delays is not None:
                     time.sleep(venue.delays.draw(f"to {method} {parts.path}"))
                 used = venue.weight.add(method, parts.path, parts.query)
-                fault = venue._fault(method, parts.path)
+                fault = venue._fault(method, parts.path) if used <= Weight.CAP else {
+                    "status": 429, "body": {"code": -1003, "msg": "Too many requests."},
+                    "headers": {"Retry-After": str(60 - now_ms() // 1000 % 60)}}
                 if fault is not None and "hang" in fault:
                     held = fault["hang"]
                     held.wait(60) if isinstance(held, threading.Event) else time.sleep(held)
@@ -1004,7 +1012,10 @@ class Socket:
             self.send(message)
 
     def send(self, message: dict) -> None:
-        self._frame(0x1, json.dumps(message).encode())
+        self.send_raw(json.dumps(message).encode())
+
+    def send_raw(self, message: bytes) -> None:
+        self._frame(0x1, message)
 
     def _frame(self, opcode: int, payload: bytes) -> None:
         if self.closed:

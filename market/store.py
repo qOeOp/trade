@@ -405,7 +405,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     by_symbol = items = {item["symbol"]: item for item in listed}
     everyone = sorted({item["symbol"] for item in listed} | set(sources.archive_symbols()))
     candidates = scope if scope is not None else everyone
-    seen = _terms_history(market)
+    seen = universe.terms_history(market)
     stored_terms = {symbol: rows[-1] for symbol, rows in seen.items()}
     classified = {symbol: universe.contract_in_month(symbol, seen.get(symbol, []), by_symbol.get(symbol), month)
                   for symbol in sorted({*candidates, *series.REFERENCE.intersection(everyone)})}
@@ -649,31 +649,6 @@ def _compare_funding(symbol: str, stored: dict[int, Decimal], reread: list[tuple
                      f"{slots[:5]}", missing=(label, symbol))
 
 
-def _terms_history(market: files.Market) -> dict[str, list[dict]]:
-    """Each contract's stored terms rows, the earliest observed first."""
-    found: dict[str, list[dict]] = {}
-    for batch in files.scan(market, None, "instrument"):
-        for row in batch.to_pylist():
-            found.setdefault(row["symbol"], []).append(row)
-    return {symbol: sorted(rows, key=lambda row: row["observed_at"]) for symbol, rows in found.items()}
-
-
-def trading_days(market: files.Market, symbols: list[str] | None, low: date, high: date) -> dict[str, set[date]]:
-    """Each contract's UTC days in [low, high) with at least one traded one-minute LAST bar; with `symbols` None, of
-    every contract that has one."""
-    found: dict[str, set[date]] = {symbol: set() for symbol in symbols or ()}
-    if symbols is not None and not symbols:
-        return found
-    for batch in files.scan(market, None, "bar", symbols, clock.day_ms(low), clock.day_ms(high)):
-        traded = batch.filter(pc.and_(pc.equal(batch.column("price_type"), "LAST"),
-                                      pc.greater(batch.column("volume"), 0)))
-        days = pa.table({"symbol": traded.column("symbol"),
-                         "day": pc.divide(traded.column("ts_open"), DAY)}).group_by(["symbol", "day"]).aggregate([])
-        for symbol, day in zip(days.column("symbol").to_pylist(), days.column("day").to_pylist(), strict=True):
-            found.setdefault(symbol, set()).add(date(1970, 1, 1) + timedelta(days=int(day)))
-    return found
-
-
 def _first_members(first_month: date) -> date:
     """The first month that can have members when `first_month` is the earliest held: its look-back of
     LISTED_DAYS lies inside the held months."""
@@ -681,14 +656,6 @@ def _first_members(first_month: date) -> date:
     while first - timedelta(days=universe.LISTED_DAYS) < first_month:
         first = clock.next_month(first)
     return first
-
-
-def _members(market: files.Market, month: date) -> set[str]:
-    found: set[str] = set()
-    for batch in files.scan(market, None, "universe_month", None, clock.day_ms(month),
-                            clock.day_ms(clock.next_month(month))):
-        found.update(batch.filter(pc.equal(batch.column("universe_rule"), universe.RULE)).column("symbol").to_pylist())
-    return found
 
 
 def _universe(market: files.Market, month: date, first_month: date,
@@ -700,7 +667,7 @@ def _universe(market: files.Market, month: date, first_month: date,
     that the import classifies eligible in it (universe.contract_in_month; `items` are exchangeInfo's contracts by
     symbol)."""
     first = _first_members(first_month)
-    stored = _members(market, month)
+    stored = universe.stored_members(market, month)
     if month < first:
         if stored:
             raise refuse("UNIVERSE_CHANGED", f"{month:%Y-%m} has stored members before the second imported month",
@@ -716,8 +683,8 @@ def _universe(market: files.Market, month: date, first_month: date,
 
 def _computed(market: files.Market, month: date, items: dict[str, dict]) -> set[str]:
     """The members of `month` its look-back in the stored bars gives."""
-    seen = _terms_history(market)
-    days = trading_days(market, None, month - timedelta(days=universe.LISTED_DAYS), month)
+    seen = universe.terms_history(market)
+    days = universe.trading_days(market, None, month - timedelta(days=universe.LISTED_DAYS), month)
     classes = [universe.contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month)
                for symbol in sorted(set(seen) | set(days))]
     return set(universe.monthly_universe(classes, days, month))
@@ -729,7 +696,7 @@ def _grown_universe(market: files.Market, month: date, items: dict[str, dict], a
     stored contract's days are as they were."""
     grown, at, end = {}, clock.next_month(month), clock.next_month(month)
     while at - timedelta(days=universe.LISTED_DAYS) < end:
-        stored = _members(market, at)
+        stored = universe.stored_members(market, at)
         if stored:
             computed = _computed(market, at, items)
             if not stored <= computed or computed - stored - added:

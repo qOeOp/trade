@@ -53,10 +53,13 @@ class DeferredAccount:
         self.started = threading.Event()
         self.release = threading.Event()
         self.calls = []
-        self.failure, self.failures = None, 0
+        self.failure, self.failures, self.wait = None, 0, 0.0
 
     def clock(self):
         return venue_clock()
+
+    def crowded(self):
+        return self.wait
 
     def wait_room(self, symbols, **_):
         pass
@@ -1266,6 +1269,29 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual((len(self.reader.calls), refresh.call_count), (1, 1))
         self.assertFalse(self.session.stopping or self.session.failed)
 
+    def test_an_entry_waits_unread_while_the_ips_minute_is_for_closes_unless_it_cannot_wait(self):
+        """No read has begun, so nothing goes stale and a stop reads at once (#6758). A GTD entry that would expire goes as before."""
+        for fits in (True, False):
+            with self.subTest(fits=fits), patch.object(live_observation, "can_wait", return_value=fits) as asked:
+                self.doCleanups()
+                self.setUp()
+                self.reader.wait = 40.0
+                self.source.submit_order(self.limit(price="95.00"))
+                self.session.connection.unsent_since = 1.0
+                commands.dispatch_entry(self.session)
+                self.assertEqual((self.session.account_observation is None, len(self.session.pending_entries)), (fits, 1))
+                self.assertEqual(asked.call_args.args[1:], (45, 1))
+                self.assertEqual(self.session.connection.unsent_since is None, fits)  # no late answer of the native cache
+                self.reader.wait = 0.0  # Binance's next minute
+                commands.dispatch_entry(self.session)
+                self.finish_read(self.session.account_observation)
+                self.assertFalse(self.session.stopping or self.session.failed)
+        self.reader.wait, self.session.account_observation = 40.0, None
+        for purpose in ("stop", "connected"):
+            live_observation.start_observation(self.session, purpose)
+            self.assertEqual(self.session.account_observation.purpose, purpose)
+            self.session.account_observation = None
+
     def test_an_entry_whose_read_succeeds_after_a_failed_attempt_refreshes_the_native_balance_once_more(self):
         """Nautilus's own refresh probably met the same failure. An entry with no second to spare is sent as it is."""
         now, gtd = time.time_ns(), TimeInForce.GTD
@@ -1278,6 +1304,10 @@ class NativeEntryTests(unittest.TestCase):
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
+            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 612 * 10**9), deadline_ns=None)
+                           for tif in (TimeInForce.GTC, gtd))
+            for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
         for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
             with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
                     patch.object(live_observation, "can_wait", return_value=wait):
@@ -1560,6 +1590,51 @@ class NativeEntryTests(unittest.TestCase):
         self.session.node.handle.return_value.stop.assert_called_once()
         self.assertTrue(self.session.native_flat)
         self.assertTrue(self.session.failed)
+
+    def test_a_position_whose_stop_is_not_at_binance_is_closed_at_once_and_only_once(self):
+        """#6736: two comparisons did not list its stop. The stop turning up afterwards closes nothing a second time."""
+        position = self.owned_position()
+        sent = SimpleNamespace(client_order_id="O-stop", status=OrderStatus.SUBMITTED, is_reduce_only=True, is_closed=False, venue_order_id=None,
+                               venue_order_ids=[], order_type=OrderType.STOP_MARKET, side=OrderSide.SELL, instrument_id=self.iid,
+                               leaves_qty=position.quantity, filled_qty=Quantity.from_str("0.000"))
+        observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+        real = live_session.protection.orders_of
+
+        def observe(now):
+            self.session.marks["BTCUSDT"] = (now, Price.from_str("99.00"))
+            with patch.object(live.time, "monotonic", return_value=now), patch.object(live_brake, "tick"), \
+                    patch.object(live_session.protection, "orders_of", side_effect=lambda cache, name: [*real(cache, name), sent, *more]):
+                live_lifecycle.Observer.observe(observer)
+
+        more = []
+        observe(1000.0)
+        self.session.unplaced = {"another"}
+        observe(1001.0)
+        self.assertFalse(self.session.stopping)
+        self.session.unplaced = {"O-stop"}
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]  # listed late: it covers
+        observe(1002.0)
+        self.assertFalse(self.session.stopping)
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.SUBMITTED, None, []
+        for number, change in enumerate(({}, {"order_type": OrderType.MARKET}, {"order_type": OrderType.MARKET, "status": OrderStatus.ACCEPTED},  # a newer stop or a close on its way, a stop closing it
+                                         {"status": OrderStatus.PARTIALLY_FILLED})):
+            more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-newer"} | change)]
+            observe(1002.1 + number / 10)
+            self.assertFalse(self.session.stopping, change)
+        more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
+        observe(1003.0)
+        self.assertTrue(self.session.stopping and self.session.failed)
+        [row] = self.read_events("protection_missing")
+        self.assertEqual(row["positions"], [str(position.id)])
+        sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]
+        observe(1004.0)
+        self.advance("99.00", "100.00")
+        observe(1005.0)
+        observe(1006.0)
+        self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [])
+        self.assertEqual(len([order for order in self.engine.cache.orders(strategy_id=self.source.strategy_id)
+                              if order.order_type == OrderType.MARKET and order.is_reduce_only]), 1)
+        self.assertEqual(len(self.read_events("protection_missing")), 1)
 
     def test_reconciliation_has_no_source_and_runs_no_protection_check(self):
         self.owned_position()
