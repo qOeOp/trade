@@ -25,8 +25,8 @@ class Journal:
     A line is written as it comes, but a market row waits for the next line, the recorder's timer (once a second), the
     recovery point or the end, and goes in one write with the others: a pool's 513 bars were 513 writes on the node's
     thread, seconds on a slow shared folder (Docker Desktop), and each later bar and its orders waited for them (#6874).
-    The order of the lines is that of the calls, so nothing a bar caused is on the disk without it; a killed runner
-    loses at most the last second's market rows.
+    The order of the lines is that of the calls, so nothing a bar caused is on the disk without it, and the timer writes
+    before it sends an entry. A killed runner loses the market rows since the last of these writes.
 
     The first write the disk refuses (a full disk: Errno 28) latches `failure` and stops the run
     (``on_failure``, finding 20261114-43): a journal with a gap is not a record, so nothing is written after it, and
@@ -42,6 +42,11 @@ class Journal:
         self.failure: str | None = None
 
     def fail(self, exc: OSError) -> None:
+        """Another file's refused write: the rows that wait came before it."""
+        self.flush()
+        self._fail(exc)
+
+    def _fail(self, exc: OSError) -> None:
         """Latch the first failed write; the runner log (stdout) is the record a full disk leaves."""
         if self.failure is None:
             self.failure = f"{type(exc).__name__}: {exc}"
@@ -69,7 +74,7 @@ class Journal:
         try:
             self._stream.write("".join(rows))
         except OSError as exc:
-            self.fail(exc)
+            self._fail(exc)
 
     def state(self, value: dict) -> None:
         if self.failure is not None:
@@ -95,7 +100,7 @@ class Journal:
                 self._stream.flush()
                 os.fsync(self._stream.fileno())
             except OSError as exc:
-                self.fail(exc)
+                self._fail(exc)
                 raise
 
 

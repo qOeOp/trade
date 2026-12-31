@@ -36,11 +36,7 @@ class Evidence:
             self._report_failure(part, type(exc).__name__)
 
     def _append(self, kind: str, **fields) -> None:
-        try:
-            line = json.dumps({"wall_ns": time.time_ns(), "kind": kind, **fields}, sort_keys=True, default=str)
-        except (ValueError, TypeError) as exc:
-            self._fail("market", exc)
-            return
+        line = json.dumps({"wall_ns": time.time_ns(), "kind": kind, **fields}, sort_keys=True, default=str)
         with self._lock:
             self._waiting.append(line + "\n")
 
@@ -53,8 +49,11 @@ class Evidence:
                 rows, self._waiting = self._waiting, []
                 if rows:
                     self.root.mkdir(mode=0o700, exist_ok=True)
-                    with (self.root / MARKET).open("a", encoding="utf-8") as stream:
-                        stream.write("".join(rows))
+                    with (self.root / MARKET).open("ab+") as stream:
+                        # A killed process may have left a row cut short: the next one is not joined to it.
+                        if stream.seek(0, os.SEEK_END) and (stream.seek(-1, os.SEEK_END), stream.read(1))[1] != b"\n":
+                            stream.write(b"\n")
+                        stream.write("".join(rows).encode())
         except OSError as exc:
             self._fail("market", exc)
 

@@ -488,6 +488,15 @@ class JournalFailureTests(unittest.TestCase):
         journal._stream.write.assert_called_once()
         self.assertEqual(stops, ["stop"])
 
+    def test_the_rows_that_wait_are_written_when_another_file_is_refused(self):
+        journal = self.journal(stops := [])
+        journal.market("bar")
+        journal.fail(self.FULL)
+        journal.market("bar")
+        journal.write("order")
+        self.assertEqual((stops, [json.loads(line)["kind"] for line in (journal.output / "events.jsonl").read_text().splitlines()]),
+                         (["stop"], ["bar"]))
+
     def test_a_refused_flush_or_state_file_is_the_same_failure(self):
         for name in ("sync", "state"):
             with self.subTest(name):
@@ -558,17 +567,19 @@ class KlineEventTests(unittest.TestCase):
         klines = SimpleNamespace(drain=lambda: [(str(IID), 59_999_000_000, 60_005_000_000)],
                                  drain_states=lambda: [("up", 58_000_000_000, None),
                                                        ("down", 61_000_000_000, "silent")])
-        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, held=False,
-                                  try_cut=calls.try_cut)
-        with mock.patch.object(paper_journal, "KLINES", klines), mock.patch.object(paper_journal, "SESSION", session), \
+        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, held=False, refused=None, supported=True,
+                                  callback=nullcontext, try_cut=calls.try_cut)
+        with mock.patch.object(paper_recorder.paper_terms, "QUEUE", ["an entry"]), mock.patch.object(paper_recorder.paper_terms, "release", calls.release), \
+                mock.patch.object(paper_journal, "KLINES", klines), mock.patch.object(paper_journal, "SESSION", session), \
                 mock.patch.object(paper_journal, "JOURNAL", SimpleNamespace(market=calls.journal, flush=calls.flush)), mock.patch.object(recorder, "_protection"), \
                 mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock):
             recorder.on_stop_timer(None)
-        self.assertEqual(calls.mock_calls[:5], [
+        self.assertEqual(calls.mock_calls[:6], [
             mock.call.journal("kline_socket", state="up", at_ns=58_000_000_000),
             mock.call.journal("kline_socket", state="down", at_ns=61_000_000_000, reason="silent"),
             mock.call.journal("kline_events", ts_event=59_999_000_000, sent_ms=[["BTCUSDT", 6]]),
-            mock.call.flush(),
+            mock.call.flush(),  # a disk that refuses it stops the run, so no entry is sent on what it lost
+            mock.call.release(mock.ANY, mock.ANY, stopping=mock.ANY, pausing=mock.ANY, missing=mock.ANY),
             mock.call.try_cut(mock.ANY)])
 
 
@@ -1375,7 +1386,7 @@ class SnapshotTests(unittest.TestCase):
         cache = SimpleNamespace(account_for_venue=lambda venue: None, orders_open=list,
                                 positions_open=lambda instrument_id=None: [position])
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "market") as journal:
             recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str("100.0"), settlement - 30 * 10**9,
                                                    settlement - 30 * 10**9))
             recorder.on_funding_rate(estimate(settlement - 20 * 10**9, settlement))
@@ -1396,7 +1407,7 @@ class SnapshotTests(unittest.TestCase):
             "minute": None, "marks": {str(IID): [settlement - 120 * 10**9, "99.0"]}, "funding": {str(IID): settlement}}}),
             resumed)
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "market") as journal:
             resumed.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), settlement + 781 * 10**9,
                                                   settlement + 781 * 10**9))
             resumed.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))

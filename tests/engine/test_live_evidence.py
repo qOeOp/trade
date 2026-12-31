@@ -26,6 +26,7 @@ from engine.live_evidence import EVIDENCE, MARKET, Evidence
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
 from engine.run import add_venue
 from engine.strategy import Metrics, metrics_data_type
+from live import compare
 from tests.engine import test_fill_model as fixture
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import MARKET_DAY
@@ -345,6 +346,14 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(rows(self.output), [])
         session.event("order_intent")
         self.assertEqual([row["ts_event"] for row in rows(self.output)], [MINUTE_NS, 2 * MINUTE_NS])
+
+    def test_a_row_a_killed_process_cut_short_takes_no_other_with_it(self):
+        session, _ = self.session()
+        (self.output / EVIDENCE).mkdir()
+        (self.output / EVIDENCE / MARKET).write_text('{"kind": "bar"}\n{"kind": "ba')
+        session.evidence.market("bar", bar(MINUTE_NS))
+        session.evidence.flush()
+        self.assertEqual([row["kind"] for row in compare._rows(self.output / EVIDENCE / MARKET)], ["bar", "bar"])
 
     def test_a_failed_write_is_journaled_once_and_never_fails_the_run(self):
         session, _ = self.session()

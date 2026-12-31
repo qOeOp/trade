@@ -3,11 +3,14 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from engine import paper_checkpoint as checkpoint
 from engine.config import Refusal
+from engine.paper_journal import Journal
+from engine.paper_session import Session
 from tests.helpers import refused
 
 
@@ -32,6 +35,15 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(checkpoint.read(self.output, self.identity), self.point)
         with self.assertRaises(Refusal):
             checkpoint.read(self.output, "b" * 64)
+
+    def test_a_kill_with_market_rows_not_written_yet_is_refused_as_one_with_them(self):
+        """#6874: the marker of the callback that brought a row is on the disk before the row waits."""
+        journal = Journal(self.output)
+        self.addCleanup(journal.close)
+        with Session.callback(SimpleNamespace(backend=SimpleNamespace(output=self.output), journal=journal, depth=0)):
+            journal.market("bar")
+        self.assertEqual((self.output / "events.jsonl").read_bytes(), b'{"kind":"started"}\n')
+        self.refuses()
 
     def test_a_callback_after_the_cut_is_not_silently_discarded(self):
         self.assertTrue(checkpoint.paused(self.output), "a published cut is what a pause leaves")
