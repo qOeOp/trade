@@ -105,7 +105,8 @@ state and the cash budget before the native submit:
   entry (`LIVE_CONNECTION_UNVERIFIED`), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
 
-An entry refused at any of these steps, a late or incomplete account read included, ends the run, but for the cases below: each entry not yet sent is
+An entry refused at any of these steps, an incomplete account read or one over 30 seconds old when judged (the host slept)
+included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
 only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`), unless the read has no usable
 server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
@@ -113,7 +114,8 @@ server time; one whose read finds its contract not `TRADING` is denied natively 
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
-refuses the connection; a 5xx, a 429 or a lost connection is tried three times) is denied natively as well, never sent, and the
+refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
+(`LIVE_OBSERVATION_STALE`: Binance answers late or not at all), is denied natively as well, never sent, and the
 run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it
 each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
 takes, every one. During a ban with more than five seconds left they are denied without a request; one with less left is

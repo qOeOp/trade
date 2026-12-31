@@ -8,8 +8,8 @@ type it decided on; otherwise it alone is denied natively and the run goes on (t
 cannot clear refuses at once and ends the run (rc7's Python Strategy has no native deny_order), except a
 missing bar and a contract not TRADING at Binance (the user, 2026-11-13): an entry staged then, and a new one (after a
 missing bar, while a position is held), are denied natively through the run's own ExecutionAlgorithm (OrderDenied, which
-the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit or fails
-(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28), and one its source submits while its market exit runs (the user,
+the source receives), and the run goes on. So is an entry whose own account read finds the clock over its limit, fails
+(LIVE_ACCOUNT_UNAVAILABLE; the owner, 2026-12-28) or does not end in time (the owner, 2026-12-31; #6787), and one its source submits while its market exit runs (the user,
 2026-11-25) or while the run is being interrupted (the owner, 2026-12-30; #6752), or a GTD one that waits in the queue until
 Binance takes it no more (the owner, 2026-12-30; #6750). A run has one instance per contract: a missing bar on any contract closes entries on all of them, and a contract not TRADING closes entries on that contract alone.
 Reductions, cancels and closes travel over REST and stay allowed, so the source keeps protecting and exiting its

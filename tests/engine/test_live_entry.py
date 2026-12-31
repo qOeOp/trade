@@ -1344,7 +1344,7 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
         for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),
-                           ("LIVE_OBSERVATION_STALE", self.session.entry_gate), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
+                           ("LIVE_OBSERVATION_STALE", None), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
             with self.subTest(code):
                 self.session.stopping = self.session.failed = False
                 self.session.entry_gate = gate
@@ -2210,13 +2210,34 @@ class NativeEntryTests(unittest.TestCase):
         [kept] = self.session.output.glob("entry-account-*.json")
         self.assertNotIn("monotonic_ns", json.loads(kept.read_text()))  # it means nothing to another process
 
-    def test_observation_deadline_expiry_discards_even_completed_result(self):
-        _, observation = self.submit_pending()
-        self.finish_read(observation)
-        with patch.object(live.time, "monotonic", return_value=observation.deadline + 1):
-            self.assert_dispatch_refused("LIVE_OBSERVATION_STALE")
-        self.assert_no_orders()
-        self.assertEqual(self.session.pending_entries, [])
+    def test_an_entry_whose_account_read_is_overdue_is_denied_alone_though_it_ended_since(self):
+        """#6787; the owner, 2026-12-31. The next entry reads for itself, and the late answer counts for neither."""
+        position = self.owned_position()
+        stop = self.stop()
+        for ended in (False, True):
+            with self.subTest(ended=ended):
+                self.reader.release.clear()
+                first, second = self.limit(price="95.00"), self.limit(price="96.00")
+                self.source.submit_order(first)
+                self.source.submit_order(second)
+                late = self.session.account_observation
+                if ended:
+                    self.finish_read(late)
+                with patch.object(live.time, "monotonic", return_value=late.deadline + 1):
+                    commands.dispatch_entry(self.session)
+                self.assertEqual([pending.order for pending in self.session.pending_entries], [second])
+                self.assertIsNot(self.session.account_observation, late)
+                self.finish_read(self.session.account_observation)
+                commands.dispatch_entry(self.session)
+                self.advance("99.00", "100.00")
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (first, second, stop)],
+                                 [OrderStatus.DENIED, OrderStatus.ACCEPTED, OrderStatus.ACCEPTED])
+                row = self.read_events("entry_denied")[-1]
+                self.assertEqual((row["client_order_id"], row["detail"]),
+                                 (str(first.client_order_id), "entry_account_unavailable"))
+        self.assertTrue(self.engine.cache.position(position.id).is_open)
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_account_io_failure_never_dispatches(self):
         self.reader.failure = OSError("fixture account response unavailable")

@@ -1,6 +1,7 @@
 """Entries on 13 contracts while Binance's REST answers nothing for a while, on the loopback venue (#6652)."""
 
 from contextlib import contextmanager
+import threading
 import time
 import unittest
 
@@ -34,6 +35,18 @@ def unanswered(venue, *methods, status=503, headers=None):
         yield
     finally:
         venue._fault = whole
+
+
+@contextmanager
+def hanging(venue):
+    """REST takes every GET and answers none until the end, a read's 15 seconds and its repeats included."""
+    whole, ended = venue._fault, threading.Event()
+    venue._fault = lambda method, path: whole(method, path) or ({"hang": ended} if method == "GET" else None)
+    try:
+        yield
+    finally:
+        venue._fault = whole
+        ended.set()
 
 
 class UnreadEntryTests(unittest.TestCase):
@@ -90,6 +103,21 @@ class UnreadEntryTests(unittest.TestCase):
 
     def test_twenty_seconds_without_an_account_read_deny_only_the_entries_that_met_them(self):
         self.outage(20, 6)
+
+    def test_a_read_that_never_ends_denies_only_its_entry_and_the_ones_behind_it_are_sent(self):
+        """#6787."""
+        with self.entering() as run:
+            stops = {algo.algo_id for algo in run.venue.open_algos()}
+            with hanging(run.venue):
+                run.wait(lambda: run.named("entry_denied") or run.named("stopping"), timeout=50, what="the overdue read's end")
+            self.decided(run)
+            [row] = run.named("entry_denied")
+            self.assertIn(f"probe denied {row['client_order_id']} LIVE_OBSERVATION_STALE", run.log())
+            self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
+            self.assertEqual(({algo.symbol for algo in run.venue.open_algos()}, len(self.held(run))),
+                             (set(self.held(run)), len(SIDES) - 1))
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
 
     def unread(self, stop: bool, reason: str, code: int) -> None:
         """Every read fails until the run has closed what it held."""

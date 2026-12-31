@@ -169,8 +169,8 @@ def lasting(before: dict, now: dict) -> bool:
 
 
 def deny_first(session: Session, detail: str, reason: str) -> None:
-    """Deny only the entry whose account read has ended, natively; the run goes on, and the next entry reads for itself.
-    Removed first, as before a submit: its callbacks run at once."""
+    """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry reads
+    for itself. Removed first, as before a submit: its callbacks run at once."""
     pending = session.pending_entries.pop(0)
     session.account_observation, session.connection.unsent_since = None, None
     live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
@@ -198,9 +198,9 @@ def dispatch_entry(session: Session) -> None:
         try:
             snapshot = live_observation.observed_account(session, "entry")
         except Refusal as exc:
-            if exc.code != "LIVE_ACCOUNT_UNAVAILABLE" or session.entry_gate is None:
+            if exc.code not in ("LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE") or session.entry_gate is None:
                 raise
-            deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652)
+            deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652), -31 (#6787)
             return
         if snapshot is None:
             return
