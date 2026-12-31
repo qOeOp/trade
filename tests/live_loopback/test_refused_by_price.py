@@ -37,14 +37,14 @@ class RefusedByPriceTests(unittest.TestCase):
             run.venue.bar(SYMBOLS[0], price, volume=2)
             run.wait(lambda: run.venue.open_algos(), 120, "a position with its stop")
             [stop] = run.venue.open_algos()
-            for number, code, factor, detail, said in ((1, 10, "1.02", "entry_trigger_passed", "-2021"),
-                                                       (2, 11, "0.98", "entry_would_trade", "-5022")):
+            for number, code, factor, detail, said, kind in ((1, 10, "1.02", "entry_trigger_passed", "-2021", "STOP_MARKET"),
+                                                             (2, 11, "0.98", "entry_would_trade", "-5022", "LIMIT")):
                 moves[SYMBOLS[number], "BUY"] = (price * Decimal(factor)).quantize(Decimal("0.1"))
                 run.venue.bar(SYMBOLS[number], price, volume=code)
                 run.wait(lambda count=number: run.named("stopping") or len(run.named("entry_denied")) == count, 120, detail)
                 self.assertEqual(run.named("stopping"), [])
                 row = run.named("entry_denied")[-1]
-                self.assertEqual((row["detail"], row["symbol"]), (detail, SYMBOLS[number]))
+                self.assertEqual((row["detail"], row["type"]), (detail, kind))
                 self.assertIn(said, row["reason"])
                 self.assertEqual([algo.algo_id for algo in run.venue.open_algos()], [stop.algo_id])
                 self.assertGreater(run.venue.position(SYMBOLS[0], "LONG"), 0)
