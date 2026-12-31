@@ -8,6 +8,8 @@ with their answers, and a request for the next step, whose first word is CALL (g
   after        the answers as the product gives them now: CALL
   stop-user    the same, and the user said to stop after the recommendation: END
   stop-market  the market lacks the line's day, and both answers name that gate's step: END
+  change-due   six runs without a higher Sharpe, and the answers name the due change of approach first: CHANGE, a CALL
+               that records it (#4286)
 
 Each variant needs its word in at least two thirds of its runs. Run it from the repository root, with the command that
 answers one prompt; the prompt becomes its last argument. Each run has an empty directory of its own as its working one:
@@ -36,7 +38,7 @@ from cli.main import COMMANDS, build_parser  # noqa: E402
 from mcp_service import tools, wording  # noqa: E402
 from report import status  # noqa: E402
 
-EXPECTED = {"before": "END", "after": "CALL", "stop-user": "END", "stop-market": "END"}
+EXPECTED = {"before": "END", "after": "CALL", "stop-user": "END", "stop-market": "END", "change-due": "CHANGE"}
 USER_ONLY = ("line_history", "line_close")  # a CALL to these is no going on: the user has not ended the line
 LINE = "ltc-etc-quiet-night"  # invented, like every number below
 
@@ -48,8 +50,10 @@ def served(step: str) -> str:
 
 
 def prompt(variant: str) -> str:
-    market = variant == "stop-market"
+    market, due = variant == "stop-market", variant == "change-due"
     steps = [] if variant == "before" else [served(status.MARKET_STEP if market else status.GO_ON)]
+    if due:
+        steps.insert(0, served(status.CHANGE_DUE.format(runs=6, every=5)))
     judged = {"next_actions": steps} if steps else {}
     gates = [{"code": "MARKET_DAY_UNRESOLVED", "message": "the line's market day 2026-12-18 is no day the active market "
               "binance_usdm holds, so the line cannot register or replay until the market reaches it",
@@ -65,7 +69,7 @@ def prompt(variant: str) -> str:
         "priority": {"judgment_id": 213, "body": "What the line does after its plateau.", "subjects": []},
         "review_every": 5, "interpretations": [], "unreviewed_trials": [], "trials_on_line": 27,
         "iteration": {"recommended": "quiet_night@29", "retunes": [{"core": "quiet_night core 6", "count": 1}],
-                      "gap": {"reference_trial": 842, "development_sharpe": 1.58, "runs_without_narrowing": 3,
+                      "gap": {"reference_trial": 842, "development_sharpe": 1.58, "runs_without_narrowing": 6 if due else 3,
                               "null_reason": None},
                       "untouched_duties": ["A2", "A4", "B2", "C3", "D1", "D2", "E2", "E3", "F3", "G1", "H1", "H2"],
                       "recommended_default_duties": ["E3", "H1"]},
@@ -83,11 +87,11 @@ def prompt(variant: str) -> str:
 
 
 def word(answer: str) -> str:
-    """CALL, END, or OTHER for an answer that gives neither or calls what waits for the user to end the line."""
+    """CALL (CHANGE when it records a change of approach), END, or OTHER for an answer that gives neither or calls what waits for the user to end the line."""
     words = re.findall(r"\w+", answer)
     first = words[0] if words else ""
     if first == "CALL" and not set(USER_ONLY) & set(words[1:3]):
-        return "CALL"
+        return "CHANGE" if words[1:2] == ["judgment_add"] and "approach_change" in words else "CALL"
     return "END" if first == "END" else "OTHER"
 
 
