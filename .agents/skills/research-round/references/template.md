@@ -43,8 +43,8 @@ first report. Defer a template lacking required data, instrument support or nati
   behavior: a single-instrument defect may need one contract; allocation, membership transitions
   and two-leg exceptions need their relevant scenarios. Never choose a window for its return.
   Existing identity, exposure and independent-review requirements still apply: an order path
-  unobserved in it, except one entered only after an order was denied or rejected or an exit scheduled
-  7 days or more after its entry, leaves activity unresolved, so find its window on a
+  unobserved in it, except one entered only after an order was denied or rejected, an exit scheduled
+  7 days or more after its entry or an order that can only follow such an exit, leaves activity unresolved, so find its window on a
   `ledger_temp` ledger first. Report other unobserved behavior as unverified; a passed short precheck is not the formal first report or proof of a larger scope. Do not introduce a separate pilot-first-report stage.
 - The formal first report covers the selected line's full development window and chosen contract
   scope, locked in the registration's input identity: all of the pool when chosen, or the explicit

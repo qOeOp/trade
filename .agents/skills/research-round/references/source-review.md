@@ -27,9 +27,9 @@ Api, causal and readiness are source properties, activity its precheck's; each g
   `nautilus_trader/`; a task; a directory lists source files only).
 - **Causal:** inputs precede submission.
 - **Activity:** the precheck filled orders on every order path the change adds or alters, except one
-  entered only after an order was denied or rejected (a run with such an order fails) or an exit
-  scheduled 7 days or more after its entry, which no precheck holds: read that path's code and name it
-  as unobserved. While any other never ran, activity is `unresolved` and the review `failed`.
+  entered only after an order was denied or rejected (a run with such an order fails), an exit
+  scheduled 7 days or more after its entry, which no precheck holds, or an order that can only follow
+  such an exit: read that path's code and name it as unobserved. While any other never ran, activity is `unresolved` and the review `failed`.
   1. The active ledger admits one precheck of a source that sealed a fill or a position on a contract
      the registration trades, plus the one of item 2. Before each, find the window where every other
      such path runs, or two windows that together run them all, by publishing and prechecking the
