@@ -4,7 +4,7 @@ import time
 import unittest
 
 from tests.live_loopback.harness import TERMS, Loopback
-from tests.live_loopback.probe_source import SOURCE
+from tests.live_loopback.probe_source import SOURCE, one_by_one
 
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 SLOW = ("/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders", "/fapi/v1/openOrders", "/fapi/v3/positionRisk")
@@ -30,7 +30,7 @@ def slow(run, seconds) -> list:
 
 class WaitingEntryTests(unittest.TestCase):
     def test_a_contract_whose_entry_still_waits_is_not_entered_again_and_another_closes(self):
-        with Loopback(wallet="1000", symbols=SYMBOLS, source=FLAT_ONLY) as run:
+        with Loopback(wallet="1000", symbols=SYMBOLS, source=one_by_one(FLAT_ONLY)) as run:
             entering = slow(run, 5)  # 25 of the 30 seconds a read may take: the third entry waits past the next bar
             run.start()
             run.ready()
