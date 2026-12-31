@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from deploy import notices as notices_module, release, telegram
+from deploy import notices as notices_module, release, release_host, telegram
 from deploy.refusals import ReleaseRefusal
 
 
@@ -139,6 +139,8 @@ class Notices(unittest.TestCase):
         def condition(container):
             if services is None:
                 raise RuntimeError("docker inspect failed")
+            if isinstance(services.get(container), Exception):
+                raise services[container]
             return services.get(container)
 
         notices = notices_module.Notices(self.state, call or self.call, self.logged.append, lambda: NOW)
@@ -453,8 +455,9 @@ class Notices(unittest.TestCase):
         self.assertEqual(self.call.texts(), [])
         journal.write_text(json.dumps({"phase": "started"}))  # started, yet still down: named
         self.tick(services=stopped)
-        self.assertEqual(self.call.texts(), ["The market-import service reports unhealthy: an import is stopped or "
-                                             "lagging, or its status is a day old."])
+        self.assertEqual(self.call.texts(), ["The market-import container is not running, and the release does not start "
+                                             "a stopped service: see docker logs trade-ide-market-import-1. Unless you "
+                                             "stopped it on purpose, start it (docker start)."])
 
     def test_the_paper_controller_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
         """#5530: the v0.8.0 cutover stopped the ledger, and the same tick sent the Paper controller's health as an
@@ -495,6 +498,35 @@ class Notices(unittest.TestCase):
         self.tick(services={ledger: {**well, "health": "unhealthy"}, market: well})
         self.assertEqual(len(self.call.texts()), 6)
 
+    def test_every_compose_service_that_exists_and_does_not_run_is_named_once_until_it_runs_again(self):
+        """Nothing told that oauth2 or edge, the sign-in and the public door, had stopped (#6789)."""
+        well = {"running": True, "health": None, "oom": False, "restarts": 0}
+        for service, container, _ in release_host.SERVICES:
+            with self.subTest(service):
+                self.tick(services={container: well})
+                before = len(self.call.texts())
+                self.tick(services={container: {**well, "running": False}})
+                self.tick(services={container: {**well, "running": False}})
+                self.assertEqual(len(self.call.texts()), before + 1)
+                self.assertIn(f"The {service} container is not running", self.call.texts()[-1])
+                self.tick(services={container: {**well, "restarts": 1}})
+                self.assertIn(f"The {service} container has restarted 1 times", self.call.texts()[-1])
+        self.assertEqual({"oauth2", "edge"} - {service for service, _, _ in release_host.SERVICES}, set())
+
+    def test_a_container_docker_cannot_show_hides_no_other_service_and_clears_nothing(self):
+        stopped = {"running": False, "health": None, "oom": False, "restarts": 0}
+        self.tick(services={release_host.EDGE: stopped})
+        gone = RuntimeError("recreated between docker ps and inspect")
+        self.tick(services={release_host.EDGE: gone, release_host.LEDGER: stopped})
+        self.assertEqual([text.split(" container")[0] for text in self.call.texts()], ["The edge", "The ledger"])
+        self.tick(services={release_host.EDGE: stopped, release_host.LEDGER: stopped})
+        self.assertEqual(len(self.call.texts()), 2)
+
+    def test_an_unhealthy_service_without_words_of_its_own_hides_no_other_notice(self):
+        sick = {"running": True, "health": "unhealthy", "oom": False, "restarts": 0}
+        self.tick(services={release_host.EXEC: sick, release_host.EDGE: {**sick, "health": None, "running": False}})
+        self.assertEqual(self.call.texts()[0], "The exec service reports unhealthy: its own health check fails.")
+        self.assertIn("The edge container is not running", self.call.texts()[1])
 
     def test_drift_is_sent_once_while_it_lasts_and_an_unreadable_one_clears_nothing(self):
         def tick(read):

@@ -1,0 +1,1 @@
+- Fixed — release host: a notice tells when any of its long-lived services stops, restarts, runs out of memory or turns unhealthy, the sign-in (`oauth2`) and the public door (`edge`) included. Only three were watched, and a stopped one was not told. After the update, a service notice that still holds, past restarts included, is sent once more (#6789).

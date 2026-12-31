@@ -235,7 +235,7 @@ The release tick sends to the same chat, from the host, what fails outside Live 
 | the tick | it failed; one that timed out (75 minutes), was killed or failed outside its own notices is told by `trade-release-failed.service`, once until a tick succeeds |
 | the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. Also, once, that a version of a later line is out, which this host does not install. A release that finds Live already busy waits without a notice: see the journal |
 | the routed Web | it does not answer, or its Live control's or Paper controller's health fails through the router |
-| `ledger`, `market-import`, `exec` | the container is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has them stopped |
+| each long-lived compose service (`ledger`, `market-import`, `exec`, `docker-api`, `ide-router`, `paper-router`, `oauth2`, `edge`) | its container exists and is not running, is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has some stopped |
 | a Paper run | it stopped and could not resume; it ended by itself; it runs without a bar for 30 minutes; it is held with a position no working stop protects; its comparison with the replay diverged, failed twice in a row or waited past a boundary |
 | the research ledger | its publish has failed for 30 minutes, or its origin history changed elsewhere (not while the version of a new line waits) |
 | the Paper database | its backup has failed for 30 minutes |

@@ -74,7 +74,12 @@ no reply it offers **Send again**, which sends the same request: a published pre
 `launch_requested` row exists is not made again, and a save cut short finishes. The same ID naming another operation is
 `LIVE_REQUEST_CONFLICT`. `launch_requested` is fsynced before `docker run` under a deterministic container name; while that
 container cannot be found, no new launch of the run is made, the control's own restart included (`LIVE_DOCKER_UNAVAILABLE`),
-and STOP stays available.
+and STOP stays available. One case is settled at once: `docker run` answered an error, and Docker says there is no such
+container, or one created and never started, which is removed (`launch_never_ran`). The run is then as it was before: a first
+start gives the account and its network back and can be asked again, by the same request too, with its Paper check and
+passphrase; an interrupted run is started again,
+within the control's restarts an hour. After a timeout, or while Docker does not answer, the runner may be alive and the
+account stays held; so it does where the disk is too full to write that row.
 
 **Native settings.** The execution client and the source run native `HEDGING` with `use_position_ids=False` (virtual
 positions, one per entry order, on the account's LONG and SHORT sides) and UUID client order IDs; allocation, initialization
@@ -181,8 +186,8 @@ more than 60 seconds after its close is a `late_aggregate` row.
 
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
-A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no
-contract is left the run does not start again to warm up.
+The Live page names it beside the run's own entries. A start again to warm up waits for it, unless Binance has delisted it for
+good: then the start leaves it out, and when no contract is left the run does not start again to warm up.
 
 **A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
@@ -443,7 +448,8 @@ To settle an unresolved run:
    duration or a `live stop` (after any `live stop` of this run, at once), checks the account again and ends
    `unresolved`: act at Binance and reconcile again.
 
-A run that is flat but failed (exit code 1) takes step 3 alone.
+A run that did not end cleanly (exit code 1) but whose latest ending event is a flat one takes step 3 alone; `status` and
+Telegram say so instead of warning of exposure.
 
 A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved` too and
 takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first moves that line to
