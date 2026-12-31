@@ -78,7 +78,7 @@ When the release list cannot be read, `release-ready` fails and `deploy-ready` s
 Before a release that changes setup, the entry, the services' definition or Paper's containers, rehearse it: `gh
 workflow run rehearse-setup.yml` installs the newest released version on throwaway runners and moves it to `main`'s images,
 with a ledger and an open Paper run (about 13 minutes; [`rehearse-setup.py`](../../.github/scripts/rehearse-setup.py)). It
-publishes nothing.
+publishes nothing. With `-f later_line=true` the version starts a new line and the move is the confirmed cutover.
 
 To release, start the `release` workflow (Actions, release, Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`)
 with a version above the released ones of its line and of earlier lines. Starting it is the owner's release decision, and everything after is automatic:
@@ -123,13 +123,10 @@ A commit there passes the same checks as one on `main`; a failed one opens no is
 it. The branch starts on the replay image its line's newest release runs
 on and keeps it until a fix changes a replay input. The version gets its GitHub release, its place in the release list
 and its record on `deploy-ready`; "latest", the plugin and what a new host installs stay the newest line's.
+Only a 0.9 host, from 0.9.11, stays on its line and so installs a patch admitted after a later line's version; a host of a
+later line follows the channel's newest version.
 
 ### A version that starts a new data generation
-
-**From 0.9.11 a host stays on its line.** Its control neither hands over to a version of a later line nor releases it, and
-says so in one notice. Everything else goes on: Live and Paper are supervised, notices are sent, and a patch of its line,
-admitted before that version or [after it](#fixing-an-earlier-line), is installed once Live is idle. 0.10 is reached by
-installing the host again. The rest of this section therefore applies only to a control already of the new line.
 
 `TRADE_RESEARCH_ORIGIN` names one DoltHub repository whose `main` is always the ledger in use; an earlier line's ledger is
 kept as the branch of that line's name, and a ledger's line is the tag `line/<line>` on its first commit
@@ -153,7 +150,7 @@ Then, a step a tick, with Paper's writes paused:
 
 1. It stops `ledger` and `market-import` and archives what the ledger service left into
    `$TRADE_DATA/archive/<UTC time>-<revision>/`: `$TRADE_DATA/dolt`, `ledgers` and `dolt-backups` by rename, the
-   `trade-dolt-data` volume as `trade-dolt-data.tgz` (the Paper database included, without the research mirror, which DoltHub
+   `atelier-dolt-data` volume as `trade-dolt-data.tgz` (the Paper database included, without the research mirror, which DoltHub
    keeps), and only then removes the volume.
 2. It starts the ledger from the version's own definition (an empty Paper database; the old one is not read), starts market
    import again if it ran, and checks that the version reads the new ledger.
@@ -182,7 +179,7 @@ stopped or absent (market import before step 5 below) is never started.
 
 | Service | What a recreate interrupts |
 |---|---|
-| `ledger` (`ledger mirror`) | ledger reads of the Web, Paper controller and Live control, shortly; the databases survive in `$TRADE_DATA/dolt` and the `trade-dolt-data` volume. A comparison running on the Paper page fails and can be started again |
+| `ledger` (`ledger mirror`) | ledger reads of the Web, Paper controller and Live control, shortly; the databases survive in `$TRADE_DATA/dolt` and the `atelier-dolt-data` volume. A comparison running on the Paper page fails and can be started again |
 | `market-import` | its round |
 | `exec` | Paper and Live over SSH, for seconds |
 | `docker-api` | the Paper controller's Docker calls (`RUNTIME_UNAVAILABLE`); running runs go on, since their containers never call the proxy |
@@ -252,7 +249,7 @@ The release tick sends to the same chat, from the host, what fails outside Live 
 | About | Sent when |
 |---|---|
 | the tick | it failed; one that timed out (75 minutes), was killed or failed outside its own notices is told by `trade-release-failed.service`, once until a tick succeeds |
-| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. Also, once, that a version of a later line is out, which this host does not install. A release that finds Live already busy waits without a notice: see the journal |
+| the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. A release that finds Live already busy waits without a notice: see the journal |
 | the routed Web | it does not answer, or its Live control's or Paper controller's health fails through the router |
 | each long-lived compose service (`ledger`, `market-import`, `exec`, `docker-api`, `ide-router`, `paper-router`, `oauth2`, `edge`) | its container exists and is not running, is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has some stopped |
 | a Paper run | it stopped and could not resume; it ended by itself; it runs without a bar for 30 minutes; it is held with a position no working stop protects; its comparison with the replay diverged, failed twice in a row or waited past a boundary |
@@ -418,7 +415,7 @@ container a release recreates or prunes.
 
 | To read | Command |
 |---|---|
-| one container | `journalctl -t trade-ide-market-import-1 --since -2d` (market-import prints each round's status as one JSON line) |
+| one container | `journalctl -t atelier-market-import --since -2d` (market-import prints each round's status as one JSON line) |
 | every notice sent or not | `journalctl -u trade-release.service --grep '^Notice '`; the Live control prints its own the same way |
 | a kernel out-of-memory kill | `journalctl -k` |
 | what the journal holds | `journalctl --disk-usage`, `journalctl --list-boots` |
@@ -651,6 +648,24 @@ permissions, the root owner and the saved credential versions and metadata, star
 `live status` each run. Docker resource names come from the root's path, so a root restored elsewhere cannot find an
 unresolved run's network or runner. A run that was unresolved stays unresolved and keeps the slot; settle it as in
 [Unresolved Live runs](../../live/README.md#unresolved-live-runs).
+
+## A host installed before 0.10
+
+A host whose control is 0.9.11 or later stays on 0.9 and hears of 0.10 in one notice. What follows is for an older one.
+
+Its services are compose project `trade-ide`, and a control of 0.10 or later names them `atelier`
+([`names.py`](../names.py)), so it would find neither the ledger nor its volume. Every tick of such a control is refused
+before it changes anything, with one Telegram notice; the routed version goes on serving, and no release reaches the
+host. A release that was interrupted right before is not recovered either. To end the runs below then, `docker start`
+the ledger (`trade-ide-ledger-1`) and Paper's way to Docker (`trade-ide-docker-api-1`) if stopped, then the Web and the Paper controller that
+`/var/lib/trade-release/router/active.json` and `/var/lib/trade-release/paper-router/active.json` name, then `docker
+restart trade-ide-ide-router-1 trade-ide-paper-router-1`, which loads those routes again. Where a data generation cutover
+had already removed the ledger's container, make none again: its Paper runs were sealed, and what it held is in
+`$TRADE_DATA/archive/` or, before that step, still in its volume. Notices about its `trade-ide` containers (health, memory, restarts, Paper's backup) stop too, and nothing but Docker's
+restart policy starts a stopped Live control again, so do not leave it so for long. An open Live run goes on, and a
+workstation of 0.10 still lists and stops it. There is no move in place: [install a new host](#installing-a-host), whose ledger mirror fetches `main`, and point
+the domain to it. End the old host's Live and Paper runs in the IDE first and
+[back up its Live root](#backing-up-the-live-root); its Paper database and run directories stay in its `TRADE_DATA`.
 
 ## Release control code
 

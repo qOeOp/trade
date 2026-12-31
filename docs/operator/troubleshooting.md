@@ -2,31 +2,31 @@
 
 Every command prints one JSON result, or a refusal on standard error with exit 1: `code`, `message`, `missing`,
 `write_status` (whether anything was written) and `next_actions`, the repair. Read `next_actions` first; this page
-adds what a refusal cannot say. The services' own account is `docker compose -p trade-ide logs <service>`.
+adds what a refusal cannot say. The services' own account is `docker compose -p atelier logs <service>`.
 Back to the [operator manual](README.md).
 
 ## Where to look
 
 | Question | Command or place |
 |---|---|
-| Are the services up? | `docker compose -p trade-ide ps` |
-| What did the ledger do on start? | `docker compose -p trade-ide logs ledger` |
-| Is the market import current? | the status bar's **Market:** entry; `docker compose -p trade-ide logs market-import` |
+| Are the services up? | `docker compose -p atelier ps` |
+| What did the ledger do on start? | `docker compose -p atelier logs ledger` |
+| Is the market import current? | the status bar's **Market:** entry; `docker compose -p atelier logs market-import` |
 | Is the public copy behind? | the status bar's **Public copy** entry; Settings, **About this deployment** |
-| Is the ledger whole? | `docker compose -p trade-ide exec -T ledger python -m cli.main ledger review` |
+| Is the ledger whole? | `docker compose -p atelier exec -T ledger python -m cli.main ledger review` |
 | Which build runs? | **About this deployment**, or the image label in [Updating](../../deploy/README.md#updating) |
 
 Host commands read the deployment's profiles in `$TRADE_DATA/ledgers`: set `TRADE_LEDGER_HOME` to it unless
 `TRADE_DATA` is the default `~/.local/share/trade`. A `LEDGER_UNKNOWN` refusal usually means it is not set.
 A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run it in the ledger container
-(`docker compose -p trade-ide exec -T ledger python -m cli.main ...`), which has Dolt.
+(`docker compose -p atelier exec -T ledger python -m cli.main ...`), which has Dolt.
 
 ## First start
 
 | Code | What to do |
 |---|---|
 | `BOOTSTRAP_REFUSED` | The ledger found files but no `service.json`, or an `earlier-looks.json` made for another line (the log names it). Check that `TRADE_DATA` names the right directory before removing anything; [First start](../../deploy/README.md#first-start) says what to do in each case. |
-| `BOOTSTRAP_FAILED` | The repository could not be cloned or holds no ledger. A repository that does not exist shows as "permission denied". Fix the name on the page and press again. When it says that nothing here says how often the earlier line's ledger looked at the market, the name is right: that ledger moves to a new line by an update on the computer that runs it. Update there first, then start here again. If that computer is gone, take down what started here (`docker compose -p trade-ide down`), install the last version of the earlier line, let it fetch the ledger, and update from it. |
+| `BOOTSTRAP_FAILED` | The repository could not be cloned or holds no ledger. A repository that does not exist shows as "permission denied". Fix the name on the page and press again. When it says that nothing here says how often the earlier line's ledger looked at the market, the name is right: that ledger moves to a new line by an update on the computer that runs it. Update there first, then start here again. If that computer is gone, take down what started here (`docker compose -p atelier down`), install the last version of the earlier line, let it fetch the ledger, and update from it. |
 | `DOLTHUB_CREDENTIALS` | `$TRADE_DATA/dolthub` holds something other than a key, or `TRADE_UID` cannot write it. Empty it, or make it as `TRADE_UID`. |
 | `up -d` never finishes | The ledger waits for the page for up to 6 hours. Finish on the page; if `up` gave up meanwhile, run it again to start paper. |
 
@@ -34,8 +34,8 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 
 | Code | What to do |
 |---|---|
-| `LEDGER_UNAVAILABLE` | The service is down or busy. A command already retries a running service that does not answer or accept for about 90 s, and the message then says how often it tried; otherwise retry after a minute. Then `docker compose -p trade-ide restart ledger` (a write under way is rolled back and rerun as it was). |
-| `DOLT_SQL_ERROR` with "no space left on device" | Free disk space, then `docker compose -p trade-ide restart ledger`, in that order: after one failed write Dolt refuses every later one until it restarts, while reads and health go on. |
+| `LEDGER_UNAVAILABLE` | The service is down or busy. A command already retries a running service that does not answer or accept for about 90 s, and the message then says how often it tried; otherwise retry after a minute. Then `docker compose -p atelier restart ledger` (a write under way is rolled back and rerun as it was). |
+| `DOLT_SQL_ERROR` with "no space left on device" | Free disk space, then `docker compose -p atelier restart ledger`, in that order: after one failed write Dolt refuses every later one until it restarts, while reads and health go on. |
 | `PUBLISH_FAILED` | The change is stored locally; only the DoltHub copy is behind. Check the network and the key; the service retries on its publish round ([how often](../../ledger/README.md#publishing)), or run `ledger publish`. A key added while the service ran needs `restart ledger`. |
 | `PUBLISH_REJECTED` | The DoltHub copy changed elsewhere. Nothing is forced; find out who wrote it before anything else. |
 | `REMOTE_MISMATCH` | The ledger already publishes to another repository. Changing it is a decision, not a repair. |
@@ -73,7 +73,7 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 | `PAPER_START_FAILED` | The containers did not start; the run is sealed with the error in its `runner.log`. If the message says it could not be sealed (Docker stopped answering), the run stays declared: once Docker answers, `paper seal` it. Fix Docker, then start a new run. |
 | `EMPTY_SYMBOLS` | An empty contract list or a repeated contract. |
 | `UNIVERSE_EMPTY` | No contracts given and the market has no members for the current month yet. |
-| "Paper daemon offline" | `docker compose -p trade-ide restart paper`; runs keep going in their own containers meanwhile. |
+| "Paper daemon offline" | `docker compose -p atelier restart paper`; runs keep going in their own containers meanwhile. |
 
 ## Live
 

@@ -15,7 +15,7 @@ import sys
 import traceback
 
 from .control import HANDOFF, NOTICED, hand_off, running
-from .generation import Generation, new_line, version_line
+from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
@@ -24,20 +24,12 @@ from .release_host import IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, read
 from .web_host import WebHost
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
+from .names import EARLIER, PROJECT, in_place
 from .services import Follow, drift, settled
 from .source import GitSource, SourceUnreachable
 
 
 KINDS = (WEB, PAPER, LIVE)  # the release containers of a version, pruned alike
-
-
-def channel(state: Path) -> GitSource:
-    """The admitted versions as the running control reads them: those of its own line. The next line, 0.10, names the
-    services anew and its control releases nothing on this host, which the operator reinstalls (qOeOp/trade#6728): a
-    control that handed over to it would leave a Live run without its supervision. The bootstrap copy takes the newest."""
-    control = running(state)
-    return GitSource(state, None if control is None else
-                     lambda source, sha: version_line(source, sha) == version_line(source, control))
 
 
 def source_line(error: BaseException, outside: str | None = None) -> str | None:
@@ -455,6 +447,11 @@ class Release:
                                      "pending journal waits for a control")
             print("No admitted version to hand release control to", flush=True)
             return False
+        if in_place(self.host.docker) == EARLIER:  # whose ledger this control would not find by its names
+            raise ReleaseRefusal(f"this host's services are compose project {EARLIER}'s, and this version's are "
+                                 f"{PROJECT}'s: the operator reinstalls the host (deploy/remote/README.md, A host "
+                                 "installed before 0.10); nothing was changed",
+                                 "the host was installed before 0.10; the operator reinstalls it")
         self.host.prepare()
         if self.generation().resume(control):  # its ledger may be down: before any recovery reads it
             return False
@@ -507,7 +504,7 @@ def main() -> None:
                 raise SystemExit(HANDOFF)
             return
         host.prepare()
-        release = Release(host, channel(config.state))
+        release = Release(host, GitSource(config.state))
         if args.action == "handoff":  # install-release.sh: the first control, from the admitted image
             if running(config.state) is not None:
                 raise RuntimeError("an installed control hands over only within a tick")
@@ -521,18 +518,13 @@ def main() -> None:
 
 def tick(host: WebHost, notices: Notices) -> bool:
     """One timer tick, then the failure notices of what it and the routed Web saw; True when it handed control over."""
-    github = channel(host.state)  # one fetch of the channel for the whole tick (GitSource.approved)
+    github = GitSource(host.state)  # one fetch of the channel for the whole tick (GitSource.approved)
     release = None
     try:
         release = Release(host, github)
         handed = release.tick()  # it prepares the host after any handoff
         notices.released(None)
         if not handed:  # a handoff's second tick, under the new control, says what that version waits for
-            if later := github.later():  # one key for every version of a later line: told once
-                release.waits["wait:line"] = (
-                    f"Version {later} starts another version line, which this host does not install: it stays on its own "
-                    "line, and what runs here is supervised as before. To move, install the host again "
-                    "(deploy/remote/README.md).")
             notices.observe("wait", release.waits)
             if release.settled is not None:
                 notices.observe("settled", release.settled)
