@@ -10,7 +10,7 @@ from nautilus_trader.indicators import SimpleMovingAverage
 from nautilus_trader.model import Bar, BarType, Price, Quantity, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from engine import binance_ban, boundary, live_connection, live_refetch, rest_pace
+from engine import binance_ban, boundary, live_connection, live_refetch, live_venue, rest_pace
 from engine.config import MINUTE_NS
 from engine.live_refetch import SETTLE_NS
 
@@ -241,6 +241,24 @@ class RefetchTests(unittest.TestCase):
             rest_pace.sent(BASE + "/fapi/v1/openOrders")
         pace.start()
         self.assertEqual(pace.left, 0)
+
+    def test_klines_not_read_do_not_hide_another_run_on_the_ip(self):
+        """An entry's read judges by the weight Binance reports beside what this process counts whether the run is alone (#6758)."""
+        clock = SimpleNamespace(monotonic=lambda: self.now)
+        for sent in (0, 40, 200):
+            with self.subTest(sent=sent), mock.patch.object(live_venue, "time", clock), mock.patch.object(rest_pace, "time", clock):
+                rest_pace.clear()
+                self.now = 1015.0
+                reader = live_venue.BinanceReadOnly(live_venue.Credentials("k", "s"))
+                reader.resets, reader.alone = 1060.0, True
+                pace = live_refetch.Pace(1030, BASE)
+                for _ in range(sent):
+                    pace.start()
+                pace.heard({live_refetch.USED_HEADER: str(live_refetch.USED)})
+                self.assertRaises(OSError, pace.start)
+                self.now = 1045.0
+                reader.heard(sent + 2 * (3 * 80 + 15))  # the checks of two idle runs
+                self.assertFalse(reader.alone)
 
     def test_the_weight_heard_never_falls(self):
         """Answers come in any order."""
