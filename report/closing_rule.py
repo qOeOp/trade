@@ -13,7 +13,9 @@ case is a selection-rule change (AGENTS.md: a preregistered experiment, and the 
 from __future__ import annotations
 
 
-DEVELOPMENT_DEFLATED_SHARPE = 0.5  # θ_D: more likely than not that the true development Sharpe is positive
+# At 0.5 the gate asks only whether the Sharpe reaches what the best of that many trials without skill would be expected to
+# show: serial correlation, skew and kurtosis move the reading, never across 0.5.
+DEVELOPMENT_DEFLATED_SHARPE = 0.5  # θ_D
 HOLDOUT_DEFLATED_SHARPE = 0.5  # θ_H, the owner's choice
 VETO_YEAR_RETURN = 0.0  # every whole veto year's compound annual return at least this
 
