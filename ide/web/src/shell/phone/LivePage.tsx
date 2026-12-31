@@ -12,7 +12,7 @@ import { nsMilliseconds } from "../../lib/time";
 import { liveRunOf } from "../../model/liveTrading";
 import { heldGap } from "../../model/liveHeld";
 import { unavailableReason } from "../../model/liveLaunchText";
-import { liveSnapshot } from "../../model/runSnapshot";
+import { leftOpen, liveSnapshot } from "../../model/runSnapshot";
 import { liveAt } from "../../model/livePlaces";
 import { useLiveTrading } from "../../state/liveTrading";
 import { closeRun } from "../../state/phone";
@@ -54,7 +54,7 @@ export function LivePage({ id }: { id: string }) {
         <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, true, snap.heldUnknown && unknown)} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark ≈" : "Entry", "P&L ≈"]} rows={held.flatMap((h) => [
           [<Contract symbol={h.symbol} />, <Side long={h.long} />, fixed(h.qty), <EntryMark held={h} several={held.length > 1} />, <span className={pnlClass(h.pnl, 2)}>{signed(h.pnl)}</span>],
-          [<StopLine triggers={h.stops} mark={h.mark} ended={!run.running} missing={heldGap(run.heldAlert, h.symbol, h.long)} />]])} />}
+          [<StopLine triggers={h.stops} mark={h.mark} left={leftOpen(run)} missing={heldGap(run.heldAlert, h.symbol, h.long)} />]])} />}
         <PhoneHeading title="Open orders" aside={entries.length || (snap.ordersUnknown ? unknown : "None")} />
         {entries.length > 0 && <PhoneTable head={["Type", "Side", "Qty", "Price"]} rows={entries.map((o) => [
           <span className="font-normal">{o.type}</span>, <Side long={o.buy} word={o.buy === null ? undefined : o.buy ? "Buy" : "Sell"} />, fixed(o.qty) ?? MISSING, fixed(o.trigger ?? o.price) ?? MISSING])} />}

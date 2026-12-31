@@ -70,6 +70,12 @@ test("the card says ended only of a run that ended, not of an interrupted one th
     assert.match(await card({ ...run([]), hostState, running: false, ended }), ended ? /· ended / : /· observed .* ago/);
 });
 
+test("a position is left open at Binance only where the run is known to have no runner", async () => {
+  for (const [hostState, running, left] of [["running", true, false], [null, false, false], ["interrupted", false, true], ["unresolved", false, true]])
+    for (const draw of [page, card])
+      assert.equal(/left open at Binance/.test(await draw({ ...run([STOP]), hostState, running })), left, `${hostState} ${draw.name}`);
+});
+
 test("Open orders keeps the entry orders beside the stop", async () => {
   const orders = openOrders(await page(run([STOP, ENTRY])));
   assert.match(orders, /limit/);

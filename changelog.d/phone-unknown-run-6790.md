@@ -1,0 +1,1 @@
+- Fixed — IDE: on the phone, a position of a Live run whose state is unknown no longer reads "left open at Binance": its runner may be up and managing it. It reads so of an interrupted or unresolved run alone (#6790).
