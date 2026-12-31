@@ -106,11 +106,13 @@ class Compare(unittest.TestCase):
                          [{"BTCUSDT": 7}, {}])
         # A source that follows no status is not told: the contract left the pool at the read. A withdrawal is no notice.
         left = {"kind": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": 5, "scheduled_ms": 9}
-        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6}
+        unsent = {"kind": "entry_not_sent", "code": "PAPER_NOT_A_MEMBER", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_ns": 6,
+                  "client_order_id": "P1"}
         for given, at in (([left, unsent], 5), ([left, *lines], 7), ([left, unsent, {**left, "scheduled_ms": None}], None)):
             found = compare.parts(given, Reading.of(given), [])
             self.assertEqual((found["noticed"], found["gate"]), ({"BTCUSDT": at} if at else {}, {
-                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [], "withdrawn": [], "missing": [], "klines": []}))
+                "unsent": [("BTCUSDT-PERP.BINANCE", 6)] if unsent in given else [],
+                "withdrawn": ["P1"] if unsent in given else [], "missing": [], "klines": []}))
 
     def test_an_entry_not_sent_for_its_unread_terms_is_the_gates_difference(self):
         """#6748: Paper ends it CANCELED natively where the replay's fills, also when its source then submits it again."""

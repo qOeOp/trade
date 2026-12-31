@@ -1601,8 +1601,13 @@ class EntryTermsTests(unittest.TestCase):
                         mock.patch.object(paper_journal, "journal", self.journal),
                         mock.patch.object(paper_source, "denied_exiting", lambda *_: False),
                         mock.patch.object(paper_source, "violation", lambda *_: None),
+                        # An entry given up ends natively (tests.engine.test_paper_market_exit runs that end).
+                        mock.patch.object(paper.paper_terms, "native_cache", lambda _: SimpleNamespace(order=lambda _: None)),
+                        mock.patch.object(order_rules.OrderRules, "_runner_orders_allowed", return_value=True),
+                        mock.patch.object(paper.paper_terms, "CANCELLER", mock.sentinel.canceller),
                         mock.patch("time.sleep")):
             self.enterContext(patcher)
+        self.ended = self.enterContext(mock.patch.object(paper.paper_terms.unsent, "cancel"))
 
     @staticmethod
     def exchange(tick: str, **contract: str | int) -> dict:
@@ -1727,16 +1732,13 @@ class EntryTermsTests(unittest.TestCase):
         for failure in (OSError("connection reset"), banned(429), banned(418), {"code": -1003}):
             if isinstance(failure, urllib.error.HTTPError):
                 self.addCleanup(failure.close)
-            with self.subTest(failure=failure), \
-                    mock.patch.object(paper.paper_terms, "native_cache", lambda _: SimpleNamespace(order=lambda _: None)), \
-                    mock.patch.object(order_rules.OrderRules, "_runner_orders_allowed", return_value=True), \
-                    mock.patch.object(paper.paper_terms, "CANCELLER", mock.sentinel.canceller), \
-                    mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
+            with self.subTest(failure=failure):
                 self.journal.reset_mock()
+                self.ended.reset_mock()
                 self.sent.reset_mock()
                 order, _ = self.submit(failure)
                 self.sent.assert_not_called()
-                ended.assert_called_once_with(mock.sentinel.canceller, order, paper.paper_terms.ENTRY_GATE)
+                self.ended.assert_called_once_with(mock.sentinel.canceller, order, paper.paper_terms.ENTRY_GATE)
                 self.assertFalse(paper_journal.STOP.is_set())
                 [call] = self.journal.call_args_list
                 self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
@@ -1748,9 +1750,8 @@ class EntryTermsTests(unittest.TestCase):
     def test_a_failed_read_at_the_stop_ends_no_entry(self):
         """Its source could answer the cancel with another entry while the last ones are released."""
         paper_journal.STOP.set()
-        with mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
-            self.submit(OSError("connection reset"))
-        ended.assert_not_called()
+        self.submit(OSError("connection reset"))
+        self.ended.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")
 

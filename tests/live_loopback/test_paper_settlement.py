@@ -254,8 +254,14 @@ class PaperNoticeTests(unittest.TestCase):
             run.wait(lambda: run.lines("position", type="PositionClosed", instrument_id=IID), "the exit")
             self.assertEqual(len(run.lines("position", type="PositionOpened", instrument_id=IID)), 1)
             self.assertEqual((run.lines("refusal"), run.lines("instrument_status")), ([], []))
+            [unsent] = run.lines("entry_not_sent")  # it ended for its source, and the audit takes that outside the pool (#6814)
+            self.assertEqual([line["type"] for line in run.lines("order", client_order_id=unsent["client_order_id"])],
+                             ["OrderInitialized", "OrderCanceled"])
             (run.output / "STOP").touch()
             run.end()
+            audited = run_journal.audit(run.row, run.output, run_journal.JournalFile(run.output / "events.jsonl"),
+                                        json.loads((run.output / "summary.json").read_bytes()))
+            self.assertEqual((audited["findings"], audited["passed"]), ([], True), audited)
 
     def test_a_resumed_run_sends_none_either(self):
         with PaperRun(RECOVERABLE) as run:

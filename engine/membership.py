@@ -79,6 +79,7 @@ class Membership(Sequence):
         self._now, self._record, self._stale_code = now, record, stale_code
         self._stale: set[str] = set()
         self.scheduled = False  # whether Binance has the contract's delisting scheduled, by the latest read
+        self.delists_ms: int | None = None  # for when, by the same read
         self._cuts: list[tuple[int, int | None]] = []  # [from, to) out of the pool for it; None: still scheduled
 
     def _refresh(self) -> None:
@@ -113,11 +114,13 @@ class Membership(Sequence):
         (it settles, halts or is missing) changes nothing; a postponed delisting is still scheduled."""
         from engine.delisting import PERPETUALS, scheduled_ms  # Nautilus, as opening
         when = scheduled_ms(row)
+        if when is not None:
+            self.delists_ms = when  # a postponed one too
         if (when is not None) == self.scheduled or when is None and not (
                 isinstance(row, dict) and row.get("status") == "TRADING" and row.get("contractType") in PERPETUALS
                 and type(row.get("deliveryDate")) is int):
             return
-        at, self.scheduled = self._now(), when is not None
+        at, self.scheduled, self.delists_ms = self._now(), when is not None, when
         self._cuts = [*self._cuts, (at, None)] if self.scheduled else [*self._cuts[:-1], (self._cuts[-1][0], at)]
         self._record("delisting_scheduled", symbol=self.symbol, ts_event=at, scheduled_ms=when)
 

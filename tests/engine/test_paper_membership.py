@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from nautilus_trader.model import OrderSide, Price, Quantity
+from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
 from engine import order_rules, paper, paper_journal, paper_source, paper_terms, run
 from engine import strategy as strategy_runtime
@@ -131,7 +132,11 @@ class RunningPaperTests(Clocked):
         inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
                                           lambda ids: [(None, [])] * len(ids))
         source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
-        engine = self.enterContext(fixture.native_engine(source))
+        commander = Strategy(strategy_runtime.source_config(paper_terms.CANCELLER_ID))
+        engine = self.enterContext(fixture.native_engine(commander))
+        engine.add_exec_algorithm(ExecutionAlgorithm(ExecutionAlgorithmConfig(exec_algorithm_id=paper_terms.ENTRY_GATE)))
+        self.enterContext(mock.patch.object(paper_terms, "CANCELLER", commander))
+        engine.add_strategy(source)
         order_rules.WARMING.discard("SOURCE-001")  # the runner's warm-up has ended
         self.now = FEB - 10 * MINUTE
         self.assertIs(source.universe_membership, membership)
@@ -158,17 +163,18 @@ class RunningPaperTests(Clocked):
             return engine.cache.order(order.client_order_id)
 
         feed(FEB - 5 * MINUTE)
-        self.assertIsNotNone(entry())  # January: a member
+        self.assertEqual(entry().status.name, "INITIALIZED")  # January: a member
         feed(FEB + 5 * MINUTE)
         [position] = engine.cache.positions_open()
-        self.assertIsNone(entry())  # February, no month file yet: not sent
+        self.assertEqual((given := entry()).status.name, "CANCELED")  # February, no month file yet: not sent
+        self.assertIsNone(given.venue_order_id)
         exit_ = source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.SELL, Quantity.from_str("0.005"),
                                             reduce_only=True)
         source.submit_order(exit_, position_id=position.id)  # an exit still goes
         feed(FEB + 7 * MINUTE)
         self.assertEqual(engine.cache.order(exit_.client_order_id).status.name, "FILLED")
         self.month(["AAAUSDT"])
-        self.assertIsNotNone(entry())  # February's file holds it: it enters again
+        self.assertEqual(entry().status.name, "INITIALIZED")  # February's file holds it: it enters again
         self.assertEqual([kind for kind, _ in self.lines if kind in ("entry_not_sent", "membership_stale", "membership")],
                          ["membership_stale", "entry_not_sent", "membership"])
         self.assertEqual(strategy_runtime.BREACHES, [])

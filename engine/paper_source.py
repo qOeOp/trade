@@ -100,8 +100,8 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         strategy_runtime.STRATEGIES[inputs.instrument_id] = self  # type: ignore[assignment]
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
-        """An entry of a contract outside its membership now is not sent and the journal records it; the run goes
-        on and the contract only reduces (coverage U9). An order that breaks the order rules is their breach first,
+        """An entry of a contract outside its membership now is not sent, the journal records it and it ends CANCELED
+        (engine.paper_terms); the run goes on and the contract only reduces (coverage U9). An order that breaks the order rules is their breach first,
         before membership and a back-filled bar, as in Live (engine.live_source) and a replay. An order on a
         back-filled bar that cannot wait for T is not sent either: the recovery is refused
         (engine.paper_session.Session.submitted). Any other entry waits for its terms read, unless Nautilus denies it
@@ -113,9 +113,8 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         if self._paper_ended("order", order):
             return None
         if not order.is_reduce_only and not self._runner_membership.member_at(now):
-            paper_journal.journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
-                    client_order_id=str(order.client_order_id), ts_ns=now)
-            return None
+            return self._paper_wait(order, position_id, client_id, params,
+                                    withheld={"code": "PAPER_NOT_A_MEMBER", "ts_ns": now})
         if paper_journal.SESSION.submitted(order):
             return None
         if order.is_reduce_only or denied_exiting(self, order):
