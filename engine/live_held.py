@@ -110,9 +110,9 @@ def held_tick(session, cache, now: float) -> None:
     """A resumed run holding around an open position reads the account until it is flat (its exchange stops, or the
     user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
     that is not flat is judged for stops and working entries (held_verdict). A flat read with a position still in the
-    cache (a stop's fill rc7's reconciliation dropped), or with an inherited order still SUBMITTED (an entry Binance
-    filled while no process heard it, #5248), first queries the run's open orders natively (#4025), and again after a
-    failed read, as the query may have failed too, until PHANTOM_READS reads found it flat (#6679)."""
+    cache (a stop's fill rc7's reconciliation dropped), or with an inherited order Binance has not answered (it may
+    have filled it while no process heard it, #5248), first queries the run's open orders natively (#4025); the order's
+    end is waited for, and after a failed read the position asked for again, until PHANTOM_READS reads found it flat (#6679)."""
     state = session.connection
     live_settlement.follow(session, cache)
     if state.observation is None:
@@ -137,8 +137,8 @@ def held_tick(session, cache, now: float) -> None:
             held_verdict(session, snapshot)
         return
     state.phantom_reads += 1
-    if state.phantom_ns is None and state.phantom_reads < PHANTOM_READS and (
-            owned(cache.positions_open, session.manifest) or session.submitted):
+    if state.phantom_reads < PHANTOM_READS and (
+            session.submitted or state.phantom_ns is None and owned(cache.positions_open, session.manifest)):
         state.phantom_ns = snapshot["monotonic_ns"]
         for order in owned(cache.orders, session.manifest):
             if not order.is_closed:

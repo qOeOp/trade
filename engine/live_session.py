@@ -147,7 +147,8 @@ class Session:
     missing: dict[str, set[str]] = field(default_factory=dict)
     closed_at_venue: set[str] = field(default_factory=set)
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
-    submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
+    # Order Binance has not answered -> [since, last query]; None before this start first looks (follow_submissions).
+    submitted: dict[str, list[float]] | None = None
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)
@@ -332,13 +333,15 @@ class Session:
             self.begin_stop("protection_missing")
 
     def follow_submissions(self, cache, now: float) -> None:
-        """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
+        """The run's orders Binance has not answered, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
         in-flight index, which holds every SUBMITTED order: Cache.orders would build each order the run ever sent,
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.status == OrderStatus.SUBMITTED or self.stopping and order.venue_order_id is None}  # a stop asked its cancel
-        self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
+                 if order.venue_order_id is None}  # SUBMITTED, or its cancel was asked for since
+        # One this start inherited is asked for, and closes entries, at once: what became of it comes first (#6605).
+        asked = now if self.submitted is not None else now - SUBMISSION_QUERY_SECONDS
+        self.submitted = {cid: (self.submitted or {}).get(cid, [now, asked]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
             if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
