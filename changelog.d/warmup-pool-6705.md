@@ -1,1 +1,0 @@
-- Fixed — live, paper: a start on the whole contract pool is no longer refused WARMUP_TIMEOUT on a slow machine. The bars that closed before the start are loaded ahead of it, and each contract's bars are read apart from the other contracts', so the time a contract takes no longer grows with the number of contracts. What a strategy receives, and its order, is unchanged (#6705).

@@ -1,1 +1,0 @@
-- Changed — Paper and Live: when a comparison refuses a run for a difference of no known cause, it says so if the contract had lost minutes earlier in the run. The refusal itself is unchanged (#6622).

@@ -1,1 +1,0 @@
-- Fixed — Paper: a checkpoint compares the account's states of the last day one at a time instead of all at once. With many contracts held and frequent trading they took a runner past its memory limit, and the run was sealed `OUT_OF_MEMORY` (#6713).
