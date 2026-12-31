@@ -76,10 +76,12 @@ stop = threading.Thread(target=os.system, args=(f"kill -STOP {keeper}; env -u LD
 began = time.monotonic()
 stop.start(); time.sleep(30); waited = time.monotonic() - began; stop.join()
 time.sleep(3)
-print(json.dumps([waited, clock.held(), os.environ[clock.HELD], keeper]))
+print(json.dumps([waited, clock.held(), os.environ[clock.CLOCK].split()[3], keeper]))
 """
         done = subprocess.run([sys.executable, "-m", "tests.live_loopback.clock", "--rate", str(RATE), "--hold", "--", "python", "-c", script],
                               capture_output=True, text=True, timeout=60, check=False)
+        if "PermissionError" in done.stderr:
+            self.skipTest("no real-time priority here: docker run --cap-add SYS_NICE")
         self.assertEqual(done.returncode, 0, done.stderr)
         waited, held, path, keeper = json.loads(done.stdout)
         self.assertGreaterEqual(waited, WAIT)

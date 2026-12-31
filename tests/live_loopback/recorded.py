@@ -15,8 +15,7 @@ what Live's start asks of it (live.reconcile.unreconciled). The recorded run is 
 history, and a comparison excuses a difference beside a late bar, so the judged feed has none (`--as-received`: when the
 run received it). `--longer` puts every longer kline before its contract's minute or after it and the settlement: the journal does not hold when
 one came, and a defect may need either order. `--watch` runs the source made to notice (tests.live_loopback.watch_source).
-With the clock's `--hold` a machine that stops makes nothing late; `held.throttled` in feed.json must stay near 0, or the
-container's CPU limit stopped the clock and hid a program too slow for the rate.
+With the clock's `--hold` (`docker run --cap-add SYS_NICE`) a machine that stops makes nothing late; a slow program still does.
 """
 
 from __future__ import annotations
@@ -44,7 +43,7 @@ import sys
 import tempfile
 import time
 
-from tests.live_loopback.clock import CLOCK, HELD, PRELOAD, held, limit, rate
+from tests.live_loopback.clock import CLOCK, PRELOAD, held, limit, rate
 from tests.live_loopback.venue import MINUTE_MS, UNIT_MS, Venue, now_ms
 from tests.live_loopback.watch_source import source as watching
 
@@ -396,7 +395,7 @@ def feed(recording: Recording, run: Path, output: Path, pause: int | None = None
     command = [sys.executable, "-m", "tests.live_loopback.paper_runner", "--own-pace", "--http", exchange.http_origin,
                "--ws", exchange.ws_origin, "--clock", os.environ.get(CLOCK, ""), "--", *arguments, "--output", str(out)]
     clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG", "PYTHONPATH",
-                                                                        "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE", CLOCK, HELD, PRELOAD)}
+                                                                        "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE", CLOCK, PRELOAD)}
     exits, began = [], time.monotonic()
     with (output / "runner.log").open("wb") as log:
         def start() -> subprocess.Popen:

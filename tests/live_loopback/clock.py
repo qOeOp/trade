@@ -36,8 +36,12 @@ import time
 
 SOURCE = Path(__file__).with_name("clock.c")
 CLOCK = "LOOPBACK_CLOCK"
-HELD = "LOOPBACK_CLOCK_HELD"  # the file of a clock that stops while the machine does (clock.c, `--hold`)
 PRELOAD = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+KEEPER = """import ctypes, os, sys
+path, rate, parent = sys.argv[1:]
+failed = ctypes.CDLL(None).loopback_clock_beat(path.encode(), ctypes.c_double(float(rate)), int(parent))
+if failed: sys.exit(os.strerror(failed))
+os.unlink(path)"""
 
 
 def utc(text: str) -> datetime:
@@ -75,23 +79,22 @@ def hold(given: dict[str, str]) -> dict[str, str]:
     speed, mono, _ = given[CLOCK].split()
     with tempfile.NamedTemporaryFile(prefix="loopback-clock-", delete=False) as file:
         file.write(struct.pack("=7Q", 0, int(mono), 0, int(mono), 0, 0, 0))
-    subprocess.Popen([sys.executable, "-c", "import ctypes, os, sys; ctypes.CDLL(None).loopback_clock_beat("
-                      "sys.argv[1].encode(), ctypes.c_double(float(sys.argv[2])), int(sys.argv[3])); os.unlink(sys.argv[1])", file.name, speed, str(os.getpid())],
-                     env={**{key: value for key, value in os.environ.items() if key != CLOCK}, PRELOAD: given[PRELOAD]})
-    return {**given, HELD: file.name}
+    keeper = subprocess.Popen([sys.executable, "-c", KEEPER, file.name, speed, str(os.getpid())],
+                              env={**{key: value for key, value in os.environ.items() if key != CLOCK}, PRELOAD: given[PRELOAD]})
+    while not struct.unpack("=7Q", Path(file.name).read_bytes())[0]:
+        if keeper.poll() is not None:
+            Path(file.name).unlink(missing_ok=True)
+            raise PermissionError("--hold needs a real-time priority for the clock's keeper: docker run --cap-add SYS_NICE")
+        time.sleep(0.01)
+    return {**given, CLOCK: f"{given[CLOCK]} {file.name}"}
 
 
 def held() -> dict[str, float] | None:
-    """How long a clock of `hold` stopped so far, in real seconds: `all` and the `longest` time; None on another clock.
-
-    `throttled`: how long the container was kept from the CPU by its own limit. The clock stops then too, which hides
-    a program that needs more CPU than it is given: a run whose clock may only stop for the machine has none."""
-    if HELD not in os.environ:
+    """How long a clock of `hold` stopped so far, in real seconds: `all` and the `longest` time; None on another clock."""
+    if len(words := os.environ.get(CLOCK, "").split()) < 4:
         return None
-    *_, lost, longest = struct.unpack("=7Q", Path(os.environ[HELD]).read_bytes())
-    stat = Path("/sys/fs/cgroup/cpu.stat")
-    usage = dict(line.split() for line in stat.read_text().splitlines()) if stat.exists() else {}
-    return {"all": round(lost / 1e9, 3), "longest": round(longest / 1e9, 3), "throttled": round(int(usage.get("throttled_usec", 0)) / 1e6, 3)}
+    *_, lost, longest = struct.unpack("=7Q", Path(words[3]).read_bytes())
+    return {"all": round(lost / 1e9, 3), "longest": round(longest / 1e9, 3)}
 
 
 def rate() -> float:

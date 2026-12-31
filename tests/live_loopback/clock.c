@@ -5,9 +5,11 @@
  * "RATE MONO_NS WALL_NS": at the real monotonic time MONO_NS the test's wall clock reads WALL_NS. Every process with
  * the same value shares one clock. Without it nothing changes. CPU clocks stay real.
  *
- * LOOPBACK_CLOCK_HELD (Linux) names a file the processes of one clock map: time then passes only while loopback_clock_beat, in a
+ * A fourth word (Linux) names a file the processes of that clock map: time then passes only while loopback_clock_beat, in a
  * process of its own, renews it from every CPU, and at most LEASE at a time. A machine that stops for a second (Docker Desktop's
- * VM under load: up to 3 s) then costs the test's clock nothing, where at ten times it would make every input ten seconds late. */
+ * VM under load: up to 3 s) then costs the test's clock nothing, where at ten times it would make every input ten seconds late.
+ * The renewing threads run at a real-time priority: a program that takes every CPU, or all its container may use, does not stop
+ * the clock, and is late. A clock nobody has renewed for LOST ends the processes on it. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <poll.h>
@@ -28,19 +30,22 @@ static double rate = 1;
 static Ns base_mono, base_wall;
 static Ns raw(void);
 #define LEASE (10 * 1000 * 1000ull)
+#define LOST (60 * SECOND)
 /* The held clock: at real[turn % 2] the test's monotonic clock read test[turn % 2]; the other pair is written before `turn` names it. */
 typedef struct { Ns turn, real[2], test[2], held, longest; } Held;
 static Held *held;
+static char held_path[4096];
 
 int loopback_clock_on(void) { return on; }
 
 __attribute__((constructor)) static void start(void) {
     unsigned long long mono, wall;
     const char *given = getenv("LOOPBACK_CLOCK");
-    if (given && sscanf(given, "%lf %llu %llu", &rate, &mono, &wall) == 3 && rate > 0) base_mono = mono, base_wall = wall, on = 1;
+    if (given && sscanf(given, "%lf %llu %llu %4095s", &rate, &mono, &wall, held_path) >= 3 && rate > 0) base_mono = mono, base_wall = wall, on = 1;
 }
 
-static Ns ns(const Spec *t) { return (Ns)t->tv_sec * SECOND + (Ns)t->tv_nsec; }
+#define FOREVER (4000000000ull * SECOND) /* a longer wait is this long, so that a sum with it does not wrap */
+static Ns ns(const Spec *t) { return t->tv_sec >= (time_t)(FOREVER / SECOND) ? FOREVER : (Ns)t->tv_sec * SECOND + (Ns)t->tv_nsec; }
 static Spec spec(Ns n) { return (Spec){.tv_sec = (time_t)(n / SECOND), .tv_nsec = (long)(n % SECOND)}; }
 static Ns held_mono(void) {
     for (;;) {
@@ -49,6 +54,7 @@ static Ns held_mono(void) {
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&held->turn, __ATOMIC_RELAXED) != turn) continue;
         Ns now = raw(), gone = now > real ? now - real : 0;
+        if (gone > LOST) { fprintf(stderr, "loopback clock: nobody has renewed %s for %llu s\n", held_path, gone / SECOND); abort(); }
         return test + (Ns)((double)(gone < LEASE ? gone : LEASE) * rate);
     }
 }
@@ -80,7 +86,11 @@ static Held *map(const char *path) {
     close(file);
     return found;
 }
-__attribute__((constructor)) static void hold(void) { const char *path = getenv("LOOPBACK_CLOCK_HELD"); if (path && *path && getenv("LOOPBACK_CLOCK")) held = map(path); }
+__attribute__((constructor)) static void hold(void) {
+    const char *given = getenv("LOOPBACK_CLOCK"); /* read again: constructors run in no promised order */
+    char path[4096];
+    if (given && sscanf(given, "%*s %*s %*s %4095s", path) == 1) held = map(path);
+}
 
 static Ns beats[1024]; /* when each CPU last ran its thread */
 static void pause_ms(void) { Spec t = {.tv_nsec = 1000000}; REAL(clock_nanosleep)(CLOCK_MONOTONIC, 0, &t, NULL); }
@@ -92,8 +102,11 @@ static void *beat(void *given) {
     for (;;) { __atomic_store_n(&beats[cpu], raw(), __ATOMIC_RELAXED); pause_ms(); }
     return NULL;
 }
-/* Renew the held clock of `path` while every CPU runs, until the process that started this one ends. */
-void loopback_clock_beat(const char *path, double at_rate, int parent) {
+/* Renew the held clock of `path` while every CPU runs, until the process that started this one ends. Returns at once, with an
+ * errno, where it may not have the priority that keeps the tested program from stopping the clock. */
+int loopback_clock_beat(const char *path, double at_rate, int parent) {
+    int priority = 1; /* struct sched_param; the threads below inherit it */
+    if (REAL(syscall)(SYS_sched_setscheduler, 0, 1 /* SCHED_FIFO */, &priority)) return errno;
     unsigned long mask[16] = {0};
     Held *kept = map(path);
     int cpus[1024], n = 0;
@@ -119,6 +132,7 @@ void loopback_clock_beat(const char *path, double at_rate, int parent) {
         }
         pause_ms();
     }
+    return 0;
 }
 
 /* A deadline on the test's wall or monotonic clock: on its monotonic one, and as the real monotonic time. */
