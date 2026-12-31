@@ -8,7 +8,7 @@ import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
   "lib/setupApi": { readLedger: async () => null, confirmCutover: async (v) => { asked.push(v); return { code: "X", message: "" }; }, withdrawCutover: async () => null },
-  "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null },
+  "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null }, "state/researchLines": { useResearchLines: () => ({ lines: [], loaded: false, error: null }) },
   "ui/Field": { FormButton: function FormButton() { return null; } }, "ui/primitives": { PANEL: "", SCRIM: "" },
   "widgets/FirstRun": { Failure: () => null }, "radix-ui": { Dialog: {} } });
 const ledger = (over = {}) => ({ state: "done", local: true, repository: null, line: "v0.9", cutover: null, ...over });
@@ -20,16 +20,20 @@ test("a version's line is the one deploy/generation.py names", async () => {
   assert.equal(lineOf("0.10"), null);
 });
 
-test("what the move ends: an unpublished ledger kept for good, a published one's main replaced, and the Paper runs", async () => {
+test("what the move ends: an unpublished ledger kept for good, a published one's main replaced, the open research lines and the Paper runs", async () => {
   const { Ends } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: stubs() });
-  const kept = text(Ends({ ledger: ledger(), running: [] }));
+  const kept = text(Ends({ ledger: ledger(), open: [], running: [] }));
   assert.match(kept, /ledger of line v0\.9 stops taking research/);
   assert.match(kept, /archive on this computer, with every earlier line's, for good/);
-  assert.match(kept, /No Paper run is running/);
-  const published = text(Ends({ ledger: ledger({ local: false, repository: "owner/research" }), running: ["cs-a", "#7"] }));
+  assert.match(kept, /No research line is open.*No Paper run is running/);
+  const published = text(Ends({ ledger: ledger({ local: false, repository: "owner/research" }), open: ["cs-a", "cs-b"], running: ["cs-a", "#7"] }));
   assert.match(published, /branch v0\.9 of owner\/research, whose main the new line's ledger replaces/);
+  assert.match(published, /2 research lines are open and can be neither continued nor closed after the move: cs-a, cs-b\./);
   assert.match(published, /2 Paper runs are stopped and sealed: cs-a, #7/);
-  assert.match(text(Ends({ ledger: ledger(), running: null })), /cannot be read just now/);
+  const unread = text(Ends({ ledger: ledger(), open: null, running: null }));
+  assert.match(unread, /neither continued nor closed after the move \(the lines cannot be read just now\)/);
+  assert.match(text(Ends({ ledger: ledger(), open: "reading", running: [] })), /after the move \(the lines are being read\)/);
+  assert.match(unread, /Paper's runs cannot be read just now/);
 });
 
 test("a ledger that cannot be read offers no move and claims nothing about it", async () => {
@@ -48,13 +52,19 @@ test("a ledger that cannot be read offers no move and claims nothing about it", 
 
 test("a confirmation is sent once, its refusal shown until one is taken, and then shown here and in the status bar", async () => {
   const runner = hooks({ effects: "deps" }), sent = [], bar = [];
+  let loading = true;
   const confirmed = ledger({ cutover: { version: "0.10.0", line: "v0.10" } }), answers = [{ code: "SETUP_UNAVAILABLE", message: "down" }, confirmed];
   const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react,
+    "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-ended", closed: true }, { name: "cs-open", closed: false }], loaded: true, loading, error: null }) },
     "state/ledgerPages": { showLedger: (l) => { bar.push(l); } }, "widgets/FirstRun": { Failure: function Failure() { return null; } },
     "lib/setupApi": { readLedger: async () => ledger(), confirmCutover: (version) => { sent.push(version); return new Promise((done) => setImmediate(() => done(answers.shift()))); }, withdrawCutover: async () => { sent.push("back"); return ledger(); } } } });
   const draw = () => drawn(runner.settle(ConfirmCutover, { version: "0.10.0", close() {} })), later = () => new Promise((done) => setTimeout(done, 5));
   const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
   draw(); await later();
+  const open = () => walk(draw()).find((node) => node.type?.name === "Ends").props.open;
+  assert.equal(open(), "reading", "an older list is not stated as current");
+  loading = false;
+  assert.deepEqual(open(), ["cs-open"], "the closed line is not named");
   button(draw()).props.onClick();
   assert.equal(button(draw()).props.disabled, true, "not sent twice");
   await later();

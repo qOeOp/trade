@@ -415,9 +415,10 @@ async def _status(entry: Entry) -> dict:
             "Do not ask for the confirmation again: the services move by themselves once no task or replay runs. "
             "Tell the user what refused the move, if anything did.") if given else refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
-                              f"ledger and Paper runs, so only the user starts it{tried}",
-            "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
-            "and seals their open Paper runs); the services then move once no replay runs. Until then this line stays as it is: "
+                              f"ledger, its open research lines and Paper runs, so only the user starts it{tried}",
+            "Tell the user a new line is out, which research lines are open (`research_state`'s `open_lines`) and that "
+            "these can be neither continued nor closed after the move, and give them this page, where they confirm it (the "
+            "move stops and seals their open Paper runs); the services then move once no replay runs. Until then this line stays as it is: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past

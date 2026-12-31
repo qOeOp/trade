@@ -476,6 +476,7 @@ class EntryTests(unittest.TestCase):
         refused = status["upgrade_refusal"]
         self.assertEqual((status["ide"], refused["code"]), ("http://127.0.0.1:8800/", "CONFIRM_IN_IDE"))
         self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.10.1", refused["next_actions"][0])
+        self.assertIn("`open_lines`", refused["next_actions"][0])
         for agreed in (None, {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"},
                        {"version": "0.10.1", "line": "v0.11", "from_line": "v0.9"},
                        {"version": "0.10.1", "line": "v0.10", "from_line": "v0.8"}):

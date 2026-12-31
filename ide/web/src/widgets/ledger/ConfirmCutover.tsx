@@ -4,6 +4,7 @@ import { confirmCutover, readLedger, withdrawCutover, type RunningLedger } from 
 import { plural } from "../../lib/format";
 import { showLedger } from "../../state/ledgerPages";
 import { useListingAt } from "../../state/paper";
+import { useResearchLines } from "../../state/researchLines";
 import { FormButton } from "../../ui/Field";
 import { PanelDialog } from "../../ui/PanelDialog";
 import { Failure } from "../FirstRun";
@@ -15,8 +16,9 @@ export const lineOf = (version: string) => {
   return found ? (found[1] === "0" ? `v0.${Number(found[2])}` : `v${Number(found[1])}`) : null;
 };
 
-/** What a move to a later line ends, said before it is confirmed: the ledger in use, and Paper's runs. */
-export function Ends({ ledger, running }: { ledger: RunningLedger; running: string[] | null }) {
+/** What a move to a later line ends, said before it is confirmed: the ledger in use, its open research lines (`open`), and
+ *  Paper's runs. */
+export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: string[] | "reading" | null; running: string[] | null }) {
   return (
     <ul className="grid list-disc gap-2 pl-4">
       <li>
@@ -25,6 +27,9 @@ export function Ends({ ledger, running }: { ledger: RunningLedger; running: stri
           : `It is kept as the branch ${ledger.line} of ${ledger.repository ?? "your DoltHub repository"}, whose main the new line's ledger replaces (a forced push), and as an archive on this computer.`}
         {" "}Research goes on in a new, empty ledger of the new line.
       </li>
+      <li>{open === null || open === "reading" ? `A research line still open can be neither continued nor closed after the move (the lines ${open ? "are being read" : "cannot be read just now"}).`
+        : open.length === 0 ? "No research line is open."
+        : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. Close what you want closed before you confirm.</>}</li>
       <li>{running === null ? "Any Paper run is stopped and sealed (Paper's runs cannot be read just now)."
         : running.length === 0 ? "No Paper run is running." : <>{plural(running.length, "Paper run")} {running.length === 1 ? "is" : "are"} stopped and sealed: {running.join(", ")}.</>}</li>
     </ul>
@@ -39,6 +44,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   const { refusal, asking, ask } = useAsk((answer) => { setLedger(answer); showLedger(answer); });
   const runs = useListingAt(null)?.runs ?? null;
   const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
+  const index = useResearchLines(), open = index.error ? null : !index.loaded || index.loading ? "reading" : index.lines.filter((l) => !l.closed).map((l) => l.name);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const line = version ? lineOf(version) : null;
 
@@ -62,7 +68,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   else body = (
     <>
       <p>Version {version} starts line {line}. Moving to it ends what this deployment runs on line {ledger.line}:</p>
-      <Ends ledger={ledger} running={running} />
+      <Ends ledger={ledger} open={open} running={running} />
       <p className="text-fg-muted">Until you confirm, this deployment stays on line {ledger.line}'s newest version and research goes on as now.</p>
       {refusal && <Failure refusal={refusal} />}
       <div><FormButton primary disabled={asking} onClick={() => void ask(() => confirmCutover(version))}>Move to version {version}</FormButton></div>
