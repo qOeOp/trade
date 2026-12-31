@@ -416,16 +416,22 @@ DATA_CALLBACKS = ("on_bar", "on_mark_price", "on_funding_rate", "on_index_price"
 
 
 def guard_callback(name: str, method):
-    """The source's callback, recording any exception it raises before raising it unchanged."""
+    """The source's callback, recording any exception it raises before raising it unchanged. A row stamped before the
+    instance's start is dropped; before its on_start only the source itself can pass one, its warm-up's, which it would
+    lose without a word: that raises (#6644), always in a replay; Paper and Live may hold such a row back and drop it."""
     data = name in DATA_CALLBACKS
 
     @functools.wraps(method)
     def guarded(self, *args, **kwargs):
-        if data and args and (at := getattr(args[0], "ts_event", None)) is not None and \
-                at <= getattr(self, "_replay_input_start_ns", 0) and (
-                    at < self._replay_input_start_ns or isinstance(getattr(args[0], "data", None), index_klines.IndexClose)):
+        early = data and args and (at := getattr(args[0], "ts_event", None)) is not None and \
+            at <= getattr(self, "_replay_input_start_ns", 0) and (
+                at < self._replay_input_start_ns or isinstance(getattr(args[0], "data", None), index_klines.IndexClose))
+        if early and str(getattr(self, "strategy_id", None)) not in order_rules.WARMING:
             return None
         try:
+            if early:
+                raise RuntimeError(f"{name} got a row of the warm-up from the source itself: keep it where "
+                                   "on_historical_* hands it over")
             return method(self, *args, **kwargs)
         except Exception as exc:
             execution_failure(name, exc, self)

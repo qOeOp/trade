@@ -22,7 +22,7 @@ from nautilus_trader.common import SocketState
 from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
 
-from engine import binance_ban, live
+from engine import binance_ban, live, order_rules
 from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
@@ -413,7 +413,13 @@ class LiveTests(unittest.TestCase):
         try:
             at = start + 60_000_000_000  # the first whole minute at least 30 s after the start (engine.history)
             self.assertEqual(session.sources["BTCUSDT"]._replay_input_start_ns, at)
-            session.sources["BTCUSDT"].on_bar(SimpleNamespace(ts_event=at - 1_000_000, bar_type="BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"))
+            early = SimpleNamespace(ts_event=at - 1_000_000, bar_type="BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
+            self.addCleanup(live.strategy_runtime.clear_failures)
+            with self.assertRaisesRegex(RuntimeError, "on_bar got a row of the warm-up from the source itself"):
+                session.sources["BTCUSDT"].on_bar(early)  # before its on_start only the source passes one (#6644)
+            live.strategy_runtime.clear_failures()
+            order_rules.WARMING.clear()  # its warm-up is over
+            session.sources["BTCUSDT"].on_bar(early)
             session.sources["BTCUSDT"].on_bar(SimpleNamespace(ts_event=at + 60_000_000_000 - 1_000_000, bar_type="BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"))
             self.assertEqual(session.sources["BTCUSDT"].observed, ["bar"])
         finally:
