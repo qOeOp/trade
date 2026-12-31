@@ -3,7 +3,8 @@ name: main-red
 # Required checks are not strict and this repository cannot use a merge queue (a user-owned repository), so two pull
 # requests that pass on their own can fail together on main (#5295). When a push run on main of a workflow that reports
 # a required check ends unsuccessfully, this opens one `agent-finding` issue per failing check, or comments on the open
-# one, naming the check, the commit and the run, so main is fixed fast.
+# one, naming the check, the commit and the run, so main is fixed fast. A run someone cancelled is no failure (its gate
+# job still fails); one whose job timed out is, though GitHub calls that job and run `cancelled` too.
 #
 # A record, not a gate: the step may fail without failing the job. This run's check lands on main's head when it starts,
 # which can be a later commit than the failed one, and release-ready admits a commit only when every check on it
@@ -32,6 +33,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read  # the failed run's jobs
+      checks: read  # their annotations, which alone tell a timeout from a cancelled run
       issues: write  # opens or comments on the issue
     steps:
       - name: Open or update one issue per failing required check
@@ -52,6 +54,15 @@ jobs:
           required="$(gh api "repos/$GH_REPO/rules/branches/main" \
             --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')"
           jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '.jobs[]' | jq -s .)"
+          if [ "$CONCLUSION" = cancelled ]; then
+            failed="$(jq -r --argjson required "$required" '.[] | select((.conclusion | IN("success", "skipped", "cancelled") | not)
+              and (.name as $name | $required | index($name) | not)) | .name' <<<"$jobs")"
+            for id in $(jq -r '.[] | select(.conclusion == "cancelled") | .id' <<<"$jobs"); do
+              said="$(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message')" || said="annotations unread"
+              case "$said" in *"exceeded the maximum execution time"* | "annotations unread") failed="$failed $id" ;; esac
+            done
+            if [ -z "$failed" ]; then echo "this run was cancelled, and no job of it failed or timed out"; exit 0; fi
+          fi
           gates="$(jq -c --argjson required "$required" '[.[] | select(.name as $name | $required | index($name))]' <<<"$jobs")"
           failing="$(jq -r '.[] | select(.conclusion | IN("success", "skipped") | not) | .name' <<<"$gates")"
           # A run that ended before its gate reported (startup failure, cancelled before the gate): its workflow names it.
