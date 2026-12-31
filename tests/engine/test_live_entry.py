@@ -1684,6 +1684,10 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(told(positions, stops), expected)
         self.session.closed_at_venue = {"a"}  # Binance may still hold part of it (engine.live_connection.missing_orders)
         self.assertEqual(told([a, b], [full, rests]), [])
+        self.session.closed_at_venue = {"b"}  # the other one may be gone: a alone holds the side
+        self.assertEqual(told([a, b], [full, rests]), [])
+        self.session.closed_at_venue, self.session.missing = set(), {"BTCUSDT": {"a"}}  # Binance does not list the stop
+        self.assertEqual(told([a, b], [full, rests]), [])
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_first_limit_waits_for_fresh_account_then_native_accepts(self):

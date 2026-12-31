@@ -336,7 +336,8 @@ class Session:
         """Journal once each position whose resting stops hold more than it (none of it left included) while another
         position of the run is open on that side of its contract: Binance would fill the rest out of that one (#6593),
         where the replay's and Paper's venue shrinks the stop with its position. Timed as check_protection; the run
-        goes on."""
+        goes on. A position Binance closed without the run hearing of it (closed_at_venue) is left out with its stops
+        until a comparison settles it, after which an excess already journalled may be journalled again."""
         held: dict[tuple, dict] = {}
         for position in owned(cache.positions_open, self.manifest):
             if str(position.id) not in self.closed_at_venue:
