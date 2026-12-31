@@ -18,6 +18,7 @@ from engine import live_bars, live_commands as commands, live_connection, live_r
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_refused import NOT_TAKEN, nothing_to_close, refused_reduction
 from engine.live_session import PendingEntry, Session
+from engine import order_rules
 from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
 from engine.load import LoadedStrategy, load_strategy
 from engine.membership import MONTHS, Membership, month_end_ns, opening
@@ -103,7 +104,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             position = self._live_owned_position(position_id)
             return super().submit_order(order, position_id=position.id, client_id=client_id, params=params)
         pending = PendingEntry(order, functools.partial(self._runner_submit_held, strategy_ns(self)), client_id,
-                               self._live.deciding)  # rule 5's lead counts from this submit, as in Paper (#4681)
+                               self._live.deciding, order_rules.usdt_equity(self), commands.open_result(self))  # rule 5's lead counts from this submit, as in Paper (#4681)
         try:
             if self._live.denying:  # not a new decision, even with entries open (engine.live_connection.deny)
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", "an entry submitted from within a denial's callbacks is refused")

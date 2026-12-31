@@ -33,6 +33,8 @@ class PendingEntry:
     submit: Callable
     client_id: Any
     bar: Any = None  # the bar the source was handling when it decided, if any
+    equity: Decimal | None = None  # the native portfolio's in USDT at its submit (engine.live_commands.outgrown)
+    open_result: Decimal | None = None  # the open positions' in that
     # What its last account read and the native cache disagreed on, and how many reads disagreed (dispatch_entry).
     differed: dict = field(default_factory=dict)
     disagreed: int = 0

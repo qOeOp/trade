@@ -102,16 +102,26 @@ state and the cash budget before the native submit:
 - Binance's positions and working orders equal to the native cache's, contract by contract and side by side. A difference is
   read again (`entry_reread`; with empty `positions`, working orders caused it, in its `observation`), since an order that is
   filling differs for a moment. One that two reads in a row find, the same sizes on a leg or the same order, refuses the
-  entry (`LIVE_CONNECTION_UNVERIFIED`), as do two differing reads of which one shows an order the cache does not know, and
+  entry (`LIVE_CONNECTION_UNVERIFIED`; below, where Binance only holds less), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
 
-An entry refused at any of these steps, an incomplete account read or one over 30 seconds old when judged (the host slept)
-included, ends the run, but for the cases below: each entry not yet sent is
+An entry refused at any of these steps, an account read over 30 seconds old when judged (the host slept) included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
-only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`), unless the read has no usable
-server time; one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
+only the clock is denied natively and the run goes on (`entry_denied`, `entry_clock_skew`); a read with no
+usable server time is an incomplete one (below); one whose read finds its contract not `TRADING` is denied natively too, and only that contract closes
 (`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
+
+Three more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
+short may be uneven for a time.
+
+- `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
+- `entry_position_smaller`: Binance holds less of the run's positions, as after a stop it did not hear of. Entries close (`unverified`) until
+  two reads agree, and working ones are canceled. Binance holding more on any leg, or an order there that the run does not know or
+  holds as ended, still ends the run; a stop of the run missing there does not. An
+  account that holds nothing at all ends it as `venue_flat`.
+- `entry_equity_fell`: the open positions' loss since the entry's submit took it past 3 times equity. It fits with their result at
+  the submit; one that does not, because of more exposure or a smaller wallet, still ends the run.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
@@ -173,6 +183,9 @@ Each is denied natively and never sent, its source is told (`OrderDenied`), and 
 | Detail | When |
 |---|---|
 | `entry_account_unavailable` | its own account read failed or did not end within 30 seconds |
+| `entry_account_incomplete` | Binance's answer to its account read was incomplete |
+| `entry_position_smaller` | Binance holds less of the run's positions than the native cache |
+| `entry_equity_fell` | the open positions' loss since its submit took it past 3 times equity |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
