@@ -462,8 +462,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
         while high < end and density(low, high + SESSION_WINDOW_NS) <= SESSION_EVENTS:
             high += SESSION_WINDOW_NS
         for order, native, path, first, last, step, carried, _ in sources:
-            # a kline before the window is a warm-up history's (engine.warmup.klines_held), never streamed; nor is what
-            # came before a held replay's cut inside a day, which it has had
+            # Klines before the window are a warm-up's (engine.warmup.klines_held); a held replay has had all before it.
             low_at, high_at = (max(low, start), min(high, end)) if held or order % SLOTS else (low, high)
             if first >= high_at or last < low_at:
                 continue

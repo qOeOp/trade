@@ -163,8 +163,7 @@ def _scope(row: dict) -> tuple:
 def _order_scope_matches(left: dict, right: dict) -> bool:
     # Dormant OTO children have no account_id until Nautilus activates them.
     return (all(left[name] == right[name] for name in ("strategy_id", "instrument_id"))
-            and (not left["account_id"] or not right["account_id"]
-                 or left["account_id"] == right["account_id"]))
+            and (not left["account_id"] or not right["account_id"] or left["account_id"] == right["account_id"]))
 
 
 def _ns_utc(value: int) -> str:
