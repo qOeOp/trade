@@ -108,6 +108,26 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertEqual(refused(single.report, self.world.profile, trial_id, str(self.world.output("original")), None,
                                  False, None, None, False, False, str(directory)).code, "PATH_EXISTS")
 
+    def test_the_reviewer_is_told_when_the_precheck_traded_as_its_parent_s(self):
+        """#6823: a change of selection or sizing that no order shows passed its review unsaid."""
+        child = self.world.publish("unseen")
+        def brief(name, **window):
+            trial_id = self.checked(name, candidate=child["candidate"], **window)["trial_id"]
+            single.report(self.world.profile, trial_id, str(self.world.output(name)), None,
+                          review=str(self.world.output(name + "-review")))
+            return (self.world.output(name + "-review") / "brief.md").read_text()
+
+        self.assertNotIn("the parent's precheck of", brief("alone"))
+        parent = self.checked("parent")["trial_id"]
+        self.assertIn(f"Its orders and fills are those of trial {parent}, the parent's precheck of the same window", brief("same"))
+        self.assertNotIn("the parent's precheck of", brief("later", trade_start=10, end=12))
+        for table in ("fills", "orders"):  # an order that did not fill can be the change (#6851)
+            self.world.fingerprint = {**DEFAULT_FINGERPRINT, table: {"rows": 2, "sha256": "1" * 64}}
+            self.assertNotIn("the parent's precheck of", brief(f"other-{table}"))
+        self.world.fingerprint = {**DEFAULT_FINGERPRINT, "fills": {"rows": 0, "sha256": "0" * 64}}
+        self.checked("parent-idle")
+        self.assertNotIn("the parent's precheck of", brief("idle"), "no fill at all says nothing of the change")
+
     def second_review(self, trial_id, directory, first, output):
         return single.report(self.world.profile, trial_id, str(self.world.output(directory)), None,
                              review=str(self.world.output(output)), first_precheck=str(self.world.output(first)))
