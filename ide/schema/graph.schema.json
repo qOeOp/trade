@@ -464,7 +464,6 @@
             "enum": [
               "recommended",
               "superseded",
-              "abandoned",
               "masked",
               "interrupted",
               "precheck_failed",
