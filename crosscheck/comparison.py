@@ -655,6 +655,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "window_end": _alone(group, ("run_only", "replay_only")) and _arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known[name]), "unexplained")
+        if cause == "entry_gate" and group["class"] == "run_only" and not any(row["run"]["fill"] for row in group["orders"]):
+            del parted[symbol]  # an entry the run alone decided and never sent changed nothing that a later difference could follow
         early = [inputs["early"][close] for close in _within(bars["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
         published = [inputs["sent"][close] for close in _within(bars["sent"], since, last)]

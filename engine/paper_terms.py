@@ -239,20 +239,21 @@ class Waiting(unsent.Waiting):
         """Queue an entry, one the run does not send (`withheld`, or a longer kline missing) to be ended out of the source's own call. Its order rules run again when it is sent or ended, a GTD order's lead counted from now,
         when the source submits it, as a replay counts it (engine.order_rules rule 5)."""
         submitted_ns = strategy_ns(self)
+        withheld = withheld or kline_missing(self._paper_missing(submitted_ns))
         queue(self._paper_entry_terms, self._paper_instrument_id, order,
               lambda: self._runner_submit_held(submitted_ns, order, *args),
-              lambda canceled: self._paper_end(canceled, submitted_ns, order, *args), withheld or kline_missing(self._paper_missing(submitted_ns)))
+              lambda canceled: self._paper_end(canceled, not withheld, submitted_ns, order, *args), withheld)
 
-    def _paper_end(self, canceled, submitted_ns, order, position_id, client_id, params) -> None:
+    def _paper_end(self, canceled, due, submitted_ns, order, position_id, client_id, params) -> None:
         """End an entry its source `canceled` or the run gave up. An unsent order its source cancelled keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
-        gate again (unsent.Waiting._unsent_check). The rules allowed one given up when it was submitted, and it goes nowhere.
+        gate again (unsent.Waiting._unsent_check). One given up, or never `due` to be sent, had them when it was submitted.
         Past the contract's delisting no order is ended: the audit takes no order event there, and none can enter it again."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before
             if canceled:
                 super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
         elif not passed(self._paper_instrument_id, time.time_ns()) and (
-                not canceled or self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns)):
+                not (canceled and due) or self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns)):
             assert CANCELLER is not None  # add_gate's
             unsent.cancel(CANCELLER, order, ENTRY_GATE)
 
