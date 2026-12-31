@@ -99,10 +99,15 @@ class UnreadEntryTests(unittest.TestCase):
                  timeout=180, what="every entry held with its stop, or denied")
         self.assertEqual(run.named("stopping"), [])
 
+    def denied(self, run) -> None:
+        """A read repeats for some 5 s before it fails, so an outage of about that length may end first and deny none."""
+        run.wait(lambda: run.named("entry_denied") or run.named("stopping"), timeout=50, what="the first entry whose read failed")
+
     def outage(self, seconds: float, denials: int) -> None:
         with self.entering(lambda venue, begins: unanswered(venue, "GET", "POST", "PUT", "DELETE", begins=begins)) as (run, answer):
             stops = {algo.algo_id for algo in run.venue.open_algos()}
             time.sleep(seconds)
+            self.denied(run)
             answer()
             self.decided(run)
             self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
@@ -128,7 +133,7 @@ class UnreadEntryTests(unittest.TestCase):
                 return not all(planned[symbol] for symbol in [*SIDES][5:])
             with unanswered(run.venue, "GET", "POST", "PUT", "DELETE", begins=closed):
                 run.wait(closed, timeout=70, what="the bars' close")
-                time.sleep(6)
+                self.denied(run)
             self.decided(run)
             self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
             self.assertEqual({algo.symbol for algo in run.venue.open_algos()}, set(self.held(run)))
@@ -140,7 +145,7 @@ class UnreadEntryTests(unittest.TestCase):
         """#6787."""
         with self.entering(hanging) as (run, answer):
             stops = {algo.algo_id for algo in run.venue.open_algos()}
-            run.wait(lambda: run.named("entry_denied") or run.named("stopping"), timeout=50, what="the overdue read's end")
+            self.denied(run)
             answer()
             self.decided(run)
             [row] = run.named("entry_denied")
