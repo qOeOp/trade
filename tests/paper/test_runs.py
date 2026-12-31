@@ -823,7 +823,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         names = [f"C{index}USDT" for index in range(50)]
         members = {name: [[0, dec]] for name in names}
 
-        def unimported(_market, _day, until):  # membership_path without the next month
+        def unimported(_market, _day, until, *_):  # membership_path without the next month
             if until > dec:
                 raise refuse("UNIVERSE_NOT_COVERING_WINDOW", "the universe ends with 2026-11")
             return {"universe_rule": "fixed", "membership": members}
