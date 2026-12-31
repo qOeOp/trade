@@ -632,7 +632,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
             if not (quotes if name == "quote" else name in (row["counts"] if name == "trade" else tracks)):
                 continue
             months = months_missing(row, track.type_name, trade_start, trading_end(row["episode"], window.end_ns))
-            months = warmup.metrics_due(row, months, early) if name == "metrics" else months
+            months = warmup.metrics_due(row, months, early) if months and name == "metrics" else months
             missing += [f"{row['symbol']} {', '.join(months)}"] if months else []
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
