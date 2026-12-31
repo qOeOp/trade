@@ -297,7 +297,7 @@ class LiveTests(unittest.TestCase):
         self.addCleanup(cleanup)
         source = session.sources["BTCUSDT"]
         source.on_bar(SimpleNamespace(ts_event=9999999999999999999, bar_type="BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"))
-        session.begin_stop("test")
+        session.begin_stop("requested")
         source.on_bar(SimpleNamespace(ts_event=9999999999999999999, bar_type="BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"))
         source.on_order_event(SimpleNamespace(to_dict=lambda: {"type": "OrderFilled"}))
         self.assertEqual(source.observed, ["bar", "order"])
@@ -1459,7 +1459,7 @@ class LiveTests(unittest.TestCase):
                     session.started = 1.0
                     if ending:
                         setattr(session, ending, True)
-                    session.begin_stop(ending or "requested")
+                    session.begin_stop({"interrupting": "interrupted", None: "requested"}.get(ending, ending))
                     before(session)
                     raise RuntimeError(says)
                 node.run.side_effect = run
@@ -1753,7 +1753,7 @@ class LiveTests(unittest.TestCase):
 
     def test_stop_exits_before_canceling_protection_and_waits_for_native_events(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
-        session.begin_stop("test")
+        session.begin_stop("requested")
         source = mock.Mock()
         session.sources = {"BTCUSDT": source}
         session.node = mock.Mock()
@@ -1785,7 +1785,7 @@ class LiveTests(unittest.TestCase):
     def test_stop_repeats_a_cancel_while_the_order_stays_open(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         with mock.patch.object(live.time, "monotonic", return_value=100.0):
-            session.begin_stop("test")
+            session.begin_stop("requested")
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
         entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="entry", side="BUY",
@@ -1814,7 +1814,7 @@ class LiveTests(unittest.TestCase):
 
     def test_stop_gives_a_cancel_the_source_already_sent_one_interval(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
-        session.begin_stop("test")
+        session.begin_stop("requested")
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
         entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="entry", side="BUY",
@@ -1832,7 +1832,7 @@ class LiveTests(unittest.TestCase):
     def test_stop_waits_for_already_submitted_natural_exit(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.submitted = {}  # the order is this start's own
-        session.begin_stop("test")
+        session.begin_stop("requested")
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
         cache = native_cache_mock()
@@ -1852,7 +1852,7 @@ class LiveTests(unittest.TestCase):
 
     def test_reconcile_stop_never_sends_order_commands(self):
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)
-        session.begin_stop("test")
+        session.begin_stop("requested")
         session.node = mock.Mock()
         cache = native_cache_mock()
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)

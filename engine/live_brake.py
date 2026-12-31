@@ -126,6 +126,5 @@ def tick(session, exposed: bool, now: float) -> None:
         except Exception:  # an unread or incomplete account: only this read is lost, UNREAD_SECONDS bounds it
             brake.observation = None
     if exposed and now - brake.last_seen >= UNREAD_SECONDS and not session.stopping:
-        session.failed = True
         session.event("drawdown_unverified", strict=False, unread_seconds=int(now - brake.last_seen))
         session.begin_stop("drawdown_unverified")

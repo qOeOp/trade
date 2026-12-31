@@ -147,9 +147,9 @@ and other contracts go on. A 1-minute and a 5-minute bar that close together are
 limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
-second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 600 seconds
-left, so the other 5 are the account check's. Entries decided together are sent one after another, about 14 a minute; one that
-has 600 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
+left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided together are sent one
+after another, about 14 a minute; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
@@ -166,6 +166,25 @@ has too little time left.
 Reductions require the position to be the instance's own, on the run's account and the instance's contract. Live does not
 claim hostile-code isolation for the source.
 
+### Entries denied alone
+
+Each is denied natively and never sent, its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+
+| Detail | When |
+|---|---|
+| `entry_account_unavailable` | its own account read failed or did not end within 30 seconds |
+| `entry_clock_skew` | its account read found only the clock over its limit |
+| `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
+| `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
+| `entry_while_another_waits` | another bar's entry on the same contract still waits |
+| `entry_during_market_exit` | its source is closing everything (`market_exit`) |
+| `entry_while_interrupted` | the run is being interrupted, to start again |
+| `entry_outside_membership` | its contract is outside the universe now, or Binance has scheduled its delisting |
+| `entry_while_contract_not_trading` | its contract is not `TRADING` |
+| `contract_status` | the same, for an entry that already waited when the contract stopped trading |
+| `entry_while_bars_missing` | a bar is missing and the run holds a position |
+| `bars_missing` | it already waited when a bar was missed, with a position or without |
+
 ## Lost connections and missing bars
 
 A lost connection closes entries; it does not end the run (`engine/live_connection.py`,
@@ -175,7 +194,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | While the gate is closed | What happens |
 |---|---|
 | a working entry | one native cancel; it can still fill if the cancel loses the race, and its source protects it as usual |
-| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 600 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
+| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
 | the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |
@@ -321,6 +340,38 @@ read, and under any other code the run fails.
 nothing. A source that leaves the running state by itself (`stop`, `fault`, `degrade`) enters the STOP path, marked failed.
 While a run trades the control reads its key's permissions every hour: a failure is journalled once (`key_check_failed`) and
 told by Telegram; the run goes on.
+
+### Why a run stops
+
+`stopping` names the reason. A failed run ends with a failure whatever the stop then achieves. A journal that cannot be written
+stops and fails the run too, without such a row.
+
+| Reason | Failed | When |
+|---|---|---|
+| `requested` | no | the operator's STOP |
+| `duration` | no | the run's prepared duration is over |
+| `drawdown` | no | the drawdown brake |
+| `source_shutdown` | no | the source asked for the shutdown |
+| `venue_flat` | no | Binance holds none of the run's positions any more |
+| `held_flat` | no | a held start found the account flat; the run starts again and trades |
+| `interrupted` | no | a release, a host restart, `docker stop`, a long Binance ban while the run holds nothing, a settlement it cannot book, or a start again that could not verify the account; the run starts again |
+| `rewarming` | no | the run starts again to warm up on complete bars |
+| `source_failure` | yes | the source raised |
+| `source_not_running` | yes | the source stopped, faulted or degraded by itself |
+| `warmup_failed` | yes | the warm-up failed and is not tried again |
+| `entry_admission_failed` | yes | an entry was refused, not denied alone |
+| `native_order_failure` | yes | Binance rejected or Nautilus denied an order |
+| `native_event_encoding` | yes | a native event could not be journaled |
+| `submission_unresolved` | yes | an order stayed unanswered for 120 seconds |
+| `protection_missing` | yes | a position was without stop coverage for 90 seconds |
+| `protection_unverified` | yes | the stop coverage could not be checked |
+| `exposure_unverified` | yes | the open positions could not be read |
+| `mark_missing` | yes | no mark price of a held contract for 60 seconds |
+| `drawdown_unverified` | yes | no equity read for 60 seconds with a position open |
+| `persistence_failure` | yes | Redis exited, refused a write or did not answer for 30 seconds |
+| `venue_disconnected` | yes | the connection was lost before the start was verified; closes nothing |
+| `connected_account_unverified` | yes | the account could not be verified at the start; closes nothing |
+| `observer_failure` | yes | the runner's own check failed; closes nothing |
 
 ## Restarts
 

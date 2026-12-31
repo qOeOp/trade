@@ -1,0 +1,49 @@
+"""If this fails, live/README.md's lists of why a run stops and which entries are denied alone drifted from the engine."""
+
+import ast
+import re
+import unittest
+from pathlib import Path
+
+from engine.live_connection import DENIABLE
+from engine.live_stop import UNFAILED
+
+ROOT = Path(__file__).resolve().parents[2]
+STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1}  # and where the reason stands
+PASSED_ON = {"self.begun_stop", "reason", "detail"}  # an argument handed on, or the journal's own reason
+
+
+def literals(calls: dict[str, int]) -> tuple[set[str], set[str]]:
+    """The reasons the engine's calls name, and the source text of those that are no literal."""
+    named, other = set(), set()
+    for path in (ROOT / "engine").glob("live*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            name = isinstance(node, ast.Call) and (getattr(node.func, "attr", None) or getattr(node.func, "id", None))
+            if name in calls:
+                given = node.args[calls[name]]
+                for each in (given.body, given.orelse) if isinstance(given, ast.IfExp) else (given,):
+                    (named if isinstance(each, ast.Constant) else other).add(getattr(each, "value", None) if isinstance(each, ast.Constant) else ast.unparse(each))
+    return named, other
+
+
+def rows(heading: str) -> list[list[str]]:
+    section = (ROOT / "live/README.md").read_text().split(f"\n### {heading}\n")[1].split("\n#")[0]
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in re.findall(r"^\| `.*$", section, re.MULTILINE)]
+
+
+class StopReasonTests(unittest.TestCase):
+    def test_the_readme_lists_every_stop_and_whether_it_fails_the_run(self):
+        named, other = literals(STOPS)
+        self.assertLessEqual(other, PASSED_ON)
+        self.assertEqual({row[0].strip("`"): row[1] for row in rows("Why a run stops")},
+                         {reason: "no" if reason in UNFAILED else "yes" for reason in named})
+        self.assertLessEqual(UNFAILED, named)
+
+    def test_the_readme_lists_every_entry_denied_alone(self):
+        named, other = literals(DENIALS)
+        self.assertLessEqual(other, PASSED_ON)
+        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -282,10 +282,10 @@ def moment() -> dict:
     return {"observed_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
 
 
-def require_clock(snapshot: dict) -> None:
+def require_clock(snapshot: dict) -> int:
     """The venue accepts timestamp < serverTime + 1000 and serverTime - timestamp <= recvWindow. Only bounds are
     knowable: the venue stamped its time between sending and receiving, so each sample caps the offset and the
-    tightest cap holds."""
+    tightest cap holds. Returns the most milliseconds this clock can be behind."""
     try:
         samples = snapshot["clock"]
         ahead_ms = min(row["received_ns"] // 1_000_000 - int(row["server_ms"]) for row in samples)
@@ -295,6 +295,7 @@ def require_clock(snapshot: dict) -> None:
     if ahead_ms >= CLOCK_AHEAD_MS or behind_ms >= CLOCK_BEHIND_MS:
         raise Refusal("LIVE_CLOCK", f"this clock is up to {ahead_ms} ms ahead of or {behind_ms} ms behind Binance; "
                                     f"the limits are {CLOCK_AHEAD_MS} and {CLOCK_BEHIND_MS}")
+    return max(behind_ms, 0)
 
 
 def flat(snapshot: dict) -> bool:

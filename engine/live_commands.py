@@ -248,11 +248,14 @@ def dispatch_entry(session: Session) -> None:
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")
         try:
-            require_clock(snapshot)  # each entry reads the venue's time too (design §3.9)
+            behind_ms = require_clock(snapshot)  # each entry reads the venue's time too (design §3.9)
         except Refusal as exc:
             if getattr(exc, "code", None) != "LIVE_CLOCK" or session.entry_gate is None:
                 raise
             deny_first(session, "entry_clock_skew", "clock")  # over the limit and nothing else (the user, 2026-11-13)
+            return
+        if not live_connection.in_time(pending.order, behind_ms):
+            deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this

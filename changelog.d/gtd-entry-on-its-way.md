@@ -1,0 +1,1 @@
+- Fixed — Live: a GTD entry is sent only with more than 601 seconds left, one second above Binance's minimum, by Binance's clock. One sent with a fraction of a second to spare could reach Binance too late; it was refused, and the run ended and closed its positions.
