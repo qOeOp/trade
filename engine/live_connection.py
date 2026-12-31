@@ -35,7 +35,6 @@ import re
 import time
 from typing import Any
 
-from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
 from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
@@ -410,18 +409,6 @@ def venue_flat_exit(session, cache, snapshot: dict) -> None:
     session.begin_stop("venue_flat")
 
 
-def venue_orders(snapshot: dict, symbols) -> dict[str, list[tuple[set[str], str]]]:
-    """The open orders a read lists on each contract: every ID Binance gives one, and its client order ID."""
-    listed: dict[str, list[tuple[set[str], str]]] = {symbol: [] for symbol in symbols}
-    for row in (*snapshot["orders"], *snapshot["algo_orders"]):
-        if row["symbol"] in listed:
-            listed[row["symbol"]].append((
-                {str(row[name]) for name in ("orderId", "algoId", "actualOrderId") if row.get(name) not in (None, "", 0)},
-                # Binance holds the client ID the native adapter encoded; decoded, it is the native one
-                decode_binance_futures_client_order_id(str(row.get("clientOrderId") or row.get("clientAlgoId") or ""))))
-    return listed
-
-
 def compare(snapshot: dict, cache, manifest: dict) -> dict:
     """What the venue's REST read and the native cache disagree on, contract by contract; empty when they agree.
     `unknown_orders` maps each contract to the venue's orders on it the cache does not know; `stale_orders`, to those
@@ -438,7 +425,7 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
             found.setdefault("observation" if transient else name, []).append(exc.code)
     try:
         differences = position_differences(snapshot, cache, manifest)
-        at_venue = venue_orders(snapshot, strategies)
+        at_venue = live_refused.venue_orders(snapshot, strategies)
     except (KeyError, TypeError, ValueError, ArithmeticError):
         return {"response": ["LIVE_ACCOUNT_RESPONSE"]}
     if differences:
@@ -659,36 +646,6 @@ def missing_orders(session, cache, found: dict) -> None:
                 Strategy.query_order(session.owner(strategies[symbol]), order)
 
 
-def unlisted_stops(session, cache, snapshot: dict, found: dict) -> None:
-    """The run's stops still SUBMITTED that two complete reads in a row, both begun after the submission, did not list
-    (#6736): Binance answered it with a 429 or 5xx, which rc7 takes as unknown, and holds none. Session.check_protection
-    then does not wait the allowance out. A read that is slow or failed says nothing. Nor does one of a contract on which
-    Binance holds another quantity than the cache, an order the cache does not know so, or a stop of the run's in flight:
-    the stop may have filled, or an earlier one may still protect the position."""
-    if "response" in found or "observation" in found:
-        return
-    state, read_ns, before = session.connection, snapshot["monotonic_ns"], session.connection.unlisted
-    state.unlisted = {}
-    unsure = {row["symbol"] for row in found.get("positions", ())}.union(
-        found.get("unknown_orders", ()), found.get("stale_orders", ()))
-    flying = found.get("in_flight", {}).keys() - unsure
-    listed = venue_orders(snapshot, flying) if flying else {}
-    for symbol in flying:
-        sent = {str(order.client_order_id): order for order in unclosed(cache, {"instrument_id": contract_id(symbol)})
-                if str(order.client_order_id) in found["in_flight"][symbol]
-                and order.is_reduce_only and order.order_type.name in protection.STOP_TYPES}
-        ids = {str(order.venue_order_id) for order in sent.values() if order.venue_order_id is not None}
-        if any(client in sent or row & ids for row, client in listed[symbol]):
-            continue
-        for cid, order in sent.items():
-            if order.status == OrderStatus.SUBMITTED and cid in session.submitted \
-                    and read_ns > session.submitted[cid][0] * 10**9:
-                state.unlisted[cid] = before.get(cid, read_ns)
-    # A refused close is compared every second (tick): two reads that close together are one.
-    session.unplaced = {cid for cid, first in state.unlisted.items()
-                        if read_ns - first >= (COMPARE_RETRY_SECONDS - 1) * 10**9}
-
-
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     live_refused.settle_refused(session, cache, snapshot)
@@ -703,7 +660,7 @@ def judge(session, cache, snapshot: dict) -> None:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
-    unlisted_stops(session, cache, snapshot, found)
+    live_refused.unlisted_stops(session, cache, snapshot, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
     rewarming = rewarm_pending(session, cache)

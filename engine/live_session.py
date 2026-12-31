@@ -146,7 +146,7 @@ class Session:
     # protect that Binance no longer holds (engine.live_connection.missing_orders).
     missing: dict[str, set[str]] = field(default_factory=dict)
     closed_at_venue: set[str] = field(default_factory=set)
-    unplaced: set[str] = field(default_factory=set)  # the SUBMITTED stops Binance does not hold (engine.live_connection.unlisted_stops)
+    unplaced: set[str] = field(default_factory=set)  # the SUBMITTED stops Binance does not hold (engine.live_refused.unlisted_stops)
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
