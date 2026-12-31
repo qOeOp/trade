@@ -233,7 +233,7 @@ def venue_event_lead(order_events: list[dict], fills_ns: list[int]) -> int | Non
     """engine.venue_event_lead: on a live clock (Paper's Sandbox) the venue fills, resizes or cancels an order in one burst, and the strategy, called
     on its first event, asks to cancel or change the order before the rest are recorded. Returns how far such a request's stamp exceeds that
     of the venue's cancel recorded after it (0: not crossed); None when another event goes back in time or the bound is passed. The venue's
-    events stay in order among themselves, and so do the requests; no request, nor an answer to one, is ever late, and nothing follows a late end. A reduce-only order's late
+    events stay in order among themselves, and so do the requests; no request, nor an answer to one, is ever late, and nothing follows the order's end. A reduce-only order's late
     events must follow from its position's fills (_reduced)."""
     latest = requested = lead = 0
     late = []
@@ -241,9 +241,9 @@ def venue_event_lead(order_events: list[dict], fills_ns: list[int]) -> int | Non
         at = int(event["ts_event"])
         if at < latest or at < requested and (event["type"] not in VENUE_EVENTS or requested - at > VENUE_EVENT_LEAD_MAX_NS):
             return None
+        if event["type"] in ENDING_EVENTS and event is not order_events[-1]:
+            return None
         if at < requested:
-            if event["type"] in ENDING_EVENTS and event is not order_events[-1]:
-                return None
             late.append(event)
             if event["type"] == "OrderCanceled":
                 lead = max(lead, requested - at)

@@ -1083,6 +1083,8 @@ class PaperFillBurstTests(unittest.TestCase):
                 ("two fills of the burst", (*burst[:5], burst[6], burst[5], burst[7])),
                 ("a fill after the cancel", (*burst[:6], burst[7], burst[6])),
                 ("a fill after a late cancel", (*head, ("OrderPendingCancel", 9), ("OrderCanceled", 7), ("OrderFilled", 8))),
+                ("a fill after a cancel in time", (*head, ("OrderFilled", 7), ("OrderCanceled", 10), ("OrderPendingCancel", 12), ("OrderFilled", 11))),
+                ("a fill after a cancel behind a late fill", (*head, ("OrderPendingCancel", 9), ("OrderFilled", 8), ("OrderCanceled", 10), ("OrderFilled", 11))),
                 ("a request after a late cancel", (*head, ("OrderPendingCancel", 9), ("OrderCanceled", 7), ("OrderPendingCancel", 10))),
                 ("a fill before the acceptance", (*head[:2], ("OrderFilled", 5), ("OrderAccepted", 2))),
                 ("two requests", (*head, ("OrderPendingCancel", 9), ("OrderUpdated", 8), ("OrderPendingCancel", 7))),
