@@ -130,6 +130,10 @@ millisecond jitter included, and rates; fewer than n is `WARMUP_INSUFFICIENT`.
   an event due at a close until each subscribed kline closing there has come (`engine.boundary`); neither waits past
   the contract's next minute.
 
+A declared kline the export lacks though it holds all its minutes (an import refused it, or never reached it) refuses
+nothing while another contract holds the period: the summary's limitations name each such contract, period and span
+(`klines_absent`).
+
 A contract whose history never holds in the window gets no instance. A deferred start and a missing instance
 are summary limitations, and a run in which no contract can start is `WARMUP_INSUFFICIENT`.
 

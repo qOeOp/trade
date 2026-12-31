@@ -73,7 +73,7 @@ from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
     KnownMembership, catalog_files, declared_text, file_bounds,
-    months_missing, rows_absent, source_membership,
+    klines_absent, months_missing, rows_absent, source_membership,
     fee_model, listed, load_strategy, read_market, require_flow,
     strategy_metadata, termination, terms_approximations,
     trading_end, volume_short,
@@ -637,8 +637,8 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         if missing:
             raise Refusal(f"{track.code}_MISSING", f"{chosen} but the export holds none in these UTC months of the "
                                                    f"trading window: {'; '.join(missing)}")
-    limitations += ([f"{warmup.EARLY}: {'; '.join(early)}"] if early else []) + volume_short(planned, strategy.warmup, window) + (
-        require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
+    limitations += ([f"{warmup.EARLY}: {'; '.join(early)}"] if early else []) + klines_absent(rows, strategy.warmup, window) + volume_short(
+        planned, strategy.warmup, window) + (require_flow(planned, strategy.warmup, window.end_ns) if "kline_flow" in tracks else [])
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,

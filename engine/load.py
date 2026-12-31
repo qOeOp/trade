@@ -25,7 +25,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import source_check
 from engine.tracks import TRACKS
-from engine.warmup import FUNDING, declared as declared_warmup, declared_funding, flow_lacking, short_klines
+from engine.warmup import FUNDING, absent_klines, declared as declared_warmup, declared_funding, flow_lacking, short_klines
 from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT,
                            Refusal, Window, month_end_ns, parse_window, read_regular_file, utc_text)
 
@@ -677,6 +677,23 @@ def volume_short(planned: list[tuple[dict, int]], declared, window: Window) -> l
         [f"The volume of {unknown} klines from before --start was not compared with their minutes, which the export "
          "does not hold: a source that reads it needs market coverage --klines over those days (volume_short)"]
         if unknown else [])
+
+
+def klines_absent(rows: list[dict], declared, window: Window) -> list[str]:
+    """The limitation naming the contracts of `rows` that lack klines of a declared period whose minutes the export holds
+    (engine.warmup.absent_klines), if any: whatever left them out, a refused or an unfinished import, is stored nowhere."""
+    if all(period == "1-MINUTE" for period, _ in declared):
+        return []
+    found, lacking = [], set()
+    for row in rows:
+        start = max(window.trade_start_ns, (row["episode"] or {}).get("start_ns") or 0)
+        for period, days in absent_klines(row, declared, start, trading_end(row["episode"], window.end_ns)):
+            first, last = (utc_text(day * 1440 * MINUTE_NS)[:10] for day in (days[0], days[-1]))
+            found.append(f"{row['symbol']} {period} {len(days)} ({first if first == last else f'{first} to {last}'})")
+            lacking |= {(row["symbol"], day) for day in days}
+    return [f"{len({symbol for symbol, _ in lacking})} of {len({row['symbol'] for row in rows})} contracts lack klines of a declared "
+            f"period though the market holds all their minutes ({len(lacking)} contract days), and the source got none of them; by "
+            f"period, the UTC days they open on: {listed(found, 200)}"] if found else []
 
 
 def fee_model(rows: list[dict]) -> MakerTakerFeeModel:
