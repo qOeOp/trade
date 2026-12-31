@@ -279,17 +279,18 @@ def _behind(outcomes: dict[str, dict], release: str, services: str) -> dict:
     return refusal(
         "UPGRADE_REFUSED", f"{unmoved}; registration, replays and the history test refuse until they run the newest "
                            "release of their line",
-        "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
-        "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
-        "Paper run starting or stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that "
-        "says Paper runs cannot keep running does not pass by itself while a run has no end: ask the user to stop them "
-        "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.") \
+        "Tell the user, with this refusal; it needs no approval, and `status` does what the message calls prepare "
+        "again. Research reads and the other tools still run. A `status` ten minutes or more after the last try has "
+        "the move tried again, so call it once what refused it has passed (BUSY: a replay, or a Paper run starting or "
+        "stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that says Paper runs "
+        "cannot keep running does not pass by itself while a run has no end: ask the user to stop them on the Paper "
+        "page. Any other refusal that repeats waits for a later release of the line, or for the user.") \
         if unmoved else refusal(
         "UPGRADE_REQUIRED", f"release {release} is newer than the services' {services}: registration, replays and the "
                             "history test run on the newest release of its line",
-        "The services move to it once none of their tasks runs (`task_status` lists them); call the tool again then. If "
-        "it goes on, call `status`: a move that open Paper runs hold is UPGRADE_REFUSED there, and only the user can "
-        "stop them.")
+        "The services move by themselves, with no approval or `prepare`, once none of their tasks runs (`task_status` "
+        "lists them). Call `status` then, which starts it, and the tool again a minute later. If it goes on, call "
+        "`status`: a move that open Paper runs hold is UPGRADE_REFUSED there, and only the user can stop them.")
 
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
@@ -595,16 +596,16 @@ STATUS = types.Tool(name="status", description=(
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 PREPARE = types.Tool(name="prepare", description=(
-    "Install or update the local services by the setup container. The owner's own step: "
-    "ask the owner in chat before calling it. It starts in the background and answers `starting`; call it "
-    "again for `running`, then the outcome once (`state` done, refused or failed, with `code` and `message`: a "
-    "refusal says what to do). With the services running, the newest release of their line, its data directory and "
-    "owner read from them; otherwise (a first install) the newest "
-    "release (called again after a refusal that names another `line`, that line's newest), and give `data` (the data "
-    "directory's absolute host path: an existing directory the owner owns) with "
-    "`uid` and `gid` (`id -u`, `id -g`); called without them it says which directory to ask the user about. It moves "
-    "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
-    "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
+    "Install or update the local services by the setup container. The owner's own step: ask the owner in chat before "
+    "calling it. No newer release of the services' line needs it (`status`). It starts in the background and answers "
+    "`starting`; call it again for `running`, then the outcome once (`state` done, refused or failed, with `code` and "
+    "`message`: a refusal says what to do). With the services running, the newest release of their line, its data "
+    "directory and owner read from them; otherwise (a first install) the newest release (called again after a refusal "
+    "that names another `line`, that line's newest), and give `data` (the data directory's absolute host path: an "
+    "existing directory the owner owns) with `uid` and `gid` (`id -u`, `id -g`); called without them it says which "
+    "directory to ask the user about. It moves to a later line only once the user confirmed it in the IDE (`status`). "
+    "`check_environment` says first what it would do. While that one's setup runs or its outcome is unread, `prepare` "
+    "refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
         "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
         "additionalProperties": False},
@@ -622,10 +623,10 @@ CHECK = types.Tool(name="check_environment", description=(
 OWN = (STATUS, CHECK, PREPARE)
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and the entry's own "
                 + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
-                "services' and the newest release. While the services start or upgrade only the entry's own tools are "
-                "listed and research calls answer UPGRADING (call again later) or SERVICES_NOT_READY. A refusal (code, "
-                "message, next_actions; the services' also expected) says what to do. The research skills are the "
-                "services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
+                "services' and the newest release. Ask the owner before `prepare`. While the services start or "
+                "upgrade only the entry's own tools are listed and research calls answer UPGRADING (call again later) "
+                "or SERVICES_NOT_READY. A refusal (code, message, next_actions; the services' also expected) says "
+                "what to do. The research skills are the services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 ACTION = {tool: action for action, tool in TOOL.items()}
 
