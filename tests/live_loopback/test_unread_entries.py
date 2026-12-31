@@ -17,6 +17,7 @@ BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide
 """, 1).replace('Decimal("1.001")', 'Decimal("0.999" if self.short else "1.001")').replace(
     "expire = {}", "expire = dict(time_in_force=TimeInForce.IOC)").replace(
     "position.avg_px_open * 0.99)", "position.avg_px_open * (1.01 if self.short else 0.99))")
+ONE_BY_ONE = one_by_one(BOTH_SIDES)
 SIDES = {f"L{number:02d}USDT": "LONG" for number in range(3)} | {f"S{number:02d}USDT": "SHORT" for number in range(10)}
 
 
@@ -51,7 +52,7 @@ def hanging(venue):
 
 class UnreadEntryTests(unittest.TestCase):
     @contextmanager
-    def entering(self, source=one_by_one(BOTH_SIDES), first=len(SIDES)):
+    def entering(self, source=ONE_BY_ONE, first=13):
         """A run whose `first` of 13 contracts enter on one bar, once five are held with their stops; it must end flat, and every
         request it sent, a failed one too, must fit Binance's minute, past which stops and closes are refused (#6677)."""
         asked: list[tuple[float, int]] = []  # (when, Binance's weight)
