@@ -48,7 +48,6 @@ from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdr
                             parse, releases)
 from entry.rules import RULES
 
-
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
