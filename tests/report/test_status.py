@@ -22,7 +22,7 @@ from shared import clock, refusals
 from shared.errors import Refusal
 from shared.version import product_version
 from ledger import db, evidence, judgments, lines, metrics, problems, sealed_runs, strategies
-from registration import reproduction
+from registration import register, reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
 from report import candidates as report_candidates, correlation, iteration, measures, seams, single, splits, status, testing
@@ -538,12 +538,23 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual(found["gap"], {"reference_trial": ids[1] if rose else ids[0],
                                         "development_sharpe": max(sharpes) if rose else sharpes[0],
                                         "runs_without_narrowing": 0 if rose else 1, "null_reason": None})
+
+        def steps():
+            """The next steps of research_state and those the answer to a judgment gives, with a change due at one run."""
+            with mock.patch.object(register, "REVIEW_EVERY", 1), db.read_as_of(self.world.profile) as conn:
+                return (status.research_state(self.world.profile)["next_actions"],
+                        status.line_gates(conn, lines.read_line(conn, self.world.line["line"]))[1])
+
+        due = status.CHANGE_DUE.format(runs=1, every=1)
+        self.assertEqual(steps(), ([status.GO_ON] if rose else [due, status.GO_ON],) * 2)  # #4286: named first
+        self.assertEqual(status.research_state(self.world.profile)["next_actions"], [status.GO_ON], "one run of five")
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
                                "The fixture's bottleneck, chosen by the Agent.",
                                subjects=[{"trial_id": ids[1]}], decision="approach_change")
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["approach_changed_through"], found["gap"]["runs_without_narrowing"]), (ids[1], 0),
                          "a change of approach answers the runs it names")
+        self.assertEqual(steps(), ([status.GO_ON], [status.GO_ON]))
         self.assertEqual((found["untouched_duties"], len(found["recommended_default_duties"])),
                          (sorted(strategies.DUTIES), len(strategies.DUTIES)), "a root registration changes no duty")
         self.assertEqual((found["recent_changed_duties"][-1]["changed_duties"], found["adopted_duties"]),

@@ -403,6 +403,11 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
 # (cli.candidate_commands.judgment_add): a session read either last before it stopped to ask for the closing test (#6196).
 GO_ON = ("Go on in this turn with the line's next experiment, unless a gate of `research state` or the user stops it. "
          "Passing the development gate is no stop, nor is the closing test, which you run once the user ends the line.")
+# Said before GO_ON when research-round's change of approach is due: told only to go on with the next experiment, a
+# session registered seven candidates while the count beside it stood at 5 to 9 (#4286). It refuses nothing.
+CHANGE_DUE = ("A change of approach is due: none of the last {runs} research runs raised the recommended development Sharpe "
+              "(`review_every` {every}). Before the next registration choose another approach inside this line yourself and "
+              "record it with `judgment add --kind priority --decision approach_change`, each of those runs a --subject trial=N.")
 MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
                "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 
@@ -425,9 +430,17 @@ def _facts(profile, commit: str, line: str | None = None) -> dict:
             "counts": research_status(profile, commit, line=line)}
 
 
-def line_gates(conn: db.LedgerConnection, record: Mapping) -> tuple[list[dict], list[str]]:
+def _recommended(judged: Mapping) -> str | None:
+    """The candidate the line's current recommendation names (`judged`, _judgments), ID@N."""
+    recommendation = judged["recommendation"][-1] if judged["recommendation"] else None
+    return next((f"{subject['strategy_id']}@{subject['revision']}" for subject in (recommendation or {}).get("subjects", ())
+                 if subject["role"] == "recommended" and subject["strategy_id"] is not None), None)
+
+
+def line_gates(conn: db.LedgerConnection, record: Mapping, gap: Mapping | None = None) -> tuple[list[dict], list[str]]:
     """The gates the next registration on the line `record` (ledger.read_line) would meet, and the steps they call for;
-    without a gate, GO_ON."""
+    without a gate, GO_ON, after CHANGE_DUE when the line's `gap` (report.iteration.gap; read here without it) has
+    counted REVIEW_EVERY runs."""
     gates: list[dict] = []
     steps: list[str] = []
     try:
@@ -437,7 +450,12 @@ def line_gates(conn: db.LedgerConnection, record: Mapping) -> tuple[list[dict], 
     market = _unresolved_market(record)
     gates += market
     steps += [MARKET_STEP] if market else []
-    return gates, steps if gates else [GO_ON]
+    if gates:
+        return gates, steps
+    gap = gap or report_iteration.gap(conn, record, _recommended(_judgments(conn, record["line_id"])))
+    runs = gap["runs_without_narrowing"]
+    due = runs is not None and runs >= register.REVIEW_EVERY
+    return gates, [*([CHANGE_DUE.format(runs=runs, every=register.REVIEW_EVERY)] if due else []), GO_ON]
 
 
 @seams.reading_once
@@ -454,7 +472,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     line is the one named `line`, else the only open line; with no open line `line` is null with
     `line select` as the next step (gate RESEARCH_LINE_REQUIRED), with several the gate is LINE_AMBIGUOUS
     and the next step names one with --line. `next_actions` are the steps the gates call for (each refusal's repair
-    from the catalogue); without a gate, GO_ON.
+    from the catalogue); without a gate, GO_ON, after CHANGE_DUE when a change of approach is due.
 
     By default interpretations and search exposures are those after the current recommendation, with the
     count of earlier ones in `earlier`, and both the read-time facts of their subjects (`facts` in each judgment)
@@ -495,10 +513,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         judged = _judgments(pinned, line_id)
         original = _judgment_history(pinned, line_id, history or history_before is not None, history_before)
         recommendation = judged["recommendation"][-1] if judged["recommendation"] else None
-        recommended = next((f"{subject['strategy_id']}@{subject['revision']}" for subject in
-                            (recommendation or {}).get("subjects", ())
-                            if subject["role"] == "recommended" and subject["strategy_id"] is not None), None)
-        searched = report_iteration.iteration(pinned, record, recommended)
+        searched = report_iteration.iteration(pinned, record, _recommended(judged))
         identities = _identities(pinned, on_line["trials"])
         current = line_identity(pinned, line_id, identities)
         unreviewed = [trial_id for trial_id in (
@@ -520,7 +535,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]
-        gates, steps = line_gates(pinned, record)
+        gates, steps = line_gates(pinned, record, searched["gap"])
         behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "open_lines": open_lines,
