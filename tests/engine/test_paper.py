@@ -466,11 +466,11 @@ class JournalFailureTests(unittest.TestCase):
         journal = self.journal([])
         path = journal.output / "events.jsonl"
         self.minute(7)
-        journal.market("bar")  # a minute's first row does not wait
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)  # a minute's first row does not wait
         kinds = lambda: [json.loads(line)["kind"] for line in path.read_text().splitlines()]  # noqa: E731
         for ends in (lambda: journal.write("order"), journal.flush, journal.sync, journal.close):
             before = kinds()
-            journal.market("bar")
+            journal.market("bar", ts_event=7 * MINUTE_NS - 1)
             journal.market("metrics")
             self.assertEqual(kinds(), before)
             with mock.patch.object(journal, "_stream", wraps=journal._stream) as stream:
@@ -485,9 +485,16 @@ class JournalFailureTests(unittest.TestCase):
         for minute in (7, 8):
             self.minute(minute)
             for _ in range(3):
-                journal.market("bar")
+                journal.market("metrics")
             minutes.append([json.loads(line)["wall_ns"] // MINUTE_NS for line in (journal.output / "events.jsonl").read_text().splitlines()])
         self.assertEqual(minutes, [[7], [7, 7, 7, 8]])
+        self.minute(7)  # the clock set back
+        journal.market("metrics")
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 7)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 7)
+        journal.market("bar", ts_event=6 * MINUTE_NS - 1)  # over a minute late
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 9)
 
     def minute(self, at: int):
         clock = mock.patch.object(paper_journal.time, "time_ns", return_value=at * MINUTE_NS)
@@ -498,9 +505,9 @@ class JournalFailureTests(unittest.TestCase):
         stops: list = []
         journal = self.journal(stops)
         self.minute(7)
-        journal.market("bar")
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
         self.refusing(journal, write=self.FULL)
-        journal.market("bar")
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
         self.assertEqual(stops, [])
         with self.assertRaises(OSError):
             journal.sync()
@@ -510,9 +517,9 @@ class JournalFailureTests(unittest.TestCase):
 
     def test_the_rows_that_wait_are_written_when_another_file_is_refused(self):
         journal = self.journal(stops := [])
-        journal.market("bar")
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
         journal.fail(self.FULL)
-        journal.market("bar")
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
         journal.write("order")
         self.assertEqual((stops, [json.loads(line)["kind"] for line in (journal.output / "events.jsonl").read_text().splitlines()]),
                          (["stop"], ["bar"]))

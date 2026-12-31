@@ -28,7 +28,8 @@ class Journal:
     The order of the lines is that of the calls, so nothing a bar caused is on the disk without it, and the timer writes
     before it sends an entry. A killed runner loses the market rows since the last of these writes. The first row of a
     wall-clock minute does not wait: the last line's minute ends the window a killed run is compared in, and one minute
-    less would take a difference of the minute before for the window's end.
+    less would take a difference of the minute before for the window's end. Nor does a bar over a minute late: lost, it
+    would be one that never came.
 
     The first write the disk refuses (a full disk: Errno 28) latches `failure` and stops the run
     (``on_failure``, finding 20261114-43): a journal with a gap is not a record, so nothing is written after it, and
@@ -62,8 +63,8 @@ class Journal:
         line = json.dumps({"wall_ns": now, "kind": kind, **fields}, default=str, sort_keys=True)
         with self._lock:
             self._rows.append(line + "\n")
-            if now // MINUTE_NS > self._minute:
-                self._minute = now // MINUTE_NS
+            before, self._minute = self._minute, now // MINUTE_NS
+            if self._minute != before or kind == "bar" and fields["ts_event"] // MINUTE_NS < self._minute - 1:
                 self._flush()
 
     def write(self, kind: str, **fields) -> None:

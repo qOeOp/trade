@@ -40,8 +40,8 @@ class Evidence:
         line = json.dumps({"wall_ns": time.time_ns(), "kind": kind, **fields}, sort_keys=True, default=str)
         with self._lock:
             self._waiting.append(line + "\n")
-        if kind == "bar" and fields["ts_event"] > self._close:
-            self._close = fields["ts_event"]
+        if kind == "bar" and fields["ts_event"] != self._close:
+            self._close = max(self._close, fields["ts_event"])
             self.flush()
 
     def flush(self) -> None:
@@ -49,7 +49,7 @@ class Evidence:
         the run's own journal, so that nothing a bar caused is on the disk without it, and at the end. Row by row they
         held the node's thread, and so the orders, on a slow disk (#6874). A close's first bar does not wait (_append): it
         ends the window a killed run is compared in (live.compare.window), and one minute less would take a difference of
-        the minute before for the window's end."""
+        the minute before for the window's end. Nor does a bar of an earlier close: lost, it would be one that never came."""
         try:
             with self._lock:
                 rows, self._waiting = self._waiting, []

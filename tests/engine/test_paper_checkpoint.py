@@ -43,7 +43,7 @@ class CheckpointTests(unittest.TestCase):
             journal.write("started")
             self.point = checkpoint.publish(self.output, self.identity, self.rdb)
             with Session.callback(SimpleNamespace(backend=SimpleNamespace(output=self.output), journal=journal, depth=0)):
-                journal.market("bar")
+                journal.market("bar", ts_event=0)
         self.assertEqual((self.output / "events.jsonl").stat().st_size, self.point["journal_bytes"])
         self.refuses()
 
