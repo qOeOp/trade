@@ -16,6 +16,9 @@ from engine.order_rules import GTD_MINIMUM_NS
 PACE_SECONDS = 60
 
 ENTRY_SECONDS = 9  # an entry that reads twice takes 250 of the 1,800 a minute a run gives its account reads
+# The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
+# Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
+GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
 READ_SECONDS = 5  # what waiting for a limit's end leaves an entry's read, about 20 requests in turn
 
 
@@ -118,7 +121,7 @@ def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
     live_connection.expired: one that does not is denied alone (#6750)."""
     for place, pending in enumerate(session.pending_entries[:entries]):
         order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
-        if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_MINIMUM_NS or \
+        if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
                 pending.deadline_ns is not None and sent > pending.deadline_ns:
             return False
     return True

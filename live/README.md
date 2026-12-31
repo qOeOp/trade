@@ -147,9 +147,9 @@ and other contracts go on. A 1-minute and a 5-minute bar that close together are
 limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
-second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 600 seconds
-left, so the other 5 are the account check's. Entries decided together are sent one after another, about 14 a minute; one that
-has 600 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
+left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided together are sent one
+after another, about 14 a minute; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
@@ -194,7 +194,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | While the gate is closed | What happens |
 |---|---|
 | a working entry | one native cancel; it can still fill if the cancel loses the race, and its source protects it as usual |
-| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 600 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
+| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
 | the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |

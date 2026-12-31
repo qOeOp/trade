@@ -1376,6 +1376,24 @@ class NativeEntryTests(unittest.TestCase):
             live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())
         self.assertTrue(self.session.stopping and self.session.failed)
 
+    def test_a_gtd_entry_is_sent_only_when_it_reaches_binance_in_time_by_binances_clock(self):
+        for behind_ms, sent in ((0, True), (2000, False)):  # within the limit (require_clock) both times
+            with self.subTest(behind_ms=behind_ms):
+                self.doCleanups()
+                self.setUp()
+                expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
+                at = expiry - 602 * 10**9  # by this clock 602 seconds are left
+                server_ms = at // 1_000_000 + behind_ms
+                self.reader.clock = lambda ms=server_ms, now=at: [{"sent_ns": now, "server_ms": ms, "received_ns": now}]
+                entry, observation = self.submit_pending(self.limit(price="95.00", time_in_force=TimeInForce.GTD, expire_time=expiry))
+                self.finish_read(observation)
+                with patch.object(live_connection, "time", SimpleNamespace(time_ns=lambda now=at: now, monotonic=time.monotonic)):
+                    commands.dispatch_entry(self.session)
+                self.advance("99.00", "100.00")
+                self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED if sent else OrderStatus.DENIED)
+                self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], [] if sent else ["entry_hold_expired"])
+                self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_an_entry_decided_in_a_ban_is_denied_even_when_the_ban_ends_before_its_dispatch(self):
         """Neither its read nor the native balance's refresh goes out, so it is not checked against an older balance."""
         with patch.dict(binance_ban._ends, clear=True), patch.object(Strategy, "query_account") as refresh:
@@ -1434,7 +1452,7 @@ class NativeEntryTests(unittest.TestCase):
         """Nautilus's own refresh probably met the same failure. An entry with no second to spare is sent as it is."""
         now, gtd = time.time_ns(), TimeInForce.GTD
         with patch.object(time, "time_ns", return_value=now):
-            for tif, expires, held, seconds, fits in ((gtd, 603, None, 0, True), (gtd, 602, None, 0, False),
+            for tif, expires, held, seconds, fits in ((gtd, 604, None, 0, True), (gtd, 603, None, 0, False),
                                                       (gtd, 605, None, 4, False), (TimeInForce.GTC, 0, None, 5, True),
                                                       (TimeInForce.GTC, 0, 3, 0, True), (TimeInForce.GTC, 0, 1, 0, False)):
                 with self.subTest(tif=tif, expires=expires, held=held, seconds=seconds):
@@ -1442,7 +1460,7 @@ class NativeEntryTests(unittest.TestCase):
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
-            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 612 * 10**9), deadline_ns=None)
+            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 613 * 10**9), deadline_ns=None)
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)

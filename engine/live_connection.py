@@ -45,7 +45,8 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
-from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
+from engine.live_observation import GTD_SENT_NS
+from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
@@ -228,10 +229,10 @@ def deny_staged(session, reason: str, symbol: str | None = None, native: str | N
 
 def deadline(order) -> int:
     """The latest send time of a held entry: HOLD_NS after its decision, and for a GTD order the last moment its
-    send-time rule (more than GTD_MINIMUM_NS left) can still hold, as for an entry never held (#4212)."""
+    send-time rule (more than GTD_SENT_NS left) can still hold, as for an entry never held (#4212)."""
     found = order.ts_init + HOLD_NS
     if order.time_in_force == TimeInForce.GTD:
-        found = min(found, order.expire_time_ns - GTD_MINIMUM_NS)
+        found = min(found, order.expire_time_ns - GTD_SENT_NS)
     return found
 
 
@@ -267,9 +268,10 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
-def in_time(order) -> bool:
-    """A GTD order can still be sent: Binance takes it with more than GTD_MINIMUM_NS left."""
-    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() > GTD_MINIMUM_NS
+def in_time(order, behind_ms: int = 0) -> bool:
+    """A GTD order can still be sent: it reaches Binance with more than its minimum left, by Binance's clock,
+    which this one is at most `behind_ms` behind."""
+    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() - behind_ms * 1_000_000 > GTD_SENT_NS
 
 
 def expired(pending) -> bool:
@@ -280,9 +282,9 @@ def expired(pending) -> bool:
 
 def require_send_time(pending) -> None:
     """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
-    Binance's own minimum: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
+    Binance's own minimum and a second for the way: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
     if not in_time(pending.order):
-        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 600 seconds left")
+        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 601 seconds left")
     if expired(pending):
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
 
