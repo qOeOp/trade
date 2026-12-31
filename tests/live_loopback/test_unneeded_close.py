@@ -13,15 +13,15 @@ ONE, KEPT = "BTCUSDT", "ETHUSDT"
 
 
 class OneWay:
-    """Every order request, its answer and every user-stream message takes `ms`. `on_close` runs as a regular order's request leaves."""
+    """Every order request, its answer and every user-stream message takes `ms`. The next `on_close`
+    runs as a regular order's request leaves."""
 
     def __init__(self):
-        self.ms, self.on_close = 0.0, None
+        self.ms, self.on_close = 0.0, []
 
     def draw(self, channel: str) -> float:
         if channel == "to POST /fapi/v1/order" and self.on_close:
-            hook, self.on_close = self.on_close, None
-            hook()
+            self.on_close.pop(0)()
         return self.ms / 1000 if channel == "user stream" or "POST /fapi/v1/" in channel and "rder" in channel else 0.0
 
 
@@ -37,9 +37,10 @@ class UnneededCloseTests(unittest.TestCase):
         return run
 
     def close(self, run, meets, ms: float, before: float, *symbols) -> None:
-        """The source closes `symbols` on one bar, with `ms` one way; `meets` happens `before` ms before its first close arrives."""
+        """The source closes `symbols` on one bar, with `ms` one way; `meets(symbol)` happens `before` ms before that
+        symbol's close arrives: timed from the first close, a slow machine had a second stop filled before its close was sent."""
         run.venue.delays.ms = ms
-        run.venue.delays.on_close = lambda: threading.Timer((ms - before) / 1000, meets).start()
+        run.venue.delays.on_close = [threading.Timer((ms - before) / 1000, meets, (symbol,)).start for symbol in symbols]
         for symbol in symbols:
             run.venue.bar(symbol, TERMS["price"], volume=3)
 
@@ -56,7 +57,7 @@ class UnneededCloseTests(unittest.TestCase):
         for ms, before, symbols in races:
             with self.subTest(ms=ms, before=before, symbols=symbols):
                 count = len(run.named("close_unneeded")) + len(symbols)
-                self.close(run, lambda: [run.venue.trade_at(symbol, "75000") for symbol in symbols], ms, before, *symbols)
+                self.close(run, lambda symbol: run.venue.trade_at(symbol, "75000"), ms, before, *symbols)
                 run.wait(lambda: len(run.named("close_unneeded")) == count or run.named("stopping"), 200, "the verdict")
                 self.assertEqual(run.named("stopping"), [])
                 self.assertGreater(run.venue.position(KEPT, "LONG"), 0)
@@ -74,10 +75,10 @@ class UnneededCloseTests(unittest.TestCase):
         run = self.held(ONE, KEPT)
         venue = run.venue
 
-        def part():
+        def part(symbol):
             with venue.lock:
-                stop = next(algo for algo in venue.algos.values() if algo.symbol == ONE and algo.status == "NEW")
-                order = Order(next(venue.ids), stop.client_id, ONE, "SELL", "LONG", "MARKET", stop.quantity, Decimal(0), "GTC", True)
+                stop = next(algo for algo in venue.algos.values() if algo.symbol == symbol and algo.status == "NEW")
+                order = Order(next(venue.ids), stop.client_id, symbol, "SELL", "LONG", "MARKET", stop.quantity, Decimal(0), "GTC", True)
                 stop.status, stop.actual_order_id, stop.update_ms = "TRIGGERED", str(order.order_id), now_ms()
                 venue._algo_update(stop)
                 venue.orders[order.order_id] = order
@@ -90,9 +91,9 @@ class UnneededCloseTests(unittest.TestCase):
         """Something else opened the leg at Binance again."""
         run = self.held(ONE, KEPT)
 
-        def again():
-            run.venue.trade_at(ONE, "75000")
-            run.venue.external_fill(ONE, "BUY", "LONG", "0.001")
+        def again(symbol):
+            run.venue.trade_at(symbol, "75000")
+            run.venue.external_fill(symbol, "BUY", "LONG", "0.001")
         self.close(run, again, 40, 21, ONE)
         self.ended(run, 2, "0.001")  # what is not the run's is left
 
@@ -100,11 +101,11 @@ class UnneededCloseTests(unittest.TestCase):
         """The user stream lost the stop's fill, and Nautilus's own reads fail."""
         run = self.held(ONE, KEPT)
 
-        def unheard():
+        def unheard(symbol):
             run.venue.mute_user_streams()
             for path in ("/fapi/v1/userTrades", "/fapi/v1/order", "/fapi/v1/algoOrder"):
                 run.venue.fail("GET", path, 503, times=1000)
-            run.venue.trade_at(ONE, "75000")
+            run.venue.trade_at(symbol, "75000")
         self.close(run, unheard, 40, 21, ONE)
         self.assertEqual(run.wait_event("stopping", 120)["reason"], "native_order_failure")
         run.venue.clear_faults()
