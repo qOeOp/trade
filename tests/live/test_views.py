@@ -297,13 +297,13 @@ class LiveViewTests(LiveViewFixture):
         for detail in (*sorted(notify.DENIED), *sorted(notify.DENIED)):
             self.native("entry_denied", detail=detail)
         texts = [text for _, text in notify._gate_messages(views.run_view(self.root, self.run_id), "run")]
-        self.assertEqual(len(texts), 4)
+        self.assertEqual(len(texts), len(notify.DENIED))
         for detail in notify.DENIED:
             self.assertEqual(sum(notify.DENIED[detail] in text for text in texts), 1)
         self.native("entries_opened", reasons=["unverified"])  # what a smaller position closed
         self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
         self.native("entry_denied", detail="entry_position_smaller")  # again within the minute
-        self.assertEqual(len(notify._gate_messages(views.run_view(self.root, self.run_id), "run")), 5)
+        self.assertEqual(len(notify._gate_messages(views.run_view(self.root, self.run_id), "run")), len(notify.DENIED) + 1)
         self.native("entries_opened", reasons=["unverified"])
         self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
 

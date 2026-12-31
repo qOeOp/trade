@@ -16,7 +16,7 @@ from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, rea
 from engine.live_errors import LiveRefusal as Refusal
 from engine import live_bars, live_commands as commands, live_connection, live_refetch, live_settlement
 from engine.live_records import contract, owned, strategy_ids
-from engine.live_refused import NOT_TAKEN, nothing_to_close, refused_reduction, short_of_margin
+from engine.live_refused import NOT_TAKEN, lost_alone, nothing_to_close, refused_reduction
 from engine.live_session import PendingEntry, Session
 from engine import order_rules
 from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
@@ -250,24 +250,26 @@ def resend_close(session, cache, event) -> None:
         session.stop_held[position] -= order.filled_qty.as_decimal()
 
 
-def margin_denied(session, cache, event) -> bool:
-    """Whether an entry, and no reduction, was refused for insufficient margin, by Nautilus before it was sent or by Binance,
-    which then certainly holds nothing of it: recorded as denied alone, and the run goes on (the owner, 2026-12-31; #6845)."""
-    order = cache.order(event.client_order_id) if session.mode == "run" and short_of_margin(event) else None
-    if order is None or order.is_reduce_only:
+def refused_alone(session, cache, event) -> bool:
+    """Whether an entry, and no reduction, was refused for a cause that costs the run no more than the entry (lost_alone), by Nautilus
+    before it was sent or by Binance, which then certainly holds nothing of it: recorded as denied alone, and the run goes on (the
+    owner, 2026-12-31; #6845, #6873)."""
+    detail = lost_alone(event) if session.mode == "run" else None
+    order = cache.order(event.client_order_id) if detail else None
+    if detail is None or order is None or order.is_reduce_only:
         return False
-    live_connection.record_denial(session, order, "entry_margin_insufficient", reason=str(event.reason))
+    live_connection.record_denial(session, order, detail, reason=str(event.reason))
     return True
 
 
 def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
     """Journal an instance's native order or position event. A denial the entry gate did not make, or a rejection,
-    fails the run (and, with `stop`, begins its stop), but for an entry short of margin (margin_denied) and a close
+    fails the run (and, with `stop`, begins its stop), but for an entry refused alone (refused_alone) and a close
     with nothing left to close (nothing_to_close); a close that never reached Binance, or expired there, is sent again."""
     name = type(event).__name__
     if kind == "order" and name in {"OrderDenied", "OrderRejected"} and not (
             stop and name == "OrderDenied" and str(event.client_order_id) in session.denied) and not (
-            stop and (margin_denied(session, native_cache(owner), event)
+            stop and (refused_alone(session, native_cache(owner), event)
                       or nothing_to_close(session, native_cache(owner), event))):
         session.native_order_failure = session.failed = True
         if stop:
@@ -381,11 +383,11 @@ def _own_denial(method, hook):
     reaches the source so it can end its plan (engine.live_connection.deny), and a source that reports every denied
     order as a finding reports this one too. The denial is known by its client order ID (Session.denied), and what
     the instance's findings gained while it handled that event is counted for the gate (Session.gate_findings):
-    engine.live_lifecycle.source_outcome does not fail the start for those. A refused reduction, or an order short of margin, is measured too:
+    engine.live_lifecycle.source_outcome does not fail the start for those. A refused reduction, or a refusal lost_alone names, is measured too:
     one that is a failure fails the run itself. Any other refusal is not measured."""
     def handled(self, event):
         live = self._live
-        if hook is None or not (refused_reduction(event) or short_of_margin(event) or type(event).__name__ == "OrderDenied"
+        if hook is None or not (refused_reduction(event) or lost_alone(event) or type(event).__name__ == "OrderDenied"
                                 and str(event.client_order_id) in live.denied):
             return method(self, event)
         before = _reported(self, hook)

@@ -160,6 +160,7 @@ jq -e '.status == "passed"' "$work/precheck.json" >/dev/null
 jq -n '["api", "causal", "activity", "readiness"] | map({(.): {status: "passed", note: "the fresh install'"'"'s precheck"}})
   | add' > "$work/items.json"
 cli source review --candidate fresh-install@1 --runtime "$research_runtime" --trial-id "$(jq -r .trial_id "$work/precheck.json")" \
+  --brief-code "$(sed -n 's/.*--brief-code \([0-9a-f]*\).*/\1/p' "$work/precheck/review/brief.md")" \
   --verdict passed --items "$work/items.json" --reviewer fresh-install >/dev/null
 cli line select --start fresh-install@1 --slug fresh-install --market-day "$market_day" | jq -c '{line, window, market_day}'
 done_

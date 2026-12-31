@@ -77,7 +77,7 @@ class Replays(unittest.TestCase):
                    # #6271: the held container, which lives for days, is given no room label
                    held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None:
                                   ["docker", "run", "--name", name, "image", *argv]),
-                   mock.patch.object(held.entry, "_export", side_effect=self.exported),
+                   mock.patch.object(held.unrecorded.Unrecorded, "export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),
                    mock.patch.object(held.unrecorded, "audited",
                                      side_effect=lambda given, output, *_: {"status": "passed", "path": str(output)}),
@@ -94,13 +94,13 @@ class Replays(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def exported(self, *args):
+    def exported(self):
         root = self.root / f"export-{self.calls}"
         (root / "market").mkdir(parents=True)
         membership = root / "membership.json"
         membership.write_text("{}")
-        return None, {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"},
-                      "symbols": ["AAAUSDT", "BBBUSDT"]}
+        return {"root": root / "market", "membership_file": membership, "identity": {"market_day": "d"},
+                "symbols": ["AAAUSDT", "BBBUSDT"]}
 
     def prepared(self, output, *args):
         (output / "source").mkdir(parents=True)

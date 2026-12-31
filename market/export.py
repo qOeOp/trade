@@ -148,12 +148,14 @@ def _placed(work: Path, target: Path) -> dict | None:
 
 def _received(last: dict, received: Mapping[int, Mapping | None]) -> dict:
     """A contract's stored one-minute bars as a run received them, for its comparison's second replay: without those
-    it never got, the others with its values (export_catalogs)."""
+    it never got, the others with its values and, where given, when it had them (`came`; export_catalogs)."""
     closes = (last["ts_open"] + MINUTE - 1) * 1_000_000
-    last = {name: values.copy() for name, values in last.items()}
+    last = {name: values.copy() for name, values in last.items()} | {"came": closes.astype(np.int64)}
     for at in np.flatnonzero(np.isin(closes, [close for close, values in received.items() if values])):
         for name, value in received[int(closes[at])].items():  # type: ignore[union-attr]
-            last[name][at] = int(Decimal(value).scaleb(series.VOLUME_SCALE if name == "volume" else series.PRICE_SCALE))
+            last[name][at] = value if name == "came" else int(
+                Decimal(value).scaleb(series.VOLUME_SCALE if name == "volume" else series.PRICE_SCALE))
+    last["came"] = np.maximum.accumulate(last["came"])  # the bars after a late one waited behind it
     kept = ~np.isin(closes, [close for close, values in received.items() if not values])
     return {name: values[kept] for name, values in last.items()}
 
@@ -372,7 +374,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
     `settlements` ends each contract it names at the time (ns) and price a Paper run settled it at (engine.settlement),
     and `notices` gives each its PRE_CLOSE when a Paper or Live run did (engine.delisting), for that run's comparison
     only: always a fresh export of whole contracts. `bars` gives that run's one-minute bars where they were not
-    the archive's, by close (ns; crosscheck.causes.received): one it never received is left out (None), another takes its values. Its marks, klines and funding stay.
+    the archive's, by close (ns; crosscheck.causes.received): one it never received is left out (None), another takes its values, and one with `came` (ns) reaches the source and the venue then. Its marks, klines and funding stay.
     """
     step = MINUTE * 1_000_000
     if type(start_ns) is not int or type(end_ns) is not int or start_ns >= end_ns or start_ns % step or end_ns % step:

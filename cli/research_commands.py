@@ -166,7 +166,8 @@ def research_multiple_testing(args):
 def research_graph(args):
     from report import graph
     return graph.research_graph(research_profile(args), args.line, args.at, since=args.since, workers=args.workers,
-                                comparisons=not args.without_comparisons, counts=not args.without_counts)
+                                comparisons=not args.without_comparisons, counts=not args.without_counts,
+                                holdout=args.holdout)
 
 
 def research_comparison(args):
@@ -189,7 +190,7 @@ def source_review(args):
                      missing=tuple(sorted({"trial_id", "verdict"} & set(items))))
     body = {**items, "trial_id": args.trial_id, "verdict": args.verdict}
     recorded = precheck.record_review(research_profile(args), body, args.reviewer, candidate=args.candidate,
-                                      image_digest=identity["image_digest"])
+                                      image_digest=identity["image_digest"], brief=args.brief_code)
     return {"review_id": recorded["review_id"], "candidate": args.candidate, "source_sha256": recorded["source_sha256"],
             "image_digest": recorded["image_digest"], "precheck_trial": args.trial_id, "verdict": args.verdict,
             "ledger_commit": recorded["ledger_commit"], "replayed": recorded["replayed"]}
@@ -402,7 +403,7 @@ COMMANDS = [
         "(LINE_ENDED (the line is closed or its closing has begun), INTERPRETATION_REQUIRED, REVIEW_DUE, MARKET_DAY_UNRESOLVED (the active market lacks the line's "
         "market day), "
         "RESEARCH_LINE_REQUIRED (no open line), LINE_AMBIGUOUS (several open lines, no --line): reported, not "
-        "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; without a gate, going on with the line's next experiment); line.ledger_commit is the commit "
+        "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; without a gate, a due change of approach, then going on with the line's next experiment); line.ledger_commit is the commit "
         "read, not the "
         "line's own; large with --full"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
@@ -525,7 +526,7 @@ COMMANDS = [
     command(research_graph, "research", "graph", "the line as a research-graph@4 document, read from the ledger only", (
         "nothing",
         "format (research-graph@4), source, scope {ledger_commit, start, end}, line (with gates [{code, message}], "
-        "the gates `research state` reads before the next registration), candidates [{id, parent, "
+        "of the gates `research state` reads those the ledger alone decides), candidates [{id, parent, "
         "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source); a "
         "comparison another refusal blocks is null, but an unreachable market is refused"),
          LEDGER, option("--line", help="research line name (default: the only open line; needed when several "
@@ -540,6 +541,10 @@ COMMANDS = [
          option("--without-counts", action="store_true",
                 help="leave the line's trial_counts null and skip reading them, with their refusals; the rest "
                      "of the graph is the same"),
+         option("--holdout", action="store_true",
+                help="draw the closing history test's runs too, which tell the holdout: for the IDE; a session that "
+                     "read them designs or researches no line whose holdout starts before they end (default: withheld, "
+                     "a gap says so)"),
          AT,
          epilog="Composes the product's readers and adds no rule, so one ledger commit gives one graph; --since "
                 "marks where the scope under study starts. Render and compare it with ide/ide.py. Writes nothing."),
@@ -556,6 +561,8 @@ COMMANDS = [
          option("--runtime", required=True, help=RUNTIME_HELP + "; the precheck's image"),
          option("--trial-id", required=True, type=int,
                 help="the precheck trial reviewed: a precheck of this source on this image, with its capture"),
+         option("--brief-code", help="the code stated in the brief.md the product wrote for this review, which the "
+                "reviewer reads (`send_to_reviewer`); required unless the precheck did not complete cleanly"),
          option("--verdict", required=True, choices=("passed", "failed"),
                 help="passed (only when every item passed, on a precheck that completed cleanly) or failed"),
          option("--items", required=True,

@@ -10,6 +10,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -166,9 +167,14 @@ class CommandTests(unittest.TestCase):
         found = self.ok("replay", "precheck", "--ledger", self.ledger, "--market-day", "head", "--candidate", ref,
                         "--output", str(self.tmp / f"precheck-{name}"), "--", *PRECHECK)  # --runtime: the main tag
         self.assertEqual((found["purpose"], found["status"]), ("precheck", "passed"))
-        reviewed = self.ok("source", "review", "--ledger", self.ledger, "--candidate", ref, "--runtime", "stand-in:main",
-                           "--trial-id", str(found["trial_id"]), "--verdict", "passed",
-                           "--items", self.review_items(f"items-{name}.json"), "--reviewer", "reviewer-b")
+        review = ("source", "review", "--ledger", self.ledger, "--candidate", ref, "--runtime", "stand-in:main",
+                  "--trial-id", str(found["trial_id"]), "--verdict", "passed", "--reviewer", "reviewer-b",
+                  "--items", self.review_items(f"items-{name}.json"))
+        brief = self.tmp / f"precheck-{name}" / "review" / "brief.md"
+        self.assertIn(str(brief), found["send_to_reviewer"])
+        self.refused("REVIEW_BRIEF_UNREAD", *review, "--brief-code", "a-brief-of-the-author-s")  # #4061
+        (code,) = re.findall(r"--brief-code (\w+)", brief.read_text())
+        reviewed = self.ok(*review, "--brief-code", code)
         self.assertEqual(reviewed["precheck_trial"], found["trial_id"])
         return reviewed["review_id"]
 
@@ -351,12 +357,12 @@ class CommandTests(unittest.TestCase):
         # Registration and the sealed replay
         self.refused("PRECHECK_NOT_FOUND", "source", "review", *ledger, "--candidate", "fixture@1", "--runtime",
                      "stand-in:main", "--trial-id", str(explored["trial_id"]), "--verdict", "passed",
-                     "--items", self.review_items("items-x.json"), "--reviewer", "reviewer-b")
+                     "--items", self.review_items("items-x.json"), "--reviewer", "reviewer-b", "--brief-code", "x")
         voting = self.write("items-v.json", {**json.loads(Path(self.review_items("items-y.json")).read_text()),
                                              "verdict": "failed"})
         self.refused("REVIEW_INVALID", "source", "review", *ledger, "--candidate", "fixture@1", "--runtime",
                      "stand-in:main", "--trial-id", str(explored["trial_id"]), "--verdict", "passed",
-                     "--items", voting, "--reviewer", "reviewer-b")  # the options give the verdict; the file holds the items alone
+                     "--items", voting, "--reviewer", "reviewer-b", "--brief-code", "x")  # the options give the verdict; the file holds the items alone
         root_body = self.write("root-body.json", self.body("fixture@1", root_review))
         registered = self.ok("registration", "add", *ledger, "--body", root_body, "--", *RUNNER)
         self.assertEqual((registered["grid_points"], registered["line"], registered["replayed"]),

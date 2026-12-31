@@ -101,10 +101,10 @@ GRACE_SECONDS = 50  # a command sent SIGTERM is waited for this long (compose's 
 # which compose mounts from the host. There, on Docker Desktop's file sharing (VirtioFS), an open file with no name
 # answered fstat ENOENT while its replay ran, ending the call mid-replay (#5974).
 OUTPUT_ROOT = "/tmp"
-# The notes the product itself writes for the Agent beside a tool's output (replay report --review's brief, a working
+# The notes the product itself writes for the Agent beside a tool's output (a source reviewer's brief, a working
 # copy's notes from candidate new and export), by the command that writes them. They are rewritten as they are copied
 # into the workspace (wording.py); every other file, an exported evidence note too, is copied as made.
-NOTES = {("replay", "report"): frozenset({"brief.md"}),
+NOTES = {("replay", "report"): frozenset({"brief.md"}), ("replay", "precheck"): frozenset({"brief.md"}),
          ("candidate", "new"): frozenset({"AGENTS.md", "strategy-header.md"}),
          ("candidate", "export"): frozenset({"AGENTS.md", "strategy-header.md"})}
 TASK_NOTE = ("Runs as a task: the call answers {task_id, state} at once; task_status shows its progress (the "

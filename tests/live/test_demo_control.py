@@ -28,6 +28,7 @@ class LocalAuthorityTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
+        (self.work / "live-demo/root.new").mkdir(parents=True)  # an `up` killed before its rename does not block the next
         self.file = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
                                                                "TRADE_RUNTIME_IMAGE": RUNTIME}, lambda: None)
         self.scope = authority.from_file(self.file, None)

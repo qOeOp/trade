@@ -76,14 +76,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
-    "RESERVED_BUNDLE": ("Write those through their commands (replays, `market lifecycle`); "
+    "RESERVED_BUNDLE": ("Write those through their commands (replays, `market lifecycle`, a registration's sources); "
                         "name your own evidence otherwise, for example correction-*.",),
     "INVALID_EVIDENCE_PATH": ("Copy the files into a plain directory without links or duplicate names.",),
     "EMPTY_EVIDENCE": ("Remove empty files and pass at least one nonempty file.",),
     "MEDIA_NOT_KEPT": ("Keep media and the complete transcript in the local bundle; store the video's identity, hashes "
                        "and the quoted excerpts, as claims.json or text.",),
     "EVIDENCE_TOO_LARGE": ("Store a derived, smaller file instead of the original.",),
-    "BUNDLE_EXISTS": ("Use a new bundle name; to correct a bundle, add a correction-* bundle naming it.",),
+    "BUNDLE_EXISTS": ("Use a new bundle name (for a registration's source, rename its file); to correct a bundle, add a "
+                      "correction-* bundle naming it.",),
     "UNKNOWN_BUNDLE": ("List bundles with `ledger sql \"SELECT bundle FROM evidence_bundle\"`.",),
     "LEDGER_CORRUPT": ("Report it with the bundle or candidate named; run `ledger review` and restore from the "
                        "backup with the administrator.",),
@@ -272,6 +273,11 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
+    "REVIEW_BRIEF_UNREAD": ("Read the brief.md that `send_to_reviewer` names in the answer of `replay precheck`, or of "
+                            "`replay report --review` with the precheck's --trial-id and --directory; review again by "
+                            "it alone, whatever another brief said, and pass the code it states.",
+                            "When the precheck's directory is lost, make it again with `replay reproduce` and give "
+                            "`replay report --review` its --reproduction directory and --reproduction-trial."),
     "PRECHECK_CAPTURE_MISSING": ("Run `replay precheck` for the source and review that trial.",),
     # The closing history test's verdict (report/history.py), required by Live
     "CANDIDATE_FALSIFIED": ("Pick another candidate that its line's closing history test passed "

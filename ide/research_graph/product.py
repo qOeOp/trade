@@ -193,7 +193,7 @@ class Product:
         options = [f"--line={line}"] if line else []
         options += [f"--since={since}"] if since else []
         # One worker: a served graph's reads run inside the container's CPU cap, where more workers add only CPU.
-        return self.run("research", "graph", f"--ledger={self.ledger}", f"--at={commit}", "--without-comparisons", "--without-counts", "--workers=1", *options)
+        return self.run("research", "graph", "--holdout", f"--ledger={self.ledger}", f"--at={commit}", "--without-comparisons", "--without-counts", "--workers=1", *options)
 
     def counts(self, line: str, commit: str) -> dict:
         """A line's trial counts, read for each graph served: the graph above leaves them out, so what they refuse is here."""

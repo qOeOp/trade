@@ -121,6 +121,31 @@ def trails(native: bytes | None) -> dict[str, dict]:
     return found
 
 
+MARKET_SOCKET = "binance-futures-market-streams"  # Nautilus's connection that brings marks; the next ones end in -1, -2, ...
+
+
+def outages(sockets: Iterable[dict]) -> list[tuple[int, int]]:
+    """When the run's market connection was down, [down, up], from its journal's `socket`, `started` and `resumed` lines
+    (#6605). None for a run that had several: nothing in it tells which contracts' marks each brings."""
+    market = [line for line in sockets if line["kind"] != "socket" or str(line.get("endpoint")).startswith(MARKET_SOCKET)]
+    if len({line["endpoint"] for line in market if line["kind"] == "socket"}) > 1:
+        return []
+    found: list[tuple[int, int]] = []
+    up, down = False, None
+    for line in market:
+        if line["kind"] != "socket":
+            up, down = False, None  # a new process: what it was down for is an interruption (_resumes)
+        elif isinstance(line.get("ts_event"), int):
+            connected = line.get("state") == "SocketState.CONNECTED"
+            if connected and down is not None:
+                found.append((down, line["ts_event"]))
+                down = None
+            elif not connected and up:
+                down = line["ts_event"]
+            up = connected
+    return found if down is None else [*found, (down, 2**63)]
+
+
 def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict], terms: Mapping | None = None,
           fees: Mapping | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
@@ -129,14 +154,17 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     minute's snapshot was taken, when its source heard of a contract's delisting or, never told, the contract left the pool
     for it (`noticed`), the entries the run gave up (`gate`), when it was `held`, the interruptions it was held over and when it was paused
     (every pause and resume, held or not: a run receives no mark while it is down, #5886).
-    An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
+    `outages`: when its one market connection was down. An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
     starts, events, taken, held, unsent, begun = [], [], {}, read.held_since, [], set()
     # The client order IDs of the entries given up: for unread terms or a pause, for a missing longer kline, and for the contract's own state.
     given_up: dict[str, list[str]] = {"withdrawn": [], "missing": [], "withheld": []}
     klines = []  # the stamps of the longer klines journalled as missing
+    sockets = []
     for line in lines:
         kind = line["kind"]
+        if kind in ("socket", "started", "resumed"):
+            sockets.append(line)
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
             starts.append(line["wall_ns"])
         elif kind == "order":
@@ -162,12 +190,13 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
+            "matched_on_arrival": True,  # the Sandbox matches a bar when the run receives it
             "ended": delistings.of(read), "gate": {"unsent": unsent, **given_up, "klines": klines},
             "noticed": {**read.scheduled, **{symbol_of(iid): at for iid, at in read.noticed.items()}},
             "delisted": {order: line["termination_ns"] for line in read.settlements.values()
                          for order in line.get("orders") or ()},
             "equity": run_journal.equity_path(read, settled)[0],
-            "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
+            "taken": taken, "outages": outages(sockets), "terms": dict(terms or {}), "fees": fees, "held": held,
             "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
                             for symbol in symbols} if held is not None else {},
             # The [pause, resume] of each interruption (_resumes), for the minutes it was down in.
@@ -216,7 +245,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     key = f"remote-{remote.key}-" if remote else ""
     with operation(profile, f"paper-compare-{key}{paper_id}"), ExitStack() as copied:
         name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
-        for stage in ("native", "audit", "received-native", "received-audit"):  # under the lock only a killed comparison of this run left them
+        for stage in ("native", "audit", "received-native", "received-audit", "late-native", "late-audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
         if remote is None:
             with db.connect(profile, "reader") as conn:

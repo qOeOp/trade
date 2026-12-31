@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from engine.live_connection import DENIABLE
+from engine.live_refused import LOST_ALONE
 from engine.live_stop import UNFAILED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +43,7 @@ class StopReasonTests(unittest.TestCase):
     def test_the_readme_lists_every_entry_denied_alone(self):
         named, other = literals(DENIALS)
         self.assertLessEqual(other, PASSED_ON)
-        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE)
+        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE | {*LOST_ALONE.values()})
 
 
 if __name__ == "__main__":
