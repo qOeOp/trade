@@ -88,7 +88,7 @@ def require_entry(session: Session, order) -> None:
 def require_entry_size(session: Session, order, equity: Decimal) -> None:
     """The strategy's exposure on the contract with this entry (engine.order_rules.exposure: open positions at their
     average open price, open entries and this one at their limit or trigger price) is at most ENTRY_EQUITY_MULTIPLE
-    times `equity`, the USDT equity require_admission read from this entry's own account observation."""
+    times `equity`, the USDT equity require_admission read from the account observation this entry goes out on."""
     source = session.any_source()
     cache = native_cache(source)
     found = exposure(cache, order)
@@ -200,8 +200,9 @@ def shares(session: Session, sent: PendingEntry, read) -> bool:
     """Whether the first entry waiting goes out on the account read `sent` was just judged on, in the same tick (the owner,
     2026-12-31; #6815): decided at the same close and queued before the read began. The native cache hears of no fill or cancel
     within a tick, so what the read was compared with still holds but for this batch's own entries."""
+    session.observe_source_state()  # a callback of `sent` may have stopped a source, asked for a stop or closed the gate
     if not session.pending_entries or session.account_observation is not None or session.refused_closes \
-            or session.observe_stop_intent() or not live_connection.entries_open(session):  # a callback of `sent`, or a stop meanwhile
+            or session.observe_stop_intent() or not live_connection.entries_open(session):
         return False
     entry = session.pending_entries[0]
     return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session)
@@ -211,11 +212,14 @@ def dispatch_entry(session: Session) -> None:
     """Send the first entry waiting on its account read, once that has ended, and with it those that share it."""
     read = session.account_observation
     settled, found = _dispatch(session)
-    while settled is not None and shares(session, settled, read):
-        session.account_observation = read
-        settled, found = _dispatch(session, found)
-    if settled is not None:
-        live_connection.next_entry(session)
+    try:
+        while settled is not None and shares(session, settled, read):
+            session.account_observation = read
+            settled, found = _dispatch(session, found)
+        if settled is not None:
+            live_connection.next_entry(session)
+    except Exception as exc:  # to the STOP path, as in _dispatch
+        live_connection.refuse_entries(session, getattr(exc, "code", type(exc).__name__), str(exc))
 
 
 def deny_first(session: Session, detail: str, reason: str) -> None:

@@ -136,11 +136,12 @@ def together(one, other) -> bool:
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
     """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
     is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
-    share the next."""
+    share the next, ENTRIES_A_WINDOW of them in RATE_SECONDS."""
     waiting, place = session.pending_entries[:entries], 0
     for number, pending in enumerate(waiting):
         place += number > 0 and (place == 0 or not together(waiting[number - 1], pending))
-        order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
+        order, sent = pending.order, time.time_ns() + int(
+            (seconds + 2 + ENTRY_SECONDS * place + number // ENTRIES_A_WINDOW * RATE_SECONDS) * 10**9)
         if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
                 pending.deadline_ns is not None and sent > pending.deadline_ns:
             return False

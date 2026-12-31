@@ -636,7 +636,7 @@ class Venue:
                       Decimal(0)) / self.leverage if self.margin_checked else Decimal(0)
         available = self.wallet - used - waiting
         return {"accountAlias": "fake", "asset": "USDT", "walletBalance": text(self.wallet), "unrealizedProfit": "0",
-                "marginBalance": text(self.wallet), "maintMargin": "0", "initialMargin": text(used),
+                "marginBalance": text(self.wallet), "maintMargin": "0", "initialMargin": text(used + waiting),
                 "positionInitialMargin": text(used), "openOrderInitialMargin": text(waiting),
                 "crossWalletBalance": text(self.wallet), "crossUnPnl": "0", "availableBalance": text(available),
                 "maxWithdrawAmount": text(available), "marginAvailable": True, "updateTime": now_ms()}

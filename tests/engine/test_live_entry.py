@@ -1580,10 +1580,10 @@ class NativeEntryTests(unittest.TestCase):
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
-            for closes, fits in (((1,) * 20, True), ((None,) * 20, False), ((*(1,) * 10, *(2,) * 10), False)):  # 20 seconds to spare
+            for closes, fits in (((1,) * 20, True), ((1,) * 101, False), ((None,) * 20, False), ((*(1,) * 10, *(2,) * 10), False)):  # 20 seconds to spare
                 waiting = [SimpleNamespace(bar=close and SimpleNamespace(ts_event=close), deadline_ns=now + 20 * 10**9,
                                            order=SimpleNamespace(time_in_force=TimeInForce.GTC)) for close in closes]
-                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=waiting), 5, 20), fits)
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=waiting), 5, 101), fits)
         for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
             with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
                     patch.object(live_observation, "can_wait", return_value=wait):
@@ -2240,7 +2240,9 @@ class NativeEntryTests(unittest.TestCase):
         self.batch(*entries)
         with patch.object(live_observation, "ENTRIES_A_WINDOW", 2):
             self.assertEqual(self.dispatched(*entries), ([True, True, False], 1))
+            self.session.connection.unsent_since = 1.0
             self.assertEqual(self.dispatched(*entries), ([True, True, False], 1))  # nor is a read made that would be old by then
+            self.assertIsNone(self.session.connection.unsent_since)
             self.session.entries_sent[:] = [at - live_observation.RATE_SECONDS for at in self.session.entries_sent]
             self.assertEqual(self.dispatched(*entries), ([True, True, False], 2))
             self.assertEqual(self.dispatched(*entries), ([True] * 3, 2))
@@ -2254,7 +2256,8 @@ class NativeEntryTests(unittest.TestCase):
             self.source.submit_order(extra[0])
         for name, act, pending in (
                 ("stop", lambda: (self.root / "STOP").touch(), 2), ("gate", lambda: live_connection.close_entries(self.session, "disconnected"), 2),
-                ("close", lambda: self.session.refused_closes.update(x=Mock()), 2), ("entry", queue, 3)):
+                ("close", lambda: self.session.refused_closes.update(x=Mock()), 2), ("entry", queue, 3),
+                ("source", lambda: self.session.sources.update(other=Strategy()), 2)):
             with self.subTest(name):
                 self.doCleanups()
                 self.setUp()
@@ -2265,9 +2268,18 @@ class NativeEntryTests(unittest.TestCase):
                 commands.dispatch_entry(self.session)
                 self.assertEqual([self.engine.cache.order(entry.client_order_id) is not None for entry in entries], [True, False, False])
                 self.assertIsNot(self.session.account_observation, read)
-                self.assertFalse(self.session.failed)
-                self.assertEqual(self.session.stopping, name == "stop")
+                self.assertEqual(self.session.failed, name == "source")
+                self.assertEqual(self.session.stopping, name in ("stop", "source"))
                 self.assertEqual(len(self.session.pending_entries), pending)
+
+    def test_a_next_read_that_cannot_start_ends_the_run_through_its_stop(self):
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(2)]
+        self.batch(*entries, closes=(1, 2))
+        with patch.object(live_observation.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            commands.dispatch_entry(self.session)
+        self.assertEqual([self.engine.cache.order(entry.client_order_id) is not None for entry in entries], [True, False])
+        self.assertTrue(self.session.stopping and self.session.failed)
+        self.assertEqual([row["code"] for row in self.read_events("entry_refused")], ["RuntimeError"])
 
     def test_an_entry_of_a_batch_denied_for_its_own_equity_leaves_the_read_to_the_others(self):
         entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]

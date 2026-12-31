@@ -119,7 +119,7 @@ class Session:
     journal_failed: bool = False
     account_reader: Any = None
     account_observation: AccountObservation | None = None
-    entries_sent: list[float] = field(default_factory=list)  # monotonic: the last sends (engine.live_commands.room)
+    entries_sent: list[float] = field(default_factory=list)  # monotonic: the last sends (engine.live_observation.room)
     pending_entries: list[PendingEntry] = field(default_factory=list)  # entries not yet sent, in order
     # Entries their source cancelled while they waited, to be ended natively (engine.live_commands.end_canceled).
     source_canceled: list[PendingEntry] = field(default_factory=list)
