@@ -274,7 +274,8 @@ class Observer(Strategy):
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
             timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS
             session.awaiting_cancels = session.interrupting and bool(entries) and not timed_out
-            if not entries:
+            if not entries or timed_out and session.interrupting and all(order.venue_order_id is None for order in entries):
+                # An entry Binance never answered is the next start's to follow (Session.follow_submissions, #6605).
                 session.node.handle().stop()
             elif timed_out:
                 session.failed = True
@@ -410,12 +411,13 @@ def venue_held(session, positions: list, filled: dict) -> dict | None:
 def close_held(session, position, held: dict, filled: dict) -> None:
     """Close `position` in full, or only what Binance still held of it (venue_held); what it no longer holds is
     journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full, and one
-    closed before only for what its entry filled since: no close covers the same fill twice. A close
+    closed before only for what its entry filled since: no close covers the same fill twice. None is for
+    more than is left by now (#6786). A close
     above the market orders' cap, which Binance refuses (order rule 9), is not sent: it is journalled `close_over_cap`
     and the run fails once the other positions are closed (STOP_GRACE_SECONDS)."""
     owner = session.owner(position.strategy_id)
     key, whole = str(position.id), position.quantity.as_decimal()
-    there = held.get(key, whole)
+    there = min(whole, held.get(key, whole))
     if key in held and (added := filled[key] - session.stop_asked[key]):
         there = min(whole, there + added)
     before, session.exits[key] = session.exits.get(key), filled[key]

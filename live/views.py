@@ -478,14 +478,14 @@ TRADES_AGAIN = "The run trades again by itself once the account is flat"
 HELD_END = f" {TRADES_AGAIN}; close the position at Binance if you want to end it sooner."
 # Instead, beside a settlement the run could not book (engine.live_settlement).
 ENDS_FLAT = "Once the account is flat the run ends, since it cannot book Binance's settlement of a delisted contract"
-HELD_TEXT = ("started again and found a position or open orders it inherited. The strategy no longer manages its exits "
+HELD_TEXT = ("started again and found a position, open orders or an order of unknown outcome it inherited. The strategy no longer manages its exits "
              "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "
              "Binance is being checked, now and every 30 seconds, and what the check finds is said here next." + HELD_END)
 HELD_COVERED = ("holds only positions that have their stop at Binance (stops of at least each position's size, read "
                 "every 30 seconds), and no entry order is working. Nothing else protects them: the strategy does not "
                 "manage their exits." + HELD_END)
-HELD_ORDERS = (f"holds no position, but orders are still open at Binance. {TRADES_AGAIN}; cancel them at Binance if "
-               "nothing needs them.")
+HELD_ORDERS = ("holds no position, but orders are still open at Binance, or what became of one is not known yet. "
+               f"{TRADES_AGAIN}; cancel open ones at Binance if nothing needs them.")
 HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance's answer could not be read. The run only "
                    "observes while it holds: check the position and its stop at Binance now.")
 

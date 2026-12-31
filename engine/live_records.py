@@ -29,6 +29,21 @@ def journal(output: Path) -> list[dict]:
     return rows
 
 
+def unanswered(rows: list[dict]) -> bool:
+    """Whether the journal's native events leave an order submitted and nothing heard of it since: a kill or an
+    interruption came before Binance's answer (#6605). A hold that ended flat has asked for it long enough."""
+    sent: set[str] = set()
+    for row in rows:
+        if row.get("event") == "venue_flat_while_held":
+            sent.clear()
+        found = row["native"] if row.get("event") == "order" else {}
+        if found.get("type") == "OrderSubmitted":
+            sent.add(found["client_order_id"])
+        elif found.get("type") not in ("OrderPendingCancel", "OrderCancelRejected"):  # neither says that Binance has the order
+            sent -= {found.get("client_order_id")}
+    return bool(sent)
+
+
 def strategy_ids(manifest: dict) -> dict[str, StrategyId]:
     """Each contract's instance has its own native identity, LIVE-<run>-<coin> (the user, 2026-11-13); fresh
     construction and observation-only recovery share it."""

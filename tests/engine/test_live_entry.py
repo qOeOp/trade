@@ -673,6 +673,96 @@ class NativeEntryTests(unittest.TestCase):
             self.doCleanups()
             self.setUp()
 
+    def expiring(self, *fills):
+        """A stopped run with one position of 0.500, whose closes Binance ends as EXPIRED one after another, each with only
+        its amount of `fills` done; the quantities of the closes the run sends, and its Observer."""
+        position = self.owned_position()
+        sent, left, submit, close = [], list(fills), Strategy.submit_order, Strategy.close_position
+
+        def ended(quantity, whole) -> None:
+            sent.append(str(quantity))
+            if not left:
+                whole()
+                return
+            order = self.source.order_factory.market(self.iid, OrderSide.SELL, Quantity.from_str(left.pop(0)), reduce_only=True)
+            submit(self.source, order, position_id=position.id)
+            self.advance("100.50", "101.00")
+            live_source_runtime.record_native(self.session, self.source, "order", type("OrderExpired", (SimpleNamespace,), {})(
+                client_order_id=order.client_order_id), stop=True)
+        for name, call in (
+                ("close_position", lambda found, **kwargs: ended(found.quantity, lambda: close(self.source, found, **kwargs))),
+                ("submit_order", lambda order, **kwargs: ended(order.quantity, lambda: submit(self.source, order, **kwargs)))):
+            self.enterContext(patch.object(self.source, name, call))
+        self.session.stopping, self.session.stop_at, self.session.node = True, time.monotonic() - 6, Mock()
+        return sent, SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+
+    def test_a_stops_close_that_binance_expires_is_sent_again_for_what_is_left(self):
+        """#6786: nothing sent the rest again, and the run ended unresolved with it open."""
+        sent, observer = self.expiring("0.200", "0.100")
+        self.stop_until_flat(observer)
+        self.assertEqual(sent, ["0.500", "0.300", "0.200"])
+        self.assertEqual([row["reason"] for row in self.read_events("close_resent")], ["EXPIRED"] * 2)
+        live_lifecycle.Observer.observe(observer)
+        self.assertTrue(self.session.native_flat)
+        self.assertFalse(self.session.failed)
+
+    def test_a_failed_close_is_sent_again_for_what_binance_held_less_what_it_filled(self):
+        """#6786: Binance held 0.300 of the cache's 0.500 at the stop; the stop's fill of the rest may be heard late."""
+        for event, filled, heard, expected in (("OrderExpired", "0.200", "0", "0.100"), ("OrderExpired", "0.200", "0.200", "0.100"),
+                                               ("OrderExpired", "0", "0.200", "0.300"), ("OrderRejected", "0", "0.200", "0.300")):
+            with self.subTest(event=event, filled=filled, heard=heard):
+                sent, owner = [], Mock()
+                owner.close_position = lambda found, sent=sent, **_: sent.append(str(found.quantity))
+                owner.order_factory.market = lambda _iid, _side, quantity, sent=sent, **_: sent.append(str(quantity))
+                self.session.owner = Mock(return_value=owner)
+                self.session.exits, self.session.phantoms = {}, {}
+                self.session.resent.clear()
+                self.session.stop_asked = entered = {"P": Decimal("0.500")}
+                self.session.stop_held = {"P": Decimal("0.300")}
+                position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                           side=PositionSide.LONG, quantity=Quantity.from_str("0.500"))
+                live_lifecycle.close_held(self.session, position, self.session.stop_held, entered)
+                order = SimpleNamespace(order_type=OrderType.MARKET, is_reduce_only=True, filled_qty=Quantity.from_str(filled))
+                cache = SimpleNamespace(order=lambda _, order=order: order, position_id=lambda _: "P")
+                live_source_runtime.resend_close(self.session, cache, type(event, (SimpleNamespace,), {})(
+                    client_order_id="1", reason=live_source_runtime.NOT_TAKEN + "x"))
+                position.quantity = Quantity.from_decimal_dp(Decimal("0.500") - Decimal(filled) - Decimal(heard), 3)
+                live_lifecycle.close_held(self.session, position, self.session.stop_held, entered)
+                self.assertEqual(sent, ["0.300", expected])
+
+    def test_a_close_that_waited_for_its_turn_is_for_what_a_stop_left_meanwhile(self):
+        """#6786: more than is left is denied, and the position stayed open."""
+        sent = Mock()
+        self.session.owner = Mock(return_value=sent)
+        position = SimpleNamespace(id="P", strategy_id=self.source.strategy_id, instrument_id=self.iid,
+                                   side=PositionSide.LONG, quantity=Quantity.from_str("0.300"))
+        self.session.stop_asked = filled = {"P": Decimal("0.500")}
+        live_lifecycle.close_held(self.session, position, {"P": Decimal("0.500")}, filled)
+        sent.close_position.assert_called_once_with(position, reduce_only=True)
+        sent.submit_order.assert_not_called()
+
+    def test_only_an_expired_close_of_the_stops_own_is_sent_again_and_a_few_times(self):
+        def order(kind=OrderType.MARKET, reduce_only=True):
+            return SimpleNamespace(order_type=kind, is_reduce_only=reduce_only, filled_qty=Quantity.from_str("0"))
+        orders = {"close": order(), "stop": order(OrderType.STOP_MARKET), "target": order(OrderType.LIMIT),
+                  "entry": order(reduce_only=False), "gone": None}
+        cache = SimpleNamespace(order=orders.get, position_id=lambda _: "P")
+
+        def expire(name):
+            live_source_runtime.resend_close(self.session, cache, type("OrderExpired", (SimpleNamespace,), {})(client_order_id=name))
+        expire("close")  # the run is not stopping: the source's own
+        self.session.exits["P"] = Decimal(1)
+        for name in ("stop", "target", "entry", "gone"):
+            expire(name)
+        self.assertEqual(self.session.exits, {"P": Decimal(1)})
+        for _ in range(live_source_runtime.CLOSE_RESENDS):
+            self.session.exits["P"] = Decimal(1)
+            expire("close")
+            self.assertEqual(self.session.exits, {})
+        self.session.exits["P"] = Decimal(1)
+        expire("close")
+        self.assertEqual(self.session.exits, {"P": Decimal(1)})  # left to the timeout
+
     def closes(self):
         return sorted((order for order in self.engine.cache.orders() if order.is_reduce_only), key=lambda order: order.ts_init)
 
@@ -737,6 +827,54 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.order(stop.client_order_id).status, OrderStatus.ACCEPTED)
         self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [position])
         self.assertFalse(self.session.failed)
+
+    def test_an_interruption_that_comes_during_an_entrys_own_check_is_no_refusal_of_it(self):
+        """#6752: SIGTERM comes on another thread. At its submit, and at its dispatch, the entry is discarded unsent."""
+        self.owned_position()
+        checked = commands.require_entry
+
+        def check(session, order):
+            session.interrupt_requested.set()
+            checked(session, order)
+        for dispatched in (False, True):
+            with self.subTest(dispatched=dispatched):
+                self.session.interrupt_requested.clear()
+                self.session.interrupting = self.session.stopping = False
+                entry = self.limit(price="95.00")
+                if dispatched:
+                    self.source.submit_order(entry)
+                    self.finish_read(self.session.account_observation)
+                with patch.object(commands, "require_entry", side_effect=check):
+                    commands.dispatch_entry(self.session) if dispatched else self.source.submit_order(entry)
+                live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0,
+                                                                query_account=Mock()))
+                self.advance("99.00", "100.00")
+                self.assertEqual((self.session.interrupting, self.session.failed, self.session.pending_entries), (True, False, []))
+                self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+        self.assertEqual(len(self.engine.cache.positions_open()), 1)
+
+    def test_an_entry_sent_while_the_run_is_being_interrupted_is_denied_alone(self):
+        """#6752: before and after the Observer took the interruption up; what breaks a rule, a second entry from within the
+        denial, failed storage and any other stop still end the run."""
+        self.owned_position()
+        self.session.interrupt_requested.set()
+        for before in (True, False):
+            entry = self.limit(price="95.00")
+            self.source.submit_order(entry)
+            self.advance("99.00", "100.00")
+            self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
+            if before:
+                live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0,
+                                                                query_account=Mock()))
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_while_interrupted"] * 2)
+        self.assertEqual((self.session.interrupting, self.session.failed, self.session.pending_entries), (True, False, []))
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["interrupted"])
+        self.assertEqual(len(self.engine.cache.positions_open()), 1)
+        self.assert_refused_unchanged("ORDER_RULE", lambda: self.source.submit_order(self.limit(price="95.00", time_in_force=TimeInForce.DAY)))
+        for state in ({"denying": True}, {"interrupting": False}, {"persistence_failed": True}):
+            with self.subTest(state), patch.multiple(self.session, **state):
+                self.assert_refused_unchanged("LIVE_ENTRY_STOPPED", lambda: self.source.submit_order(self.limit(price="95.00")))
 
     def test_a_missing_bar_withdraws_a_working_entry_and_a_flat_start_ends_without_closing(self):
         entry = self.admit(self.limit(price="95.00"))
@@ -1326,7 +1464,7 @@ class NativeEntryTests(unittest.TestCase):
 
     def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
         for code, gate in (("LIVE_ACCOUNT_RESPONSE", self.session.entry_gate),
-                           ("LIVE_OBSERVATION_STALE", self.session.entry_gate), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
+                           ("LIVE_OBSERVATION_STALE", None), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
             with self.subTest(code):
                 self.session.stopping = self.session.failed = False
                 self.session.entry_gate = gate
@@ -2237,13 +2375,34 @@ class NativeEntryTests(unittest.TestCase):
         [kept] = self.session.output.glob("entry-account-*.json")
         self.assertNotIn("monotonic_ns", json.loads(kept.read_text()))  # it means nothing to another process
 
-    def test_observation_deadline_expiry_discards_even_completed_result(self):
-        _, observation = self.submit_pending()
-        self.finish_read(observation)
-        with patch.object(live.time, "monotonic", return_value=observation.deadline + 1):
-            self.assert_dispatch_refused("LIVE_OBSERVATION_STALE")
-        self.assert_no_orders()
-        self.assertEqual(self.session.pending_entries, [])
+    def test_an_entry_whose_account_read_is_overdue_is_denied_alone_though_it_ended_since(self):
+        """#6787; the owner, 2026-12-31. The next entry reads for itself, and the late answer counts for neither."""
+        position = self.owned_position()
+        stop = self.stop()
+        for ended in (False, True):
+            with self.subTest(ended=ended):
+                self.reader.release.clear()
+                first, second = self.limit(price="95.00"), self.limit(price="96.00")
+                self.source.submit_order(first)
+                self.source.submit_order(second)
+                late = self.session.account_observation
+                if ended:
+                    self.finish_read(late)
+                with patch.object(live.time, "monotonic", return_value=late.deadline + 1):
+                    commands.dispatch_entry(self.session)
+                self.assertEqual([pending.order for pending in self.session.pending_entries], [second])
+                self.assertIsNot(self.session.account_observation, late)
+                self.finish_read(self.session.account_observation)
+                commands.dispatch_entry(self.session)
+                self.advance("99.00", "100.00")
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (first, second, stop)],
+                                 [OrderStatus.DENIED, OrderStatus.ACCEPTED, OrderStatus.ACCEPTED])
+                row = self.read_events("entry_denied")[-1]
+                self.assertEqual((row["client_order_id"], row["detail"]),
+                                 (str(first.client_order_id), "entry_account_unavailable"))
+        self.assertTrue(self.engine.cache.position(position.id).is_open)
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_account_io_failure_never_dispatches(self):
         self.reader.failure = OSError("fixture account response unavailable")

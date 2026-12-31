@@ -1,0 +1,1 @@
+- Changed — Live: an entry the source sends while the run is being interrupted (a host restart, a release, `docker stop`) is denied alone (`entry_while_interrupted`), and the run starts again. It used to count as a failure of the source: the run was over, and its positions kept only their stops or were closed (#6752).

@@ -768,6 +768,10 @@ class Venue:
                         order.status = "CANCELED"
                         self._order_update(order, "CANCELED")
                 return 200, {"code": 200, "msg": "The operation of cancel all open order is done."}
+            if path == "/fapi/v1/batchOrders" and method == "DELETE":  # each order's own answer, in one list
+                named = [("orderId", found) for found in json.loads(params.get("orderIdList") or "[]")] or [
+                    ("origClientOrderId", found) for found in json.loads(params.get("origClientOrderIdList") or "[]")]
+                return 200, [self._order("DELETE", {key: found})[1] for key, found in named]
             if path == "/fapi/v1/algoOpenOrders" and method == "DELETE":
                 for algo in self.open_algos():
                     if algo.symbol == symbol:
