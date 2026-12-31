@@ -784,7 +784,7 @@ class RestartTests(unittest.TestCase):
 
     def test_the_listing_says_whether_the_source_declares_recovery_as_its_runner_journalled_it(self):
         """The Paper page marks a running run that an interruption ends: the runner's verdict on the `started` line
-        (engine.paper_session.declares_recovery); nothing before that line, nor for a line without the key."""
+        (engine.recovery.declares_recovery); nothing before that line, nor for a line without the key."""
         for lines, expected in (([{"kind": "waiting"}], None),
                                 ([{"kind": "started"}], None),
                                 ([{"kind": "started", "recovery_declared": False}], False),

@@ -27,7 +27,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.helpers import refused
 
-# A source that declares Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
+# A source that declares Paper recovery as the runner checks it (engine.recovery.declares_recovery).
 RECOVERING = source("recovering").split(b"from nautilus_trader")[0] + b"""from nautilus_trader.trading import Strategy
 
 
@@ -655,9 +655,11 @@ class RecoveryCheckTests(unittest.TestCase):
                 self.assertEqual(replay.call_args.args[0].memory, room.reservation(1, 0, "1-DAY" in warmup))
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
+        unsupported = {**diverged, "message": "Refusal RECOVERY_UNSUPPORTED in recovery_check: RECOVERY_UNSUPPORTED: a timer"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
         for found, code in (({"status": "passed", "problems": []}, None),
                             ({"status": "invalid", "problems": [diverged]}, "PAPER_RECOVERY_DIVERGES"),
+                            ({"status": "invalid", "problems": [unsupported]}, "PAPER_RECOVERY_UNSUPPORTED"),
                             ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
             with self.subTest(code=code), \
                     mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
