@@ -16,7 +16,7 @@ no more.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import contextlib
 from contextlib import AbstractContextManager
 import copy
@@ -554,6 +554,17 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
+def registered_klines(conn: db.LedgerConnection, image_ref: str, grid: Iterable[Mapping],
+                      control: int | None) -> frozenset[str]:
+    """warmup.declared_klines of a registration's grid sources and its control run's, read on its image: every grid
+    point's trial and the registration have one export identity."""
+    shas = {point["source_sha256"] for point in grid}
+    if control is not None:
+        shas.add(control_trial(conn, control)["source_sha256"])
+    found = [strategies.candidate_by_sha(conn, sha) for sha in sorted(shas)]
+    return warmup.declared_klines(seams.current.resolve_runtime(image_ref), [(item["source"], item["entry_class"]) for item in found])
+
+
 def _require_planned(identity: dict, runner_argv: list[str], exported: Mapping, sources: Mapping[str, tuple[bytes, str]],
                      held) -> None:
     """RUNNER_REFUSED when the image's runner would refuse the replay of a grid candidate (`sources`: ref -> (source, entry
@@ -604,9 +615,14 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
                                   "trade_end": trials.utc(parsed["window"]["end"])}, False, held,
                      given=frozenset(name for name, _ in sources))
+        declared = set[str]()  # registered_klines, once the export asks for them: a refused control is reproduced with them
+
+        def klines() -> set[str]:
+            declared.update(registered_klines(conn, identity["image_ref"], points, plan["control_trial_id"]))
+            return declared
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     tracks=parsed["tracks"])
+                                                     tracks=parsed["tracks"], klines=klines)
         try:
             with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
                 inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
@@ -619,7 +635,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                              "input_start": trials.utc(parsed["window"]["start"]),
                              "trade_start": trials.utc(parsed["window"]["trade_start"]),
                              "trade_end": trials.utc(parsed["window"]["end"]),
-                             "symbols": sorted(set(inputs.get("symbols") or ()))}
+                             "symbols": sorted(set(inputs.get("symbols") or ())), "klines": sorted(declared)}
                 stored = {key: execution[key] for key in EXECUTION_COLUMNS}
                 payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
                 # A new registration, a stored body whose export changed included (#6447); a stored one is replayed as it is.
@@ -745,10 +761,8 @@ def bind(conn: db.LedgerConnection, registration_id: int, source_sha256: str, ro
     if conflicts:
         raise refuse("EXECUTION_MISMATCH", "the trial's execution differs from the registration in "
                      + ", ".join(conflicts) + (comparability.export_changed(
-                         ("" if registration["control_trial_id"] is None else
-                          f"`replay reproduce --trial-id {registration['control_trial_id']} --image "
-                          f"{registered['image_ref']} --output DIR`, then ")
-                         + "a new registration of the grid points not run yet")
+                         "a new registration of the grid points not run yet; where its control needs a reproduction first, the "
+                         "refusal of that registration gives the command")
                          if "input_identity" in conflicts else ""), missing=tuple(conflicts))
     plan = {"body": registration["body"], "control_trial_id": registration["control_trial_id"],
             "comparison": registration["comparison"], "retry_of": registration["retry_of"],

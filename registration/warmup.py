@@ -1,13 +1,24 @@
-"""The closing segments a registration's grid candidates' declared WARMUP leaves untraded or short (#5437):
+"""What a source's declared WARMUP says of its inputs before it runs: the klines imported on demand it reads
+(`declared_klines`), and the closing segments a registration's grid candidates' declared WARMUP leaves untraded or short (#5437):
 `registration add` reports them before any run, from dates alone (ledger.lines.warmup_reach); nothing is refused."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
 
 from ledger import lines
 from registration import seams
 from shared.errors import Refusal
+
+
+def declared_klines(identity: Mapping, sources: Iterable[tuple[bytes, str]]) -> frozenset[str]:
+    """The intervals beyond market.klines.PREPARED whose klines the `sources` (source, entry class) declare in their WARMUP,
+    as the image `identity` names reads it: what registration.inputs.market_inputs takes as `klines`."""
+    from market import klines
+    declared = {period for source, entry_class in sources
+                for period in seams.current.declared_warmup(dict(identity), source, entry_class)}
+    return frozenset(interval for interval, period in klines.PERIODS.items()
+                     if period in declared and interval not in klines.PREPARED)
 
 
 def closing_warmup(line: Mapping, identity: dict, market, parsed: Mapping,

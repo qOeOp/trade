@@ -13,7 +13,7 @@ recorded fingerprint is refused before that trial, which would expose its source
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from ledger import db, execution, problems, sealed_runs, strategies, trials
 from shared import clock, paths
 from shared.refusals import refuse
 from engine.tracks import FLAGS
-from registration import inputs as registration_inputs, reproduction, seams as registration_seams
+from registration import inputs as registration_inputs, reproduction, seams as registration_seams, warmup
 from replay import entry
 from runtime import container
 
@@ -53,9 +53,11 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
     return recorded, runner_argv, tracks
 
 
-def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None) -> dict:
+def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None,
+              klines: Collection[str] = ()) -> dict:
     """Replay a sealed run by its identity into `output` on `image` (default: the newest image it reached; in the
-    service image its own); refuse unless the results match."""
+    service image its own); refuse unless the results match. Its input identity holds the klines imported on demand
+    that its source declares and those of the intervals `klines` (#6591)."""
     output = paths.temporary_path(output)
     with db.connect(ledger, "writer") as conn:
         original = reproduction.trial_record(conn, trial_id)
@@ -93,7 +95,8 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
     try:
         exported = registration_inputs.market_inputs(market, recorded.get("market_day"), window,
                                                      dict(recorded["selection"]), recorded.get("lifecycle_bundle"),
-                                                     True, ledger, tracks=tracks)
+                                                     True, ledger, tracks=tracks, klines=lambda: {*klines, *warmup.declared_klines(
+                                                         identity, [(revision["source"], revision["entry_class"])])})
         # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
         fills = (expected.get("fills") or {}).get("rows")
         need = (entry.reserved(exported, window, tracks, fills) if type(fills) is int

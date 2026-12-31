@@ -312,7 +312,7 @@ class ImportTests(unittest.TestCase):
         window = {"start": ns(FEB), "trade_start": ns(FEB), "end": ns(date(2025, 2, 10))}
         script = ("import json, sys, time; from registration import inputs; "
                   "made = inputs.market_inputs({**json.loads(sys.argv[1]), 'name': 'market'}, sys.argv[2], "
-                  "json.loads(sys.argv[3]), {'symbols': ['BTCUSDT']}, None, True, None); "
+                  "json.loads(sys.argv[3]), {'symbols': ['BTCUSDT']}, None, True, None, klines=tuple); "
                   "print(json.dumps([str(made['root']), str(made['membership_file'].parent)]), flush=True); "
                   "time.sleep(600)")
         child = subprocess.Popen([sys.executable, "-c", script, json.dumps(self.profile), self.market_days[MAR],
@@ -1778,6 +1778,32 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(self.imported(["1h"])["rows"], 0)
         self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
                          {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
+
+    def test_klines_no_source_declares_are_exported_and_stay_out_of_the_input_identity(self):
+        """#6591: the first 5m of a market changed the identity of every registration and control."""
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", native(self.minutes, 300_000), "5m")
+        window = {"start": ns(JAN) + 2 * DAY * 10**6, "trade_start": ns(JAN) + 2 * DAY * 10**6, "end": ns(JAN) + 4 * DAY * 10**6}
+
+        forged(self.profile, "universe_month", JAN, rows={"universe_rule": [universe.RULE], "month": [JAN], "symbol": ["BTCUSDT"]})
+
+        def identity(tracks, *declared):
+            asked = []
+            made = inputs.market_inputs({**self.profile, "name": "m"}, None, window, {"symbols": ["BTCUSDT"]}, None, True,
+                                        klines=lambda: asked.append(1) or declared, tracks=tracks)
+            inputs.cleanup(made)
+            return made["identity"]["export_content_sha256"], made["export_bytes_sha256"], len(asked)
+        self.imported(["1h"])
+        before = {tracks: identity(tracks) for tracks in ((), ("kline_flow",))}
+        self.imported(["5m"])
+        for tracks, (content, raw, asked) in before.items():
+            with self.subTest(tracks=tracks):
+                self.assertEqual(asked, 0, "the sources are read only for an export that holds such klines")
+                after = identity(tracks)
+                self.assertEqual((after[0], after[2]), (content, 1))
+                self.assertNotEqual(after[1], raw, "they are exported all the same")
+                self.assertNotEqual(identity(tracks, "5m")[0], content)
+        self.imported(["1d"])
+        self.assertNotEqual(identity(())[0], before[()][0], "an interval every market keeps stays in it")
 
     def test_export_gives_each_kline_its_trades_and_taker_buys_only_on_request(self):
         """engine.flow reads them as Nautilus's own type, each beside its exported bar with that bar's values."""

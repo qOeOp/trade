@@ -32,20 +32,23 @@ def _conflicts(identity: Mapping, execution: Mapping) -> list[str]:
 def export_changed(repair: str) -> str:
     """What a refusal over the export's content hash says beside the field's name: the causes and the `repair` of imported data."""
     return (". The market export's content differs. First give the same market day and runner arguments (contracts, window, "
-            "tracks, lifecycle bundle). With those equal, data imported since entered it, such as the first klines of another "
-            f"interval (`market import-klines`), or the market was rebuilt or the product upgraded: {repair}")
+            "tracks, lifecycle bundle). With those equal, data imported since entered it, the sources declare "
+            f"klines of 3m or 5m that the other side's do not, or the market was rebuilt or the product upgraded: {repair}")
 
 
 def check_comparable(run: Mapping, execution: Mapping) -> None:
     """Refuse unless `run` is a passed research run sharing the IDENTITY of `execution`, itself
-    or through one of its `reproductions`."""
+    or through one of its `reproductions`. Over other export content the refusal gives the whole command that repairs it:
+    `execution` holds the image_ref and, at a registration, the `klines` imported on demand that its sources declare."""
     if run.get("status") != "passed" or run.get("purpose") not in COMPARABLE_PURPOSES:
         raise refuse("RUN_NOT_PASSED", f"run {run.get('trial_id')} is {run.get('status') or 'unfinished'} with purpose "
                                        f"{run.get('purpose')}", expected="a passed research run",
                      missing=(str(run.get("trial_id")),))
     conflicts = min((_conflicts(identity, execution) for identity in (run, *run.get("reproductions", ()))), key=len)
     if conflicts:
-        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (
-            export_changed("`replay reproduce --trial-id TRIAL_ID --image IMAGE --output DIR` of the older side, on the "
-                           "newer one's image, gives it the new identity") if "export_sha256" in conflicts else ""),
+        klines = "".join(f" {interval}" for interval in execution.get("klines") or ())
+        raise refuse("COMPARABILITY_MISMATCH", "the two sides differ in " + ", ".join(conflicts) + (export_changed(
+            f"`replay reproduce --trial-id {run['trial_id']} --image {execution['image_ref']}{klines and ' --klines' + klines} "
+            f"--output DIR` (DIR a new directory) gives run {run['trial_id']} the new identity; then "
+            "give this command again") if "export_sha256" in conflicts else ""),
                      missing=tuple(conflicts))

@@ -872,7 +872,7 @@ class LineRecordTests(unittest.TestCase):
         exc = refused(world.research_trial, registered["registration_id"], self.child["source"], receipt=world.receipt(
             registered["registration_id"], None, export_content_sha256="d" * 64))
         self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("input_identity",)))
-        self.assertIn(f"`replay reproduce --trial-id {trial_id} --image {stored['execution']['image_ref']} ", exc.message)
+        self.assertIn("a new registration of the grid points not run yet", exc.message)
         kept = world.publish("recovery retrofit", changed=())  # behavior-preserving: no duty line (#5668)
         body = world.body([kept["candidate"]], {kept["candidate"]: world.prechecked(kept["source"])},
                           control_trial_id=trial_id)
