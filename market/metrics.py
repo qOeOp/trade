@@ -242,7 +242,6 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                     elif getattr(exc, "code", None) == "ARCHIVE_NOT_PUBLISHED":
                         found[symbol] = Gathered(schema.METRICS.schema.empty_table(), {}, files.Basis(market), exc)  # type: ignore[arg-type]
                     else:
-                        log(f"{symbol} {month:%Y-%m} refused: {exc}")  # said even if the write then fails
                         ended = getattr(exc, "code", None) not in importers.RECURRING
                         stopped.insert(0 if ended else len(stopped), (symbol, exc))
                         if ended:

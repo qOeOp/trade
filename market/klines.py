@@ -178,7 +178,6 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                 try:
                     found[symbol] = [gather(market, month, cache, symbol, wanted, log)]
                 except Refusal as exc:
-                    log(f"{symbol} {month:%Y-%m} refused: {exc.code}: {exc.message}")  # said even if the write then fails
                     ended = exc.code not in importers.RECURRING
                     refused.insert(0 if ended else len(refused), (symbol, exc))
                     if ended:
