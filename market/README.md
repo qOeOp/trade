@@ -289,8 +289,8 @@ process of its own, so its memory goes back to the host.
 
 Anything still missing `LAG_DAYS` (3) days after it closed is `lagging` and polled daily, but not a contract's metrics after
 its last trade, of which none come; bars, the index series and `kline_flow` are polled hourly however far behind.
-`kline_flow` is late only where stored klines are newer than all of it: one contract, or an older month, that keeps failing
-stays `waiting`. `market.health.check()` is the healthcheck: unhealthy while anything is stopped, lagging or
+`kline_flow` is late only where stored klines are newer than all of it: contracts, intervals or older months that keep
+failing beside one that is current do not make it so. `market.health.check()` is the healthcheck: unhealthy while anything is stopped, lagging or
 unknown, or while the status is older than 26 hours; skipped months are not.
 
 ## Export

@@ -44,7 +44,7 @@ WHOLE_MARKET = frozenset({"DATA_TESTS_FAILED"})
 # kind; for bars that is the kind. MONTH_EXISTS is a concurrent manual import that took the month, except for bars,
 # where it is a stored month the sources now contradict.
 
-LAG_DAYS = 3  # still missing this many days after it closed: report it lagging and poll it daily (bars and index series hourly)
+LAG_DAYS = 3  # still missing this many days after it closed: report it lagging and poll it daily (bars, index series and kline_flow hourly)
 GIVE_UP_DAYS = 40  # a month this long closed and not out is not coming (before the listing): passed over, a hole
 WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
