@@ -5,8 +5,7 @@ from __future__ import annotations
 from engine import boundary, live_connection
 from engine.config import symbol_of
 from engine.live_records import owned
-from engine.order_rules import native_cache
-from engine.warmup import MILLISECOND_NS, bar_type
+from engine.warmup import MILLISECOND_NS
 
 
 def bar(session, bar, symbol: str, since: int | None = None) -> bool:
@@ -39,17 +38,18 @@ def bar(session, bar, symbol: str, since: int | None = None) -> bool:
 def kline_lost(session, source) -> None:
     """Before the source decides on a close whose minute of waiting is over (engine.boundary): a longer kline of a contract
     that trades which has not come by then is a missing bar (bar). Its own next one would show it up to a day later. A
-    contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send. Each is journalled once."""
+    contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send (engine.boundary.lost).
+    Each is journalled once."""
     state = session.connection
-    for kind, iid, came, due in boundary.behind(source):
+
+    def trades(iid: str) -> bool:
         symbol = symbol_of(iid)
+        return not (symbol in state.halted or symbol in session.settlement.ended or
+                    state.trading is not None and symbol not in state.trading)
+    for kind, _, came, due in boundary.lost(source, trades):
         if state.bars.get((source._live_symbol, kind), -1) >= due - MILLISECOND_NS:
             continue  # it came; a flat run after a gap hands the source no bar
-        if (kind, due) in state.lost or symbol in state.halted or symbol in session.settlement.ended or \
-                state.trading is not None and symbol not in state.trading:
-            continue
-        minute = native_cache(source).bar(bar_type(iid, "1-MINUTE"))
-        if minute is not None and minute.ts_event + MILLISECOND_NS < due:
+        if (kind, due) in state.lost:
             continue
         state.lost.add((kind, due))
         after_ns = came - MILLISECOND_NS

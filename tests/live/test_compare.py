@@ -367,7 +367,9 @@ class Compare(unittest.TestCase):
             {"event": "kline_missing", "bar_type": kind, "missing_ns": stamp, "observed_ns": 360 * 10**9},
             {"event": "entries_closed", "reason": "bars_missing", "bar_type": kind, "observed_ns": 1}])
         run = shared.run_record(rows, events=[])
-        self.assertEqual(shared.late_aggregates(run["late_aggregates"], 0, 300 * 10**9),
+        # A Paper run's two rows of one kline, missing and then come (#6704), are one kline.
+        paper = shared.run_record([{"kind": "kline_missing", "bar_type": kind, "missing_ns": stamp, "wall_ns": 359 * 10**9}], events=[])
+        self.assertEqual(shared.late_aggregates([*paper["late_aggregates"], *run["late_aggregates"]], 0, 300 * 10**9),
                          {"BTCUSDT": [(300 * 10**9, kind, 60 * 10**9)]})
 
     def test_a_pack_that_agrees_with_its_replay_is_the_same_from_bars_to_equity(self):

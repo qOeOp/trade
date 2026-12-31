@@ -16,14 +16,19 @@ from engine.config import symbol_of
 
 
 def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
-    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) whose bucket ends
-    in (start, end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
-    found: dict[str, list[tuple[int, str, int]]] = {}
+    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) or decided without
+    (Paper's kline_missing), each once, whose bucket ends in (start, end]: [(bucket end, bar type, ns from the bucket's end to
+    its last row: its receipt, or that it had not come)], by bucket end."""
+    last: dict[tuple[int, str], int] = {}
     for row in rows:
-        closed = row["ts_event"] + 1_000_000  # a kline's ts_event is 1 ms before its close
+        closed = row["missing_ns" if row["kind"] == "kline_missing" else "ts_event"] + 1_000_000  # stamped 1 ms before its close
         if start < closed <= end:
-            found.setdefault(symbol_of(row["bar_type"]), []).append((closed, row["bar_type"], row["wall_ns"] - closed))
-    return {symbol: sorted(items) for symbol, items in found.items()}
+            key = closed, row["bar_type"]
+            last[key] = max(last.get(key, 0), row["wall_ns"] - closed)
+    found: dict[str, list[tuple[int, str, int]]] = {}
+    for (closed, kind), late in sorted(last.items()):
+        found.setdefault(symbol_of(kind), []).append((closed, kind, late))
+    return found
 
 
 class Contracts:

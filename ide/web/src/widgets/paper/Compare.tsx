@@ -19,7 +19,7 @@ const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type
 const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index", index_price: "index price" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   settlement: "Binance settled the delisted contract", missing_bar: "a live bar was missing", late_bar: "a live bar reached the run late",
-  late_aggregate: "a longer kline reached the source late", bar_mismatch: "a live bar differed from the archive",
+  late_aggregate: "a longer kline had not reached the source in time", bar_mismatch: "a live bar differed from the archive",
   metrics: "the metrics received differed from the archive", premium_index: "the premium index received differed from the archive",
   index_price: "the index price received differed from the archive", entry_gate: "the run held, withdrew or did not send the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
@@ -153,7 +153,7 @@ export function Compare({ r, run, only, digits }: {
   const unlike = barsOf.reduce((n, b) => n + b.differing_bars, 0);
   const sentLate = barsOf.reduce((n, b) => n + b.published_late_bars, 0);
   const lateAggregate = barsOf.reduce((n, b) => n + b.late_aggregate_bars, 0);
-  const barCounts = <span className="text-fg-faint">{plural(missing, "live bar")} missing, {late} late to the run, {early} early, {unlike} unlike the archive{lateAggregate ? `, ${plural(lateAggregate, "longer kline")} late to the source` : ""}{sentLate ? `, ${sentLate} sent late by Binance` : ""}{unknown ? `, ${unknown} with no Binance send time (reason unknown)` : ""}{sideDown ? `, ${sideDown} with no Binance send time (send-time stream down)` : ""}</span>;
+  const barCounts = <span className="text-fg-faint">{plural(missing, "live bar")} missing, {late} late to the run, {early} early, {unlike} unlike the archive{lateAggregate ? `, ${plural(lateAggregate, "longer kline")} not with the source in time` : ""}{sentLate ? `, ${sentLate} sent late by Binance` : ""}{unknown ? `, ${unknown} with no Binance send time (reason unknown)` : ""}{sideDown ? `, ${sideDown} with no Binance send time (send-time stream down)` : ""}</span>;
   const fedCounts = (Object.keys(FED) as Fed[]).flatMap((kind) => {
     const shown = only ? inputs[only]?.[kind] : summary;
     if (!shown) return [];

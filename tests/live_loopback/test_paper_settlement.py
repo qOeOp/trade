@@ -59,9 +59,9 @@ class Exchange(Venue):
     priced = False
     before_kline = staticmethod(lambda: None)  # runs before each minute's kline goes out
 
-    def _kline(self, symbol, start_ms, bar) -> None:
+    def _kline(self, symbol, start_ms, bar, *longer) -> None:
         self.before_kline()
-        super()._kline(symbol, start_ms, bar)
+        super()._kline(symbol, start_ms, bar, *longer)
 
     def answer(self, method: str, path: str, params: dict):
         if path == "/fapi/v1/indexPriceKlines":

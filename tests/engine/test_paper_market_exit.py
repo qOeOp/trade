@@ -134,6 +134,43 @@ class MarketExitTests(Clocked):
         source = self.source
         source._paper_wait = lambda order, *args: super(paper_source._PaperConfigured, source).submit_order(order, *args)
 
+    def test_an_entry_while_a_kline_is_missing_ends_cancelled_whether_it_was_so_when_submitted_or_since(self):
+        """#6704: recorded before its own events, by which paper.compare tells it from an order submitted again."""
+        kind = str(fixture.BAR_TYPE)
+        for when in ("submitted", "since"):
+            order = self.entry("limit")
+            with self.subTest(when), mock.patch.object(paper_journal, "journal") as journal:
+                with mock.patch.object(paper_source.paper_klines, "missing", lambda _: [kind] if when == "submitted" else []):
+                    self.source.submit_order(order)
+                for item in paper_terms.QUEUE:
+                    item.reading.done.wait(5)
+                paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=False,
+                                    missing=lambda: [] if when == "submitted" else [kind])
+                found = [(call.args[0], call.kwargs.get("code") or call.kwargs.get("type")) for call in journal.call_args_list
+                         if call.kwargs.get("client_order_id") == str(order.client_order_id)]
+                self.assertEqual(found, [("entry_not_sent", "PAPER_KLINE_MISSING"), ("order", "OrderInitialized"), ("order", "OrderCanceled")])
+                self.assertEqual((self.source.cancels[-1], self.source.denials), ((str(order.client_order_id), "CANCELED"), []))
+        order = self.entry("limit")
+        self.source.submit_order(order)
+        self.release()
+        self.feed(self.now + MINUTE)
+        self.assertEqual(self.engine.cache.order(order.client_order_id).status.name, "FILLED")
+        with mock.patch.object(paper_source.paper_klines, "missing", lambda _: [kind]):  # an exit goes on
+            [held] = self.engine.cache.positions_open()
+            self.source.close_position(held)
+        self.feed(self.now + 2 * MINUTE)
+        self.assertEqual(self.engine.cache.positions_open(), [])
+
+    def test_a_source_that_submits_again_as_its_entry_ends_does_so_once_a_release(self):
+        """#6704: an entry submitted while a kline is missing has no read to wait for, so one release would never end."""
+        again = [self.entry("limit") for _ in range(3)]
+        with mock.patch.object(type(self.source), "on_order_canceled", lambda source, _: again and source.submit_order(again.pop()), create=True), \
+                mock.patch.object(paper_source.paper_klines, "missing", lambda _: ["a kline"]):
+            self.source.submit_order(self.entry("limit"))
+            for left in (2, 1, 0):
+                self.release()
+                self.assertEqual((len(again), len(paper_terms.QUEUE)), (left, 1))
+
     def test_a_replay_cancels_the_same_entry(self):
         self.sent_at_once()
         self.exit_with_entry("limit", after=False, price="90.00")  # resting: a marketable one fills before the exit

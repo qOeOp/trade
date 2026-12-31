@@ -15,7 +15,8 @@ done, entries in the order they came. An entry its source cancels while it waits
 done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come, and so does one whose
 read failed, so that its source knows (a DENIED order would count as the run's fault). The end goes
 through another strategy, so a market exit the source is in does not deny it. An entry the source submits during its
-market exit does not wait: Nautilus denies it at once, as in a replay."""
+market exit does not wait: Nautilus denies it at once, as in a replay. An entry submitted, or due to be sent, while a longer
+kline that Binance never pushed is missing ends as CANCELED too (PAPER_KLINE_MISSING, engine.paper_klines)."""
 
 from __future__ import annotations
 
@@ -101,6 +102,7 @@ class Entry:
     order: Any
     send: Callable[[], Any]  # the order rules' submit, bound to the order
     end: Callable[[bool], Any]  # the native end of the unsent order (engine.unsent), given whether its source cancelled it
+    missing: list[str] = field(default_factory=list)  # the klines missing when it was submitted (engine.paper_klines)
     canceled: bool = False  # the source cancelled it while it waited
     reading: Reading = field(init=False)
 
@@ -116,13 +118,18 @@ WAKE = threading.Condition()
 READER: threading.Thread | None = None
 
 
-def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[bool], Any]) -> None:
+def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[bool], Any],
+          missing: list[str] | None = None) -> None:
     """Queue an entry for its read (`read` never raises). One thread reads for every entry: the entries queued while a
     read runs share the next one, begun after they were queued, so a bar's entries cost one or two exchangeInfo
-    answers (#4266)."""
+    answers (#4266). One submitted with klines `missing` needs no read: it is not sent."""
     global READER
-    item = Entry(instrument_id, order, send, end)
+    item = Entry(instrument_id, order, send, end, missing or [])
     QUEUE.append(item)
+    if missing:
+        item.reading.changed = []
+        item.reading.done.set()
+        return
     with WAKE:
         PENDING.append((read, item.reading))
         if READER is None or not READER.is_alive():
@@ -158,14 +165,18 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
     return {item.order.client_order_id for item in found}
 
 
-def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False) -> None:
-    """On the node's thread, the queued entries whose read is done (every one when `final`), in order: on other terms
+def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False,
+            missing: Callable[[], list[str]] = list) -> None:
+    """On the node's thread, the entries queued by now whose read is done (every one when `final`), in order: on other terms
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
     that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT, PAPER_NOT_A_MEMBER); when the read failed it is
-    ended natively and the run goes on (PAPER_TERMS_UNREAD); else it is sent. One its source cancelled is ended natively
-    instead of any of these."""
-    while QUEUE and (final or QUEUE[0].reading.done.is_set()):
-        item = QUEUE.pop(0)
+    ended natively and the run goes on (PAPER_TERMS_UNREAD); one submitted while a longer
+    kline was missing, or due now while one is (`missing`), is ended natively after its record (PAPER_KLINE_MISSING), so its
+    source knows; else it is sent. One its source cancelled is ended natively instead of any of these."""
+    absent: list[str] | None = None  # read once a call
+    queued = len(QUEUE)  # one its source submits as another ends waits for the next call: it may do so each time
+    while QUEUE and (final or queued > 0 and QUEUE[0].reading.done.is_set()):
+        item, queued = QUEUE.pop(0), queued - 1
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
         inactive, changed = item.reading.inactive, item.reading.changed
         if (changed is None or not inactive) and scheduled(item.instrument_id):  # the runner's read showed it since
@@ -187,6 +198,9 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
             item.end(False)  # its source hears OrderCanceled, and may submit another
         elif inactive:
             record("entry_not_sent", code="PAPER_INSTRUMENT", reason=inactive, **fields)
+        elif found := item.missing or (absent := missing() if absent is None else absent):
+            record("entry_not_sent", code="PAPER_KLINE_MISSING", reason=f"not come: {', '.join(found)}", **fields)
+            item.end(False)
         else:
             item.send()
 
@@ -204,6 +218,7 @@ class Waiting(unsent.Waiting):
 
     _paper_instrument_id: str
     _paper_entry_terms: Any
+    _paper_missing: Callable[[int], list[str]]  # engine.paper_klines.missing
     _runner_orders_allowed: Any
     _runner_submit_held: Any
 
@@ -213,10 +228,10 @@ class Waiting(unsent.Waiting):
         submitted_ns = strategy_ns(self)
         queue(self._paper_entry_terms, self._paper_instrument_id, order,
               lambda: self._runner_submit_held(submitted_ns, order, *args),
-              lambda canceled: self._paper_end(canceled, submitted_ns, order, *args))
+              lambda canceled: self._paper_end(canceled, submitted_ns, order, *args), self._paper_missing(submitted_ns))
 
     def _paper_end(self, canceled, submitted_ns, order, position_id, client_id, params) -> None:
-        """End an entry its source `canceled`, or whose read failed. An unsent order keeps the order rules too, as in a replay, which checks it before
+        """End an entry its source `canceled`, or one whose read failed or a kline was missing for. An unsent order keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
         gate again (unsent.Waiting._unsent_check)."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before

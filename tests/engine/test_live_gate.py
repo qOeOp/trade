@@ -1152,7 +1152,7 @@ class GateTests(unittest.TestCase):
             subscribe(source, str(kind), close - minute)
         self.session.cancel_entries = mock.Mock()
         with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
-                mock.patch.object(live_bars, "native_cache", return_value=cache), \
+                mock.patch.object(live_bars.boundary, "native_cache", return_value=cache), \
                 mock.patch.object(live_source, "native_cache", return_value=cache):
             on_bar(source, SimpleNamespace(bar_type="ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL", ts_event=close - stamp))
             self.assertEqual((seen, self.session.connection.closed), ([], {}))  # waited for
@@ -1168,7 +1168,7 @@ class GateTests(unittest.TestCase):
         minute = str(BAR)
         with mock.patch.object(live_bars.boundary, "behind", return_value=[
                 (kind, f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 1_000_000) for kind in (str(HOUR), minute)]), \
-                mock.patch.object(live_bars, "native_cache", return_value=mock.Mock(bar=lambda _: None)):
+                mock.patch.object(live_bars.boundary, "native_cache", return_value=mock.Mock(bar=lambda _: None)):
             live_bars.kline_lost(self.session, SimpleNamespace(_live_symbol=SYMBOL))  # another instance's, that close
             self.session.connection.bars["ETHUSDT", str(HOUR)] = lost["missing_ns"] + 3_600_000_000_000
             live_bars.boundary.behind.return_value = [(str(HOUR), f"{SYMBOL}-PERP.BINANCE", 0, lost["missing_ns"] + 3_600_001_000_000)]

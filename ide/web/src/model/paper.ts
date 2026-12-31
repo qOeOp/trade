@@ -14,7 +14,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 const KIND: Record<string, Category> = {
   started: "system", waiting: "system", resumed: "system", socket: "system", kline_socket: "system",
   stop_requested: "system", stopping: "system", summary_written: "system", reports_failed: "system", restart: "system",
-  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data", index_price_unsubscribed: "data",
+  data_gap: "data", bar_repeated: "data", late_aggregate: "data", kline_missing: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data", index_price_unsubscribed: "data",
   order: "order", release_late: "order", position: "position", funding_settlement: "account",
   protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
   instrument_status: "lifecycle", delisted: "lifecycle", settlement: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle", delisting_scheduled: "lifecycle",
@@ -81,6 +81,7 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "data_gap": return `${f.missing_bars} one-minute bars missing`;
     case "bar_repeated": return `${bar(f.bar_type)} sent again, not passed to the strategy`;
     case "late_aggregate": return `${bar(f.bar_type)} came late`;
+    case "kline_missing": return `${bar(f.bar_type)} closing at ${dateTime((Number(f.missing_ns) + MS) / MS, zone)} had not come: no entries until it or the next one does`;
     case "metrics_unsubscribed": return "Metrics no longer followed";
     case "premium_index_unsubscribed": return "Premium index no longer followed";
     case "index_price_unsubscribed": return "Index price no longer followed";

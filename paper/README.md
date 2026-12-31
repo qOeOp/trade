@@ -120,6 +120,19 @@ does, leaving the restored orders as they were, without a new checkpoint; the da
 journal as the `resumed` line and the first live bar's `data_gap`. A closed kline pushed again is journalled as `bar_repeated`
 and never reaches the source, as in Live. A resumed run's `reports/` are written as an uninterrupted run's.
 
+**A kline Binance never pushes.** The minutes can go on while the push of a longer kline is lost. A minute after its close the
+source decides without it, and before that the journal gets a `kline_missing` row, one a run for each such kline
+(`engine/paper_klines.py`; [decision](../docs/plans/paper-kline-missing-20261231.zh.md)). As in Live, no entry of any contract
+then goes out, one already waiting for its terms read included: it ends `CANCELED`, with an `entry_not_sent` row
+(`PAPER_KLINE_MISSING`). Exits go on and resting entries stay. What counts as missing is Live's rule (`engine.boundary.lost`): not
+a kline of a contract that is delisted, not `TRADING`, or whose minutes stopped too. Once a halt is over, the kline of a close inside it
+counts as missing if it has not come, however short the halt. Entries reopen when that kline comes, or the
+next of its type, or its contract no longer trades. When the next one comes first, the source's history keeps the gap, a pause and
+resume included if the source saved it with its state, and from the gap on the run no longer shows that Live would decide the same:
+Live starts again on complete bars. `paper compare` gives a difference on the kline's own contract the cause `late_aggregate`, and
+an entry not sent on another one `entry_gate` where nothing but the fill or the minute of waiting differs; any other stays `unexplained`, and
+the verdict names the kline.
+
 **Held runs.** A source without the protocol, or one whose interruption crossed such a settlement, is held after an
 interruption while a position is open, as Live holds
 ([decision](../docs/plans/paper-recovery-open-orders-20261117.zh.md)): its source is never restored. A holder per contract
