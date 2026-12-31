@@ -5,12 +5,15 @@ entry only on an active USDT-margined perpetual (engine.contract_terms.venue_ina
 the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
 LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract. A read that
 shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER), before the runner's own read ends its
-membership (engine.delisting.listed) or a resumed run has made one.
+membership (engine.delisting.listed) or a resumed run has made one. A read that fails (a Binance ban, a lost connection)
+says nothing of the terms: its entries alone are not sent (PAPER_TERMS_UNREAD) and the run goes on, as Live goes on when
+an entry's account read fails (#6748).
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
 done, entries in the order they came. An entry its source cancels while it waits is never sent: once its read is
-done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come. The end goes
+done it ends as CANCELED (engine.unsent), after the source's callback as a venue's answer would come, and so does one whose
+read failed, so that its source knows (a DENIED order would count as the run's fault). The end goes
 through another strategy, so a market exit the source is in does not deny it. An entry the source submits during its
 market exit does not wait: Nautilus denies it at once, as in a replay."""
 
@@ -43,6 +46,9 @@ CANCELLER: Strategy | None = None  # the run's strategy that gives those command
 LOADER_MARGIN = Decimal("0.1")
 
 
+Answer = tuple[str | None, list[str] | None]  # an entry's (engine.paper_terms.entries)
+
+
 def loaded(market: dict, instrument) -> list[str]:
     """The differences of the loaded instrument (None: the loader gave none) from the market's terms and the rates its
     leverage is set from."""
@@ -56,18 +62,19 @@ def loaded(market: dict, instrument) -> list[str]:
                       if Decimal(str(rate)) != LOADER_MARGIN]
 
 
-def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[tuple[str | None, list[str]]]:
+def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[Answer]:
     """For each of `instrument_ids`, of one read of Binance's contracts now (engine.klines.contracts): why the contract
     takes no entry (engine.contract_terms.venue_inactive) or None, and the differences of its terms from the market's
-    (`market_terms`, by symbol), [] when it takes none; terms Binance does not give are one too."""
+    (`market_terms`, by symbol), [] when it takes none; terms an answer does not give are one too. When the read failed:
+    why, and None."""
     try:
         rows = klines.contracts(proxy_url)
     except Exception as exc:  # the network, or an answer without its contracts
-        return [(None, [f"Binance's terms were not read ({type(exc).__name__}: {exc})"])] * len(instrument_ids)
+        return [(f"Binance's terms were not read ({type(exc).__name__}: {exc})", None)] * len(instrument_ids)
     return [_entry(market_terms, rows, instrument_id) for instrument_id in instrument_ids]
 
 
-def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> tuple[str | None, list[str]]:
+def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> Answer:
     try:
         row = klines.contract(rows, instrument_id)
         inactive = venue_inactive(row)
@@ -75,7 +82,7 @@ def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> tuple[st
             return inactive or SCHEDULED, []
         return None, terms_changed(market_terms[klines.symbol(instrument_id)], venue_terms(row))
     except Exception as exc:  # an answer without the contract, its fields or filters
-        return None, [f"Binance's terms were not read ({type(exc).__name__}: {exc})"]
+        return None, [f"Binance's answer does not give the terms ({type(exc).__name__}: {exc})"]
 
 
 @dataclass
@@ -83,7 +90,7 @@ class Reading:
     """An entry's terms read: what the reader thread holds of it, never the order or its source (Nautilus objects
     are dropped on the node's thread only)."""
     instrument_id: str
-    inactive: str | None = None  # why the contract takes no entry, once the read is done (entries)
+    inactive: str | None = None  # why the contract takes no entry, or why the read failed, once it is done (entries)
     changed: list[str] | None = None  # the read's differences once it is done; None when it failed
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -93,7 +100,7 @@ class Entry:
     instrument_id: str
     order: Any
     send: Callable[[], Any]  # the order rules' submit, bound to the order
-    end: Callable[[], Any]  # the native cancel of the unsent order (engine.unsent), bound to the order
+    end: Callable[[bool], Any]  # the native end of the unsent order (engine.unsent), given whether its source cancelled it
     canceled: bool = False  # the source cancelled it while it waited
     reading: Reading = field(init=False)
 
@@ -103,13 +110,13 @@ class Entry:
 
 SCHEDULED = "Binance has scheduled the contract's delisting"  # it left the pool (engine.membership.Membership.listed)
 QUEUE: list[Entry] = []
-Read = Callable[[list[str]], list[tuple[str | None, list[str]]]]  # `entries` with the market's terms bound
+Read = Callable[[list[str]], list[Answer]]  # `entries` with the market's terms bound
 PENDING: list[tuple[Read, Reading]] = []  # reads not begun, in the order their entries came
 WAKE = threading.Condition()
 READER: threading.Thread | None = None
 
 
-def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[], Any]) -> None:
+def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[bool], Any]) -> None:
     """Queue an entry for its read (`read` never raises). One thread reads for every entry: the entries queued while a
     read runs share the next one, begun after they were queued, so a bar's entries cost one or two exchangeInfo
     answers (#4266)."""
@@ -154,26 +161,30 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
 def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, final: bool = False) -> None:
     """On the node's thread, the queued entries whose read is done (every one when `final`), in order: on other terms
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
-    that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT, PAPER_NOT_A_MEMBER); else it is sent. One its source
-    cancelled is ended natively instead of any of these."""
+    that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT, PAPER_NOT_A_MEMBER); when the read failed it is
+    ended natively and the run goes on (PAPER_TERMS_UNREAD); else it is sent. One its source cancelled is ended natively
+    instead of any of these."""
     while QUEUE and (final or QUEUE[0].reading.done.is_set()):
         item = QUEUE.pop(0)
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
         inactive, changed = item.reading.inactive, item.reading.changed
-        if not inactive and scheduled(item.instrument_id):  # the runner's read showed it after this entry's began
+        if (changed is None or not inactive) and scheduled(item.instrument_id):  # the runner's read showed it since
             inactive = SCHEDULED
         if changed:
             record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")
             stopping = True
         if item.canceled:
-            item.end()
+            item.end(True)
         elif changed:
             pass  # refused
-        elif stopping or changed is None:
+        elif stopping:
             record("entry_not_sent", reason="the run is stopping", **fields)
         elif inactive == SCHEDULED:  # ts_ns: when the source decided it, as an entry outside its membership
             record("entry_not_sent", code="PAPER_NOT_A_MEMBER", reason=inactive, ts_ns=item.order.ts_init, **fields)
+        elif changed is None:
+            record("entry_not_sent", code="PAPER_TERMS_UNREAD", reason=inactive or "the terms read failed", **fields)
+            item.end(False)  # its source hears OrderCanceled, and may submit another
         elif inactive:
             record("entry_not_sent", code="PAPER_INSTRUMENT", reason=inactive, **fields)
         else:
@@ -202,14 +213,15 @@ class Waiting(unsent.Waiting):
         submitted_ns = strategy_ns(self)
         queue(self._paper_entry_terms, self._paper_instrument_id, order,
               lambda: self._runner_submit_held(submitted_ns, order, *args),
-              lambda: self._paper_end(submitted_ns, order, *args))
+              lambda canceled: self._paper_end(canceled, submitted_ns, order, *args))
 
-    def _paper_end(self, submitted_ns, order, position_id, client_id, params) -> None:
-        """End a cancelled entry. An unsent order keeps the order rules too, as in a replay, which checks it before
+    def _paper_end(self, canceled, submitted_ns, order, position_id, client_id, params) -> None:
+        """End an entry its source `canceled`, or whose read failed. An unsent order keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
         gate again (unsent.Waiting._unsent_check)."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before
-            super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
+            if canceled:
+                super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
         elif self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
             assert CANCELLER is not None  # add_gate's
             unsent.cancel(CANCELLER, order, ENTRY_GATE)
