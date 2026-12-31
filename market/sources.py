@@ -13,6 +13,7 @@ import atexit
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from decimal import Decimal
 import hashlib
 import http.client
 import json
@@ -27,6 +28,7 @@ import zipfile
 
 
 from engine.config import SYMBOL
+from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -468,6 +470,18 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
     return rows
 
 
+def traded_days(symbol: str, start_ms: int, end_ms: int) -> set[date]:
+    """The UTC days in [start_ms, end_ms) on which `symbol` traded, by Binance's public daily klines: the last one counts
+    while it is open; none of a contract Binance no longer knows."""
+    try:
+        rows = rest_klines("LAST", symbol, "1d", start_ms, end_ms, now_ms=end_ms + 1, patient=False)
+    except Refusal as exc:
+        if exc.code != "SOURCE_UNKNOWN_SYMBOL":
+            raise
+        return set()
+    return {clock.ms_day(row[0]) for row in rows if Decimal(row[5]) > 0}
+
+
 def _off_grid(ms: int, interval: str) -> bool:
     return ms % STEP_MS[interval] != 0
 
@@ -548,11 +562,11 @@ def rest_funding_all(start_ms: int, end_ms: int, patient: bool = True) -> dict[s
     return {symbol: sorted(rows.items()) for symbol, rows in found.items()}
 
 
-def rest_exchange_info() -> tuple[int, list[dict]]:
+def rest_exchange_info(patient: bool = True) -> tuple[int, list[dict]]:
     """market.rest_exchange_info: (server time ms, the listed contracts' terms) from public exchangeInfo,
     every value the exchange's string."""
     try:
-        info = json.loads(_get(f"{REST}/fapi/v1/exchangeInfo"))
+        info = json.loads(_get(f"{REST}/fapi/v1/exchangeInfo", patient=patient))
     except (_NotPublished, ValueError) as exc:
         raise refuse("SOURCE_UNREACHABLE", "exchangeInfo did not answer JSON", missing=("exchangeInfo",)) from exc
     if not isinstance(info, dict) or not isinstance(info.get("serverTime"), int) or not isinstance(

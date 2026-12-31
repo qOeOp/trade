@@ -122,9 +122,9 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
     replay (ledger.paper.last_research_symbols) the market's current month holds, or that month's pool when it replayed the
     pool (`pool`; market.universe.offered), and Binance trades (`last_symbols`), and
     the rest (`outside` that month; `not_trading` with Binance's status, None when it did not answer), as Paper offers
-    them (paper.preparation.defaults); all None without a research replay. Until the market holds
-    the current month's universe (a month's first hours), every contract of that replay is offered and `outside` is None: a preparation
-    then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
+    them (paper.preparation.defaults); all None without a research replay. While the
+    current month's universe can neither be read nor computed (market.universe.begun), every contract of that replay is offered
+    and `outside` is None: a preparation then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import offered
     head = _head(config, ref)
     with db.read_as_of(_profile(config), head["research_at"]) as reader:

@@ -221,8 +221,10 @@ those that fail).
 
 - **Which months.** The latest month completed, the month after it, or the month just before the earliest (a backfill); any
   other is `MONTH_INVALID`, a complete one `MONTH_EXISTS`. On a month's first day, once the month before is complete, an
-  import (`market follow` too) writes its members alone: until then paper start refuses `UNIVERSE_NOT_COVERING_WINDOW`. A
-  month that already has members must give the stored ones (`UNIVERSE_CHANGED`).
+  import (`market follow` too) writes its members alone. Until then, for the month's first three days, a Paper start and a
+  Live preparation compute them by the same rule from the stored bars and Binance's daily klines. They refuse
+  `UNIVERSE_NOT_COVERING_WINDOW` after that, or while a symbol the market holds now belongs to another contract or to none.
+  A month that already has members must give the stored ones (`UNIVERSE_CHANGED`).
 - **A backfill** becomes the first month. The month must hold no bar row yet, and funding rows a crashed backfill left must
   equal the computed ones (`MONTH_EXISTS` otherwise). A stored month whose 30-day look-back it completes gets its members now
   (`universe_filled`). A replay moved to a later market day then gets longer kline histories. aggTrades are imported per

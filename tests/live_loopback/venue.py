@@ -980,7 +980,10 @@ class Socket:
             self.send(message)
 
     def send(self, message: dict) -> None:
-        self._frame(0x1, json.dumps(message).encode())
+        self.send_raw(json.dumps(message).encode())
+
+    def send_raw(self, message: bytes) -> None:
+        self._frame(0x1, message)
 
     def _frame(self, opcode: int, payload: bytes) -> None:
         if self.closed:
