@@ -730,6 +730,26 @@ class PauseTests(unittest.TestCase):
         handle.stop.assert_called_once()
         self.cancel.assert_not_called()
 
+    def test_only_a_pause_that_saves_its_sources_state_ends_a_waiting_entry(self):
+        """#6839: a refused recovery and a held run without the protocol save none."""
+        for supported, ready, reason, ends in ((True, True, "SIGTERM", True), (True, False, "SIGTERM", False),
+                                               (False, True, "SIGTERM", False), (True, True, "STOP_FILE", False)):
+            with self.subTest(supported=supported, ready=ready, reason=reason):
+                session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=ready, refused=None, held=False, holding=not supported,
+                                          supported=supported, saved=None, callback=nullcontext, restore_deadline=float("inf"),
+                                          before_stop=mock.Mock(), try_cut=mock.Mock(), due=mock.Mock(return_value=None))
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                self.recorder.stopping_since = None
+                item = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send=mock.Mock(), end=mock.Mock())
+                item.reading.changed = []
+                item.reading.done.set()
+                with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"), \
+                        mock.patch.object(paper.paper_terms, "QUEUE", [item]):
+                    paper_journal.request_stop(reason)
+                    self.recorder.on_stop_timer(None)
+                self.assertEqual((item.end.call_count, item.send.call_count), (int(ends), 0))
+
     def test_a_pause_waits_for_a_bar_or_event_held_for_its_close(self):
         """Session.cut refuses while engine.boundary holds something, so the pause waits for it."""
         self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
