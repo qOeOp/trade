@@ -464,7 +464,7 @@ def listed_day(market: files.Market, market_day: str, symbol: str) -> date | Non
         return None
     start = min(months)
     while True:  # read back a quarter at a time until one holds no trading day
-        days = store.trading_days(market, [symbol], start - timedelta(days=92), start)[symbol]
+        days = universe.trading_days(market, [symbol], start - timedelta(days=92), start)[symbol]
         if not days:
             return start
         start = min(days)

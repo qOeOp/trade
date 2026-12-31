@@ -29,7 +29,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, importers, klines, schema, sources, store, writers
+from market import files, importers, klines, schema, sources, universe, writers
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -199,7 +199,7 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
         return start if first is None else max(start, clock.day_ms(first)), end
 
     def run(market: files.Market, scope: list[str] | None, start: int, end: int) -> dict:
-        since = due(market, {month: sorted(store._members(market, month))}, month, clock.next_month(month), scope).get(month, {})
+        since = due(market, {month: sorted(universe.stored_members(market, month))}, month, clock.next_month(month), scope).get(month, {})
         if scope is None:
             scope = sorted(since)
             if not scope:
