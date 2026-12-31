@@ -91,6 +91,7 @@ from nautilus_trader.trading import Strategy
 class Own(Strategy):
     WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
     PAPER_RECOVERY = 1
+    ALL = []
 
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
@@ -252,8 +253,19 @@ class RecoveryCheckTests(unittest.TestCase):
         # Paper holds such a run after an interruption instead of resuming it, so nothing here stops its start.
         self.check("own", started=f"self.{own[:-1]}, None); self.clock.set_time_alert_ns('a', 2**62, id)", undeclared=True)
 
-    def test_other_contracts_declared_klines_are_no_reason_to_refuse(self):
+    def test_what_paper_can_resume_is_not_refused(self):
+        """Another contract's declared klines, by the ID of an export's piece too, and instances the last one to start
+        subscribes for all."""
         self.check("own", started='self.subscribe_bars(BarType.from_str("AAAUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL"))')
+        self.check("own", replaced=('("1-MINUTE", "15-MINUTE")', '("15-MINUTE",)'), started="""self.ALL.append(self)
+        if len(self.ALL) == 4:
+            for one in self.ALL:
+                one.subscribe_bars(BarType.from_str(f"{one.iid}-1-MINUTE-LAST-EXTERNAL"))
+            self.ALL.clear()""")
+        contract(self.root / "pieces", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1,
+                 episode={"symbol": "AAAUSDT", "start_ns": 0, "events": []})
+        self.rows[0] = read_market(self.root / "pieces", ["AAAUSDT"], "c" * 32, START * NS, END * NS)[0]
+        self.check("own", started=f'self.subscribe_bars(BarType.from_str("{self.rows[0]["instrument_id"]}-15-MINUTE-LAST-EXTERNAL"))')
 
     def test_an_instance_listed_at_the_cut_does_not_hold_the_recovered_instances_start(self):
         """#5323: the recovered instances start together (engine.history.begin) without one that warms at the cut's

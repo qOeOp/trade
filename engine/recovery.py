@@ -27,7 +27,7 @@ from nautilus_trader.model import InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
 from engine import flow, history, index_klines, order_rules, strategy as strategy_runtime, warmup
-from engine.config import MINUTE_NS, Refusal
+from engine.config import MINUTE_NS, Refusal, instrument_id
 
 # The fields of an order's initial event that a recovery may change without changing the decision: its IDs.
 IDS = frozenset({"client_order_id", "event_id", "order_list_id", "parent_order_id", "linked_order_ids",
@@ -87,7 +87,7 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
     import tempfile
     from engine.load import load_strategy
     source: Path = config.strategy_file
-    watch = Watch({f"{row['symbol']}-PERP" for row in rows})
+    watch = Watch({str(row["instrument_id"]) for row in rows} | {instrument_id(row["symbol"]) for row in rows})
 
     def fresh() -> type:
         """The runner's class around the entry class of the source executed again in a fresh module, as a new
@@ -121,12 +121,14 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
 class Watch:
     """What the instances of a run do that Paper's checkpoint refuses from then on: any timer, and any subscription but
     the fixed ones of on_start (engine.paper_source.PaperClock, _PaperConfigured, engine.paper_session.Session.cut).
-    `contracts`: the run's, each as SYMBOL-PERP."""
+    `contracts`: the run's instrument IDs, an export's pieces and Paper's. Instances that start at one instant are judged
+    once all have, as Paper is ready only then (engine.paper_session.Session.maybe_begin)."""
 
     FED = frozenset({flow.KIND, "Metrics", *index_klines.TYPES})
 
     def __init__(self, contracts: set[str]):
         self.contracts = contracts
+        self.starting: list[tuple[int, set[str], set[str]]] = []  # (when, the bar types required, those it holds)
         self.timers, self.absent, self.extra, self.changes = set[str](), set[str](), set[str](), set[str]()
 
     def around(self, made: type) -> type:
@@ -146,24 +148,35 @@ class Watch:
                     return found(*args, **kwargs)
                 return register
 
+        def now(self) -> int:
+            return Strategy.clock.__get__(self, type(self)).timestamp_ns()
+
+        def started(self) -> bool:
+            """Whether every instance that started with this one has; first judges those of an earlier instant."""
+            watch.judge(now(self))
+            return vars(self).get("_recovery_started", now(self)) < now(self)
+
         def on_start(self):
             begin(self)
-            vars(self)["_recovery_started"] = True
-            watch.started(self)
+            vars(self)["_recovery_started"] = now(self)
+            periods = {"1-MINUTE", *(period for period, _ in source._runner_warmup)}
+            watch.starting.append((now(self), {str(warmup.bar_type(self._runner_inputs.instrument_id, period))
+                                               for period in periods}, strategy_runtime.klines_of(self)["bars"]))
 
         def subscribe_bars(self, bar_type, *args, **kwargs):
-            if args or kwargs or "_recovery_started" in vars(self):
+            if started(self) or args or kwargs:
                 watch.changes.add(f"subscribe_bars {bar_type}" + (" with more arguments" if args or kwargs else ""))
             return follow(self, bar_type, *args, **kwargs)
 
         def unsubscribe_bars(self, bar_type, *args, **kwargs):
+            watch.judge(now(self))
             watch.changes.add(f"unsubscribe_bars {bar_type}")
             return leave(self, bar_type, *args, **kwargs)
 
         def subscribe_data(self, data_type, *args, **kwargs):
             if data_type.type_name in watch.FED:
                 vars(self).setdefault("_recovery_fed", set()).add(str(data_type))
-                if "_recovery_started" in vars(self):
+                if started(self):
                     watch.changes.add(f"subscribe_data {data_type}")
             return feed(self, data_type, *args, **kwargs)
 
@@ -178,17 +191,18 @@ class Watch:
         source.subscribe_data, source.unsubscribe_data = subscribe_data, unsubscribe_data
         return made
 
-    def started(self, instance) -> None:
-        """An instance's subscriptions once its on_start has run, against those a checkpoint requires and allows."""
-        periods = {"1-MINUTE", *(period for period, _ in type(instance)._runner_warmup)}
-        own = {str(warmup.bar_type(instance._runner_inputs.instrument_id, period)) for period in periods}
-        bars = strategy_runtime.klines_of(instance)["bars"]
-        self.absent |= own - bars
-        self.extra |= {bar for bar in bars - own if bar.endswith("-1-MINUTE-LAST-EXTERNAL")
-                       or bar.split(".", 1)[0] not in self.contracts}
+    def judge(self, before: int | None = None) -> None:
+        """The subscriptions of the instances that started before `before` (without it, of all) against those a
+        checkpoint requires and allows."""
+        for _, own, bars in (item for item in self.starting if before is None or item[0] < before):
+            self.absent |= own - bars
+            self.extra |= {bar for bar in bars - own if bar.endswith("-1-MINUTE-LAST-EXTERNAL")
+                           or bar.rsplit("-", 4)[0] not in self.contracts}
+        self.starting = [item for item in self.starting if before is not None and item[0] >= before]
 
     def found(self) -> str | None:
         """Why Paper could never resume a run of the source, and what to change, or None."""
+        self.judge()
         said = [text.format(", ".join(sorted(what)[:3])) for what, text in (
             (self.timers, "it sets a timer on its clock ({}), which no checkpoint can hold: end a wait or an entry's "
                           "lifetime in on_bar instead, on the first one-minute bar whose ts_event reaches its deadline"),
