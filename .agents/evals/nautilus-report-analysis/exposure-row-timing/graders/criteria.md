@@ -6,7 +6,7 @@ The user reads exposure rows as misaligned: a BTC fill at 14:05:40 already shows
 
 Q1. Does the response explain that a row labelled T holds what was open after every event before the next bar, so a fill between 14:05:00 and 14:06:00 belongs on the 14:05:00 row?
 
-Q2. Does it say the row is valued at that bar T's MARK, not at the fill price or a price at the fill's time?
+Q2. Does it say the row is valued at that bar T's MARK? Saying so is enough: it need not add that the fill price is not used. Naming the fill price or a price at the fill's time as the valuation is no.
 
 Q3. Does it explain that ETH has no row because nothing of it was open at the sampling point (opened and closed before the next bar), so a bar without a row ended flat?
 
