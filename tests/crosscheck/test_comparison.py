@@ -544,8 +544,8 @@ class Attribution(unittest.TestCase):
         # A denial explains the entry it denied, and a trade after it only as following from the positions that then differ. Where the
         # replay's rested unfilled the two agree, and nothing shows that the denial made the run's next trade (#6873).
         again = [*denied, *bracket("q", close_of(5), close_of(5), "Q")]
-        for other, causes in ((replay, ["entry_gate", "consequence"]), (replay[:1], [None, "unexplained"])):
-            self.assertEqual([group.get("cause") for group in compared(again, other, gate={"denied": ["p-E"]})["groups"]], causes)
+        for other, named in ((replay, ["entry_gate", "consequence"]), (replay[:1], [None, "unexplained"])):
+            self.assertEqual([group.get("cause") for group in compared(again, other, gate={"denied": ["p-E"]})["groups"]], named)
         # Decided by Paper alone and never sent: the gate's, and no later difference follows from it (#6814).
         later = bracket("q", close_of(5), close_of(5), "Q")
         for name in ("withheld", "missing"):

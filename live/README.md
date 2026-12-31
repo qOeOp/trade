@@ -145,8 +145,8 @@ short may be uneven for a time.
   stop of a position refused so still ends the run, and so does a refusal of which only `REJECTED` is known. **A replay differs**: it
   fills such a stop entry, at once when its trigger is passed as it is submitted and else in the bar that reaches it, and it holds
   such a post-only entry until its price is met. `live compare` names the difference `entry_gate`. If the replay's never fills,
-  the two agree on that entry, and a trade the source then makes in one of them alone stays `unexplained`. A post-only entry that would trade as
-  it is submitted is rejected in a replay too, and fails it.
+  the two agree on that entry, and a trade the source then makes in one of them alone stays `unexplained`. A post-only entry that
+  would trade as it is submitted is rejected in a replay too, and fails it.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
