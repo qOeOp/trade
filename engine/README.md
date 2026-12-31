@@ -171,8 +171,8 @@ T, not the one the latest settlements' spacing predicts; in the stream, an estim
 the named one has come is no settlement.
 Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_ADJACENT`, and a fetch or delivery not
 done by T + 55 s, or when the first live bar comes, is `WARMUP_TIMEOUT`. The limit is T + 45 s when the first live
-minute ends an hour (a funding settlement) or a declared longer kline not subscribed before T: the source subscribes
-those once started (`warmup_venue.Warming._warming_limit`). No order can go out before the warm-up ends. Paper refuses
+minute ends an hour (a funding settlement) or a declared longer kline not subscribed before T, or when the node started
+too late to subscribe the mark prices before T (`warmup_venue.Warming._warming_limit`). No order can go out before the warm-up ends. Paper refuses
 the run and Live stops it.
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,

@@ -755,20 +755,21 @@ class FetchTests(unittest.TestCase):
 
     def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
         """#6705: T + 55 s, but T + 45 s when the first live minute ends an hour (a settlement, which Paper hears only
-        from streams subscribed once warmed) or a declared longer kline not held."""
+        once started) or a declared longer kline not held, or a node started too late to subscribe before T."""
         self.addCleanup(history.clear)
         minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
-        for name, at, held, limit in (("plain", hour + 7 * minute, False, 55), ("five minutes", hour + 4 * minute, False, 45),
+        for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("plain", hour + 7 * minute, False, 55), ("five minutes", hour + 4 * minute, False, 45),
                                       ("held", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
             with self.subTest(name):
                 history.clear()
                 actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
                 warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, declared, 0, mock.Mock())
                 source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
-                if held:
-                    with mock.patch.object(actor, "subscribe_bars"):
-                        actor.hold(IID, at, declared)
+                with mock.patch.object(actor, "subscribe_bars"), mock.patch.object(actor, "subscribe_mark_prices") as marks:
+                    if held is not None:
+                        actor.hold(IID, at, declared[:1 + held])
+                        marks.assert_called_once_with(IID)
                 self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
 
     def test_the_first_live_bar_refuses_what_is_still_warming(self):
@@ -812,7 +813,8 @@ class FetchTests(unittest.TestCase):
         kinds = [BarType.from_str(f"{IID}-{period}-LAST-EXTERNAL") for period in ("5-MINUTE", "1-HOUR")]
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3), ("1-HOUR", 2))
         actor, source = warmup_venue.WarmupActor(), mock.Mock()
-        with mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "unsubscribe_bars") as leave:
+        with (mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "unsubscribe_bars") as leave,
+              mock.patch.object(actor, "subscribe_mark_prices")):
             actor.hold(IID, at, declared)
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds)
             actor.follow(source, IID, at)

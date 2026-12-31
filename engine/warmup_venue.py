@@ -29,7 +29,7 @@ from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
 DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else LIMIT_NS
-LIMIT_NS = 55 * SECOND_NS  # the rest of the minute is for the sources' starts and a small Paper run's first marks (_warming_limit)
+LIMIT_NS = 55 * SECOND_NS  # the rest of the minute is for the sources' starts (_warming_limit)
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
@@ -307,12 +307,14 @@ class Warming(history.Warming):
                                                self._warming_late)
 
     def _warming_limit(self) -> int:
-        """How long after T the warm-up may take: LIMIT_NS, as the first live minute is subscribed apart from it (#6705).
-        DEADLINE_NS when that minute also ends something the source subscribes only once started: a funding settlement,
-        or a declared longer kline that is not held for it (WarmupActor.hold)."""
+        """How long after T the warm-up may take: LIMIT_NS where all that ends with the first live minute is subscribed
+        apart from it (WarmupActor.hold, #6705), else DEADLINE_NS: the node started too late for that, or the minute
+        ends a declared longer kline that is not held, or an hour, whose settlement Paper hears only once started."""
         state = self._warming_state()
         iid, end = str(state["instrument_id"]), state["at"] + MINUTE_NS
-        held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid, ()) if history.ACTORS else ()
+        held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid) if history.ACTORS else None
+        if held is None:
+            return DEADLINE_NS
         unheld = any(period != "1-MINUTE" and warmup.bucket_start(end, period) == end
                      and warmup.bar_type(iid, period) not in held for period, _ in state["declared"])
         return DEADLINE_NS if unheld or end % history.HOUR_NS == 0 else LIMIT_NS
@@ -488,16 +490,19 @@ class WarmupActor(history.WarmupActor):
             self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
 
     def hold(self, instrument_id, at: int, declared) -> None:
-        """Subscribe the contract's declared klines longer than a minute before T, for its source: rc7 sends a
+        """Subscribe the contract's mark price before T, so that its first bar finds one in Paper as in Live (#6705),
+        and its declared klines longer than a minute, for its source: rc7 sends a
         connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
         kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
         when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
         minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams."""
+        self.holding.setdefault(str(instrument_id), [])
+        self.subscribe_mark_prices(instrument_id)  # kept: Paper's recorder and Live's Observer follow it for the run
         for period, _ in declared:
             free = STREAMS - 2 * len(history.STATES) - sum(map(len, self.holding.values()))  # each a minute and a mark price
             if period != "1-MINUTE" and warmup.bucket_start(at, period) != at and free > 0:
-                self.holding.setdefault(str(instrument_id), []).append(kind := warmup.bar_type(instrument_id, period))
+                self.holding[str(instrument_id)].append(kind := warmup.bar_type(instrument_id, period))
                 self.subscribe_bars(kind)
 
     def release(self, instrument_id) -> None:
