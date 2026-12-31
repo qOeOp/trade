@@ -15,7 +15,10 @@ from engine.order_rules import GTD_MINIMUM_NS
 # engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
 PACE_SECONDS = 60
 
-ENTRY_SECONDS = 9  # an entry that reads twice takes 250 of the 1,800 a minute a run gives its account reads
+# Entries sent within RATE_SECONDS: a third of the orders that Nautilus and Binance take (engine.config.MAX_ORDER_SUBMIT_RATE). An
+# order past those ends the run, and each entry's stop, the closes and the source's own orders count too.
+ENTRIES_A_WINDOW, RATE_SECONDS = 100, 10
+ENTRY_SECONDS = 9  # a batch that reads twice takes 250 of the 1,800 a minute a run gives its account reads
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
 GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
@@ -83,6 +86,9 @@ def observe_account(session, purpose: str) -> AccountObservation:
 def start_observation(session, purpose: str) -> None:
     if session.account_observation is not None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
+    if purpose == "entry" and not room(session):
+        session.connection.unsent_since = None
+        return  # begun by a later tick: a read made now would be old by then
     origin = VENUES[session.manifest["config"]["environment"]]["rest"]
     banned = binance_ban.left(origin) if purpose == "entry" else 0.0
     if 0 < banned <= RETRY_AFTER_LIMIT_SECONDS and can_wait(session, banned + READ_SECONDS):
@@ -116,10 +122,24 @@ def query_account(session, source) -> None:
         session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
+def room(session) -> bool:
+    """Whether one more entry may be sent now (ENTRIES_A_WINDOW)."""
+    session.entries_sent[:] = [at for at in session.entries_sent if at > time.monotonic() - RATE_SECONDS]
+    return len(session.entries_sent) < ENTRIES_A_WINDOW
+
+
+def together(one, other) -> bool:
+    """Whether two entries were decided at one bar's close: they may share an account read (engine.live_commands.shares)."""
+    return one.bar is not None and other.bar is not None and one.bar.ts_event == other.bar.ts_event
+
+
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
-    """Whether the first `entries`, sent two ticks after another `seconds` and ENTRY_SECONDS apart, still pass
-    live_connection.expired: one that does not is denied alone (#6750)."""
-    for place, pending in enumerate(session.pending_entries[:entries]):
+    """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
+    is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
+    share the next."""
+    waiting, place = session.pending_entries[:entries], 0
+    for number, pending in enumerate(waiting):
+        place += number > 0 and (place == 0 or not together(waiting[number - 1], pending))
         order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
         if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
                 pending.deadline_ns is not None and sent > pending.deadline_ns:

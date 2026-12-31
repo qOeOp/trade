@@ -90,9 +90,13 @@ passes admission; late results after STOP or the 30-second deadline cannot dispa
 ## Orders and entry admission
 
 Orders follow the [shared order rules](../engine/README.md#subscriptions-orders-and-stop-coverage); Binance refuses linked
-OCO/OTO lists, which the rules exclude everywhere. Live adds custody on top. Each entry waits, in order, for its own fresh
-account read, and is then checked for its expiry, the native cache, the connection, STOP, persistence, the source's Running
-state and the cash budget before the native submit:
+OCO/OTO lists, which the rules exclude everywhere. Live adds custody on top. Each entry waits, in order, for a fresh
+account read begun after it was submitted, and is then checked for its expiry, the native cache, the connection, STOP, persistence, the source's Running
+state and the cash budget before the native submit. Entries decided at one bar's close share a read and go out together, so the
+account is not read again between them; the first to be submitted starts a read at once and usually goes alone, the others about a second later. A fill or
+a cancel that the read does not show makes all of them wait for a new one. At most 100 entries leave in 10 seconds (Binance and Nautilus take 300 orders,
+stops and closes included); the rest follow as room comes. Entries decided on no bar read one by one.
+
 
 - a USDT wallet of at least the cash floor. The floor is no size limit: a source sizing from equity stays admitted however its
   equity grows, up to **3 times equity** (`engine.order_rules.ENTRY_EQUITY_MULTIPLE`), measured against the native portfolio
@@ -152,7 +156,7 @@ read, and a start's reads of commissions, wait for Binance's next minute; no oth
 those waiting cannot wait that long, the first is read and sent as if there were room. A run alone on its IP does not wait: it
 knows another Live run, an idle one too, by what Binance counts beside its own reads, within a few minutes of its start.
 Other traffic on the IP, such as an open Live page, makes it wait too. **Two Live runs behind one IP should not start or
-rebalance in the same minute**: of ten entries each, the last went out about three minutes after the close. The limit can
+rebalance in the same minute**: when each entry took a read of its own, the last of ten each went out about three minutes after the close. The limit can
 still be passed by a run that starts while another sends its entries, by two that stop in the minute of their entries, by three,
 by two whose entries cannot wait, and by two that read `premium_index` or `index_price` of 200 contracts or more each.
 
@@ -164,7 +168,7 @@ limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
-left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided together are sent one
+left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided on no bar are sent one
 after another, about 14 a minute; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.

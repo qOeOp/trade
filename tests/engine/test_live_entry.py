@@ -1572,14 +1572,18 @@ class NativeEntryTests(unittest.TestCase):
                                                       (gtd, 605, None, 4, False), (TimeInForce.GTC, 0, None, 5, True),
                                                       (TimeInForce.GTC, 0, 3, 0, True), (TimeInForce.GTC, 0, 1, 0, False)):
                 with self.subTest(tif=tif, expires=expires, held=held, seconds=seconds):
-                    pending = SimpleNamespace(
+                    pending = SimpleNamespace(bar=None,
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
                     self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
-            first, last = (SimpleNamespace(order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 613 * 10**9), deadline_ns=None)
+            first, last = (SimpleNamespace(bar=None, order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 613 * 10**9), deadline_ns=None)
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
                 self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
+            for closes, fits in (((1,) * 20, True), ((None,) * 20, False), ((*(1,) * 10, *(2,) * 10), False)):  # 20 seconds to spare
+                waiting = [SimpleNamespace(bar=close and SimpleNamespace(ts_event=close), deadline_ns=now + 20 * 10**9,
+                                           order=SimpleNamespace(time_in_force=TimeInForce.GTC)) for close in closes]
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=waiting), 5, 20), fits)
         for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
             with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
                     patch.object(live_observation, "can_wait", return_value=wait):
@@ -2171,6 +2175,107 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(len(self.reader.calls), 2)
         self.assertEqual(self.session.pending_entries, [])
         self.assertFalse(self.session.stopping)
+
+    def batch(self, *entries, closes=None):
+        """The entries queued before one account read, which has ended: decided at `closes`, else all at one close."""
+        for entry in entries:
+            self.source.submit_order(entry)
+        for number, pending in enumerate(self.session.pending_entries):
+            close = 1 if closes is None else closes[number]
+            pending.bar = None if close is None else SimpleNamespace(bar_type="1m", ts_event=close)
+        read = self.session.account_observation
+        self.finish_read(read)
+        read.begun = time.monotonic()
+        return read
+
+    def dispatched(self, *entries):
+        """What a dispatch leaves: whether each entry was sent, and the account reads begun so far."""
+        commands.dispatch_entry(self.session)
+        self.advance("99.00", "100.00")
+        self.assertFalse(self.session.stopping or self.session.failed)
+        if self.session.account_observation is not None:
+            self.session.account_observation.result.result(timeout=2)
+        return [self.engine.cache.order(entry.client_order_id) is not None for entry in entries], len(self.reader.calls)
+
+    def test_entries_of_one_close_go_out_on_one_account_read_and_another_closes_takes_its_own(self):
+        """#6815; the owner, 2026-12-31."""
+        for closes, sent in (((1, 1, 1), [True] * 3), ((1, 2, 1), [True, False, False]), ((1, None, 1), [True, False, False]),
+                             ((None, None, None), [True, False, False])):
+            with self.subTest(closes=closes):
+                self.doCleanups()
+                self.setUp()
+                entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+                self.batch(*entries, closes=closes)
+                self.assertEqual(self.dispatched(*entries), (sent, 1 if all(sent) else 2))
+                self.assertEqual(len({row["observation"] for row in self.read_events("entry_verified")}), 1)
+
+    def test_an_entry_queued_after_the_read_began_takes_the_next_one(self):
+        first, late = self.limit("0.100", "91.00"), self.limit("0.100", "92.00")
+        read = self.batch(first, late)
+        self.session.pending_entries[1].queued = read.begun + 0.001
+        self.assertEqual(self.dispatched(first, late), ([True, False], 2))
+
+    def test_a_fill_the_read_does_not_show_sends_none_of_the_batch_before_another_read(self):
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        self.batch(*entries)
+        snapshot = self.session.account_observation.result.result()
+        snapshot["positions"][0]["positionAmt"] = "0.001"
+        self.assertEqual(self.dispatched(*entries), ([False] * 3, 2))
+        self.assertEqual(len(self.read_events("entry_reread")), 1)
+        self.session.account_observation.begun = time.monotonic()
+        self.assertEqual(self.dispatched(*entries), ([True] * 3, 2))  # the new read lets all of them go
+
+    @with_margin_rate(120)
+    def test_the_entry_of_a_batch_the_margin_does_not_cover_is_lost_alone(self):
+        """Orders sent and unanswered count: 5,700 and then 3,420 of 10,000 USDT leave no room for the 5,700 between them."""
+        entries = [self.limit(quantity, "95.00") for quantity in ("0.500", "0.500", "0.300")]
+        self.batch(*entries)
+        self.assertEqual(self.dispatched(*entries), ([True] * 3, 1))
+        self.assertEqual([self.engine.cache.order(entry.client_order_id).status for entry in entries],
+                         [OrderStatus.ACCEPTED, OrderStatus.DENIED, OrderStatus.ACCEPTED])
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_margin_insufficient"])
+
+    def test_a_batch_past_the_order_rate_goes_on_when_the_window_has_room(self):
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        self.batch(*entries)
+        with patch.object(live_observation, "ENTRIES_A_WINDOW", 2):
+            self.assertEqual(self.dispatched(*entries), ([True, True, False], 1))
+            self.assertEqual(self.dispatched(*entries), ([True, True, False], 1))  # nor is a read made that would be old by then
+            self.session.entries_sent[:] = [at - live_observation.RATE_SECONDS for at in self.session.entries_sent]
+            self.assertEqual(self.dispatched(*entries), ([True, True, False], 2))
+            self.assertEqual(self.dispatched(*entries), ([True] * 3, 2))
+
+    def test_what_happens_while_one_of_a_batch_is_sent_holds_the_rest_back(self):
+        """A stop, a closed gate, a refused close or an entry queued by a callback: the read is used no more."""
+        extra = []
+
+        def queue():
+            extra.append(self.limit("0.100", "90.00"))
+            self.source.submit_order(extra[0])
+        for name, act, pending in (
+                ("stop", lambda: (self.root / "STOP").touch(), 2), ("gate", lambda: live_connection.close_entries(self.session, "disconnected"), 2),
+                ("close", lambda: self.session.refused_closes.update(x=Mock()), 2), ("entry", queue, 3)):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+                read = self.batch(*entries)
+                submit = self.session.pending_entries[0].submit
+                self.session.pending_entries[0].submit = lambda *a, _submit=submit, _act=act, **k: (_submit(*a, **k), _act())
+                commands.dispatch_entry(self.session)
+                self.assertEqual([self.engine.cache.order(entry.client_order_id) is not None for entry in entries], [True, False, False])
+                self.assertIsNot(self.session.account_observation, read)
+                self.assertFalse(self.session.failed)
+                self.assertEqual(self.session.stopping, name == "stop")
+                self.assertEqual(len(self.session.pending_entries), pending)
+
+    def test_an_entry_of_a_batch_denied_for_its_own_equity_leaves_the_read_to_the_others(self):
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        self.batch(*entries)
+        with patch.object(commands, "outgrown", side_effect=lambda _, pending, *__: pending.order is entries[0]):
+            self.assertEqual(self.dispatched(*entries), ([True] * 3, 1))
+        self.assertEqual([self.engine.cache.order(entry.client_order_id).status for entry in entries],
+                         [OrderStatus.DENIED, OrderStatus.ACCEPTED, OrderStatus.ACCEPTED])
 
     def test_native_source_stop_prevents_pending_entry_dispatch(self):
         _, observation = self.submit_pending()

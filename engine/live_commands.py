@@ -118,7 +118,8 @@ def outgrown(session: Session, pending: PendingEntry, equity: Decimal, wallet: D
 
 
 def queue_entry(session: Session, entry: PendingEntry) -> None:
-    """Queue an admitted entry; each waits for its own account observation, one at a time, in order."""
+    """Queue an admitted entry; they wait in order for an account observation begun after this (dispatch_entry)."""
+    entry.queued = time.monotonic()
     session.pending_entries.append(entry)
     if session.account_observation is None:
         live_observation.start_observation(session, "entry")
@@ -154,7 +155,7 @@ def cancel_unsent(session: Session, match: Callable[[Any], bool]) -> set:
 
 def end_canceled(session: Session, observer: Strategy) -> None:
     """End the entries their sources cancelled unsent (engine.unsent), as CANCELED, with the commands from `observer`;
-    then the first entry still waiting takes its own account check."""
+    then the first entry still waiting takes an account check."""
     if not session.source_canceled:
         return
     for _ in range(len(session.source_canceled)):  # one cancelled within these callbacks waits for the next tick
@@ -195,58 +196,91 @@ def holds_less(differences: dict) -> bool:
         Decimal(row["venue"][side]) <= Decimal(row["native"][side]) for row in differences["positions"] for side in ("LONG", "SHORT"))
 
 
-def deny_first(session: Session, detail: str, reason: str) -> None:
-    """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry reads
-    for itself. Removed first, as before a submit: its callbacks run at once."""
-    pending = session.pending_entries.pop(0)
-    session.account_observation, session.connection.unsent_since = None, None
-    live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
-    live_connection.next_entry(session)
+def shares(session: Session, sent: PendingEntry, read) -> bool:
+    """Whether the first entry waiting goes out on the account read `sent` was just judged on, in the same tick (the owner,
+    2026-12-31; #6815): decided at the same close and queued before the read began. The native cache hears of no fill or cancel
+    within a tick, so what the read was compared with still holds but for this batch's own entries."""
+    if not session.pending_entries or session.account_observation is not None or session.refused_closes \
+            or session.observe_stop_intent() or not live_connection.entries_open(session):  # a callback of `sent`, or a stop meanwhile
+        return False
+    entry = session.pending_entries[0]
+    return live_observation.together(sent, entry) and entry.queued < read.begun and live_observation.room(session)
 
 
 def dispatch_entry(session: Session) -> None:
+    """Send the first entry waiting on its account read, once that has ended, and with it those that share it."""
+    read = session.account_observation
+    settled, found = _dispatch(session)
+    while settled is not None and shares(session, settled, read):
+        session.account_observation = read
+        settled, found = _dispatch(session, found)
+    if settled is not None:
+        live_connection.next_entry(session)
+
+
+def deny_first(session: Session, detail: str, reason: str) -> None:
+    """Deny only the entry whose account read has ended or is overdue, natively; the run goes on, and the next entry reads
+    for itself. Removed first, as before a submit: its callbacks run at once."""
+    deny_taken(session, detail, reason)
+    live_connection.next_entry(session)
+
+
+def deny_taken(session: Session, detail: str, reason: str) -> None:
+    pending = session.pending_entries.pop(0)
+    session.account_observation, session.connection.unsent_since = None, None
+    live_connection.deny(session, pending.order, detail, pending.held_ns(), reason=reason)
+
+
+def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple[PendingEntry | None, tuple[dict, str] | None]:
+    """Judge the first entry waiting on its account read, or on `shared`, the read (and its record's name) another of its batch was
+    just judged on. Returns the entry and the read once the read was found to agree with the native cache and the entry was sent, or
+    denied for its own sake; else None twice: the entry waits, reads again or was denied for what the read says, or the run ends."""
+    waits = (None, None)
     if not session.pending_entries:
         session.connection.unsent_since = None
-        return
+        return waits
     if session.refused_closes:  # none goes out while a refused close may end the run
-        return
+        return waits
     if not live_connection.entries_open(session):
         if not live_connection.holdable(session):
             live_connection.deny_queued(session, live_connection.gate_reason(session))  # ends the run
-        return  # held entries wait for the gate (engine.live_connection.hold)
+        return waits  # held entries wait for the gate (engine.live_connection.hold)
     if session.account_observation is None:
         if live_settlement.booking(session):
-            return
+            return waits
         live_observation.start_observation(session, "entry")
-        return
+        return waits
     pending = session.pending_entries[0]
     symbol = symbol_of(pending.order.instrument_id)
     try:
         try:
-            snapshot = live_observation.observed_account(session, "entry")
+            snapshot = shared[0] if shared else live_observation.observed_account(session, "entry")
         except Refusal as exc:
             if exc.code not in ("LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE") or session.entry_gate is None:
                 raise
             deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652), -31 (#6787)
-            return
+            return waits
         if snapshot is None:
-            return
-        if live_observation.refreshed_again(session):
-            return
-        observation = keep(session.output, "entry-account", snapshot)
-        live_connection.contract(session, snapshot)
-        live_settlement.prove(session, native_cache(session.any_source()), snapshot)
+            return waits
+        if shared:
+            observation = shared[1]
+        else:
+            if live_observation.refreshed_again(session):
+                return waits
+            observation = keep(session.output, "entry-account", snapshot)
+            live_connection.contract(session, snapshot)
+            live_settlement.prove(session, native_cache(session.any_source()), snapshot)
         if live_settlement.booking(session):
             session.account_observation = None  # the entry reads again once the engine has booked the settlement
-            return
+            return waits
         if not live_connection.entries_open(session, symbol):
-            return  # its contract is not TRADING (denied natively) or another is again (held)
+            return waits  # its contract is not TRADING (denied natively) or another is again (held)
         if pending not in session.pending_entries:
-            return  # a source cancelled it while it handled such a denial
+            return waits  # a source cancelled it while it handled such a denial
         equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol])
         require_entry(session, pending.order)
         if session.persistence_late or session.interrupting:
-            return  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
+            return waits  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
         fell = session.entry_gate is not None and outgrown(session, pending, equity, live_brake.wallet(snapshot))
         if not fell:
             require_entry_size(session, pending.order, equity)
@@ -254,8 +288,8 @@ def dispatch_entry(session: Session) -> None:
             live_connection.require_send_time(pending)
         elif live_connection.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
-            return
-        differences = live_connection.entry_differences(session, snapshot)
+            return waits
+        differences = {} if shared else live_connection.entry_differences(session, snapshot)
         if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
             # between the read and now disagrees for a moment, so this entry reads again while each read finds something
@@ -271,35 +305,35 @@ def dispatch_entry(session: Session) -> None:
                               positions=differences.get("positions", []), observation=observation)
                 session.account_observation = None
                 live_observation.start_observation(session, "entry")
-                return
+                return waits
             if live_connection.phantom(session, cache := native_cache(session.any_source()), snapshot):
                 live_connection.venue_flat_exit(session, cache, snapshot)  # the STOP path journals the waiting entries
-                return
+                return waits
             if session.entry_gate is not None and less:  # the owner, 2026-12-31 (#6816)
                 session.pending_entries.pop(0)  # before the gate closes, which holds the entries behind it
                 session.account_observation, session.connection.unsent_since = None, None
                 live_connection.close_entries(session, "unverified", observation=observation, positions=differences["positions"])
                 live_connection.deny(session, pending.order, "entry_position_smaller", pending.held_ns(),
                                      reason="Binance holds less of a position than the run")
-                return
+                return waits
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")
         try:
-            behind_ms = require_clock(snapshot)  # each entry reads the venue's time too (design §3.9)
+            behind_ms = require_clock(snapshot)  # each read for entries has the venue's time too (design §3.9)
         except Refusal as exc:
             if getattr(exc, "code", None) != "LIVE_CLOCK" or session.entry_gate is None:
                 raise
             deny_first(session, "entry_clock_skew", "clock")  # over the limit and nothing else (the user, 2026-11-13)
-            return
+            return waits
         if not live_connection.in_time(pending.order, behind_ms):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
-            return
+            return waits
         source = session.any_source()  # the submit checks the native equity too, where one past it ends the run (engine.order_rules)
         own, result = usdt_equity(source), open_result(source)
         if fell or session.entry_gate is not None and own is not None and result is not None and outgrown(
                 session, pending, own, own - result):
-            deny_first(session, "entry_equity_fell", "the open positions' loss since its submit")
-            return
+            deny_taken(session, "entry_equity_fell", "the open positions' loss since its submit")
+            return pending, (snapshot, observation)
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this
         # unsubmitted intent first; no retries or fabricated native events.
@@ -308,8 +342,9 @@ def dispatch_entry(session: Session) -> None:
         if pending.held:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
+        session.entries_sent.append(time.monotonic())
         pending.submit(pending.order, client_id=pending.client_id)
-        live_connection.next_entry(session)
+        return pending, (snapshot, observation)
     except Exception as exc:
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.
@@ -317,9 +352,10 @@ def dispatch_entry(session: Session) -> None:
         if code == "LIVE_ACCOUNT_RESPONSE" and session.entry_gate is not None and session.pending_entries[:1] == [pending]:
             try:  # Binance's answer was incomplete: it says nothing of the account (the owner, 2026-12-31; #6816)
                 deny_first(session, "entry_account_incomplete", str(exc))
-                return
+                return waits
             except Exception as denial:
                 exc, code = denial, getattr(denial, "code", type(denial).__name__)
         if pending not in session.pending_entries:  # taken out to be denied or sent
             live_connection.refused(session, pending, code, str(exc)[:1000])
         live_connection.refuse_entries(session, code, str(exc))
+        return waits

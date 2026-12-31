@@ -9,7 +9,7 @@ from engine.live_connection import DENIABLE
 from engine.live_stop import UNFAILED
 
 ROOT = Path(__file__).resolve().parents[2]
-STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "record_denial": 2}  # and where the reason stands
+STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "deny_taken": 1, "record_denial": 2}  # and where the reason stands
 PASSED_ON = {"self.begun_stop", "reason", "detail"}  # an argument handed on, or the journal's own reason
 
 

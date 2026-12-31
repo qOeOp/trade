@@ -16,9 +16,10 @@ is in `live/README.md`.
   its research trials' windows (never a holdout year).
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
   `(self.clock.timestamp_ns() + 661 * 10**9 - 1) // 10**9 * 10**9` for 660 s: Live sends an entry
-  only with more than 600 s still left after its account check, else denies it. Entries decided on one bar
-  are checked one by one, about 14 a minute: many contracts need a longer life. Binance may end the order early or late and
-  report `CANCELED`: handle the end as a cancel.
+  only with more than 601 s still left after its account check, else denies it. Entries decided at one
+  bar's close are checked together; those decided on no bar one by one, about 14 a minute, so many of
+  them need a longer life. Binance may end the order early or late and report `CANCELED`: handle the end
+  as a cancel.
 - Size from USDT equity, never a fixed USDT amount; each multiple (x1, x2) is its own version,
   scaling only the notional limit. Live measures the 3-times limit also against the account's USDT
   wallet and available balance, and each entry needs USDT cash of at least the run's
