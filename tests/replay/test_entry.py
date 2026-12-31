@@ -29,7 +29,7 @@ from shared import pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
-from replay import entry, room, seams, watchdog
+from replay import entry, room, seams, unrecorded as replays, watchdog
 from report import measures, runs
 from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
@@ -527,7 +527,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
                           run=terminate), \
                 self.assertRaises(SystemExit):
-            entry.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("unrecorded"))
+            replays.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("unrecorded"))
         self.assertEqual(escaped, [])
         self.assertEqual(limits, [3 * 2**30])  # the caller's stage limit (#4929)
 
@@ -551,9 +551,9 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or rooms.add(
                     kwargs["held"].room) or ["stand-in"], run=killed_once):
             with contextlib.suppress(Refusal):  # without the second try the refusal ends it after one limit
-                entry.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("sized"))
+                replays.replay_unrecorded(unrecorded(memory=3 * 2**30), self.world.output("sized"))
             with seams.use(run=lambda *_: (_ for _ in ()).throw(seams.MemoryLimit(137))):
-                caught = refused(entry.replay_unrecorded, unrecorded(), self.world.output("whole"))  # at the whole limit: refused, once
+                caught = refused(replays.replay_unrecorded, unrecorded(), self.world.output("whole"))  # at the whole limit: refused, once
         self.assertEqual(limits, [3 * 2**30, None, None])
         # #6271: it holds no reservation and waits for none; its stages and its probe say the room no place has, so
         # every place counts their limits while they run

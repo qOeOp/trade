@@ -13,7 +13,7 @@ line stays closed and its trial counts as they were, since no trial is written. 
 these contracts from this wallet; it is no reading to change the strategy or choose another one by. It runs in a child
 container of the control's own image (`live wallet-replay`, `replay_one`, under the root's wallet-replay.lock in
 wallet-replay-tmp/), as the Paper comparison does, and passes when the replay's audit does
-(replay.entry.replay_unrecorded).
+(replay.unrecorded.replay_unrecorded).
 
 Nothing is stored: the control holds each attempt, passed or not, in memory (`WalletReplays`) and the page shows them;
 a restart loses them. Preparation reads the passed ones through the serving control's evidence view (`ask`) and
@@ -90,7 +90,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     from ledger import sealed_runs, strategies
     from crosscheck import rerun
     from market import files
-    from replay import entry, seams
+    from replay import seams, unrecorded
     from report import runs as report_runs
     symbols, starting_balance = configuration.symbols(symbols), balance(starting_balance)
     profile = db.LedgerProfile.from_json(state.read(research_ledger))
@@ -111,7 +111,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
         memory = rerun.stage_memory(len(symbols), fills) if type(fills) is int else None
         market = admission.market(market_root)
         market_day = files.resolve_day(files.open_market(market, "reader"), None)
-        replayed = entry.replay_unrecorded(entry.Unrecorded(
+        replayed = unrecorded.replay_unrecorded(unrecorded.Unrecorded(
             market=market, at=market_day, source=revision["source"],
             entry_class=revision["entry_class"], runtime=runtime, argv=argv, name=name,
             memory=memory), attempt / "replay")

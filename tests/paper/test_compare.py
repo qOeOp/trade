@@ -66,8 +66,8 @@ def record(lines: list[dict], settled: list[dict], **parts) -> dict:
     return shared.run_record(lines, **compare.parts(lines, Reading.of(lines), settled, **parts))
 
 
-def compared(lines: list[dict], replay: list[dict], archive: dict, end: int) -> dict:
-    return shared.compare(record(lines, []), replay, archive, None, START, end)
+def compared(lines: list[dict], replay: list[dict], archive: dict, end: int, **given) -> dict:
+    return shared.compare(record(lines, []), replay, archive, None, START, end, **given)
 
 
 class Compare(unittest.TestCase):
@@ -91,7 +91,8 @@ class Compare(unittest.TestCase):
 
     def test_a_missing_live_bar_before_a_difference_is_its_cause(self):
         replay = [initialized("R1", "ENTRY"), filled("R1", close_of(3), "100.0", "1")]
-        found = compared(journal([], 5, skip=(2,)), replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)
+        found = compared(journal([], 5, skip=(2,)), replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE,
+                         on=lambda bars: ([], None))
         group = found["groups"][0]
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("missing_bar", False))
         self.assertEqual(found["summary"]["missing_bars"], 1)
@@ -223,10 +224,9 @@ class Compare(unittest.TestCase):
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), (cause, cause == "unexplained"))
 
     def test_a_held_runs_own_interruption_is_not_a_missing_bar(self):
-        """Every resume misses at least the bar closing at its warm-up boundary, so a group reaching past the held
-        start would always take `missing_bar` before `held` (paper run 4, 2026-11-18). The bars missing from the pause
-        to the held recovery's first live bar are the hold's; a live gap before the pause or after that bar is still
-        `missing_bar`."""
+        """Every resume misses at least the bar closing at its warm-up boundary (paper run 4, 2026-11-18). The bars missing
+        from the pause to the held recovery's first live bar are the hold's; a live gap before the pause or after that bar
+        is evidence beside `held`, which needs no replay to be the cause (#6813)."""
         held = close_of(2) + 10**10
 
         def run(skip: tuple[int, ...]) -> list[dict]:
@@ -238,21 +238,21 @@ class Compare(unittest.TestCase):
                     {"kind": "summary_written", "wall_ns": close_of(1) + 3 * 10**10},
                     {"kind": "resumed", "wall_ns": held}, *bars[cut:]]
 
-        for skip, at, cause in (((), close_of(4), "held"), ((4,), close_of(5), "missing_bar"),
-                                ((0,), close_of(4), "missing_bar")):
+        for skip, at in (((), close_of(4)), ((4,), close_of(5)), ((0,), close_of(4))):
             with self.subTest(skip=skip):
                 replay = [{**initialized("R1", "ENTRY"), "ts_event": at}, filled("R1", at, "100.0", "1")]
                 found = shared.compare(record(run(skip), []), replay,
                                        {"BTCUSDT": archived(7)}, None, START, START + 7 * MINUTE)
                 group = found["groups"][0]
-                self.assertEqual((group["class"], group["cause"]), ("replay_only", cause))
+                self.assertEqual((group["class"], group["cause"]), ("replay_only", "held"))
                 self.assertEqual(group["evidence"]["missing_bars"], len(skip))
                 self.assertEqual(found["summary"]["missing_bars"], 1 + len(skip), "the inputs still list every gap")
 
     def test_a_live_bar_unlike_the_archive_explains_a_price_difference(self):
         paper = [initialized("P1", "ENTRY"), filled("P1", close_of(2), "100.5", "1")]
         replay = [initialized("R1", "ENTRY"), filled("R1", close_of(2), "100.0", "1")]
-        found = compared(journal(paper, 5, closes={2: "100.5"}), replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE)
+        found = compared(journal(paper, 5, closes={2: "100.5"}), replay, {"BTCUSDT": archived(5)}, START + 5 * MINUTE,
+                         on=lambda bars: (paper, None))
         group = found["groups"][0]
         self.assertEqual((group["stage"], group["orders"][0]["class"], group["cause"]), ("fill", "price", "bar_mismatch"))
         self.assertEqual(found["inputs"]["BTCUSDT"]["bars"]["differing"][0]["fields"], {"close": ["100.5", "100.0"]})
@@ -435,9 +435,9 @@ class InputTests(unittest.TestCase):
         import json
         from unittest import mock
         from market import export, sources
-        from replay import entry
+        from replay import entry, unrecorded as replays
         from runtime import container
-        unrecorded = entry.replay_unrecorded
+        unrecorded = replays.replay_unrecorded
 
         row = {"config": {"candidate": "example@1", "leverage": "5", "fees": {}}, "symbols": ["BTCUSDT"], "market_day": "2026-10-25",
                "source_sha256": "s" * 64, "image_ref": "image"}
@@ -475,7 +475,7 @@ class InputTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.instrument.terms", return_value={}), \
                 mock.patch.object(rerun, "archive_warmup", return_value={}), \
                 mock.patch.object(compare.run_journal, "published_settlements", return_value={}), \
-                mock.patch.object(entry, "replay_unrecorded", side_effect=unrecorded if stage else replayed), \
+                mock.patch.object(replays, "replay_unrecorded", side_effect=unrecorded if stage else replayed), \
                 mock.patch("paper.runs.ledger_key", return_value="k"), \
                 mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
                 mock.patch("replay.seams.current") as docker:
@@ -485,8 +485,8 @@ class InputTests(unittest.TestCase):
                           mock.patch.dict(container.__dict__), mock.patch.dict(sources.__dict__),
                           mock.patch.dict(export.__dict__)):
                 cut.enter_context(patch)
-            if stage:  # the stages themselves (replay.entry), not the whole unrecorded replay
-                cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
+            if stage:  # the stages themselves (replay.unrecorded), not the whole unrecorded replay
+                cut.enter_context(mock.patch.object(replays, "_unrecorded", side_effect=stage))
             profile = object()
             fetched = None
             if remote:  # a remote run's records come read back (paper.remote), never from this Paper database
@@ -504,7 +504,7 @@ class InputTests(unittest.TestCase):
             key = "remote-0123456789ab" if remote else "k"
             locked.assert_called_once_with(profile, f"paper-compare-{key}-7" if remote else "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
-                             [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
+                             [(f"trade-paper-compare-{key}-7-{stage}",) for stage in ("native", "audit", "received-native", "received-audit")])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 
@@ -708,7 +708,7 @@ class ExportTests(unittest.TestCase):
     def test_a_comparisons_market_export_is_fresh_so_it_goes_with_the_replay(self):
         # On the Paper host the temporary directory is a host directory: a reused export there is never evicted.
         from unittest import mock
-        from replay import entry
+        from replay import entry, unrecorded as replays
 
         exported = {"root": "/tmp/export", "fresh": True}
         with tempfile.TemporaryDirectory() as name, \
@@ -718,6 +718,6 @@ class ExportTests(unittest.TestCase):
                                             inspect_runtime=mock.Mock(side_effect=RuntimeError("stop")))), \
                 mock.patch.object(entry.registration_inputs, "cleanup") as cleanup:
             with self.assertRaises(RuntimeError):
-                entry.replay_unrecorded(unrecorded(at="c" * 40), Path(name) / "out")
+                replays.replay_unrecorded(unrecorded(at="c" * 40), Path(name) / "out")
         self.assertIs(export.call_args.args[3], True)
         cleanup.assert_called_once_with(exported)

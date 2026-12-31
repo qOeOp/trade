@@ -23,7 +23,7 @@ from engine.config import METRICS_RHYTHMS
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
-from crosscheck import comparison as shared, equity, fed, rerun
+from crosscheck import causes, comparison as shared, equity, fed, rerun
 from replay import room
 from tests.helpers import refused
 from tests.live import durable
@@ -346,8 +346,8 @@ class Compare(unittest.TestCase):
     def test_a_difference_before_the_settlement_is_not_named_after_it(self):
         group = {"orders": [{"run": {"order": "L-E", "init_ns": 0, "fill": None}, "replay": None},
                             {"run": {"order": "77", "init_ns": 10 * MINUTE, "fill": None}, "replay": None}]}
-        self.assertFalse(shared._settled({**group, "first": 0}, {"77": 8 * MINUTE}))
-        self.assertTrue(shared._settled({**group, "first": 1}, {"77": 8 * MINUTE}))
+        self.assertFalse(causes._settled({**group, "first": 0}, {"77": 8 * MINUTE}))
+        self.assertTrue(causes._settled({**group, "first": 1}, {"77": 8 * MINUTE}))
 
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},

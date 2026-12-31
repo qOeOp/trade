@@ -222,7 +222,8 @@ def _exported_on_demand(root: Path) -> list[str]:
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, klines: Callable[[], Collection[str]], tracks: tuple[str, ...] = (), membership_end: int | None = None, terms_day: str | None = None,
-                  settlements: Mapping[str, tuple[int, str]] | None = None, notices: Mapping[str, int] | None = None) -> dict:
+                  settlements: Mapping[str, tuple[int, str]] | None = None, notices: Mapping[str, int] | None = None,
+                  bars: Mapping[str, Mapping[int, Mapping | None]] | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
@@ -237,7 +238,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     take (market.export_catalogs), a Live run's own; `settlements` the contracts a Paper run settled itself, each at its
     time and price, and `notices` when a run gave each contract's PRE_CLOSE (market.export_catalogs), which the identity
     names (run_settlements, run_notices): the engine and the audit take an inferred price, or a PRE_CLOSE without a
-    lifecycle bundle, from nowhere else (engine.load.derived_instruments). The export receipts stay under root (<symbol>/RECEIPT).
+    lifecycle bundle, from nowhere else (engine.load.derived_instruments); `bars` a run's own one-minute bars where
+    they were not the archive's, which its comparison's second replay reads and the identity names (run_bars). The export receipts stay under root (<symbol>/RECEIPT).
     """
     universe = isinstance(selection, Mapping) and selection.get("universe") is True
     symbols = selection.get("symbols") if isinstance(selection, Mapping) else None
@@ -270,7 +272,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
                                        lifecycle_files, fresh, root=Path(own) if own else None, tracks=tracks,
                                        split_halts=membership_end is None, terms_day=terms_day, settlements=settlements,
-                                       notices=notices)
+                                       notices=notices, bars=bars)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}
     try:
         receipts = exported["receipts"]
@@ -303,6 +305,9 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         identity["run_settlements"] = {symbol: [at_ns, price] for symbol, (at_ns, price) in sorted(settlements.items())}
     if notices:
         identity["run_notices"] = dict(sorted(notices.items()))
+    if bars:
+        identity["run_bars"] = {symbol: {str(close): values for close, values in sorted(given.items())}
+                                for symbol, given in sorted(bars.items())}
     # Every byte as exported: a sealed replay compares the export with it once its stages ran (replay.entry.seal).
     return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh, "export_bytes_sha256": raw,
             "klines_unimported": unimported}

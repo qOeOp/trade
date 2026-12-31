@@ -146,6 +146,18 @@ def _placed(work: Path, target: Path) -> dict | None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
+def _received(last: dict, received: Mapping[int, Mapping | None]) -> dict:
+    """A contract's stored one-minute bars as a run received them, for its comparison's second replay: without those
+    it never got, the others with its values (export_catalogs)."""
+    closes = (last["ts_open"] + MINUTE - 1) * 1_000_000
+    last = {name: values.copy() for name, values in last.items()}
+    for at in np.flatnonzero(np.isin(closes, [close for close, values in received.items() if values])):
+        for name, value in received[int(closes[at])].items():  # type: ignore[union-attr]
+            last[name][at] = int(Decimal(value).scaleb(series.VOLUME_SCALE if name == "volume" else series.PRICE_SCALE))
+    kept = ~np.isin(closes, [close for close, values in received.items() if not values])
+    return {name: values[kept] for name, values in last.items()}
+
+
 def _export_episode(job: dict, path: Path) -> dict:
     from nautilus_trader.model import InstrumentId
     from nautilus_trader.persistence import ParquetDataCatalog
@@ -177,6 +189,8 @@ def _export_episode(job: dict, path: Path) -> dict:
     pieces, record = [], None
     for piece, (cut_low, cut_high) in zip(split, cuts, strict=True):
         last, mark = piece["last"], piece["mark"]
+        if job.get("received"):
+            last = _received(last, job["received"])
         made, record = instrument.build_instrument(symbol, terms, precision, piece["instrument_id"], on_grid=grid)
         if piece["episode"] is not None and piece["episode"]["sources"]:  # an inferred price: engine.settle_at
             lifecycle.require_native_price(piece["episode"], made, start_ns, end_ns)
@@ -222,7 +236,7 @@ def _export_episode(job: dict, path: Path) -> dict:
         low = max(start, -(-piece["low_ns"] // 1_000_000 // MINUTE) * MINUTE)
         high = min(end, piece["high_ns"] // 1_000_000 // MINUTE * MINUTE) if piece["high_ns"] is not None else end
         held = series.missing_intervals(last["ts_open"], low, high, MINUTE) if low < high else {"missing_count": 0}
-        opens = last["ts_open"]
+        opens = piece["last"]["ts_open"]  # those a run lost too: where it lost its last ones, the data does not end
         pieces.append({"index": piece["index"], "instrument_id": piece["instrument_id"],
                        "catalog_dir": piece["catalog_dir"], "counts": counts,
                        "first_bar_ns": int((opens[0] + MINUTE - 1) * 1_000_000) if len(opens) else None,
@@ -344,7 +358,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
                     tracks: tuple[str, ...] = (), split_halts: bool = True, terms_day: str | None = None,
                     settlements: Mapping[str, tuple[int, str]] | None = None,
-                    notices: Mapping[str, int] | None = None) -> dict:
+                    notices: Mapping[str, int] | None = None,
+                    bars: Mapping[str, Mapping[int, Mapping | None]] | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
     `tracks` (market.tracks) adds to the bars, marks, funding and klines what it names, each with its count: the inferred
@@ -356,7 +371,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
     old day's export then stays the same at every later market day; all other inputs are unchanged.
     `settlements` ends each contract it names at the time (ns) and price a Paper run settled it at (engine.settlement),
     and `notices` gives each its PRE_CLOSE when a Paper or Live run did (engine.delisting), for that run's comparison
-    only: always a fresh export of whole contracts.
+    only: always a fresh export of whole contracts. `bars` gives that run's one-minute bars where they were not
+    the archive's, by close (ns; crosscheck.causes.received): one it never received is left out (None), another takes its values. Its marks, klines and funding stay.
     """
     step = MINUTE * 1_000_000
     if type(start_ns) is not int or type(end_ns) is not int or start_ns >= end_ns or start_ns % step or end_ns % step:
@@ -373,8 +389,9 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if terms_day > market_day:
             raise refuse("MARKET_DAY_UNRESOLVED", f"terms day {asked} is after the export's market day {market_day}",
                          missing=(asked,))
-    if settlements and (episodes or not fresh) or notices and (episodes or not fresh or split_halts):
-        raise refuse("EPISODE_SHAPE", "a run's settlements and notices go with a fresh export without a lifecycle bundle")
+    if settlements and (episodes or not fresh) or (notices or bars) and (episodes or not fresh or split_halts):
+        raise refuse("EPISODE_SHAPE", "a run's settlements, notices and own bars go with a fresh export without a "
+                                      "lifecycle bundle")
     if fresh:
         if root is not None:
             Path(root).mkdir(parents=True, exist_ok=True)
@@ -408,7 +425,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         else:
             jobs.append({"profile": profile, "market_day": market_day, "symbol": symbol, "start_ns": start_ns,
                          "end_ns": end_ns, "path": str(window / symbol if fresh else own[symbol]),
-                         "tracks": tracks, "terms_day": terms_day})
+                         "tracks": tracks, "terms_day": terms_day, "received": (bars or {}).get(symbol)})
     work = window.with_name(f"{WORK}{window.name}-{uuid.uuid4().hex}")
     try:
         if jobs:

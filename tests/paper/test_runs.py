@@ -20,7 +20,7 @@ from deploy import release_host
 from runtime import container
 from ledger import db, strategies
 from paper import memory, preparation, recovery, runs
-from replay import room
+from replay import room, unrecorded
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
@@ -643,12 +643,11 @@ class RecoveryCheckTests(unittest.TestCase):
         """`paper start`'s recovery check (engine.recovery): a day and an hour to the market day's first hour, the
         runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start. #5358: it exports
         the one-minute bars and funding settlements (at most 8 h apart) the WARMUP declares before its trading start."""
-        from replay import entry
         minutes = {"1-MINUTE": 60}
         for warmup, first in (({"1-MINUTE": 1440}, "2026-12-08T00:00:00Z"), ({"1-MINUTE": 60, "FUNDING": 6},
                               "2026-12-07T00:00:00Z"), ({"1-DAY": 30, "FUNDING": 1}, "2026-12-08T16:00:00Z")):
             with self.subTest(warmup=warmup), \
-                    mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
+                    mock.patch.object(unrecorded, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
                 preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3", warmup)
                 argv = replay.call_args.args[0].argv
                 self.assertEqual(argv[argv.index("--start") + 1], first)
@@ -662,7 +661,7 @@ class RecoveryCheckTests(unittest.TestCase):
                             ({"status": "invalid", "problems": [unsupported]}, "PAPER_RECOVERY_UNSUPPORTED"),
                             ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
             with self.subTest(code=code), \
-                    mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
+                    mock.patch.object(unrecorded, "replay_unrecorded", return_value=found) as replay:
                 check = (preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"],
                          "3", minutes)
                 if code is None:
@@ -680,7 +679,7 @@ class RecoveryCheckTests(unittest.TestCase):
         from crosscheck import rerun
         # each input a source may read, alone and after the others
         for codes in (*((code,) for code in rerun.UNSERVED), tuple(rerun.UNSERVED), tuple(reversed(rerun.UNSERVED))):
-            with self.subTest(codes=codes), mock.patch.object(entry, "replay_unrecorded", side_effect=[
+            with self.subTest(codes=codes), mock.patch.object(unrecorded, "replay_unrecorded", side_effect=[
                     *({"status": "invalid", "problems": [{"code": "RUNNER_REFUSED", "locator": f"replay:{code}", "message": code}]} for code in codes),
                     {"status": "passed", "problems": []}]) as replay:
                 preparation.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3", minutes)
@@ -697,7 +696,7 @@ class RecoveryCheckTests(unittest.TestCase):
                 {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"},
                 {"code": "AUDIT_FINDINGS", "message": "the independent audit found a problem", "locator": finding}]}
         finding = "ENTRY_ORDER_OUTSIDE_MEMBERSHIP: order-1 (R1-BTC, BTCUSDT-PERP.BINANCE)"
-        with mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
+        with mock.patch.object(unrecorded, "replay_unrecorded", side_effect=exits) as replay:
             caught = refused(preparation.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
                              ["BTCUSDT"], "3", minutes)
         self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")

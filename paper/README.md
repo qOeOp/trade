@@ -46,8 +46,10 @@ replay's cadence: the first MARK update of each minute and one funding update pe
 | Nautilus writes a live mark at its instrument's price precision, while a replay values a minute at the archive's MARK close. Only a difference that is exactly that rounding on the open positions counts | `mark_rounding` |
 | A minute the run was down in | `paused` |
 | What a held run no longer decided, the bars missing during the hold included | `held` |
+| A bar the run never received, or received with other values than the archive's. Named only when one more replay, on the bars the run received, decides as the run did until the sides agree again; otherwise the difference stays `unexplained` | `missing_bar`, `bar_mismatch` |
+| A bar still on its way when an order that differs was decided or filled | `late_bar` |
 
-The other causes are in `crosscheck/comparison.py`; a difference none explains is `unexplained`, and no amount is tolerated.
+The other causes are in `crosscheck/causes.py`; a difference none explains is `unexplained`, and no amount is tolerated.
 One that is first in an entry's quantity alone, after another contract's explained difference, stays `unexplained`; the verdict
 names that other difference, for the contracts share one account.
 

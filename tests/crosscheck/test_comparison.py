@@ -17,8 +17,9 @@ from unittest import mock
 
 from engine import kline_events
 from engine.config import METRICS_RHYTHMS, utc_text
-from crosscheck import comparison, equity, fed, rerun
+from crosscheck import causes, comparison, equity, fed, rerun
 from deploy import notices
+from shared.refusals import refuse
 
 
 MINUTE = comparison.MINUTE_NS
@@ -72,7 +73,7 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
     events = [sent(i) for i in range(minutes) if i not in unknown]
     run = {"bars": bars, "kline_events": events, "events": run_events,
            **{key: context.pop(key) for key in ("warmup", "terms", "fees", "settlements",
-                                                                                   "gate", *fed.VALUES, "unbooked") if key in context}}
+                                                                                   "gate", *fed.VALUES, "unbooked", "paused") if key in context}}
     return comparison.compare(run, replay_events, {"BTCUSDT": archived(minutes)}, None, START, START + minutes * MINUTE,
                              **context)
 
@@ -259,18 +260,18 @@ class Attribution(unittest.TestCase):
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("unexplained", False))
 
     def test_the_known_causes_are_tried_in_order(self):
-        cases = [({"skip": (3,), "late": (2,), "closes": {4: "100.5"}}, "missing_bar"),
-                 ({"late": (2,), "closes": {4: "100.5"}}, "late_bar"),
+        cases = [({"skip": (3,), "late": (5,), "closes": {4: "100.5"}}, "late_bar"),  # on its way when the replay decided
+                 ({"skip": (3,), "late": (2,), "closes": {4: "100.5"}}, "missing_bar"),
                  ({"closes": {4: "100.5"}}, "bar_mismatch")]
         for given, cause in cases:
-            with self.subTest(cause):
-                group = self.replay_only(**given)
+            with self.subTest(cause):  # the replay on the bars the run received trades as little as the run
+                group = self.replay_only(**given, on=lambda bars: ([], None))
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), (cause, False))
 
-    def test_metrics_unlike_the_archives_come_after_the_bars_and_before_the_warm_up(self):
+    def test_metrics_unlike_the_archives_come_after_a_late_bar_and_before_the_warm_up(self):
         given = {"metrics": [metered(START + MINUTE, "1.8442")],
                  "archived_rows": {"metrics": fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(START + MINUTE)}.get)}}
-        for extra, cause in (({}, "metrics"), ({"closes": {4: "100.5"}}, "bar_mismatch")):
+        for extra, cause in (({}, "metrics"), ({"late": (5,)}, "late_bar")):
             with self.subTest(cause):
                 group = self.replay_only(**given, **extra)
                 self.assertEqual(group["cause"], cause)
@@ -284,7 +285,7 @@ class Attribution(unittest.TestCase):
                     order(prefix + "1-T", "TAKE_PROFIT", "SELL", close_of(1), price="101.0"),
                     fill(prefix + "1-T", close_of(20), "101.0", "1", "SELL", position)]
         group = compared(held("p", "P"), [*held("r", "R"), *bracket("r2", close_of(5), close_of(5), "R2")],
-                         skip=(5,))["groups"][1]
+                         skip=(5,), on=lambda bars: (held("r", "R"), None))["groups"][1]
         self.assertEqual((group["class"], group["cause"], group["look_ahead_suspect"]), ("replay_only", "missing_bar", False))
 
     def test_a_late_bar_reached_the_run_more_than_two_seconds_after_binance_sent_it(self):
@@ -297,9 +298,9 @@ class Attribution(unittest.TestCase):
                 bar(3) | {"ts_init": close_of(3) + 10**7}]  # no kline_event
         events = [sent(0, 3 * 10**9), sent(1, 3 * 10**9), sent(2, 0), sent(2, 5 * 10**9)]  # the first of a close stands
         found = comparison.bars(bars, {"BTCUSDT": archived(4)}, START, START + 4 * MINUTE, events)["BTCUSDT"]
-        self.assertEqual((found["late"], found["unknown"]), ([close_of(2)], [close_of(3)]))
+        self.assertEqual((found["late"], found["unknown"]), ({close_of(2): (bars[2]["ts_init"],) * 2}, [close_of(3)]))
         self.assertEqual(found["sent"], {close_of(0): 3 * 10**9, close_of(1): 3 * 10**9, close_of(2): 0})
-        result = compared([], bracket("r", close_of(5), close_of(5), "R"), unknown=(2,), late=(3,))
+        result = compared([], bracket("r", close_of(5), close_of(5), "R"), unknown=(2,), late=(5,))
         self.assertEqual({key: result["summary"][key] for key in ("late_bars", "unknown_bars", "published_late_bars")},
                          {"late_bars": 1, "unknown_bars": 1, "published_late_bars": 0})
         self.assertEqual(result["inputs"]["BTCUSDT"]["bars"]["unknown"], [utc_text(close_of(2))])
@@ -322,7 +323,7 @@ class Attribution(unittest.TestCase):
             entry = {"instrument": BTC, "class": "replay_only", "stage": "decision", "at_ns": close_of(0),
                      "orders": [{"class": "replay_only", "stage": "decision", "run": None,
                                  "replay": {"init_ns": close_of(0), "fill": None}}]}
-            (group,) = comparison.attribute([entry], {"BTCUSDT": item | {"late_aggregate": []}}, {}, {}, START,
+            (group,) = causes.attribute([entry], {"BTCUSDT": item | {"late_aggregate": []}}, {}, {}, START,
                                             START + count * MINUTE)
             return group["cause"], group["look_ahead_suspect"], len(item["late"])
 
@@ -406,7 +407,7 @@ class Attribution(unittest.TestCase):
         found = comparison.bars([first, repeat], {"BTCUSDT": archived(1)}, START, START + MINUTE,
                                 [sent(0)])["BTCUSDT"]
         self.assertEqual((found["live"], found["differing"], found["late"]),
-                         (1, {close_of(0): {"close": ["100.5", "100.0"]}}, []))
+                         (1, {close_of(0): {"close": ["100.5", "100.0"]}}, {}))
 
     def test_a_run_record_written_out_in_pieces_compares_as_one_read_whole(self):
         """#4783: a run's bars and kline events are kept a contract at a time in pieces on disk; a repeat in a later
@@ -446,7 +447,7 @@ class Attribution(unittest.TestCase):
                          (0, None))
         # An early bar after the group's last order shows nothing about it; a known cause keeps its early bars.
         self.assertEqual(self.replay_only(early=(9,))["evidence"]["early_bars"], 0)
-        late = self.replay_only(late=(2,), early=(3,))
+        late = self.replay_only(late=(5,), early=(3,))
         self.assertEqual((late["cause"], late["evidence"]["early_bars"]), ("late_bar", 1))
 
     def test_a_warm_up_unlike_the_archives_explains_a_difference_within_its_reach(self):
@@ -595,17 +596,19 @@ class Attribution(unittest.TestCase):
                 (eth("e", close_of(10), qty="107.596"), (), 2, verdict.replace("1", "2"))):  # the other has no known cause
             with self.subTest(at=run[0]["ts_event"], price=run[0]["price"], skip=skip):
                 replay = eth("f", run[0]["ts_event"], qty="108.968")
-                found = compared(stopped + run, held + replay, skip=skip)
+                found = compared(stopped + run, held + replay, skip=skip, on=lambda bars, replay=replay: ([*stopped, *replay], None))
                 self.assertEqual([group["cause"] for group in found["groups"]].count("unexplained"), count)
                 self.assertEqual(rerun.divergence(found), said)
         # The replay, still holding, sends an exit later: the difference showed at the stop's fill all the same.
         later = order("r-X", "TAKE_PROFIT", "SELL", close_of(20), price="103.0")
         found = compared(stopped + eth("e", close_of(10), qty="107.596"),
-                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(4,))
+                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(4,),
+                         on=lambda bars: ([*stopped, *eth("f", close_of(10), qty="108.968")], None))
         self.assertEqual(rerun.divergence(found), named)
         # A bar missing only after the entry: it explains nothing before it.
         found = compared(stopped + eth("e", close_of(10), qty="107.596"),
-                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(19,))
+                         [*held, later, *eth("f", close_of(10), qty="108.968")], skip=(19,),
+                         on=lambda bars: ([*stopped, *eth("f", close_of(10), qty="108.968")], None))
         self.assertEqual(([group["cause"] for group in found["groups"]], rerun.divergence(found)), (["missing_bar", "unexplained"], verdict))
 
     def test_a_fill_only_the_replay_made_is_a_suspect_and_what_follows_is_its_consequence(self):
@@ -633,8 +636,203 @@ class Attribution(unittest.TestCase):
             self.assertEqual(f"(the first at {utc_text(close_of(10))})" in verdict, named)
         at = utc_text(close_of(10))
         with mock.patch.object(rerun, "lost_before", return_value=at), mock.patch.object(
-                rerun, "after_another", return_value={"cause": max(comparison.CAUSES, key=len), "at": at}):
+                rerun, "after_another", return_value={"cause": max(causes.CAUSES, key=len), "at": at}):
             self.assertRegex(rerun.divergence({"groups": [{"cause": "unexplained"}] * 999}), notices.HEALTH_TEXT)  # beside #6587's
+
+    def test_minutes_lost_before_an_agreeing_group_are_the_cause_only_when_a_replay_without_them_decides_as_the_run(self):
+        """#6622: the run bought twice as much at minute 30 as its replay, with minutes 10 and 11 lost and minute 20 agreed."""
+        def buy(i, qty="1", name="B", **given):
+            return bracket(name, close_of(i), close_of(i), "P" + name, qty=qty, **given)
+        agreed, late = buy(20, name="A"), buy(38, name="C")
+        run, replay = [*agreed, *buy(30, "2"), *late], [*agreed, *buy(30), *late]
+        other = [{**event, "instrument_id": "ETHUSDT-PERP.BINANCE"} for event in buy(25, name="O")]
+        moved = [*agreed, *buy(31), *late]  # a bar later, on time: its fill alone differs, at another price
+        moved = [{**event, "last_px": "99.5"} if event.get("ts_event") == close_of(31) and "last_px" in event else event for event in moved]
+        before = buy(5, name="H")  # open over the loss; the run closes it at minute 15
+        closed, later = ([order("H-X", "TAKE_PROFIT", "SELL", close_of(i), price="103.0"), fill("H-X", close_of(i), "103.0", "1", "SELL", "PH")]
+                         for i in (15, 17))
+        dearer = [{**event, "last_px": "99.0"} if event.get("ts_event") == close_of(31) and "last_px" in event else event for event in moved]
+        lost, refused_ = (10, 11), "unexplained"
+        for name, mine, first, again, skip, cause in (
+                ("it decides as the run", run, replay, run, lost, "missing_bar"),
+                ("the replay's own trade goes", [*agreed, *late], replay, [*agreed, *late], lost, "missing_bar"),
+                ("its fill alone lies elsewhere", run, replay, [
+                    {**event, "last_px": "99.5"} if "last_px" in event else event for event in run], lost, "missing_bar"),
+                ("it differs after the sides agreed again", run, replay, [*run, *buy(39, name="D")], lost, "missing_bar"),
+                ("another contract differs", run, replay, [*run, *other], lost, "missing_bar"),
+                ("the run decided a bar later", moved, replay, moved, lost, "missing_bar"),
+                ("it decides a bar later and fills elsewhere", moved, replay, dearer, lost, refused_),
+                ("a stop sent within its bar", run, replay, [{**event, "ts_init": event["ts_init"] + 40 * 10**9}
+                 if event["client_order_id"] == "B-S" else event for event in run], lost, "missing_bar"),
+                ("it does not decide a bar later", moved, replay, replay, lost, refused_),
+                ("it closes a position of before the loss as the run", [*before, *closed, *run], [*before, *closed, *replay],
+                 [*before, *closed, *run], lost, "missing_bar"),
+                ("it closes that position later", [*before, *closed, *run], [*before, *closed, *replay],
+                 [*before, *later, *run], lost, refused_),
+                ("it decides a bar apart", run, replay, moved, lost, refused_),
+                ("it decides as the whole replay", run, replay, replay, lost, refused_),
+                ("it decides a third way", run, replay, [*agreed, *buy(30, "3"), *late], lost, refused_),
+                ("it parts from the run before", run, replay, [*buy(30, "2"), *late], lost, refused_),
+                ("it makes a trade of its own", run, replay, [*run, *buy(33, name="D")], lost, refused_),
+                ("it gave no orders", run, replay, None, lost, refused_),
+                ("no minute was lost", run, replay, run, (), refused_),
+                ("the minutes were lost after it", run, replay, run, (35,), refused_)):
+            asked = []
+
+            def on(given, again=again, asked=asked):
+                asked.append(given)
+                return again, None
+            with self.subTest(name):
+                found = compared(mine, first, skip=skip, on=on)
+                group = next(group for group in found["groups"] if group["class"] != "same")
+                self.assertEqual((group["cause"], group["look_ahead_suspect"]),
+                                 (cause, cause == refused_ and group["class"] == "replay_only"))
+                self.assertEqual(rerun.divergence(found) is None, cause == "missing_bar")
+                self.assertEqual(asked, [{"BTCUSDT": {close_of(i): None for i in lost}}] if skip == lost else [])
+        self.assertIsNone(rerun.divergence(compared(replay, replay, skip=lost, on=self.fail)))  # an agreeing run asks for none
+
+    def test_a_bar_explains_a_later_trade_only_when_it_can_have_produced_it(self):
+        """#6813: one bar a tick off, late or missing six hours before excused a trade the run alone made."""
+        agreed, alone = bracket("a", close_of(5), close_of(5), "A"), bracket("b", close_of(425), close_of(425), "B")
+        run = [*agreed, *alone]
+        for given in ({"closes": {65: "100.1"}}, {"skip": (65,)}, {"late": (65,)}, {"skip": (65,), "closes": {70: "99.9"}, "late": (80,)}):
+            for name, made in (("the replay on its bars makes no such trade", agreed), ("that replay gave none", None)):
+                with self.subTest(name, **given):
+                    found = compared(run, agreed, 540, **given, on=lambda bars, made=made: (made, None))
+                    self.assertEqual(found["groups"][1]["cause"], "unexplained")
+                    self.assertIsNotNone(rerun.divergence(found))
+        for given, cause, bars in (({"closes": {65: "100.1"}}, "bar_mismatch", {close_of(65): {"close": "100.1"}}),
+                                   ({"skip": (65,)}, "missing_bar", {close_of(65): None})):
+            with self.subTest(cause):  # it does: the bar was enough to flip the decision
+                asked: list = []
+                found = compared(run, agreed, 540, **given, on=lambda bars, asked=asked: asked.append(bars) or (run, None))
+                self.assertEqual((found["groups"][1]["cause"], asked), (cause, [{"BTCUSDT": bars}]))
+                self.assertIsNone(rerun.divergence(found))
+
+    def test_a_different_bar_before_the_last_agreeing_group_still_explains_nothing(self):
+        """The owner allowed bars before it for lost minutes alone (#6622)."""
+        agreed, alone = bracket("a", close_of(5), close_of(5), "A"), bracket("b", close_of(30), close_of(30), "B")
+        found = compared([*agreed, *alone], agreed, closes={2: "100.1"}, on=self.fail)
+        self.assertEqual(found["groups"][1]["cause"], "unexplained")
+
+    def test_a_late_bar_explains_what_happened_while_it_was_missing(self):
+        """The run's bar of minute 5 came five seconds late."""
+        def at(seconds, **given):
+            when = close_of(5) + seconds * 10**9
+            return bracket("b", when, when, "B", **given)
+        for name, run, cause in (("decided once it came, filled elsewhere", at(5, px="100.5"), "late_bar"), ("never decided", [], "late_bar"),
+                                 ("decided alone a minute after", bracket("b", close_of(7), close_of(7), "B"), "unexplained")):
+            with self.subTest(name):
+                replay = at(0) if name != "decided alone a minute after" else []
+                self.assertEqual(compared(run, replay, late=(5,))["groups"][0]["cause"], cause)
+
+    def test_a_clock_ahead_does_not_widen_the_time_a_late_bar_was_on_its_way(self):
+        """An hour ahead (#5460): the bar came five seconds late; the replay alone decided half an hour after."""
+        group = {"instrument": BTC, "orders": [{"stage": "decision", "run": None, "replay": {"init_ns": close_of(35), "fill": None}}]}
+        came = close_of(5) + 5 * 10**9
+        self.assertFalse(causes._waited(group, {close_of(5): (came + 60 * MINUTE, came)}))
+        group["orders"][0] |= {"run": group["orders"][0]["replay"], "replay": None}
+        self.assertTrue(causes._waited(group, {close_of(5): (came + 60 * MINUTE, came)}))
+
+    def test_the_minutes_a_resumed_run_was_down_in_explain_only_what_happened_then(self):
+        """Its warm-up at the resume reads them from Binance: no replay without them can stand for it."""
+        paused = [(close_of(4) + 10**9, close_of(7) + 10**9)]
+        for at, cause in ((6, "missing_bar"), (30, "unexplained")):
+            with self.subTest(at=at):
+                found = compared([], bracket("b", close_of(at), close_of(at), "B"), skip=(5, 6, 7), paused=paused, on=self.fail)
+                self.assertEqual(found["groups"][0]["cause"], cause)
+        asked: list = []
+        compared([], bracket("b", close_of(30), close_of(30), "B"), skip=(5, 6, 7, 20), paused=paused,
+                 on=lambda bars: asked.append(bars) or ([], None))
+        self.assertEqual(asked, [{"BTCUSDT": {close_of(20): None}}])
+
+    def test_what_follows_from_a_difference_counts_against_its_cause(self):
+        """The replay on the run's bars agrees with the first group and still differs in the next, which followed it."""
+        run, replay = (bracket(name, close_of(20), close_of(20), name) for name in ("P", "R"))
+        later = bracket("L", close_of(30), close_of(30), "L")
+        found = compared([*run, *later], [], skip=(5,), on=lambda bars: (replay, None))
+        self.assertEqual([group["cause"] for group in found["groups"]], ["unexplained", "consequence"])
+
+    def test_a_late_bar_or_a_pause_explains_no_group_that_had_parted_before(self):
+        """The run alone bought at minute 5 and sold at 30, when a bar was late or the run was down."""
+        run = [*bracket("b", close_of(5), close_of(5), "B"), order("b-T", "TAKE_PROFIT", "SELL", close_of(5), price="101.0"),
+               fill("b-T", close_of(30), "101.0", "1", "SELL", "B")]
+        larger = [*bracket("r", close_of(5), close_of(5), "R", qty="2"), fill("r-S", close_of(30), "95.0", "2", "SELL", "R")]
+        for replay in ([], larger):
+            for given in ({"late": (30,)}, {"skip": (29, 30), "paused": [(close_of(28) + 10**9, close_of(30) + 10**9)], "on": self.fail}):
+                with self.subTest(replay=len(replay), **given):
+                    self.assertEqual(compared(run, replay, **given)["groups"][0]["cause"], "unexplained")
+
+    def test_an_order_a_late_bar_delayed_can_miss_the_next_bars_fill(self):
+        sent_, at = close_of(5) + 5 * 10**9, close_of(5)
+        run = [order("b", "ENTRY", "BUY", sent_)]
+        for minute, cause in ((6, "late_bar"), (30, "unexplained")):  # by then both rest alike
+            with self.subTest(minute=minute):
+                replay = [order("r", "ENTRY", "BUY", at), fill("r", close_of(minute), "100.0", "1", "BUY", "R")]
+                self.assertEqual(compared(run, replay, late=(5,))["groups"][0]["cause"], cause)
+
+    def test_a_later_difference_of_its_own_cause_does_not_spoil_the_judgement(self):
+        """A lost minute doubles the trade at 20, as the second replay's; the next one has a late bar of its own."""
+        def trade(name: str, qty: str) -> list[dict]:
+            return bracket(name, close_of(20), close_of(20), name, qty=qty)
+        late = bracket("L", close_of(30) + 5 * 10**9, close_of(30) + 5 * 10**9, "L", px="100.5")
+        other = bracket("M", close_of(30), close_of(30), "M")
+        for given, cause in (({"late": (30,)}, "missing_bar"), ({}, "unexplained")):  # without its cause, it counts
+            with self.subTest(cause):
+                found = compared([*trade("A", "2"), *late], [*trade("R", "1"), *other], skip=(10,), **given,
+                                 on=lambda bars: ([*trade("R", "2"), *other], None))
+                self.assertEqual([group["cause"] for group in found["groups"]], [cause, "consequence"])
+
+    def test_a_late_bar_may_explain_the_fill_the_second_replay_still_differs_in(self):
+        """The lost minute doubled the trade; its exit, sent late for a late bar, missed the next bar's fill."""
+        def trade(name: str, qty: str, sent: int) -> list[dict]:
+            return [*bracket(name, close_of(20), close_of(20), name, qty=qty), order(f"{name}-T", "TAKE_PROFIT", "SELL", sent, qty, price="101.0")]
+        def filled(name: str, qty: str) -> list[dict]:
+            return [*trade(name, qty, close_of(30)), fill(f"{name}-T", close_of(31), "101.0", qty, "SELL", name)]
+        for late, cause in (((30,), "missing_bar"), ((), "unexplained")):
+            with self.subTest(cause):
+                found = compared(trade("A", "2", close_of(30) + 5 * 10**9), filled("R", "1"), skip=(10,), late=late,
+                                 on=lambda bars: (filled("R", "2"), None))
+                self.assertEqual(found["groups"][0]["cause"], cause)
+
+    def test_the_second_replays_own_differences_are_not_excused_by_what_lies_near_them(self):
+        agreed, own = bracket("a", close_of(15), close_of(15), "A"), bracket("b", close_of(30), close_of(30), "B")
+        found = compared([*agreed, *own], agreed, skip=(3,), late=(15,), on=lambda bars: ([], None))
+        self.assertEqual(found["groups"][1]["cause"], "unexplained", "the bars undid a trade that had agreed")
+        other = bracket("c", close_of(25), close_of(25), "C")
+        found = compared(own, [], skip=(3,), late=(25,), on=lambda bars: (other, None))
+        self.assertEqual(found["groups"][0]["cause"], "unexplained", "the second replay does not trade as the run")
+        found = compared([], own, skip=(3,), late=(15,), on=lambda bars: ([*agreed, *own], None))
+        self.assertEqual(found["groups"][0]["cause"], "unexplained", "both replays make a trade the run did not")
+
+    def test_a_stream_that_never_returns_after_a_resume_explains_nothing_later(self):
+        found = compared(bracket("b", close_of(30), close_of(30), "B"), [], skip=tuple(range(5, 40)),
+                         paused=[(close_of(4) + 10**9, close_of(7) + 10**9)], on=lambda bars: ([], None))
+        self.assertEqual(found["groups"][0]["cause"], "unexplained")
+
+    def test_the_second_replay_is_judged_on_the_group_itself_and_on_every_order(self):
+        def held(name: str, until: int | None, px: str = "100.0") -> list[dict]:
+            made = [*bracket(name, close_of(5), close_of(5), name, px=px), order(f"{name}-T", "TAKE_PROFIT", "SELL", close_of(5), price="101.0")]
+            return made if until is None else [*made, fill(f"{name}-T", close_of(until), "101.0", "1", "SELL", name)]
+        for name, run, replay, again in (
+                ("it never sells, and ends before the lost minute", held("P", 10), held("R", 30), held("R", None)),
+                ("its entry fills elsewhere and its exit never", held("P", 30), held("R", 32), [
+                    {**event, "last_px": "100.1"} if event.get("last_px") else event for event in held("R", None)])):
+            with self.subTest(name):
+                found = compared(run, replay, skip=(20,), on=lambda bars, again=again: (again, None))
+                self.assertEqual(found["groups"][0]["cause"], "unexplained")
+
+    def test_a_different_bar_beside_a_lost_minute_before_the_last_agreeing_group_explains_nothing(self):
+        """One replay carries both, so it cannot show that the lost minute did it, which is all the owner allowed."""
+        agreed, own = bracket("a", close_of(20), close_of(20), "A"), bracket("b", close_of(30), close_of(30), "B")
+        found = compared([*agreed, *own], agreed, skip=(3,), closes={10: "100.1"}, on=self.fail)
+        self.assertEqual(found["groups"][1]["cause"], "unexplained")
+
+    def test_a_difference_of_another_cause_does_not_spoil_the_judgement_of_a_missing_bar(self):
+        """A late bar parts the sides at minute 3 and they agree again; a bar missing at minute 1 made the run trade at 20."""
+        first, again, own = (bracket(name, close_of(i), close_of(i), "P" + name) for name, i in (("f", 3), ("g", 10), ("o", 20)))
+        found = compared([*again, *own], [*first, *again], late=(3,), skip=(1,), on=lambda bars: ([*first, *again, *own], None))
+        self.assertEqual([group.get("cause") for group in found["groups"]], ["late_bar", None, "missing_bar"])
 
     def test_differences_follow_the_first_until_a_group_agrees_again(self):
         run = bracket("a", close_of(1), close_of(1), "A") + bracket("b", close_of(10), close_of(10), "B")
@@ -793,6 +991,12 @@ class Replay(unittest.TestCase):
                 rerun.replay_and_compare(run, {}, "2026-12-19", {}, b"", "S", "image", ["BTCUSDT"], START,
                                          START + MINUTE, "3", "1000", Path(name) / "out", "n", None, terms_day)
             self.assertEqual((passed["terms_day"], passed["notices"]), (terms_day, run["noticed"]))
+            for given, answer in ((refuse("REPLAY_TIMEOUT", "too long"), None), (({"status": "invalid"}, [1], None), None),
+                                  (({"status": "passed"}, [1], None), [1])):  # #6622: the replay without the lost minutes
+                with mock.patch.object(rerun, "replay", side_effect=[given]) as again:
+                    self.assertEqual(passed["on"]({"BTCUSDT": {START: None}})[0], answer)
+                self.assertEqual((again.call_args.args[-1], again.call_args.kwargs["bars"], again.call_args.kwargs["notices"]),
+                                 (terms_day, {"BTCUSDT": {START: None}}, run["noticed"]))
             with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read:
                 self.assertEqual([passed["archived_marks"]("BTCUSDT") for _ in range(2)], [{START: Decimal(1)}] * 2)
             read.assert_called_once()  # only when a minute asks, once per contract (#4966)
@@ -801,7 +1005,7 @@ class Replay(unittest.TestCase):
 
     def test_a_source_that_reads_metrics_is_replayed_again_with_them(self):
         """Paper and Live serve metrics and record nothing of them: a replay refused for them is run with --metrics."""
-        from replay import entry
+        from replay import unrecorded
         calls = []
 
         def replayed(given, output):
@@ -813,7 +1017,7 @@ class Replay(unittest.TestCase):
                 failures.write_text("not json\n" + json.dumps({"code": "METRICS_NOT_SERVED", "stage": "replay"}) + "\n")
             return {"path": str(output), "status": "passed" if "--metrics" in argv else "invalid", "problems": []}
 
-        with tempfile.TemporaryDirectory() as name, mock.patch.object(entry, "replay_unrecorded", side_effect=replayed):
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(unrecorded, "replay_unrecorded", side_effect=replayed):
             status, events, reports = rerun.replay({}, "c" * 32, b"", "S", "image", ["BTCUSDT"], START,
                                                         START + MINUTE, "3", "1000", Path(name) / "replay", "n", None, {})
             self.assertEqual([("--metrics" in argv, output.name) for argv, output in calls],
@@ -822,7 +1026,7 @@ class Replay(unittest.TestCase):
 
     def test_a_source_that_reads_metrics_and_klines_taker_buys_is_replayed_with_both(self):
         """Each refused replay names one: the last has both, and one that still fails is not run a fourth time."""
-        from replay import entry
+        from replay import unrecorded
         calls = []
 
         def replayed(given, output):
@@ -832,7 +1036,7 @@ class Replay(unittest.TestCase):
             failures.write_text(json.dumps({"code": ["KLINE_FLOW_NOT_SERVED", "METRICS_NOT_SERVED"][min(len(calls), 2) - 1]}) + "\n")
             return {"path": str(output), "status": "invalid", "problems": []}
 
-        with tempfile.TemporaryDirectory() as name, mock.patch.object(entry, "replay_unrecorded", side_effect=replayed):
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(unrecorded, "replay_unrecorded", side_effect=replayed):
             rerun.replay({}, "c" * 32, b"", "S", "image", ["BTCUSDT"], START, START + MINUTE, "3", "1000",
                          Path(name) / "replay", "n", None, {})
         self.assertEqual([output for _, output in calls], ["replay", "replay-kline-flow", "replay-kline-flow-metrics"])

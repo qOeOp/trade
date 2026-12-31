@@ -79,9 +79,9 @@ class Replays(unittest.TestCase):
                                   ["docker", "run", "--name", name, "image", *argv]),
                    mock.patch.object(held.entry, "_export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),
-                   mock.patch.object(held.entry, "audited",
+                   mock.patch.object(held.unrecorded, "audited",
                                      side_effect=lambda given, output, *_: {"status": "passed", "path": str(output)}),
-                   mock.patch.object(held.entry, "replay_unrecorded", side_effect=self.from_start),
+                   mock.patch.object(held.unrecorded, "replay_unrecorded", side_effect=self.from_start),
                    mock.patch.object(held.paths, "temporary_path", side_effect=Path),
                    mock.patch("engine.compare_reports.compare_reports",
                               side_effect=lambda reference, candidate: {"passed": not self.diverged})]
