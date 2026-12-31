@@ -44,7 +44,8 @@ time: it counts as the side connection's gap, with the reason, when that connect
 lines), else as unknown.
 
 A kline longer than a minute is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its
-close (the run's late_aggregate rows, engine.realtime.MarketRows), or decided without it (its kline_missing rows).
+close (the run's late_aggregate rows, engine.realtime.MarketRows), or decided without it (its kline_missing rows). A
+kline of any period that never came or that Live read from REST counts as one (live.compare.never_came).
 
 A first difference also carries, over the same span, the early bars of its contract with the largest lead (a live bar
 the run's clock stamped before its close: that clock was behind the venue's), its unknown bars and those in a gap of the side connection with the reasons, and the bars Binance

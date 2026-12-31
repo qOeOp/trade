@@ -22,7 +22,7 @@ positions every 20 s) repairs what a reconnect's replay misses; two agreeing rea
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
 after the read and is not unknown: one in flight only disagrees until it settles, and one known only as closed, or by a
-former ID, is judged unknown when the next read shows it again. No data is patched, and only a restart's
+former ID, is judged unknown when the next read shows it again. A kline is only ever Binance's own (engine.live_refetch), and only a restart's
 warm-up (design §3.3, §3.4) rebuilds the source's input. The same comparison runs every PERIODIC_SECONDS while entries are
 open, so a feed that looks connected but is dead is found too. While the account is flat, a connection near Binance's
 24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary.

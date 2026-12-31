@@ -117,9 +117,11 @@ def event(source, at: int, call: Callable[[], object], held: bool = True, trigge
     _settle(source, state, at, trigger)
 
 
-def _expected(source, close: int) -> set[str]:
+def expected(source, close: int) -> set[str]:
     """The klines the source is subscribed to whose latest close to come is the one before `close`, and the longer ones due
-    at `close` whose one before was lost that it waits for again (`_runner_awaits`)."""
+    at `close` whose one before was lost that it waits for again (`_runner_awaits`); none once `close` was handed."""
+    if close <= _state(source)["handed"]:
+        return set()
     came, again, found = _state(source)["came"], getattr(source, "_runner_awaits", None), set()
     for kind in strategy_runtime.klines_of(source)["bars"]:
         iid, period = parts(kind)
@@ -190,7 +192,7 @@ def _settle(source, state: dict, now: int, trigger) -> None:
         follow = kinds & strategy_runtime.klines_of(source)["flows"]
         alone = {kind for kind in follow if state["flows"].get(kind, (-1,))[0] != close}
         until = close + MINUTE_NS if late is None else late
-        if not ((late is not None or not _expected(source, close)) and not alone or state["seen"] >= until):
+        if not ((late is not None or not expected(source, close)) and not alone or state["seen"] >= until):
             _alert(source, state, until)
             break
         for kind in sorted(alone):

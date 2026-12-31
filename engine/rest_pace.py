@@ -101,6 +101,16 @@ def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = Tru
           sleep or time.sleep, count=False, stopped=stopped)
 
 
+def fits(origin: str, units: int) -> bool:
+    """Whether `units` of weight for public reads of `origin` fit now, all of them. It counts nothing: each is, as it goes out
+    (sent)."""
+    if units > WEIGHT_PER_MINUTE:
+        return False
+    with _lock:
+        return not _room(f"{urllib.parse.urlsplit(origin).netloc} weight", units, 60.0, WEIGHT_PER_MINUTE, time.monotonic(),
+                         count=False)
+
+
 def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, count: bool,
           stopped=lambda: False) -> None:
     while not stopped():
