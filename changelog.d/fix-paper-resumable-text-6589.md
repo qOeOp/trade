@@ -1,1 +1,0 @@
-- Fixed — skills: the authoring rules no longer advise a cancel timer, which kept a run from resuming on Paper. An entry's lifetime ends on the first one-minute bar at or after its deadline, and the rules name the subscriptions a resume needs (#6589).
