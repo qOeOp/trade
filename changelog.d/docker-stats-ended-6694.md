@@ -1,1 +1,0 @@
-- Fixed — The Paper page and a Paper start no longer answer 503 (`docker stats failed: EOF`) while another run's containers are being removed.
