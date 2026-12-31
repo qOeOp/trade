@@ -112,7 +112,7 @@ usable server time is an incomplete one (below); one whose read finds its contra
 (`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
-Three more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
+Four more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
 short may be uneven for a time.
 
 - `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
@@ -122,6 +122,12 @@ short may be uneven for a time.
   account that holds nothing at all ends it as `venue_flat`.
 - `entry_equity_fell`: the open positions' loss since the entry's submit took it past 3 times equity. It fits with their result at
   the submit; one that does not, because of more exposure or a smaller wallet, still ends the run.
+- `entry_margin_insufficient`: the account's free margin does not cover the entry. The limit of 3 times equity is for each contract, so
+  entries on several contracts can need more together. Nautilus denies one before it is sent (it asks a fixed 10% of the order's
+  value, whatever the leverage; the source gets `OrderDenied`), or Binance refuses it (`-2019`, at the account's leverage; the source gets
+  `OrderRejected`). The reason is in `reason`. Another entry the source sends in answer goes through the same checks. A
+  stop or a close refused so still ends the run. So does a stop order that enters (STOP_MARKET, STOP_LIMIT) once it has triggered:
+  Binance checks its margin only then, and what reaches the run (`REJECTED`) does not say why.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
@@ -178,7 +184,7 @@ claim hostile-code isolation for the source.
 
 ### Entries denied alone
 
-Each is denied natively and never sent, its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
 
 | Detail | When |
 |---|---|
@@ -186,6 +192,7 @@ Each is denied natively and never sent, its source is told (`OrderDenied`), and 
 | `entry_account_incomplete` | Binance's answer to its account read was incomplete |
 | `entry_position_smaller` | Binance holds less of the run's positions than the native cache |
 | `entry_equity_fell` | the open positions' loss since its submit took it past 3 times equity |
+| `entry_margin_insufficient` | the free margin does not cover it: Nautilus denied it, or Binance refused it (`-2019`; its source gets `OrderRejected`) |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
@@ -339,7 +346,7 @@ protective orders until flat.
 without the 120-second bound.
 
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
-itself denies and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
+itself denies, an entry short of margin (`entry_margin_insufficient`) and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
 (`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry (one that
 expires too soon for the wait is denied alone) and reads the account as
@@ -373,7 +380,7 @@ stops and fails the run too, without such a row.
 | `source_not_running` | yes | the source stopped, faulted or degraded by itself |
 | `warmup_failed` | yes | the warm-up failed and is not tried again |
 | `entry_admission_failed` | yes | an entry was refused, not denied alone |
-| `native_order_failure` | yes | Binance rejected or Nautilus denied an order |
+| `native_order_failure` | yes | Binance rejected or Nautilus denied an order, but not an entry short of margin |
 | `native_event_encoding` | yes | a native event could not be journaled |
 | `submission_unresolved` | yes | an order stayed unanswered for 120 seconds |
 | `protection_missing` | yes | a position was without stop coverage for 90 seconds |

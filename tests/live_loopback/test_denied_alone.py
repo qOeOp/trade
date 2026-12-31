@@ -3,6 +3,8 @@ one that meets a larger position still ends the run, on the loopback venue (#681
 
 import unittest
 
+from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id as decoded
+
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
 
 OTHER = "ETHUSDT"
@@ -54,7 +56,7 @@ class DeniedAloneTests(unittest.TestCase):
                 self.assertEqual(run.named("stopping"), [])
                 row = run.named("entry_denied")[number]
                 self.assertEqual(row["detail"], detail)
-                self.assertNotIn(row["client_order_id"], run.venue.submitted)
+                self.assertNotIn(row["client_order_id"], [decoded(sent) for sent in run.venue.submitted])
                 self.assertEqual(run.log().count(f"probe denied {row['client_order_id']} "), 1)
                 self.assertEqual((str(run.venue.position(SYMBOL, "LONG")), [algo.symbol for algo in run.venue.open_algos()]),
                                  ("0.002", [SYMBOL]))

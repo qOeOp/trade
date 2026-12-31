@@ -109,6 +109,14 @@ def with_submit_rate(rate):
     return mark
 
 
+def with_margin_rate(rate):
+    """Run the test on an instrument of which Nautilus asks `rate` times an order's value as margin, instead of none."""
+    def mark(test):
+        test.margin_rate = Decimal(rate)
+        return test
+    return mark
+
+
 class NativeEntryTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(rest_pace._spent, clear=True))  # each test its own minute of Binance's weight
@@ -148,7 +156,7 @@ class NativeEntryTests(unittest.TestCase):
         self.iid = InstrumentId.from_str("BTCUSDT-PERP.BINANCE")
         self.instrument = CryptoPerpetual(self.iid, Symbol("BTCUSDT"), Currency.from_str("BTC"),
             usdt, usdt, False, 2, 3, Price.from_str("0.01"), Quantity.from_str("0.001"), 0, 0,
-            margin_init=Decimal(0), margin_maint=Decimal(0))
+            margin_init=getattr(getattr(self, self._testMethodName), "margin_rate", Decimal(0)), margin_maint=Decimal(0))
         self.engine.add_venue(Venue("BINANCE"), OmsType.HEDGING, AccountType.MARGIN,
             [Money(10000, usdt)], base_currency=usdt, default_leverage=Decimal(1),
             book_type=BookType.L1_MBP, fee_model=MakerTakerFeeModel(Decimal(0), Decimal(0)))
@@ -929,6 +937,55 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(dict(self.session.gate_findings[str(self.source.strategy_id)]), {finding: 1})
         row = self.read_events("source_findings")[-1]
         self.assertEqual((row["findings"], row["finding_count"], row["entry_gate_findings"]), ([finding], 1, 1))
+
+    def goes_on_without(self, entry, position, stop, status):
+        """`entry` ended as `status` for its margin: denied alone, and neither its own report nor a later start fails the run for it."""
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, status)
+        [row] = self.read_events("entry_denied")
+        self.assertEqual((row["client_order_id"], row["detail"], row["reasons"]),
+                         (str(entry.client_order_id), "entry_margin_insufficient", []))
+        self.assertEqual(self.engine.cache.positions_open(strategy_id=self.source.strategy_id), [position])
+        self.assertEqual(self.engine.cache.order(stop.client_order_id).status, OrderStatus.ACCEPTED)
+        for ids in (self.session.denied, set()):  # a start again knows it from the journal
+            self.session.denied = ids
+            live_lifecycle.source_outcome(self.session, self.engine.cache)
+            self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+        return row
+
+    @with_margin_rate(120)
+    def test_an_entry_nautilus_denies_for_its_margin_is_denied_alone_and_the_next_one_goes(self):
+        """#6845; the owner, 2026-12-31. The first took 6,000 of the 10,000 USDT, and no margin is kept for a position here."""
+        position, stop = self.owned_position(), self.stop()
+        self.reader.release.set()
+        entry, following = self.limit("1.000", "95.00"), self.limit("0.500", "95.00")
+        self.source.submit_order(entry)
+        self.source.submit_order(following)
+        for _ in range(2):
+            self.session.account_observation.result.result(timeout=2)
+            commands.dispatch_entry(self.session)
+            self.advance()
+        row = self.goes_on_without(entry, position, stop, OrderStatus.DENIED)
+        self.assertRegex(row["reason"], "^INITIAL_MARGIN_EXCEEDS_FREE_BALANCE: ")
+        self.assertEqual(self.engine.cache.order(following.client_order_id).status, OrderStatus.ACCEPTED)
+
+    def test_a_refusal_for_margin_ends_the_run_unless_it_is_an_entry_binance_certainly_did_not_take(self):
+        entry, stop = self.engine.cache.order(self.owned_position().opening_order_id), self.stop()
+        margin = live_source_runtime.NOT_TAKEN + "Binance error -2019 (HTTP 400): Margin is insufficient."
+        for order, reason, ends in ((entry, margin, False), (stop, margin, True),
+                                    (entry, live_source_runtime.NOT_TAKEN + "Binance error -4131 (HTTP 400): x", True),
+                                    (entry, "REJECTED", True),  # a conditional entry's end once triggered: no cause to tell
+                                    (entry, "INFLIGHT_TIMEOUT", True)):  # Binance may hold it
+            with self.subTest(order=order.order_type, reason=reason):
+                self.session.stopping = self.session.failed = self.session.native_order_failure = False
+                before = len(self.read_events("entry_denied"))
+                event = type("OrderRejected", (), {"client_order_id": order.client_order_id, "reason": reason,
+                                                   "to_dict": lambda self: {"type": "OrderRejected"}})()
+                self.source.on_order_denied(event)  # its own handler reports it as a finding, first
+                self.source.on_order_event(event)
+                self.assertEqual((self.session.failed, self.session.stopping), (ends, ends))
+                counted = self.session.gate_findings.get(str(self.source.strategy_id), {})
+                self.assertEqual(counted.get(f"order denied {order.client_order_id}: {reason}", 0), int(reason == margin))
+                self.assertEqual(len(self.read_events("entry_denied")) - before, not ends)
 
     def test_a_denial_that_is_not_the_gates_still_fails_the_start_by_the_sources_report(self):
         """A denial the native risk engine makes (here the submit rate) is not the entry gate's: the source's report

@@ -427,7 +427,8 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
 # Why an entry was denied alone, for the denials the user is told of (views.TOLD_DENIALS).
 DENIED = {"entry_account_incomplete": "Binance's answer about the account was incomplete",
           "entry_position_smaller": "Binance holds less of a position than the run's records. Working entries are canceled and entries stay closed until the two agree",
-          "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity"}
+          "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity",
+          "entry_margin_insufficient": "the account's free margin does not cover it"}
 
 
 def _open(run: dict) -> str:
@@ -468,8 +469,8 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             noticed = noticed or row["detail"] == "entry_position_smaller"
             if any(key == told for told, _ in result):
                 continue
-            result.append((key, f"{name}: an entry was not sent: {DENIED[row['detail']]}. The run goes on and closes "
-                                "nothing because of it. The strategy misses this entry, so long and short may be uneven."))
+            result.append((key, f"{name}: an entry was refused: {DENIED[row['detail']]}. This neither ends the "
+                                "run nor closes a position. The strategy misses this entry, so long and short may be uneven."))
         elif event == "entries_checking":
             noticed = True
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
