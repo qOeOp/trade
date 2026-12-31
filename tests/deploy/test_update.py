@@ -805,7 +805,9 @@ class CutoverTests(unittest.TestCase):
                 self.assertIn(("stop", names.container("paper", names.EARLIER)), docker.calls)
                 docker.calls.clear()
                 docker.broken = broken
-                with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
+                in_place = {names.EARLIER: self.running}
+                with patch("deploy.update.services", side_effect=lambda _, project: in_place.get(project, {})), \
+                        redirect_stdout(io.StringIO()):
                     if broken:
                         with self.assertRaisesRegex(RuntimeError, "interrupted"):
                             cutover.run(journal, now, before)
