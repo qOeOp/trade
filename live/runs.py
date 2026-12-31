@@ -9,6 +9,7 @@ up its containers and network; its directory remains the execution record.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 import hashlib
 import os
 from pathlib import Path
@@ -95,8 +96,16 @@ def host_events(directory: Path) -> list[dict]:
     return state.events(directory / "lifecycle.jsonl")
 
 
+def launches(rows: Iterable[dict]) -> list[dict]:
+    """The launches among a run's lifecycle rows, but those proven never to have run (host.never_ran): such a launch
+    says nothing of the run, which stands as before it."""
+    rows = list(rows)
+    never = {row.get("container") for row in rows if row.get("event") == "launch_never_ran"}
+    return [row for row in rows if row.get("event") == "launch_requested" and row.get("container") not in never]
+
+
 def latest_launch(directory: Path) -> dict | None:
-    return next((row for row in reversed(host_events(directory)) if row["event"] == "launch_requested"), None)
+    return next(reversed(launches(host_events(directory))), None)
 
 
 def _flat(directory: Path, run_id: str) -> str | None:
@@ -126,7 +135,7 @@ def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> b
 
 def started(directory: Path) -> bool:
     """Whether any launch ran the run's strategy: a start after one is a restart, which needs no Paper check or passphrase."""
-    return any(row.get("mode") == "run" for row in host_events(directory))
+    return any(row.get("mode") == "run" for row in launches(host_events(directory)))
 
 
 def month_due_locked(root: Path, run_id: str, now_ns: int) -> tuple[str, list[str]] | None:
@@ -147,9 +156,12 @@ def write_month_locked(root: Path, run_id: str, month: str, data: bytes) -> None
 
 def restarts_due(directory: Path, now_ns: int) -> bool:
     """Whether the control may start an interrupted run again: fewer than RESTARTS_PER_HOUR restarts (the run
-    launches after the first start) in the last hour."""
-    launches = [row for row in host_events(directory) if row["event"] == "launch_requested" and row.get("mode") == "run"]
-    return sum(now_ns - row.get("observed_ns", 0) < HOUR_NS for row in launches[1:]) < RESTARTS_PER_HOUR
+    launches after the first start, one that never ran included) in the last hour."""
+    rows = host_events(directory)
+    asked = [row for row in rows if row["event"] == "launch_requested" and row.get("mode") == "run"]
+    first = next((row for row in launches(rows) if row.get("mode") == "run"), None)
+    again = asked[asked.index(first) + 1:] if first else []
+    return sum(now_ns - row.get("observed_ns", 0) < HOUR_NS for row in again) < RESTARTS_PER_HOUR
 
 
 def active_run(root: Path) -> str | None:
@@ -170,8 +182,8 @@ def holder(rows: Iterable[dict]) -> str | None:
 def _never_armed(root: Path, run_id: str, directory: Path, manifest: dict) -> bool:
     """A runner constructs its source only after arming, so an exited unarmed runner placed no order."""
     # Containers first: a runner still alive could arm between the file check and its inspection.
-    for launch in host_events(directory):
-        if launch["event"] == "launch_requested" and launch["mode"] != "preflight":
+    for launch in launches(host_events(directory)):
+        if launch["mode"] != "preflight":
             # Every launch: a timed-out `docker run` can stay alive behind a later one, and a missing
             # container proves nothing.
             actual = inspect_runner(root, run_id, directory, manifest, launch)
@@ -207,8 +219,10 @@ def _release_reason(root: Path, run_id: str, launch: dict) -> str | None:
 
 def recycled(directory: Path) -> dict | None:
     """The record of a removal that still describes the run; a later launch starts over."""
-    for row in reversed(host_events(directory)):
-        if row["event"] == "launch_requested":
+    rows = host_events(directory)
+    ran = launches(rows)
+    for row in reversed(rows):
+        if row["event"] == "launch_requested" and row in ran:
             return None
         if row["event"] == "recycled":
             return row
@@ -220,7 +234,7 @@ def settled_state(root: Path, run_id: str, launch: dict | None) -> str | None:
     if launch is None or active_run(root) == run_id:
         return None
     reason = _release_reason(root, run_id, launch)
-    if reason == "never_armed":
+    if reason == "never_armed" and launch["mode"] != "preflight":  # after a check it is of a start that never ran
         return "not_armed"
     if reason == "native_and_venue_flat":
         return "reconciled_flat" if launch["mode"] == "reconcile" else "clean_stopped"
@@ -258,8 +272,9 @@ _REMOVED: dict[Path, tuple[tuple[int, int, int, int], float]] = {}
 REMOVED_SECONDS = 600
 
 
-def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict) -> None:
-    """Give up an ended run's resources, keeping what `live logs` reads. Never changes the run's result."""
+def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict | None) -> None:
+    """Give up the resources of an ended run, or of one no launch of which ran, keeping what `live logs` reads. Never
+    changes the run's result."""
     lifecycle = directory / "lifecycle.jsonl"
     identity = _identity(lifecycle)
     removed = _REMOVED.get(directory)
@@ -277,7 +292,7 @@ def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict
             exit_code = 0 if result in FLAT.values() else None
             for item in containers:
                 name = item["Name"].removeprefix("/")
-                if name == launch["container"]:
+                if launch and name == launch["container"]:
                     exit_code = item["State"].get("ExitCode")
                 output = host_runtime.docker("logs", item["Id"])
                 if output.returncode:
@@ -491,18 +506,18 @@ def _network(root: Path, run_id: str, directory: Path, manifest: dict) -> dict:
 
 
 def sent_locked(root: Path, run_id: str, request_id: str) -> bool:
-    """Whether launch `request_id` was already made of this run (a request sent again), which is not made twice. A
-    request ID already used for another mode or run was refused before (control._require_unused)."""
+    """Whether launch `request_id` was already made of this run (a request sent again), which is not made twice; one
+    that never ran is made by the same request. A request ID already used for another mode or run was refused before (control._require_unused)."""
     directory, _ = read_manifest(root, run_id)
-    return any(row["event"] == "launch_requested" and row.get("request_id") == request_id
-               for row in host_events(directory))
+    return any(row.get("request_id") == request_id for row in launches(host_events(directory)))
 
 
 def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, request_id: str | None = None,
                   reconciled: Callable[[dict], None] | None = None) -> dict:
     """Start the run's runner once. `launch_requested` (with `request_id`) is durable before `docker run`, so the same
     request never starts a second one (sent_locked). While the latest launch's container cannot be found and was not
-    recycled, nothing new is launched: it may still be alive."""
+    recycled, nothing new is launched: it may still be alive. One proven never to have run (`launch_never_ran`) leaves
+    the run as it was: a first start gives the account back and is asked again with all its checks."""
     if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     directory, manifest = read_manifest(root, run_id, *RUNTIME, "credential_binding", *["evidence"] * (mode == "run"))
@@ -515,7 +530,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
-    if recorded and recorded["state"] in REPEATABLE and not state.since_removal(directory):
+    if recorded and recorded["state"] in {*REPEATABLE, "prepared"} and not state.since_removal(directory):
         # A removal cut short must not leave old resources for this launch to adopt unrecorded.
         host_runtime.remove_resources(root, run_id, host_runtime.owned_containers(root, run_id))
     active = active_run(root)
@@ -541,7 +556,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         # (which comes before a first start) the latest launch of a started run that may hold the slot and exposure
         # (#4994: interrupted or unresolved, whose restart and unresolved notice it would end).
         if mode != "run" and (mode == "preflight" and any(row.get("mode") not in {None, "preflight"}
-                                                          for row in host_events(directory))
+                                                          for row in launches(host_events(directory)))
                               or (recorded["state"] if recorded else settled_state(root, run_id, latest)
                                   or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE):
             raise state.fail("LIVE_RUN_MISSING", "this run was started or has ended; prepare a new run-id")
@@ -573,9 +588,15 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         if host_runtime.container_identity(root, run_id, directory, manifest, runner, "runner", mode=mode,
                       credentials_path=credentials_path, container_id=identifier) is None:
             raise state.fail("LIVE_DOCKER_UNAVAILABLE", "the launched runner cannot be verified")
-    except Exception:
-        state.append(directory / "lifecycle.jsonl", "launch_unresolved", run_id, mode=mode)
-        raise
+    except Exception as exc:
+        if not host_runtime.never_ran(runner, run_id, exc):
+            state.append(directory / "lifecycle.jsonl", "launch_unresolved", run_id, mode=mode)
+            raise
+        state.append(directory / "lifecycle.jsonl", "launch_never_ran", run_id, container=runner)
+        with suppress(LiveRefusal, OSError):  # else the control's next pass gives back the account and what was made for it
+            maintain_locked(root, run_id)
+        raise state.fail("LIVE_DOCKER_UNAVAILABLE", "Docker could not start the runner, which never ran: the run is as "
+                                                    "it was before, and may be asked for again") from exc
     state.append(directory / "lifecycle.jsonl", "container_started", run_id, mode=mode, container=runner,
                  container_id=identifier)
     return {"run_id": run_id, "mode": mode, "state": "starting", "write_status": "written",
@@ -659,7 +680,9 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
         result, exit_code, killed = _outcome(root, run_id, directory, manifest, launch)
     else:
         result, exit_code, killed = _outcome(root, run_id, directory, manifest, launch, release=False)
-    if maintain and launch and result in ENDED and active_run(root) != run_id:
+    unused = launch is None and (recorded or any(row["event"] in {"network_created", "launch_never_ran"}
+                                                 for row in host_events(directory)))
+    if maintain and (launch and result in ENDED or unused) and active_run(root) != run_id:
         _recycle(root, run_id, directory, result, launch)
     state.declared(manifest, *SHOWN)
     return {"run_id": run_id, "state": result, "mode": launch["mode"] if launch else None,

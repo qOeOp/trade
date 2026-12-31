@@ -74,7 +74,12 @@ no reply it offers **Send again**, which sends the same request: a published pre
 `launch_requested` row exists is not made again, and a save cut short finishes. The same ID naming another operation is
 `LIVE_REQUEST_CONFLICT`. `launch_requested` is fsynced before `docker run` under a deterministic container name; while that
 container cannot be found, no new launch of the run is made, the control's own restart included (`LIVE_DOCKER_UNAVAILABLE`),
-and STOP stays available.
+and STOP stays available. One case is settled at once: `docker run` answered an error, and Docker says there is no such
+container, or one created and never started, which is removed (`launch_never_ran`). The run is then as it was before: a first
+start gives the account and its network back and can be asked again, by the same request too, with its Paper check and
+passphrase; an interrupted run is started again,
+within the control's restarts an hour. After a timeout, or while Docker does not answer, the runner may be alive and the
+account stays held; so it does where the disk is too full to write that row.
 
 **Native settings.** The execution client and the source run native `HEDGING` with `use_position_ids=False` (virtual
 positions, one per entry order, on the account's LONG and SHORT sides) and UUID client order IDs; allocation, initialization
