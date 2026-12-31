@@ -270,6 +270,20 @@ class SetupTests(unittest.TestCase):
         cutover.return_value.assess.assert_not_called()
         self.assertEqual(len(self.ups()), 2)
 
+    def test_the_memory_caps_are_sized_by_an_install_and_an_update_alone(self):
+        """On the version in use new caps would recreate the ledger and mcp, whose replays run: nothing asked first."""
+        def sized(cap: str):
+            return patch.object(setup, "limits", lambda memory: {"TRADE_SIZED_LEDGER_MEMORY": cap})
+        with sized("2048m"):
+            self.prepare()
+        with sized("4096m"):
+            self.assertEqual(self.prepare(task="t2")[1]["message"], "same")
+            self.assertEqual(read_env(self.env)["TRADE_SIZED_LEDGER_MEMORY"], "2048m")
+            with patch.object(setup, "Cutover") as cutover:
+                cutover.return_value.assess.return_value = ({}, "same")
+                self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t3")[1]["message"], "update")
+        self.assertEqual(read_env(self.env)["TRADE_SIZED_LEDGER_MEMORY"], "4096m")
+
     def test_an_update_within_the_line_moves_every_service_and_makes_what_it_mounts(self):
         self.prepare()
         self.docker.containers[setup.MARKET_IMPORT] = {"state": "running", "env": str(self.env.resolve()),

@@ -1,0 +1,6 @@
+- Fixed — Deployment: `prepare` on the version in use no longer writes new memory caps, which could recreate the ledger and the research service while a replay ran. They are sized at an install and at an update, as documented; after giving Docker more memory, the next update takes it up (#6790).
+- Fixed — Deployment: the last check of an install or an update also covers the Docker API of the research service (`docker-api-mcp`) (#6790).
+- Fixed — Market: when a day of aggTrades in the cache does not parse, the month is read again once if Binance has published another archive of it since, as for klines. Before, that contract's trades stopped, and a restart read the same copy again (#6790).
+- Fixed — Ledger: `evidence add` refuses the names registrations store their cited sources under (`source-` and 64 hex digits), and a registration no longer takes a bundle of that name with other content for its own (#6790).
+- Fixed — `replay report --reproduction-trial` without its directory is refused instead of ignored (#6790).
+- Fixed — Paper: a checkpoint that waits for a funding or open-interest row on its way is called normal in the log, like the other waits (#6777).

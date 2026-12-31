@@ -638,8 +638,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         def insert(c, op):
             pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
             for name, files in sources:
-                if not _bundle_exists(c, name):  # named by its content: an existing one is this one
-                    evidence.write_files(c, name, files, kind="source")
+                evidence.write_files(c, name, files, kind="source")  # one stored already is this one, or refused
             require_line_records(c, held["line_id"], plan["retry_of"])
             points = validate(c, plan, execution, binding=False, line=held)
             design = plan["comparison"] or {}

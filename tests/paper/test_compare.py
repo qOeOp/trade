@@ -712,12 +712,12 @@ class ExportTests(unittest.TestCase):
 
         exported = {"root": "/tmp/export", "fresh": True}
         with tempfile.TemporaryDirectory() as name, \
-                mock.patch.object(entry, "_export", return_value=({}, exported)) as export, \
+                mock.patch.object(entry.registration_inputs, "market_inputs", return_value=exported) as export, \
                 mock.patch.object(entry.registration_seams, "current",
                                   mock.Mock(resolve_runtime=mock.Mock(return_value={"runtime_contract": "c"}),
                                             inspect_runtime=mock.Mock(side_effect=RuntimeError("stop")))), \
                 mock.patch.object(entry.registration_inputs, "cleanup") as cleanup:
             with self.assertRaises(RuntimeError):
-                replays.replay_unrecorded(unrecorded(at="c" * 40), Path(name) / "out")
-        self.assertIs(export.call_args.args[3], True)
+                replays.replay_unrecorded(unrecorded(at="c" * 40, argv=["--start", "2025-01-01T00:00:00Z", "--end", "2025-01-02T00:00:00Z", "--symbols", "BTCUSDT"]), Path(name) / "out")
+        self.assertIs(export.call_args.args[5], True)
         cleanup.assert_called_once_with(exported)

@@ -525,7 +525,7 @@ COMMANDS = [
     command(research_graph, "research", "graph", "the line as a research-graph@4 document, read from the ledger only", (
         "nothing",
         "format (research-graph@4), source, scope {ledger_commit, start, end}, line (with gates [{code, message}], "
-        "the gates `research state` reads before the next registration), candidates [{id, parent, "
+        "of the gates `research state` reads those the ledger alone decides), candidates [{id, parent, "
         "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source); a "
         "comparison another refusal blocks is null, but an unreachable market is refused"),
          LEDGER, option("--line", help="research line name (default: the only open line; needed when several "

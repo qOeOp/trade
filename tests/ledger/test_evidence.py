@@ -41,7 +41,7 @@ class EvidenceShapeTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.code(name, [good]), "INVALID_BUNDLE_NAME")
         for name in ("trial-3-start", "trial-3-capture", "trial-3-recovery", "trial-3-recovery-1",
-                     "lifecycle-" + "m" * 32):
+                     "lifecycle-" + "m" * 32, "source-" + "0" * 64):
             with self.subTest(name=name):
                 self.assertEqual(self.code(name, [good]), "RESERVED_BUNDLE")
 
