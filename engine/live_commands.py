@@ -352,7 +352,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         if pending.held:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
-        session.group[:] = [*(session.group if shared else ()), pending.order.client_order_id]
+        session.group.append(pending.order.client_order_id)
         session.group_room -= 1
         pending.submit(pending.order, client_id=pending.client_id)
         return pending, (snapshot, observation)

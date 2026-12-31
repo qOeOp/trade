@@ -119,7 +119,7 @@ class Session:
     journal_failed: bool = False
     account_reader: Any = None
     account_observation: AccountObservation | None = None
-    group: list = field(default_factory=list)  # the client order IDs of the entries sent on the last read (engine.live_observation.may_leave)
+    group: list = field(default_factory=list)  # the client order IDs of the entries sent that may hold the next back (engine.live_observation.may_leave)
     group_room: int = 1  # how many more that read may release
     pending_entries: list[PendingEntry] = field(default_factory=list)  # entries not yet sent, in order
     # Entries their source cancelled while they waited, to be ended natively (engine.live_commands.end_canceled).

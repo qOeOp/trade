@@ -111,7 +111,7 @@ show makes all of them wait for a new one. One read releases at most 5 entries (
 known only once those have left. Where entries fill at once and the strategy submits each stop in the fill's callback, a connection
 lost while the stops are on the way leaves at most those 5 without one; entries that rest can fill together, however they left. The next read begins:
 
-- for up to 5 more, once each entry of the last read is answered and what filled has its stop confirmed by Binance; an entry that rests holds nothing back;
+- for up to 5 more, once each entry sent is answered and what filled has its stop confirmed by Binance; an entry that rests holds nothing back;
 - for one, while a fill waits for its strategy to submit the stop (it has a minute): a strategy that submits it in the fill's callback gets the faster pace, no other loses an entry by waiting;
 - not at all while Binance has not answered an entry or a stop. An order without an answer for 10 seconds closes the gate, as before (below).
 

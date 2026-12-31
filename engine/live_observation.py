@@ -123,30 +123,38 @@ def query_account(session, source) -> None:
         session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
+def answered(order) -> bool:
+    return order.is_closed or order.is_open and order.venue_order_id is not None  # a cancel may be asked for before the answer
+
+
+def allows(session, cache, identity) -> int:
+    """How many entries one that was sent lets leave next: may_leave."""
+    order = cache.order(identity)
+    if order is None or not answered(order):
+        return 0
+    if not order.filled_qty.as_decimal() or symbol_of(order.instrument_id) in session.settlement.unbooked:
+        return GROUP
+    position = None if (owned := cache.position_id(identity)) is None else cache.position(owned)
+    if position is None:
+        return 0  # its fill is known before its position
+    held = position.quantity.as_decimal() * (1 if position.side == PositionSide.LONG else -1)
+    orders = protection.of_position(cache, position, session.matching)
+    if str(position.id) in session.closed_at_venue or protection.covered(held, orders) or protection.filling(held, orders)[1]:
+        return GROUP
+    return int(all(answered(one) for one in protection.orders_of(cache, position.id) if one.is_reduce_only))
+
+
 def may_leave(session) -> int:
-    """How many entries the next account read may release: GROUP once each entry sent on the last read is answered and what has filled
-    of it has its stop confirmed by Binance (engine.protection) or is closed; one while a fill waits for its source to submit a stop,
-    for which it has a minute; none while Binance has not answered an entry or a stop. One that rests holds nothing back."""
+    """How many entries the next account read may release: GROUP once each entry sent is answered and what has filled of it has its stop
+    confirmed by Binance (engine.protection) or is closed; one while a fill waits for its source to submit a stop, for which it has a
+    minute; none while Binance has not answered an entry or a stop. One that rests holds nothing back. An entry that ended and holds
+    nothing back is forgotten."""
     if not session.group:
         return GROUP
-    found, cache = GROUP, native_cache(session.any_source())
-    for identity in session.group:
-        order = cache.order(identity)
-        if order is None or not (order.is_open or order.is_closed):
-            return 0
-        if not order.filled_qty.as_decimal() or symbol_of(order.instrument_id) in session.settlement.unbooked:
-            continue
-        position = None if (owned := cache.position_id(identity)) is None else cache.position(owned)
-        if position is None:
-            return 0  # its fill is known before its position
-        held = position.quantity.as_decimal() * (1 if position.side == PositionSide.LONG else -1)
-        orders = protection.of_position(cache, position, session.matching)
-        if str(position.id) in session.closed_at_venue or protection.covered(held, orders) or protection.filling(held, orders)[1]:
-            continue
-        if any(one.is_reduce_only and not (one.is_open or one.is_closed) for one in protection.orders_of(cache, position.id)):
-            return 0
-        found = 1
-    return found
+    cache = native_cache(session.any_source())
+    found = {identity: allows(session, cache, identity) for identity in session.group}
+    session.group[:] = [identity for identity, room in found.items() if room < GROUP or not cache.order(identity).is_closed]
+    return min(found.values())
 
 
 def together(one, other) -> bool:
@@ -157,10 +165,10 @@ def together(one, other) -> bool:
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
     """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
     is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
-    share the next ones, GROUP to each."""
-    waiting, place, size = session.pending_entries[:entries], 0, 0
+    share the next ones, as many to each as may leave now."""
+    waiting, place, size, room = session.pending_entries[:entries], 0, 0, max(may_leave(session), 1)
     for number, pending in enumerate(waiting):
-        if number and (place == 0 or size == GROUP or not together(waiting[number - 1], pending)):
+        if number and (place == 0 or size == room or not together(waiting[number - 1], pending)):
             place, size = place + 1, 0
         size += 1
         order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)

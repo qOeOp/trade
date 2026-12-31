@@ -13,6 +13,7 @@ from decimal import Decimal
 from functools import partial
 import gc
 import hashlib
+import functools
 import json
 from pathlib import Path
 import tempfile
@@ -1578,15 +1579,15 @@ class NativeEntryTests(unittest.TestCase):
                     pending = SimpleNamespace(bar=None,
                         order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + expires * 10**9),
                         deadline_ns=None if held is None else now + held * 10**9)
-                    self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=[pending]), seconds), fits)
+                    self.assertEqual(live_observation.can_wait(SimpleNamespace(group=[], pending_entries=[pending]), seconds), fits)
             first, last = (SimpleNamespace(bar=None, order=SimpleNamespace(time_in_force=tif, expire_time_ns=now + 613 * 10**9), deadline_ns=None)
                            for tif in (TimeInForce.GTC, gtd))
             for queue, entries, fits in (([first, last], 1, True), ([first, last], 2, True), ([first, first, last], 3, False)):
-                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=queue), 0, entries), fits)
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(group=[], pending_entries=queue), 0, entries), fits)
             for closes, fits in (((1,) * 6, True), ((1,) * 7, False), ((None,) * 4, False), ((1, 1, 2, 2), False)):  # 20 seconds to spare
                 waiting = [SimpleNamespace(bar=close and SimpleNamespace(ts_event=close), deadline_ns=now + 20 * 10**9,
                                            order=SimpleNamespace(time_in_force=TimeInForce.GTC)) for close in closes]
-                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=waiting), 5, 101), fits)
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(group=[], pending_entries=waiting), 5, 101), fits)
         for wait, begun, refreshes in ((True, 0, 2), (False, 0, 1), (True, -29, 1)):  # begun 29 seconds ago
             with self.subTest(wait=wait, begun=begun), patch.object(Strategy, "query_account") as refresh, \
                     patch.object(live_observation, "can_wait", return_value=wait):
@@ -2275,7 +2276,7 @@ class NativeEntryTests(unittest.TestCase):
         for pending in self.session.pending_entries[1:]:
             pending.queued = read.begun + 0.001
         self.assertEqual(self.dispatched(*entries), ([True] + [False] * 4, 2))
-        for sent, reads in ((2, 3), (3, 4), (5, 4)):  # the third rests, so the last two share a read
+        for sent, reads in ((2, 3), (3, 4), (4, 5), (5, 5)):  # also behind the third, which rests
             self.session.account_observation.begun = time.monotonic()
             self.assertEqual(self.dispatched(*entries), ([True] * sent + [False] * (5 - sent), reads))
         self.assertEqual(self.read_events("entry_held"), [])
@@ -2316,6 +2317,45 @@ class NativeEntryTests(unittest.TestCase):
             self.session.account_observation.begun = time.monotonic()
             with patch.object(commands, "outgrown", side_effect=lambda _, pending, *__: pending.order is entries[2]):
                 self.assertEqual(self.dispatched(*entries), ([True] * 4, 2))
+
+    def test_what_an_entry_that_was_sent_lets_leave_next(self):
+        """engine.live_observation.allows, on a LONG and on a SHORT."""
+        full = live_observation.GROUP
+        for side, price, stop_side, trigger in ((OrderSide.BUY, "100.00", OrderSide.SELL, "90.00"), (OrderSide.SELL, "99.00", OrderSide.BUY, "110.00")):
+            with self.subTest(side):
+                self.doCleanups()
+                self.setUp()
+                entry = self.admit(self.source.order_factory.limit(self.iid, side, Quantity.from_str("0.100"), Price.from_str(price)))
+                self.advance("99.00", "100.00")
+                cache, settlement = self.engine.cache, self.session.settlement
+                [position] = cache.positions_open()
+                allows = functools.partial(live_observation.allows, self.session, cache, entry.client_order_id)
+                self.assertEqual(allows(), 1)
+                early = Mock(order=cache.order, position_id=lambda _: None)
+                self.assertEqual(live_observation.allows(self.session, early, entry.client_order_id), 0)  # its position is not known yet
+                with patch.object(settlement, "unbooked", {"BTCUSDT"}):
+                    self.assertEqual(allows(), full)
+                with patch.object(self.session, "closed_at_venue", {str(position.id)}):
+                    self.assertEqual(allows(), full)
+                with patch.object(live_observation.protection, "filling", return_value=(0, True)):  # a triggered stop is closing it
+                    self.assertEqual(allows(), full)
+                stop = self.source.order_factory.stop_market(self.iid, stop_side, Quantity.from_str("0.100"), Price.from_str(trigger), reduce_only=True)
+                self.source.submit_order(stop, position_id=position.id)
+                self.assertEqual(allows(), 0)
+                self.advance("99.00", "100.00")
+                self.assertEqual(allows(), full)
+
+    def test_an_order_whose_cancel_was_asked_for_before_its_answer_is_unanswered(self):
+        for venue_id, closed, expected in ((None, False, False), ("1", False, True), (None, True, True)):
+            order = SimpleNamespace(is_open=not closed, is_closed=closed, venue_order_id=venue_id)
+            self.assertEqual(live_observation.answered(order), expected)
+
+    def test_a_wait_is_judged_at_the_pace_the_entries_leave_at_now(self):
+        waiting = [SimpleNamespace(bar=SimpleNamespace(ts_event=1), deadline_ns=time.time_ns() + 30 * 10**9,
+                                   order=SimpleNamespace(time_in_force=TimeInForce.GTC)) for _ in range(6)]
+        for room, fits in ((live_observation.GROUP, True), (1, False), (0, False)):
+            with patch.object(live_observation, "may_leave", return_value=room):
+                self.assertEqual(live_observation.can_wait(SimpleNamespace(pending_entries=waiting), 5, 6), fits)
 
     def test_what_happens_while_one_of_a_batch_is_sent_holds_the_rest_back(self):
         """A stop, a closed gate or a refused close: the read is used no more."""
