@@ -32,7 +32,9 @@ PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a la
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
 KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
-KEPT_SECONDS = 600  # how long an entry tool's ended setup waits to be read before the services' upgrade takes the name
+KEPT_SECONDS = 600  # how long an entry tool's ended setup waits to be read before the services' upgrade takes the name,
+# and how long a check's outcome is told as the present one (Setup.old)
+START_SECONDS = 2 * JOIN_SECONDS  # a setup container's creation and start: two steps
 
 
 def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
@@ -120,10 +122,10 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     connection's group, the data directory at its own path, the release as an argument; with no capabilities, no new
     privileges and a read-only root but for a tmpfs /tmp. `action`: that of deploy/setup.py an entry tool starts, else the
     services' own upgrade (Setup.kind), a prepare. `home`, the data directory and its owner (uid:gid), else both read
-    from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken by a running setup (another
-    session's start) is that session's, as is an entry tool's unread outcome, but against the services' own upgrade
-    only for KEPT_SECONDS after it ended; another that never started or ended is removed. RuntimeError when Docker
-    refuses a step."""
+    from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken is
+    left to its holder: a running setup (another session's), one another call created less than START_SECONDS ago, and
+    an entry tool's unread outcome, but against the services' own upgrade, and a check's against a new check, only for
+    KEPT_SECONDS after it ended. Another that never started or ended is removed. RuntimeError when Docker refuses a step."""
     call = _caller(socket_path)
 
     data, user = home or services_home(call)
@@ -151,12 +153,14 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
     if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-        ended = held.get("State", {}).get("Status")
+        ended, kind = held.get("State", {}).get("Status"), (held.get("Config", {}).get("Labels") or {}).get(KIND)
+        if ended == "created" and _since(held.get("Created")) < START_SECONDS:
+            return  # its call starts it now (#6825)
         if ended not in ("created", "exited", "dead") or (  # running: that session's
-                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT
-                and (action or _ended_since(held) < KEPT_SECONDS)):
+                ended != "created" and kind in KEPT
+                and (action and not action == kind == "check" or _since(held["State"].get("FinishedAt")) < KEPT_SECONDS)):
             return  # an entry tool's outcome, unread: it stays for that tool, but not for ever
-            # against the services' own upgrade, which nothing else would start (#5842)
+            # against the services' own upgrade, which nothing else would start (#5842), nor against a new check (Setup.old)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
@@ -168,10 +172,10 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         raise
 
 
-def _ended_since(held: dict) -> float:
-    """Seconds since the container `held` ended (Docker's State.FinishedAt); infinite when Docker does not say."""
-    with suppress(KeyError, ValueError):
-        return time.time() - datetime.fromisoformat(held["State"]["FinishedAt"]).timestamp()
+def _since(stamp: str | None) -> float:
+    """Seconds since Docker's timestamp `stamp`; infinite when Docker does not say."""
+    with suppress(TypeError, ValueError):
+        return time.time() - datetime.fromisoformat(stamp or "").timestamp()
     return float("inf")
 
 
@@ -180,14 +184,21 @@ class Setup:
     """The setup container Docker holds (§4.2). `kind`: the action of one an entry tool started (KEPT), which that tool
     reads once, or "upgrade", the services' own, which every session reads until the next takes the name. `state`:
     {"state": "running"}, or, ended, the task state it printed last (its version, state done, refused or failed, code
-    and message)."""
+    and message). `age`: seconds since it ended."""
     id: str
     kind: str
     state: dict
+    age: float = 0
 
     @property
     def running(self) -> bool:
         return self.state["state"] == "running"
+
+    @property
+    def old(self) -> bool:
+        """A check's outcome that says what `prepare` would have done then, not now (#6829). A prepare's is told at any
+        age: dropping it would start an install."""
+        return self.kind == "check" and self.age > KEPT_SECONDS
 
 
 def setup_container(socket_path: str) -> Setup | None:
@@ -197,7 +208,8 @@ def setup_container(socket_path: str) -> Setup | None:
     if not state.get("Running") and state.get("Status") not in ("exited", "dead"):
         return None  # none, or one another session creates or never started: the next start removes it
     return Setup(held["Id"], (held["Config"].get("Labels") or {}).get(KIND, ""),
-                 {"state": "running"} if state.get("Running") else _ended(socket_path, held))
+                 {"state": "running"} if state.get("Running") else _ended(socket_path, held),
+                 0 if state.get("Running") else _since(state.get("FinishedAt")))
 
 
 def remove_setup(socket_path: str, container: str) -> None:
