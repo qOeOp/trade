@@ -17,6 +17,16 @@ Each changed question judged a constructed answer that follows the skill and the
 sonnet 102/102, haiku 91/102. In 8 of haiku's 11 misses its reason supports the intended verdict and it then states the other. Asking for
 the verdict before the reason gave haiku 77/100. Three runs of a case cannot tell 2/3 from 3/3.
 
+## Two cases that failed right answers (#6832, 2026-12-31)
+
+- `research-round/reviewer-reads-older-image-stubs`: an offline case that asks for the calls a reviewer would make; the judge took planned calls as not
+  made. A planned call now counts. The prompt has full digests and the sentence of a real review brief (#6860).
+- `nautilus-report-analysis/exposure-row-timing`: Q2 "not at the fill price" was read as something the answer must add. Naming the MARK is enough;
+  naming the fill price fails.
+
+Before 6 of 15 and 9 of 12 runs passed, after 12 of 12. Wrong answers, 5 haiku verdicts each, still fail: 29 of 30. Owner's approval: 「同意修正这两个
+会误判的评测用例吗？」: 「同意」 (#6861).
+
 ## Cases tried and not kept
 
 Bar: at least 2/3 with the skill and at most 1/3 without. These pass without the skill too, so do not write them again:
