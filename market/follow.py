@@ -428,13 +428,17 @@ def _listings(profile: dict, scope: Scope) -> dict:
             "metrics_days": functools.cache(lambda symbol, month: metrics.held_days(market, symbol, month)), "metrics_from": others, "trades": _held(profile, symbols)}
 
 
-def _index_behind(profile: dict, listing: dict) -> dict[str, date]:
-    """{index series: the first day no contract holds of it}, the bars' first before its first import."""
+def _behind(profile: dict, listing: dict) -> dict[str, date]:
+    """{index series or kline_flow: the first day no contract holds of it}, the bars' first before its first import. Kline_flow
+    is owed for stored klines only: not named while no contract holds a kline of a later day (klines behind say so themselves)."""
     if not listing["bars"]:
         return {}
     market = files.open_market(profile, "reader")
-    return {table: max(days) + timedelta(days=1) if (days := files.pool_latest(market, table).values()) else min(listing["bars"])
-            for table in index_klines.SERIES}
+    newest = {table: max(files.pool_latest(market, table).values(), default=None)
+              for table in ("kline", "kline_flow", *index_klines.SERIES)}
+    klines_through = newest.pop("kline") or date.min
+    return {table: day + timedelta(days=1) if day else min(listing["bars"]) for table, day in newest.items()
+            if table != "kline_flow" or (day or date.min) < klines_through}
 
 
 def _ended(profile: dict, listing: dict, scope: Scope, memory: Memory, today: date) -> set[str]:
@@ -476,7 +480,7 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif listing is None:
                 entry["state"] = "unknown"
             elif kind in WHOLE:
-                if (first := listing["index_behind"].get(kind)) is not None and first < lag:
+                if (first := listing["behind"].get(kind)) is not None and first < lag:
                     entry["missing_from"] = first.isoformat()
                 behind = entry.get("missing_from")  # an interval of klines says so
                 entry["state"] = ("lagging" if behind and date.fromisoformat(behind) < lag else
@@ -670,7 +674,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             return
         try:
             now_held = _listings(profile, scope)
-            now_held.update(lacking=_lacking(profile, now_held, scope, memory), index_behind=_index_behind(profile, now_held),
+            now_held.update(lacking=_lacking(profile, now_held, scope, memory), behind=_behind(profile, now_held),
                             ended=_ended(profile, now_held, scope, memory, today))
             now_held["trades_ended"] = _trades_ended(profile, now_held, scope, memory, today)
             last = running[1].get("kinds", {})
@@ -699,7 +703,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             hurried = hurried or whole in hours and time.monotonic() - begun >= hours[whole].SECONDS
     try:
         listing = _listings(profile, scope)
-        listing["lacking"], listing["index_behind"] = _lacking(profile, listing, scope, memory), _index_behind(profile, listing)
+        listing["lacking"], listing["behind"] = _lacking(profile, listing, scope, memory), _behind(profile, listing)
         listing["ended"] = _ended(profile, listing, scope, memory, today)
         listing["trades_ended"] = _trades_ended(profile, listing, scope, memory, today)
     except Exception as exc:
@@ -710,9 +714,9 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     _states(listing, scope, memory, now, kinds)
     # The bar import waits for the newest closed day's archives however far behind it is (_bars_ready), and Binance
     # publishes them hours after the metrics: bars behind keep the rounds hourly, else they never import. An index series
-    # behind is filled for an hour a round, so it is asked for hourly too.
+    # or kline_flow behind is filled for an hour a round, so it is asked for hourly too.
     hourly = listing is None or any(kinds[kind][key]["state"] == "lagging" for kind, key in (
-        ("bars", BARS), *((table, "*") for table in index_klines.SERIES))) or any(
+        ("bars", BARS), *((table, "*") for table in ("kline_flow", *index_klines.SERIES)))) or any(
         entry["state"] == "waiting" for entries in kinds.values() for entry in entries.values())
     status["next_round"] = (now + HOURLY if hourly else
                             datetime.combine(today + timedelta(days=1), WAKE, tzinfo=UTC)).isoformat()

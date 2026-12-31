@@ -1,0 +1,1 @@
+- Fixed — Market: `market follow` says `lagging`, and its health check turns unhealthy, when the trades and taker buys of klines (`kline_flow`) are over 3 days behind the stored klines. Before, a failing import of them stayed `waiting` and healthy until a replay that needs them was refused with `KLINE_FLOW_MISSING` (#6776).
