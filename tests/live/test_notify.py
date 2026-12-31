@@ -495,6 +495,27 @@ class Sending(Base):
         self.assertEqual(self.record()["done"], ["@daily:2026-11-09", "run-b:unresolved:run"])
         self.assertEqual(self.tick(DAY + 20).calls, [])
 
+    def test_a_run_that_did_not_end_cleanly_but_flat_is_not_told_as_open_exposure(self):
+        self.tick(DAY)
+        for number, (event, flat) in enumerate((("clean_stop", True), ("venue_flat", True), ("reconciled_flat", True),
+                                                ("unresolved", False), ("reconcile_stopped", False))):
+            with self.subTest(event):
+                self.facts = [run(f"run-{number}", "unresolved", stop_reason="native_order_failure",
+                                  terminal={"event": event, "observed_ns": "9"})]
+                (text,) = self.tick(DAY + 10 + number).texts()
+                self.assertEqual("exposure may remain" in text, not flat)
+                self.assertEqual("did not end cleanly" in text and "Reconcile account" in text, flat)
+                self.assertIn("native_order_failure", text)
+        # Reconciled again and again: the last message says what the last one found; one that was killed wrote no event.
+        for at, (event, said) in enumerate(((None, "exposure may remain"), ("reconciled_flat", "did not end cleanly"),
+                                            (None, "exposure may remain"), ("venue_flat", "did not end cleanly"),
+                                            ("reconcile_stopped", "exposure may remain"))):
+            self.facts = [run("run-9", "unresolved", mode="reconcile", launched_ns=at,
+                              terminal=event and {"event": event, "observed_ns": "9"})]
+            (text,) = self.tick(DAY + 20 + at).texts()
+            self.assertIn(said, text)
+            self.assertEqual(self.tick(DAY + 20 + at).texts(), [], "once")
+
     def test_entries_closed_beyond_a_brief_reconnect_are_noticed_and_so_is_their_reopening(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["disconnected"], "socket": "BINANCE user"},
                 {"event": "entries_opened", "observed_ns": "2", "reasons": ["unverified"], "socket": None},
@@ -821,6 +842,7 @@ class Collecting(LiveViewFixture):
         facts = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
         self.assertEqual([fact["source_name"] for fact in facts], ["example@1"])
         self.assertEqual(facts[0]["stop_reason"], "other")
+        self.assertIsNone(facts[0]["launched_ns"], "never launched")
         texts = [text for _, text in notify.messages(facts[0])]
         self.assertEqual(texts, ["Live run probe-one (example@1) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."])
         # The release names the IDE's page; each notice then ends with the run's page there, under the same key.
@@ -834,3 +856,20 @@ class Collecting(LiveViewFixture):
         self.assertEqual(notify.collect(SimpleNamespace(root=self.root,
                                                         runtime=self.manifest["runtime"]["image_ref"]), {"probe-one"}),
                          [])
+        state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="reconcile", container="r",
+                     observed_ns=7)
+        (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
+        self.assertEqual(fact["launched_ns"], 7)
+
+        def launched_meanwhile(*args, observed=notify.views.observed):
+            found = observed(*args)
+            state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="reconcile", container="r",
+                         observed_ns=8)
+            return found
+        with patch.object(notify.views, "observed", side_effect=launched_meanwhile):
+            (fact,) = notify.collect(SimpleNamespace(root=self.root, runtime=self.manifest["runtime"]["image_ref"]), set())
+        self.assertEqual(fact["launched_ns"], 7, "an ending is not told under a launch that came after it was read")
+        with (self.directory / "lifecycle.jsonl").open("a") as stream:
+            stream.write("{}\n")  # a damaged row hides no run
+        self.assertEqual(len(notify.collect(SimpleNamespace(root=self.root,
+                                                            runtime=self.manifest["runtime"]["image_ref"]), set())), 1)

@@ -34,6 +34,8 @@ ENDED = {*FLAT.values(), "not_armed", "preflight_complete", "preflight_failed"}
 UNRESOLVED_NOTE = ("Exposure may remain at Binance and nothing will close it: follow 'Unresolved Live runs' in "
                    "live/README.md now (live stop, close and cancel at Binance, then Reconcile account on the "
                    "Live page).")
+FLAT_NOTE = ("The run did not end cleanly, but the account was flat when it ended: Reconcile account on the Live page frees "
+             "the account.")
 REPEATABLE = {"preflight_complete", "preflight_failed"}  # no slot and no order: this run may still start
 # The runner's own exit statuses for a failure (1) and a refusal (2), engine.live.main. A start that ended so decided
 # to end, even where it could write no ending event (a refusal before its journal, a failed write); a killed runner
@@ -640,6 +642,19 @@ def stop_reason(directory: Path, reason=first_stop) -> str | None:
         return None
 
 
+def ended_flat(directory: Path) -> bool:
+    """Whether the latest ending event since the latest launch is a flat one: a run may journal one and then
+    `unresolved`. A damaged journal, or one cut short, whose last line may be its end, proves none."""
+    try:
+        launch, rows = latest_launch(directory), state.events(directory / "out" / "events.jsonl", ENDED_EVENTS)
+    except LiveRefusal:
+        return False
+    if launch is None or not rows:
+        return False
+    at = rows[-1].get("observed_ns")
+    return rows[-1]["event"] in FLAT and isinstance(at, int) and at >= launch["observed_ns"]
+
+
 def maintain_locked(root: Path, run_id: str) -> dict:
     """Maintain an existing run while the caller owns its original account lock."""
     return _status_view(root, run_id, maintain=True)
@@ -660,9 +675,12 @@ def observe(root: Path, run_id: str) -> dict:
 
 
 def status(root: Path, run_id: str) -> dict:
-    """live status: observe(), and why the run first began to stop (stop_reason)."""
+    """live status: observe(), why the run first began to stop (stop_reason), and whether an unresolved one ended flat."""
     with state.existing(root) as root:
-        return {**observe_locked(root, run_id), "stop_reason": stop_reason(state.directory(root, run_id))}
+        found, directory = observe_locked(root, run_id), state.directory(root, run_id)
+        if found["state"] == "unresolved" and ended_flat(directory):
+            found["note"] = FLAT_NOTE
+        return {**found, "stop_reason": stop_reason(directory)}
 
 
 def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:

@@ -12,7 +12,7 @@ docs/plans/live-telegram-notify-20261110.zh.md records the decision.
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import copy
 from datetime import date, timedelta
 import os
@@ -218,10 +218,14 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     for run_id in state.listed(config.root):
         if run_id in skip:
             continue
+        launched_ns = None  # read before the state: an ending is never told under a later launch's key
+        with suppress(Exception):  # damaged records hide no run's notices
+            launched_ns = (runs.latest_launch(state.directory(config.root, run_id)) or {}).get("observed_ns")
         try:
             run, reason = views.observed(config.root, run_id)
         except Exception:
             continue  # unknown this tick; never a reason to stop the others
+        run["launched_ns"] = launched_ns
         run["source_name"] = _source_name(run)
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
@@ -397,15 +401,19 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
             attention.append(f"exit code {host['exit_code']}")
-        if terminal.get("source_failed") is True:
-            attention.append("the strategy source failed")
         value = _result(run)
         text = f"{name} ended: {NAMES[current]}.{reason}" + (f" Result: {value} USDT." if value is not None else "")
         if attention:
             text += f" Needs attention: {', '.join(attention)}."
         result.append((f"{run_id}:ended:{current}", text))
+    # A run may be reconciled again, so each reconciliation's ending is told: one with something open also after a flat one.
+    ending = f"{run_id}:unresolved:{mode}" + (f":{run.get('launched_ns')}" if mode == "reconcile" else "")
+    if current == "unresolved" and terminal.get("event") in runs.FLAT:
+        result.append((f"{ending}:flat",
+                       f"{name} did not end cleanly, but the account was flat when it ended. Reconcile account on the "
+                       f"Live page frees the account.{reason}"))
     elif current == "unresolved":
-        result.append((f"{run_id}:unresolved:{mode}",
+        result.append((ending,
                        f"{name} is UNRESOLVED and needs attention now: exposure may remain at Binance and nothing "
                        f"will close it. Follow 'Unresolved Live runs' in live/README.md.{reason}"))
     return result
