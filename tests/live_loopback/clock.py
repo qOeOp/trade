@@ -38,8 +38,8 @@ SOURCE = Path(__file__).with_name("clock.c")
 CLOCK = "LOOPBACK_CLOCK"
 PRELOAD = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
 KEEPER = """import ctypes, os, sys
-path, rate, parent = sys.argv[1:]
-failed = ctypes.CDLL(None).loopback_clock_beat(path.encode(), ctypes.c_double(float(rate)), int(parent))
+path, rate, parent, priority = sys.argv[1:]
+failed = ctypes.CDLL(None).loopback_clock_beat(path.encode(), ctypes.c_double(float(rate)), int(parent), int(priority))
 if failed: sys.exit(os.strerror(failed))
 os.unlink(path)"""
 
@@ -72,14 +72,16 @@ def environment(rate: float, start: datetime | None = None) -> dict[str, str]:
     return {CLOCK: f"{rate} {mono} {wall}", PRELOAD: str(library())}
 
 
-def hold(given: dict[str, str]) -> dict[str, str]:
-    """`given` (environment) with a clock that stops while the machine does, kept by a process that ends with this one."""
+def hold(given: dict[str, str], priority: int = 1) -> dict[str, str]:
+    """`given` (environment) with a clock that stops while the machine does, kept by a process that ends with this one.
+
+    `priority` 0 is for this module's own test: any program that wants the CPU then stops the clock."""
     if sys.platform != "linux":
         raise RuntimeError("--hold needs Linux: run it in the execution image")
     speed, mono, _ = given[CLOCK].split()
     with tempfile.NamedTemporaryFile(prefix="loopback-clock-", delete=False) as file:
         file.write(struct.pack("=7Q", 0, int(mono), 0, int(mono), 0, 0, 0))
-    keeper = subprocess.Popen([sys.executable, "-c", KEEPER, file.name, speed, str(os.getpid())],
+    keeper = subprocess.Popen([sys.executable, "-c", KEEPER, file.name, speed, str(os.getpid()), str(priority)],
                               env={**{key: value for key, value in os.environ.items() if key != CLOCK}, PRELOAD: given[PRELOAD]})
     while not struct.unpack("=7Q", Path(file.name).read_bytes())[0]:
         if keeper.poll() is not None:

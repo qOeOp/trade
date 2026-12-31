@@ -104,9 +104,9 @@ static void *beat(void *given) {
 }
 /* Renew the held clock of `path` while every CPU runs, until the process that started this one ends. Returns at once, with an
  * errno, where it may not have the priority that keeps the tested program from stopping the clock. */
-int loopback_clock_beat(const char *path, double at_rate, int parent) {
-    int priority = 1; /* struct sched_param; the threads below inherit it */
-    if (REAL(syscall)(SYS_sched_setscheduler, 0, 1 /* SCHED_FIFO */, &priority)) return errno;
+int loopback_clock_beat(const char *path, double at_rate, int parent, int priority) { /* 0: none, for a test of the clock itself */
+    /* &priority is a struct sched_param; the threads below inherit it */
+    if (priority && REAL(syscall)(SYS_sched_setscheduler, 0, 1 /* SCHED_FIFO */, &priority)) return errno;
     unsigned long mask[16] = {0};
     Held *kept = map(path);
     int cpus[1024], n = 0;

@@ -78,10 +78,12 @@ stop.start(); time.sleep(30); waited = time.monotonic() - began; stop.join()
 time.sleep(3)
 print(json.dumps([waited, clock.held(), os.environ[clock.CLOCK].split()[3], keeper]))
 """
-        done = subprocess.run([sys.executable, "-m", "tests.live_loopback.clock", "--rate", str(RATE), "--hold", "--", "python", "-c", script],
-                              capture_output=True, text=True, timeout=60, check=False)
-        if "PermissionError" in done.stderr:
-            self.skipTest("no real-time priority here: docker run --cap-add SYS_NICE")
+        start = """
+import os, sys
+from tests.live_loopback import clock
+os.execve(sys.executable, [sys.executable, "-c", sys.argv[2]], {**os.environ, **clock.hold(clock.environment(float(sys.argv[1])), priority=0)})
+"""
+        done = subprocess.run([sys.executable, "-c", start, str(RATE), script], capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         waited, held, path, keeper = json.loads(done.stdout)
         self.assertGreaterEqual(waited, WAIT)
@@ -94,6 +96,19 @@ print(json.dumps([waited, clock.held(), os.environ[clock.CLOCK].split()[3], keep
         else:
             os.kill(keeper, signal.SIGKILL)
             self.fail("the clock's keeper outlived its process")
+
+    @unittest.skipUnless(sys.platform == "linux", "a clock that stops is Linux's")
+    def test_a_clock_the_tested_program_could_stop_is_refused(self):
+        done = subprocess.run([sys.executable, "-m", "tests.live_loopback.clock", "--rate", str(RATE), "--hold", "--", "python", "-c", """
+import os
+from tests.live_loopback import clock
+keeper = int(open(f"/proc/self/task/{os.getpid()}/children").read().split()[0])
+print({os.sched_getscheduler(int(thread)) for thread in os.listdir(f"/proc/{keeper}/task")} == {os.SCHED_FIFO})
+"""], capture_output=True, text=True, timeout=60, check=False)
+        if done.returncode:  # no right to a real-time priority, as on CI's runners
+            self.assertIn("PermissionError: --hold needs a real-time priority", done.stderr)
+        else:
+            self.assertEqual(done.stdout, "True\n")
 
     def test_a_process_on_another_clock_than_its_tests_is_refused(self):
         clock.check("")
