@@ -69,13 +69,16 @@ module.exports = async function release({ github, context, core, version, merged
   const carried = /^version = "([^"]+)"$/m.exec(Buffer.from(file.data.content, 'base64').toString('utf8'))?.[1];
   if (carried !== version) throw Error(`${sha}, the newest commit that built the product, carries ${carried}, not ${version}`);
   // deploy-ready never goes back, so a version that lacks the one it names, an earlier line's fix, could never follow it.
-  if (branch === 'main') {
+  // Asked again right before the release: that fix can join main during the wait.
+  const follows = async () => {
+    if (branch !== 'main') return;
     const { revision } = await ready.recordAt(github, repo, PRODUCTION);
     if (!await compare(github, repo, revision, sha)) {
       throw Error(`${sha} does not contain ${revision}, the version ${PRODUCTION} names, so it could never be admitted after it: `
         + `once a change that builds the product merged after ${revision} joined main, start the workflow again with ${version}`);
     }
-  }
+  };
+  await follows();
   // This run's own check lands on the commit it was started on, and release-ready admits a commit only when every
   // check of it passed: while it runs, main-ready withholds that commit. When that commit is the one to release, the
   // decision that counts is the last one made before this run started, and deciding here leaves this run's own check
@@ -104,6 +107,7 @@ module.exports = async function release({ github, context, core, version, merged
     throw Error(`${sha}'s service image pairs with no replay runtime (the warnings of its ide-image run's job pair say `
       + `why), so no research could run on it: once a change with a changelog.d entry merged, start the workflow again with ${version}`);
   }
+  await follows();
   await github.rest.repos.createRelease({ ...repo, tag_name: `v${version}`, target_commitish: sha, name: `v${version}`,
     body: notes, make_latest: latest ? 'true' : 'false' });
   await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });  // a branch's version is admitted once main contains it

@@ -147,6 +147,9 @@ test('a release branch releases its own newest build, decided here, and leaves "
   const main = fixture(); await main.go(); assert.equal(main.releases[0].make_latest, 'true');
   const late = fixture(); late.deployed = C; // an earlier line's fix the version to release does not contain
   await assert.rejects(late.go(), /does not contain c{40}/); assert.deepEqual(late.releases, []);
+  const during = fixture(); during.staged = []; during.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
+  during.onSleep = (g) => { g.deployed = C; g.staged = [{ revision: B, image: 'ide' }]; };
+  await assert.rejects(during.go(), /does not contain c{40}/); assert.deepEqual([during.sleeps, during.releases], [1, []]);
   const other = fixture(); other.ref = 'refs/heads/feature';
   await assert.rejects(other.go(), /not main or a release branch/); assert.deepEqual(other.releases, []);
 });
