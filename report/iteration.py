@@ -72,7 +72,7 @@ def rules_of(source: bytes) -> str:
 
 
 def development_sharpe(facts: Mapping) -> float | None:
-    """A run's development Sharpe (measures' sharpe_365, raw: not deflated, so it does not fall as trials grow), the
+    """A run's development Sharpe (measures' sharpe_365, raw: not deflated, so no other trial moves it), the
     reading research-round's change of approach counts progress on (sharpe-closing-rule-20261220.zh.md 2)."""
     return measures.derive_measures(facts, wanted=("sharpe_365",))["sharpe_365"]["value"]
 

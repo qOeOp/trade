@@ -23,7 +23,7 @@ SYMBOLS = ["AAAUSDT", "BBBUSDT", "CCCUSDT"]
 TIMEOUT = 300
 
 
-def export(root: Path, days: int, margins: tuple[str, str] | None = None) -> Path:
+def export(root: Path, days: float, margins: tuple[str, str] | None = None) -> Path:
     """The test contracts' whole-window export through `days` days (as a held replay's next cut's): the same
     minutes on every day it shares with a longer one; with `margins`, the last contract's instrument has them."""
     whole = test_stream.series
@@ -33,11 +33,11 @@ def export(root: Path, days: int, margins: tuple[str, str] | None = None) -> Pat
 
     for seed, symbol in enumerate(SYMBOLS):
         with mock.patch.object(test_stream, "series", series):
-            contract(root, symbol, np.arange(days * 1440), [], seed=seed + 1,
+            contract(root, symbol, np.arange(int(days * 1440)), [], seed=seed + 1,
                      margins=margins if symbol == SYMBOLS[-1] else None)
         path = root / symbol / "export.json"
         receipt = json.loads(path.read_text())
-        path.write_text(json.dumps({**receipt, "end_ns": (START + days * DAY) * NS}))
+        path.write_text(json.dumps({**receipt, "end_ns": (START + int(days * DAY)) * NS}))
     return root
 
 
@@ -52,14 +52,14 @@ class HeldReplayTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def argv(self, market: Path, days: int, output: Path) -> list[str]:
+    def argv(self, market: Path, days: float, output: Path) -> list[str]:
         return [sys.executable, "-m", "engine.run", "--market-root", str(market), "--market-day", "c" * 32,
                 "--symbols", *SYMBOLS, "--start", utc_text(START * NS),
-                "--trade-start", utc_text((START + 3_600_000) * NS), "--end", utc_text((START + days * DAY) * NS),
+                "--trade-start", utc_text((START + 3_600_000) * NS), "--end", utc_text((START + int(days * DAY)) * NS),
                 "--strategy-file", str(self.source), "--strategy-class", "Ranked",
                 "--strategy-sha256", hashlib.sha256(self.source.read_bytes()).hexdigest(), "--output", str(output)]
 
-    def held(self, *following: tuple[Path, int]) -> Path:
+    def held(self, *following: tuple[Path, float]) -> Path:
         """A held replay cut after day one, then given each (export, days) of `following`."""
         inputs, output = self.root / "held-in", self.root / "held-out"
         inputs.mkdir()
@@ -67,20 +67,20 @@ class HeldReplayTests(unittest.TestCase):
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for number, (market, days) in enumerate(following, start=2):
             (inputs / f"next-{number}.json").write_text(json.dumps({
-                "market_root": str(market), "market_day": "c" * 32, "end": utc_text((START + days * DAY) * NS)}))
+                "market_root": str(market), "market_day": "c" * 32, "end": utc_text((START + int(days * DAY)) * NS)}))
         (inputs / f"next-{len(following) + 2}.json").write_text(json.dumps({"stop": True}))
         log, _ = process.communicate(timeout=TIMEOUT)
         self.assertEqual(process.returncode, 0, log[-3000:])
         return output
 
     def test_each_cut_reports_the_replay_from_the_start_ended_there(self):
-        output = self.held((self.root / "one", 1), (export(self.root / "two", 2), 2))
-        for cut, days in ((1, 1), (2, 1), (3, 2)):  # cut 2: a cut with no events since the last
+        markets = {days: export(self.root / f"export-{days}", days) for days in (1, 1.5, 2)}
+        output = self.held(*((markets[days], days) for days in (1, 1.5, 2)))
+        for cut, days in ((1, 1), (2, 1), (3, 1.5), (4, 2)):  # cut 2: no events since the last; 3: inside a day
             with self.subTest(cut=cut):
                 self.assertEqual(json.loads((output / f"cut-{cut}" / "status.json").read_text())["exit"], 0)
                 fresh = self.root / f"fresh-{cut}"
-                market = self.root / "one" if days == 1 else self.root / "two"
-                done = subprocess.run(self.argv(market, days, fresh), capture_output=True, text=True,
+                done = subprocess.run(self.argv(markets[days], days, fresh), capture_output=True, text=True,
                                       timeout=TIMEOUT)
                 self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
                 verdict = compare_reports(fresh, output / f"cut-{cut}")

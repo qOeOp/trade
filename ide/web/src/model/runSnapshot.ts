@@ -179,7 +179,7 @@ export const unresolvedLine = (run: LiveRun) => {
 /** The Runs button's dot, on the desktop's stripe and the phone's tab: red while a Live run is unresolved or holds a
  *  position it cannot show a stop for, or the paper daemon does not answer; green while a Live or paper run runs. */
 export const runsDot = (live: readonly LiveRun[], paper: Listing | null, service: string): "fail" | "meets" | undefined =>
-  service === "offline" || live.some((r) => liveStatus(r).word === "Unresolved" || r.heldAlert?.tone === "fail") ? "fail"
+  service === "offline" || live.some((r) => r.hostState === "unresolved" || r.heldAlert?.tone === "fail") ? "fail"
     : live.some((r) => r.running) || (paper?.running ?? 0) > 0 ? "meets" : undefined;
 
 /** When the run was last observed: its account observation, else its terminal event, in ms. */

@@ -1,13 +1,13 @@
 """Entries on 13 contracts while Binance's REST answers nothing for a while, on the loopback venue (#6652)."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import threading
 import time
 import unittest
 
 from engine import rest_pace
 from tests.live_loopback.harness import TERMS, Loopback
-from tests.live_loopback.probe_source import SOURCE
+from tests.live_loopback.probe_source import SOURCE, one_by_one
 
 # Command 2 as an IOC limit, on the contracts named S… a short with its stop 1% above.
 BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide.SELL", "self.sides[1]").replace(
@@ -17,18 +17,19 @@ BOTH_SIDES = SOURCE.replace("OrderSide.BUY", "self.sides[0]").replace("OrderSide
 """, 1).replace('Decimal("1.001")', 'Decimal("0.999" if self.short else "1.001")').replace(
     "expire = {}", "expire = dict(time_in_force=TimeInForce.IOC)").replace(
     "position.avg_px_open * 0.99)", "position.avg_px_open * (1.01 if self.short else 0.99))")
+ONE_BY_ONE = one_by_one(BOTH_SIDES)
 SIDES = {f"L{number:02d}USDT": "LONG" for number in range(3)} | {f"S{number:02d}USDT": "SHORT" for number in range(10)}
 
 
 @contextmanager
-def unanswered(venue, *methods, status=503, headers=None):
-    """REST answers every request of `methods` with `status` and handles none."""
+def unanswered(venue, *methods, status=503, headers=None, begins=lambda method: True):
+    """REST answers every request of `methods` with `status` and handles none, once `begins(method)`."""
     whole = venue._fault
     fault = {"status": status, "headers": headers or {}, "body": {"code": -1001, "msg": "Internal error."}}
 
     def refused(method, path):
         found = whole(method, path)  # asked for a refused request too: UnreadEntryTests weighs each there
-        return fault if method in methods else found
+        return fault if method in methods and begins(method) else found
 
     venue._fault = refused
     try:
@@ -38,10 +39,10 @@ def unanswered(venue, *methods, status=503, headers=None):
 
 
 @contextmanager
-def hanging(venue):
-    """REST takes every GET and answers none until the end, a read's 15 seconds and its repeats included."""
+def hanging(venue, begins):
+    """REST takes every GET, once `begins(method)`, and answers none until the end, a read's 15 seconds and its repeats included."""
     whole, ended = venue._fault, threading.Event()
-    venue._fault = lambda method, path: whole(method, path) or ({"hang": ended} if method == "GET" else None)
+    venue._fault = lambda method, path: whole(method, path) or ({"hang": ended} if method == "GET" and begins(method) else None)
     try:
         yield
     finally:
@@ -51,26 +52,38 @@ def hanging(venue):
 
 class UnreadEntryTests(unittest.TestCase):
     @contextmanager
-    def entering(self):
-        """A run whose 13 contracts enter on one bar, once five are held with their stops; it must end flat, and every
-        request it sent, a failed one too, must fit Binance's minute, past which stops and closes are refused (#6677)."""
+    def entering(self, outage=lambda venue, begins: nullcontext(), source=ONE_BY_ONE, first=13):
+        """A run whose `first` of 13 contracts enter on one bar, once five are held with their stops, and what ends its `outage`; it
+        must end flat, and every request it sent, a failed one too, must fit Binance's minute, past which stops and closes are
+        refused (#6677). The venue begins the outage: a read is refused from the fifth entry's request on, so none releases a
+        sixth, and any other request from the fifth stop on. An entry's own request that is refused would end the run (#6855)."""
         asked: list[tuple[float, int]] = []  # (when, Binance's weight)
-        with Loopback(wallet="5000", symbols=tuple(SIDES), source=BOTH_SIDES) as run:
+        entered, stopped = list[float](), threading.Event()
+        with Loopback(wallet="5000", symbols=tuple(SIDES), source=source) as run:
             fault = run.venue._fault
 
             def weighed(method, path):
                 if method == "GET":  # an order weighs 0; by path alone, so a read of one contract weighs as one of all
                     asked.append((time.monotonic(), rest_pace.kline_weight(500) if path in rest_pace.KLINE_PATHS
                                   else rest_pace.weight(path, False)))
+                if (method, path) == ("POST", "/fapi/v1/order"):
+                    entered.append(time.monotonic())
                 return fault(method, path)
+
+            def begins(method):
+                if len(run.venue.open_algos()) == 5:
+                    stopped.set()
+                return len(entered) >= 5 if method == "GET" else stopped.is_set()
 
             run.venue._fault = weighed
             run.start()
             run.ready()
-            for symbol in SIDES:
-                run.venue.bar(symbol, TERMS["price"], volume=2)
-            run.wait(lambda: len(run.venue.open_algos()) == 5, timeout=120, what="five entries with their stops")
-            yield run
+            with ExitStack() as cut:
+                cut.enter_context(outage(run.venue, begins))
+                for symbol in [*SIDES][:first]:
+                    run.venue.bar(symbol, TERMS["price"], volume=2)
+                run.wait(lambda: len(run.venue.open_algos()) == 5, timeout=120, what="five entries with their stops")
+                yield run, cut.close
             self.assertEqual((self.held(run), run.venue.open_algos()), ([], []))
             for row in run.named("entry_denied"):
                 self.assertEqual(row["detail"], "entry_account_unavailable")
@@ -86,11 +99,16 @@ class UnreadEntryTests(unittest.TestCase):
                  timeout=180, what="every entry held with its stop, or denied")
         self.assertEqual(run.named("stopping"), [])
 
+    def denied(self, run) -> None:
+        """A read repeats for some 5 s before it fails, so an outage of about that length may end first and deny none."""
+        run.wait(lambda: run.named("entry_denied") or run.named("stopping"), timeout=50, what="the first entry whose read failed")
+
     def outage(self, seconds: float, denials: int) -> None:
-        with self.entering() as run:
+        with self.entering(lambda venue, begins: unanswered(venue, "GET", "POST", "PUT", "DELETE", begins=begins)) as (run, answer):
             stops = {algo.algo_id for algo in run.venue.open_algos()}
-            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE"):
-                time.sleep(seconds)
+            time.sleep(seconds)
+            self.denied(run)
+            answer()
             self.decided(run)
             self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
             self.assertEqual({algo.symbol for algo in run.venue.open_algos()}, set(self.held(run)))
@@ -104,12 +122,31 @@ class UnreadEntryTests(unittest.TestCase):
     def test_twenty_seconds_without_an_account_read_deny_only_the_entries_that_met_them(self):
         self.outage(20, 6)
 
+    def test_entries_of_one_close_that_meet_an_outage_lose_only_those_whose_own_read_met_it(self):
+        """#6815: eight wait. A read that fails loses the first of them; the others share the next ones that succeed."""
+        with self.entering(source=BOTH_SIDES, first=5) as (run, _):
+            stops, planned = {algo.algo_id for algo in run.venue.open_algos()}, run.venue.planned
+            for symbol in [*SIDES][5:]:
+                run.venue.bar(symbol, TERMS["price"], volume=2)
+
+            def closed(method=None):
+                return not all(planned[symbol] for symbol in [*SIDES][5:])
+            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE", begins=closed):
+                run.wait(closed, timeout=70, what="the bars' close")
+                self.denied(run)
+            self.decided(run)
+            self.assertLessEqual(stops, {algo.algo_id for algo in run.venue.open_algos()})
+            self.assertEqual({algo.symbol for algo in run.venue.open_algos()}, set(self.held(run)))
+            self.assertIn(len(run.named("entry_denied")), range(1, 3))
+            run.stop()
+            self.assertEqual(run.wait_exit(200), 0)
+
     def test_a_read_that_never_ends_denies_only_its_entry_and_the_ones_behind_it_are_sent(self):
         """#6787."""
-        with self.entering() as run:
+        with self.entering(hanging) as (run, answer):
             stops = {algo.algo_id for algo in run.venue.open_algos()}
-            with hanging(run.venue):
-                run.wait(lambda: run.named("entry_denied") or run.named("stopping"), timeout=50, what="the overdue read's end")
+            self.denied(run)
+            answer()
             self.decided(run)
             [row] = run.named("entry_denied")
             self.assertIn(f"probe denied {row['client_order_id']} LIVE_OBSERVATION_STALE", run.log())
@@ -121,13 +158,13 @@ class UnreadEntryTests(unittest.TestCase):
 
     def unread(self, stop: bool, reason: str, code: int) -> None:
         """Every read fails until the run has closed what it held."""
-        with self.entering() as run:
-            with unanswered(run.venue, "GET"):
-                self.decided(run)
-                self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
-                if stop:
-                    run.stop()
-                run.wait(lambda: not self.held(run), timeout=120, what="the closes")
+        with self.entering(lambda venue, begins: unanswered(venue, "GET", begins=begins)) as (run, answer):
+            self.decided(run)
+            self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
+            if stop:
+                run.stop()
+            run.wait(lambda: not self.held(run), timeout=120, what="the closes")
+            answer()
             self.assertEqual(run.wait_exit(200), code)
             self.assertEqual([row["reason"] for row in run.named("stopping")], [reason])
 
@@ -138,9 +175,10 @@ class UnreadEntryTests(unittest.TestCase):
         self.unread(False, "drawdown_unverified", 1)  # a minute without the account's equity counts as the brake reached
 
     def test_a_ban_denies_the_waiting_entries_without_asking_for_each_and_reads_resume_after_it(self):
-        with self.entering() as run:
-            with unanswered(run.venue, "GET", "POST", "PUT", "DELETE", status=418, headers={"Retry-After": "25"}):
-                self.decided(run)
+        with self.entering(lambda venue, begins: unanswered(venue, "GET", "POST", "PUT", "DELETE", status=418,
+                                                            headers={"Retry-After": "25"}, begins=begins)) as (run, answer):
+            self.decided(run)
+            answer()
             banned = [path for _, path, status in run.venue.requests if status == 418]
             self.assertEqual((len(run.named("entry_denied")), len(self.held(run))), (8, 5))
             # Nautilus's account refresh of the entry that met the ban, and its own of each minute.

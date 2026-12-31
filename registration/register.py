@@ -25,6 +25,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import textwrap
 
 import jsonschema
 
@@ -343,9 +344,14 @@ def _check_retry_of(conn: db.LedgerConnection, retry_of: int | None, points: lis
     else:
         same = prior["parent"] is None and bool({strategies.parse_ref(point["candidate"])[0] for point in points}
                                                 & {strategies.parse_ref(item["candidate"])[0] for item in prior["grid"]})
-    if not (same and any(retryable(conn, trial_id) for trial_id, _ in trials)):
+    repairable, differs = any(retryable(conn, trial_id) for trial_id, _ in trials), ""
+    if repairable and parent is not None and prior["parent"] is not None:
+        old, new = (textwrap.shorten(text, 200) for text in (prior["change"], change[0][0]))
+        differs = (f": it tested parent {prior['parent']} with `difference` {old!r}, this one has parent {strategies.name(parent)} "
+                   f"with {new!r}; a repair repeats both word for word")
+    if not (same and repairable):
         raise refuse("RETRY_NOT_ALLOWED", f"registration {retry_of} consumed no grid source of this registration and "
-                                          "has no retryable trial of the same change to repair",
+                                          "has no retryable trial of the same change to repair" + differs,
                      missing=(str(retry_of),))
 
 
@@ -638,8 +644,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         def insert(c, op):
             pairing.check(identity)  # again: a stored body whose export changed is a new registration too (#6447)
             for name, files in sources:
-                if not _bundle_exists(c, name):  # named by its content: an existing one is this one
-                    evidence.write_files(c, name, files, kind="source")
+                evidence.write_files(c, name, files, kind="source")  # one stored already is this one, or refused
             require_line_records(c, held["line_id"], plan["retry_of"])
             points = validate(c, plan, execution, binding=False, line=held)
             design = plan["comparison"] or {}

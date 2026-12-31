@@ -451,7 +451,8 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
     every = sorted({code for case in chosen for code in case["counted"]})
     state, reason = status({"generator": "calm", "counted": every}, calm)
     if tracks and state == "clean" and found is not None and found["first_fill"] is None:
-        state, reason = "not_exercised", "no entry filled: the source's signal never triggered on the synthetic signal data"
+        state, reason = "not_exercised", ("no entry filled: the source's signal never triggered on the "
+                         "synthetic signal data, or its history came too late to trade: try more --window-days or --days")
     report["calm"] = {"status": state, "reason": reason, "codes": calm.get("codes", []),
                       "locators": counted_findings(calm, every)}
     for case in chosen:

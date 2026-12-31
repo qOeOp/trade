@@ -90,8 +90,8 @@ passes admission; late results after STOP or the 30-second deadline cannot dispa
 ## Orders and entry admission
 
 Orders follow the [shared order rules](../engine/README.md#subscriptions-orders-and-stop-coverage); Binance refuses linked
-OCO/OTO lists, which the rules exclude everywhere. Live adds custody on top. Each entry waits, in order, for its own fresh
-account read, and is then checked for its expiry, the native cache, the connection, STOP, persistence, the source's Running
+OCO/OTO lists, which the rules exclude everywhere. Live adds custody on top. Each entry waits, in order, for a fresh
+account read begun after it was submitted, and is then checked for its expiry, the native cache, the connection, STOP, persistence, the source's Running
 state and the cash budget before the native submit:
 
 - a USDT wallet of at least the cash floor. The floor is no size limit: a source sizing from equity stays admitted however its
@@ -104,6 +104,18 @@ state and the cash budget before the native submit:
   filling differs for a moment. One that two reads in a row find, the same sizes on a leg or the same order, refuses the
   entry (`LIVE_CONNECTION_UNVERIFIED`; below, where Binance only holds less), as do two differing reads of which one shows an order the cache does not know, and
   any difference in the fifth read (`ENTRY_READS`).
+
+Entries decided at one bar's close share a read and go out together, so the account is not read again between them; the first to be
+submitted starts a read at once and usually goes alone, the others about a second later. A fill or a cancel that the read does not
+show makes all of them wait for a new one. One read releases at most 3 entries (`GROUP`), and whether one of them was refused is
+known only once those have left. Where entries fill at once and the strategy submits each stop in the fill's callback, a connection
+lost while the stops are on the way leaves at most those 3 without one; entries that rest can fill together, however they left. The next read begins:
+
+- for up to 3 more, once each entry sent is answered and what filled has its stop confirmed by Binance; an entry that rests holds nothing back;
+- for one, while a fill waits for its strategy to submit the stop (it has a minute): a strategy that submits it in the fill's callback gets the faster pace, no other loses an entry by waiting;
+- not at all while Binance has not answered an entry or a stop. An order without an answer for 10 seconds closes the gate, as before (below).
+
+Entries decided on no bar read one by one, each read begun once the entry before is answered.
 
 An entry refused at any of these steps, an account read over 30 seconds old when judged (the host slept) included, ends the run, but for the cases below: each entry not yet sent is
 journaled (`entry_refused`), and the run is marked failed and takes the STOP path (`entry_admission_failed`). One that fails
@@ -133,7 +145,7 @@ An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVA
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
 (`LIVE_OBSERVATION_STALE`: Binance answers late or not at all), is denied natively as well, never sent, and the
 run goes on (`entry_denied`, `entry_account_unavailable`; the source's `OrderDenied` names the failure). The entries behind it
-each read for themselves, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
+wait for a new read, so a long outage denies them one by one, and an error that lasts, such as a key Binance no longer
 takes, every one. During a ban with more than five seconds left they are denied without a request; one with less left is
 waited out before the read and Nautilus's own account refresh for the entry are sent. When the read succeeds only on
 a later attempt, the refresh is asked for once more and the entry is sent a second later. An entry whose GTD or hold time
@@ -152,7 +164,7 @@ read, and a start's reads of commissions, wait for Binance's next minute; no oth
 those waiting cannot wait that long, the first is read and sent as if there were room. A run alone on its IP does not wait: it
 knows another Live run, an idle one too, by what Binance counts beside its own reads, within a few minutes of its start.
 Other traffic on the IP, such as an open Live page, makes it wait too. **Two Live runs behind one IP should not start or
-rebalance in the same minute**: of ten entries each, the last went out about three minutes after the close. The limit can
+rebalance in the same minute**: when each entry took a read of its own, the last of ten each went out about three minutes after the close. The limit can
 still be passed by a run that starts while another sends its entries, by two that stop in the minute of their entries, by three,
 by two whose entries cannot wait, and by two that read `premium_index` or `index_price` of 200 contracts or more each.
 
@@ -164,15 +176,15 @@ limit entry's price still bounds it.
 
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
-left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided together are sent one
-after another, about 14 a minute; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided on no bar are sent one
+after another, about 14 a minute, and those of one close 3 about every 2.5 seconds; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
 **A late answer of the run's own Redis** (`storage_late`, `storage_answered`) holds entries; it does not end the run. Redis keeps the native
 cache and confirms each write once it is on the disk, so a disk that stalls delays every answer. From the first check
 without an answer within a second, no entry is sent and none is refused for it: those submitted or waiting are held
-(`entry_held`) and go out, each after an account read of its own, once Redis confirms a write again, past the source's next bar
+(`entry_held`) and go out, those of one close sharing account reads as above, once Redis confirms a write again, past the source's next bar
 if need be. Reductions, stops, closes and STOP go on; no comparison is judged, a start admits no source, and the run ends clean
 only after the answer. 30 seconds without one end the run (`persistence_failure`), as do at once a Redis that exited, a
 write it refused or could not save, and a changed `appendfsync`. When answers keep coming late, so that

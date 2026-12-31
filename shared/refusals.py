@@ -76,14 +76,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
-    "RESERVED_BUNDLE": ("Write those through their commands (replays, `market lifecycle`); "
+    "RESERVED_BUNDLE": ("Write those through their commands (replays, `market lifecycle`, a registration's sources); "
                         "name your own evidence otherwise, for example correction-*.",),
     "INVALID_EVIDENCE_PATH": ("Copy the files into a plain directory without links or duplicate names.",),
     "EMPTY_EVIDENCE": ("Remove empty files and pass at least one nonempty file.",),
     "MEDIA_NOT_KEPT": ("Keep media and the complete transcript in the local bundle; store the video's identity, hashes "
                        "and the quoted excerpts, as claims.json or text.",),
     "EVIDENCE_TOO_LARGE": ("Store a derived, smaller file instead of the original.",),
-    "BUNDLE_EXISTS": ("Use a new bundle name; to correct a bundle, add a correction-* bundle naming it.",),
+    "BUNDLE_EXISTS": ("Use a new bundle name (for a registration's source, rename its file); to correct a bundle, add a "
+                      "correction-* bundle naming it.",),
     "UNKNOWN_BUNDLE": ("List bundles with `ledger sql \"SELECT bundle FROM evidence_bundle\"`.",),
     "LEDGER_CORRUPT": ("Report it with the bundle or candidate named; run `ledger review` and restore from the "
                        "backup with the administrator.",),
@@ -248,7 +249,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                    "with no candidate subject), "
                    "and a `priority` judgment for the next steps; the recommendation clears the stop."),
     # Comparability (registration/comparability.py)
-    "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),
+    "RUN_NOT_PASSED": ("Choose a passed research run as the control; for a reproduction, the trial it reproduced.",),
     "COMPARABILITY_MISMATCH": ("Choose a comparable control. One with the same contracts, window, market day and "
                                "configuration moves to a new image with `replay reproduce --trial-id TRIAL_ID --image "
                                "IMAGE --output DIR` (exactly the command the message gives, when it gives one); replay any "

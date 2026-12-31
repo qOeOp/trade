@@ -260,6 +260,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([fill["cycle_position_id"] for fill in detail["fills"]], ["AAAUSDT-PERP.BINANCE-P"] * 2)
         self.assertEqual(detail["positions"], found["positions"], "native drill-down must keep stored cycle values")
         self.assertEqual((len(detail["account"]), detail["reproduction"]), (3, done["reproduction_trial_id"]))
+        self.assertEqual(refused(single.report, self.profile, self.control["trial_id"],
+                                 reproduction_trial=done["reproduction_trial_id"]).missing, ("directory",), "never ignored")
         self.assertEqual(detail["null_reasons"], {"exposures": "NOT_REQUESTED: pass --exposures"})
         self.assertEqual(self.tables(self.control["trial_id"], directory=directory)["fills"],
                          detail["fills"], "a reproduction equal byte for byte to the run's own capture reads as it")

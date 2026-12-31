@@ -359,7 +359,8 @@ REFUSALS: dict[str, str] = {
                          "bar's subscribers in random order.",
     "RECOVERY_UNSUPPORTED": "A source that declares Paper recovery sets a timer, or has other subscriptions than "
                             "the fixed ones a Paper checkpoint can hold, so Paper could never resume it.",
-    "RECOVERY_UNCHECKED": "A recovery check's window had no cut after an instance started, so it recovered nothing.",
+    "RECOVERY_UNCHECKED": "A recovery check recovered nothing: its window had no cut after an instance started, or the "
+                          "market lacks klines of a history the source declares, up to the cut.",
     # engine.main
     "NATIVE_EXECUTION_FAILED": "A strategy constructor or callback raised during the replay.",
     "INTEGRITY_FINDINGS": "The summary's integrity findings are not empty.",
