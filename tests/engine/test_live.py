@@ -886,6 +886,7 @@ class LiveTests(unittest.TestCase):
         live_observation.start_observation(session, "connected")
         session.account_observation.result.result(timeout=1)
         with mock.patch.object(live_lifecycle.live_brake, "tick"), mock.patch.object(session, "check_protection"), \
+                mock.patch.object(session, "check_excess", side_effect=RuntimeError), \
                 mock.patch.object(session, "check_mark"), mock.patch.object(live_lifecycle.live_connection, "tick"), \
                 mock.patch.object(session, "observe_source_state"):
             live_lifecycle.Observer.observe(observer)

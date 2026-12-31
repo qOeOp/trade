@@ -1,6 +1,7 @@
 """Native observer callbacks and final source outcome; no duplicate execution state."""
 from __future__ import annotations
 from collections import Counter
+from contextlib import suppress
 from decimal import Decimal
 from datetime import timedelta
 import sys
@@ -244,6 +245,8 @@ class Observer(Strategy):
             if session.mode == "run":
                 live_connection.tick(session, self, now)
                 session.check_protection(self.cache, now)
+                with suppress(Exception):  # a notice only: check_protection just judged whether the cache reads
+                    session.check_excess(self.cache, now)
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
                 rest = VENUES[session.manifest["config"]["environment"]]["rest"]
                 if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (
