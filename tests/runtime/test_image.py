@@ -139,6 +139,25 @@ class ProbeTests(unittest.TestCase):
                                    check=True)
         self.assertEqual((json.loads(found.stdout), found.stderr), ({"15-MINUTE": 4, "1-HOUR": 0, "FUNDING": 2, "METRICS": "5-MINUTE"}, "loaded\n"))
 
+    def test_a_source_the_loader_refuses_is_not_the_images_fault(self):
+        """#6736: `paper start` said to use a runtime image built by CI."""
+        source = b"import os\n"
+
+        def loads(command, **options):  # the container's command, on this checkout
+            path = Path(folder) / "strategy.py"
+            if source:
+                path.write_bytes(source)
+            return run([sys.executable, *command[-5:-3], str(path), *command[-2:]], **options)
+        run = subprocess.run
+        with tempfile.TemporaryDirectory() as folder, patch("runtime.image.subprocess.run", side_effect=loads):
+            caught = refused(image.declared_warmup, IDENTITY, source, "S")
+        self.assertEqual(caught.code, "SOURCE_REFUSED")
+        self.assertRegex(caught.message, "SOURCE_REACH: .*import os")
+        self.assertIn("candidate publish", caught.next_actions[0])
+        source = b""  # the container does not see the file
+        with tempfile.TemporaryDirectory() as folder, patch("runtime.image.subprocess.run", side_effect=loads):
+            self.assertEqual(refused(image.declared_warmup, IDENTITY, source, "S").code, "RUNTIME_PROBE_INVALID")
+
     def test_a_disagreeing_probe_is_refused(self):
         for probe, code in ((self.probe(source_files_sha256={}), "RUNTIME_PROBE_INVALID"),
                             (self.probe(source_files_sha256={field: "x" * 64 for field in SOURCE_PATHS}),

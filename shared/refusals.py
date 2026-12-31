@@ -359,6 +359,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                             "finishes is often a Docker credential helper (credsStore or credHelpers in "
                             "~/.docker/config.json) that never answers; the public runtime image pulls "
                             "anonymously without it.",),
+    "SOURCE_REFUSED": ("Correct what the message names in the source, publish it as a new revision of the candidate "
+                       "(`candidate publish`) and use that one.",),
     "RUNTIME_PROBE_INVALID": ("Use a runtime image built by CI for a supported runtime contract.",),
     "RUNTIME_IDENTITY_INVALID": ("Resolve the image with `--runtime <image>:<tag>` or `<image>@sha256:<digest>`; "
                                  "never write an identity by hand.",),
