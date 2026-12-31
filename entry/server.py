@@ -279,8 +279,9 @@ def _behind(outcomes: dict[str, dict], release: str, services: str) -> dict:
     return refusal(
         "UPGRADE_REFUSED", f"{unmoved}; registration, replays and the history test refuse until they run the newest "
                            "release of their line",
-        "Tell the user, with this refusal; the move needs no approval and no `prepare`. Research reads and the other "
-        "tools still run. A `status` ten minutes or more after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
+        "Tell the user, with this refusal; the move needs no approval, and where the message says to prepare again, "
+        "`status` does it. Research reads and the other tools still run. A `status` ten minutes or more "
+        "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
         "Paper run starting or stopping; one that stays stopped did not resume, and is the user's to stop). BUSY that "
         "says Paper runs cannot keep running does not pass by itself while a run has no end: ask the user to stop them "
         "on the Paper page. Any other refusal that repeats waits for a later release of the line, or for the user.") \
@@ -614,8 +615,8 @@ PREPARE = types.Tool(name="prepare", description=(
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
     "What `prepare` would do here (no newer release of the services' line needs either): the setup container's "
-    "check, with `prepare`'s arguments and release. It installs and moves nothing; it pulls the release's service image. Its outcome's `message` is the plan "
-    "(first, update or same), or a refusal says what to do "
+    "check, with `prepare`'s arguments and release. It installs and moves nothing; it pulls the release's service image. "
+    "Its outcome's `message` is the plan (first, update or same), or a refusal says what to do "
     "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
     "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
     "refuses SETUP_BUSY."),
@@ -626,7 +627,8 @@ OWN = (STATUS, CHECK, PREPARE)
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and the entry's own "
                 + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
                 "services' and the newest release. Ask the owner before `prepare`. While the services start or upgrade only "
-                "the entry's own tools are listed and research calls answer UPGRADING (call again later) or SERVICES_NOT_READY. A refusal (code, "
+                "the entry's own tools are listed and research calls answer UPGRADING (call again later) or "
+                "SERVICES_NOT_READY. A refusal (code, "
                 "message, next_actions; the services' also expected) says what to do. The research skills are the "
                 "services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
