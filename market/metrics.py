@@ -204,8 +204,8 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                  first: Mapping[str, date] | date | None = None, refused: Callable[[str, Exception], bool] | None = None) -> dict:
     """market.import_metrics: add each contract's days of `month` (from `first`) not yet held, through the last closed
     UTC day, all in one write (default: every contract due in the month; importers.import_contracts), none before the
-    contract's first day due (`due`). A refused contract ends it once those gathered before it are written; its refusal names
-    them. With `refused(contract, failure)` that takes it instead, and whether the others go on: all but one failure of
+    contract's first day due (`due`). A contract refused with a code of importers.RECURRING leaves the others
+    imported, any other failure ends it once those gathered are written; the refusal names them. With `refused(contract, failure)` that takes it instead, and whether the others go on: all but one failure of
     the whole call."""
     def bounds(month: date) -> tuple[int, int]:
         start, end = importers.month_bounds(month)
@@ -224,8 +224,8 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
         per_symbol: dict[str, dict] = {}
         stopped: list[tuple[str, Exception]] = []
         whole: Refusal | None = None  # one that holds every day already: it keeps no other from its days
-        left = list(scope)
-        while left and not stopped:  # again for one another import changed meanwhile
+        left, ended = list(scope), False
+        while left and not ended:  # again for one another import changed meanwhile
             found: dict[str, Gathered] = {}
             for symbol in left:
                 begin = max(start, clock.day_ms(first[symbol])) if isinstance(first, Mapping) and symbol in first else start
@@ -242,8 +242,10 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                     elif getattr(exc, "code", None) == "ARCHIVE_NOT_PUBLISHED":
                         found[symbol] = Gathered(schema.METRICS.schema.empty_table(), {}, files.Basis(market), exc)  # type: ignore[arg-type]
                     else:
-                        stopped.append((symbol, exc))
-                        break
+                        ended = getattr(exc, "code", None) not in importers.RECURRING
+                        stopped.insert(0 if ended else len(stopped), (symbol, exc))
+                        if ended:
+                            break
             left, unpublished = write(market, month, found, log)
             for symbol, refusal in unpublished.items():
                 if refused is None:
@@ -252,7 +254,8 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
                     refused(symbol, refusal)
             per_symbol.update({symbol: own.report for symbol, own in found.items() if symbol not in left and symbol not in unpublished})
         if stopped:
-            importers.reraise_naming(stopped[0][1], stopped[0][0], list(per_symbol))
+            (symbol, failure), *others = stopped
+            importers.reraise_naming(failure, symbol, list(per_symbol), others)
         if whole and not per_symbol:
             raise whole
         return {"per_symbol": per_symbol}

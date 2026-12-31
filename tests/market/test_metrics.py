@@ -564,7 +564,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(caught.code, "ARCHIVE_NOT_PUBLISHED")
         self.assertEqual(read(profile, "metrics").num_rows, 3 * 288)
 
-    def test_a_refused_contract_writes_nothing_and_names_the_earlier_contract(self):
+    def test_a_refused_contract_writes_nothing_and_leaves_the_others_imported(self):
         profile = self.market()
         days = [date(2025, 1, n) for n in range(1, 32)]
         exchange = self.exchange(days)
@@ -572,10 +572,10 @@ class ImportTests(unittest.TestCase):
             put(exchange, day, day_text(day, "ETHUSDT"), "ETHUSDT")
         checked = files.contract_rows
         with serving(exchange), patch.object(files, "contract_rows", side_effect=lambda table, month, symbol, rows: (
-                checked(table, month, symbol, rows) if symbol == "BTCUSDT" else self.raising("SCALE_LOSS"))):
+                checked(table, month, symbol, rows) if symbol == "ETHUSDT" else self.raising("SCALE_LOSS"))):
             caught = refused(metrics.import_month, profile, JAN, self.cache, ["ETHUSDT", "BTCUSDT"], log=lambda _: None)
         self.assertEqual(caught.code, "SCALE_LOSS")
-        self.assertIn("written meanwhile: BTCUSDT", caught.message)
+        self.assertIn("written meanwhile: ETHUSDT", caught.message)
         stored = read(profile, "metrics")["symbol"].to_pylist()
-        self.assertEqual((set(stored), len(stored)), ({"BTCUSDT"}, 31 * 288))
+        self.assertEqual((set(stored), len(stored)), ({"ETHUSDT"}, 31 * 288))
         self.assertEqual([path.name for path in (Path(profile["root"]) / "metrics").iterdir()], ["2025-01.parquet"])
