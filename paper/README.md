@@ -58,6 +58,9 @@ recovery, and the comparison masks the IDs.
 A connection older than 23 hours is renewed natively in the middle of a minute, open positions or not, as Binance cuts it at 24:
 a cut over a minute's last MARK would leave the minute's equity at an earlier one and the comparison `diverged`.
 
+The daemon looks every 15 seconds for an egress proxy that stopped beside a running runner and starts it again; the bars missed until
+then count as after any lost connection.
+
 ## How a run ends
 
 | End | What happens |
