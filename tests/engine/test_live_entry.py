@@ -1535,7 +1535,7 @@ class NativeEntryTests(unittest.TestCase):
     def test_a_position_whose_stop_is_not_at_binance_is_closed_at_once_and_only_once(self):
         """#6736: two comparisons did not list its stop. The stop turning up afterwards closes nothing a second time."""
         position = self.owned_position()
-        sent = SimpleNamespace(client_order_id="O-stop", status=OrderStatus.SUBMITTED, is_reduce_only=True, venue_order_id=None,
+        sent = SimpleNamespace(client_order_id="O-stop", status=OrderStatus.SUBMITTED, is_reduce_only=True, is_closed=False, venue_order_id=None,
                                venue_order_ids=[], order_type=OrderType.STOP_MARKET, side=OrderSide.SELL, instrument_id=self.iid,
                                leaves_qty=position.quantity, filled_qty=Quantity.from_str("0.000"))
         observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
@@ -1557,7 +1557,7 @@ class NativeEntryTests(unittest.TestCase):
         observe(1002.0)
         self.assertFalse(self.session.stopping)
         sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.SUBMITTED, None, []
-        for number, change in enumerate(({}, {"order_type": OrderType.MARKET},  # a newer stop or a close on its way, a stop closing it
+        for number, change in enumerate(({}, {"order_type": OrderType.MARKET}, {"order_type": OrderType.MARKET, "status": OrderStatus.ACCEPTED},  # a newer stop or a close on its way, a stop closing it
                                          {"status": OrderStatus.PARTIALLY_FILLED})):
             more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-newer"} | change)]
             observe(1002.1 + number / 10)

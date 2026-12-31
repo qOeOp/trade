@@ -325,8 +325,8 @@ class Session:
                     _, closing = uncovered[str(position.id)] = protection.filling(held, orders)
                     if self.unplaced and not closing:
                         sent = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
-                                if order.status == OrderStatus.SUBMITTED and order.is_reduce_only
-                                and order.order_type.name in (*protection.STOP_TYPES, "MARKET")}
+                                if order.is_reduce_only and (order.order_type.name == "MARKET" and not order.is_closed
+                                or order.status == OrderStatus.SUBMITTED and order.order_type.name in protection.STOP_TYPES)}
                         if sent and sent <= self.unplaced:
                             unplaced.add(str(position.id))
         except Exception as exc:
